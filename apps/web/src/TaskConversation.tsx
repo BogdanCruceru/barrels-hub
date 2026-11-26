@@ -175,7 +175,7 @@ export function TaskConversation({ taskId, token, open, onOpen, onClose }: {
   if (!summary) return null;
   const viewportStyle = viewport ? { "--task-chat-viewport": `${viewport}px` } as CSSProperties : undefined;
   return (
-    <section className="task-conversation" aria-label="Conversație">
+    <section className="task-conversation" aria-label="Conversație" data-pwa-draft={Boolean(draft || sending || retry)}>
       <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
         <span className="task-conversation-heading">
           <strong>Conversație</strong>

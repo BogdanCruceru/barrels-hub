@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Local automatic PWA update candidate · 26 November 2026
+
+The separate Web candidate starts from the approved Development/Test v22 source `8267ea4d7d505472776fb83e1d50564a22656ed8`. It coordinates service worker activation across windows and acknowledges the running Web build after navigation. [Client compatibility, validation and Web rollback](PWA-AUTOMATIC-UPDATES.md).
+
 ## Local Task conversation photos · 25 November 2026
 
 The local A/B/C candidate adds private conversation photos on schema v22. Development/Test is at Slice 0. [Schema and permissions](TASK-CONVERSATION-PHOTOS-V22.md) · [Consolidated local release and Development/Test recovery plan](DEVTEST-CONSOLIDATED-V22.md).

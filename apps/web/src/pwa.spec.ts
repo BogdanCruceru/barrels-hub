@@ -2,23 +2,19 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  clearPwaUpdateAvailable,
-  getPwaUpdateAvailable,
   isStandaloneMode,
   PwaUpdateNotice,
-  setPwaUpdateAvailable,
   shouldShowInstallButton,
 } from "./pwa";
 import { pwaManifest } from "./pwa-manifest";
 
 const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
-const pwaPath = fileURLToPath(new URL("./pwa.tsx", import.meta.url));
 const rootCaddyfilePath = fileURLToPath(new URL("../../../Caddyfile", import.meta.url));
 const rootWebDockerfilePath = fileURLToPath(new URL("../../../Dockerfile.web", import.meta.url));
 
-afterEach(() => clearPwaUpdateAvailable());
+
 
 function pngDimensions(relativePath: string): { height: number; width: number } {
   const path = fileURLToPath(new URL(`../public/${relativePath}`, import.meta.url));
@@ -70,7 +66,7 @@ describe("PWA install visibility", () => {
   });
 });
 
-describe("global PWA update prompt", () => {
+describe("global PWA update notice", () => {
   it.each(["authenticated routes", "the login page", "an invalid or expired session"])(
     "is mounted independently of auth for %s",
     () => {
@@ -84,28 +80,8 @@ describe("global PWA update prompt", () => {
     },
   );
 
-  it("retains an available update until the global notice can render", () => {
-    const applyUpdate = vi.fn(async () => undefined);
-    setPwaUpdateAvailable(applyUpdate);
-
-    const html = renderToStaticMarkup(createElement(PwaUpdateNotice));
-
-    expect(getPwaUpdateAvailable()).toBe(applyUpdate);
-    expect(html).toContain("Este disponibilă o versiune nouă a aplicației.");
-    expect(html).toContain("Actualizează");
-    expect(applyUpdate).not.toHaveBeenCalled();
-  });
-
-  it("registers the service worker once and applies updates only through confirmation", () => {
-    const main = readFileSync(mainPath, "utf8");
-    const pwa = readFileSync(pwaPath, "utf8");
-
-    expect(main.match(/registerSW\(/g)).toHaveLength(1);
-    expect(main).toContain("preparePwaUpdate(() => updateServiceWorker(false), pwaRegistration)");
-    expect(main).toContain("onNeedReload() {}");
-    expect(main).not.toContain("updateServiceWorker(true)");
-    expect(main).not.toContain("location.reload");
-    expect(pwa).toContain('onClick={() => void update()}');
+  it("starts with no success notice or mandatory action", () => {
+    expect(renderToStaticMarkup(createElement(PwaUpdateNotice))).toBe("");
   });
 });
 
@@ -130,7 +106,7 @@ describe("PWA service worker safety", () => {
     expect(dockerfile).not.toContain("VITE_AUTH_RENEWABLE_SESSIONS_MODE=enabled");
   });
 
-  it("uses injectManifest with prompt-based updates and no API runtime cache", () => {
+  it("uses injectManifest with application-controlled activation and excludes API requests", () => {
     const configPath = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
     const workerPath = fileURLToPath(new URL("./sw.ts", import.meta.url));
     const config = readFileSync(configPath, "utf8");
@@ -145,13 +121,13 @@ describe("PWA service worker safety", () => {
     expect(worker).not.toContain("worker.__WB_MANIFEST");
     expect(worker).toContain("...new Set(");
     expect(worker).toContain('url.pathname.startsWith("/api/")');
-    expect(worker).toContain('event.data?.type === "SKIP_WAITING"');
+    expect(worker).toContain('tryActivate()');
     expect(worker).toContain('worker.addEventListener("push"');
     expect(worker).toContain('worker.addEventListener("notificationclick"');
     expect(worker).toContain("parsePushPayload");
     expect(worker).toContain("allowedPushNotificationTarget");
-    expect(main).toContain("onNeedRefresh");
-    expect(main).toContain("updateServiceWorker(false)");
+    expect(main).toContain("startPwaUpdates()");
+    expect(main).not.toContain("updateServiceWorker(false)");
   });
 
   it("keeps API requests outside both the SPA fallback and service-worker cache", () => {

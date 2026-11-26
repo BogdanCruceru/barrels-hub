@@ -1,0 +1,49 @@
+# Automatic Web updates
+
+## Scope and previous behavior
+
+Local Web candidate based on Development/Test v22 `8267ea4d7d505472776fb83e1d50564a22656ed8`. The installed Slice 0 and v22 clients intentionally suppress automatic reload. Their confirmation button activates the worker and the “prepared” component remains mounted in the old document. Dismissing that component acknowledges its display in that window. The old client has no durable receipt proving which bundle executed. Browser reproduction can distinguish these states. The sequence of OS suspension, relaunch and notices on any individual phone requires observation on the device.
+
+## Update lifecycle
+
+Vite assigns a new public ID to each production build, including a rebuild of the same Git commit. The HTML, JavaScript and service worker share this ID. Publish the complete Web image and retain the exact prior image for rollback. The worker fetches the build's shell, checks the ID and the JS/CSS entrypoints, then prepares the static cache. Each build has its own cache. The installed worker serves its own shell for app navigations, excludes API routes, and retains old hashed assets while windows may depend on them. On an activation without open windows it can remove predecessor static caches. Continuous use across many releases can therefore increase device cache usage.
+
+The client checks at startup, on returning to the app and on reconnect. A continuously visible page also checks at four-hour intervals. These checks use the service worker registration. A failed download retries after 5, 30 and 120 seconds. With a waiting worker, local retries back off from 2 to 60 seconds. A long deferral produces a nonmodal status message. The browser controls execution while suspended.
+
+Every responding window checks its drafts and pending operations, then takes a short input and network fence. A browser-managed window lock lets the worker cross-check the votes against still-open participating documents. A missing acknowledgement vetoes the attempt. The worker checks its window list again before activating. Each window rechecks its local work and the existing origin-wide reassignment recovery gate before reloading its current URL. An expired fence releases automatically. The per-tab source/target pair prevents repeated reloads into a mismatched shell. Browsers missing the required coordination capabilities use the natural worker lifecycle.
+
+The visible page verifies the controller's build against its executing code and HTML before claiming a non-sensitive receipt in IndexedDB. One window announces **Aplicația a fost actualizată.** for about five seconds. Reopening another window or returning to a previously announced build does not repeat the notice. A fresh install is silent. Application sessions, user settings, recovery records and the Push registration retain their existing storage and origin.
+
+Editors and unfinished operations defer navigation. A transport failure on a write with an idempotency key can be cleared by success for the same operation or an authoritative terminal receipt. An ambiguous write without a matching receipt stays protected for the lifetime of the document. A normal later opening uses the app's existing durable recovery. A generic success on some other request never clears an uncertain write.
+
+## Compatibility, promotion and rollback
+
+- **Slice 0 → installed v22.** Both builds use the historical update UI. Worker activation can leave the previous JavaScript running until the application is opened again.
+- **Installed v22 → first automatic build.** Allow the old windows to finish their work. Old JavaScript cannot attest that all windows are safe. After all legacy windows naturally close, the browser can activate the prepared worker. On a subsequent opening the new page verifies its identity. An already running legacy window may require a final close and reopen after saving. No cache clearing or logout is part of the procedure.
+- **Two automatic builds.** Once all windows can participate and become safe, they switch without a button. A suspended window can defer completion until the browser resumes it.
+- **Future promotion.** After separate approval, verify the exact Web SHA and image, prior Web image, target and deployment triggers. Install only Web in Development/Test. On physical Android and iPhone keep an existing session, edit a synthetic draft, suspend and resume, complete the draft, and verify one notice, the same route/session, and authorized Push delivery and navigation with the app in the background.
+- **Web rollback.** Restore the prior complete Web image. For the first release that is Web `8267ea4d7d505472776fb83e1d50564a22656ed8`. Let legacy activation complete after safe closure of open clients. For two participating builds the normal handoff also supports returning to an earlier image. Keep the existing v22 API, database, photos and Push settings.
+
+## Local reproduction
+
+Build production Web distributions for Slice 0 (`08aba122`), the installed v22 baseline (`8267ea4d`) and three separate builds of the candidate. Set `VITE_API_URL=/api/v1`. Provide the local Playwright module and Chrome executable used by the repository's existing browser tests through `BH_BROWSER_PLAYWRIGHT_MODULE` and `BH_BROWSER_EXECUTABLE`. From the repository root run:
+
+```
+node apps/web/scripts/test-pwa-updates.mjs <slice0-dist> <v22-dist> <A-dist> <B-dist> <C-dist>
+```
+
+The fixture binds to loopback and uses only synthetic data. It records timestamps for worker detection, installation, activation, loading the hashed module and showing the notice. Its synthetic Push dispatch exercises Chrome's service worker delivery and notification display without a vendor Push network. A real handset subscription and iOS suspension still require the separately approved physical acceptance.
+
+## Evidence collected on 26 November 2026
+
+Chrome 158 on Windows passed the five-distribution test in 68.476 seconds between the first document event and the last assertion. The existing v22 prepared notice was reproduced with the old JavaScript still loaded. Two automatic builds completed consecutively. A frozen editor, a silent second window, an actual selected photo, a lost write response, a held upload PUT, and an edit started between the initial vote and activation all deferred the handoff. Rejecting the activation call once and returning HTTP 503 once for a required asset both left the older app usable. The test recovered without an update button. Both windows loaded the expected hashed module once. An old asset returned 404 from the new distribution and 200 through the worker cache. The synthetic session and Chrome Push registration survived, and a locally delivered Push event displayed a notification. Both the modern-image and legacy-v22 Web rollbacks passed.
+
+| Loopback transition | Detection | Successful preparation | Activating to activated | Activated to new page |
+| --- | ---: | ---: | ---: | ---: |
+| A → B, two windows with deliberate vetoes | 11 ms | 29 ms | 1,002 ms | 107 and 110 ms |
+| B → C, one interrupted download | 10 ms | 29 ms after retry | 1,015 ms | 105 ms |
+| C → previously seen A | 10 ms | 30 ms | 1,005 ms | 63 ms |
+
+For A → B the time from prepared to starting activation was 29.796 seconds, including the intentional safety and failure cases. B → C retried after 5.007 seconds. These local timings describe the test machine. They do not estimate a suspended phone's wake-up delay.
+
+The 186 focused Web tests and 66 branding tests passed. Typecheck and production builds for both brand profiles passed. Pixel 7 and iPhone 13 emulation in Chromium preserved typed input and resumed the update when the login form was cleared. Native Safari, installed mobile PWAs and delivery to a live handset subscription remain physical acceptance items.

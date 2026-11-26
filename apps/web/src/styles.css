@@ -254,11 +254,9 @@ textarea:focus {
   z-index: 1000;
   top: max(12px, env(safe-area-inset-top));
   left: 50%;
-  width: min(92vw, 520px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  width: max-content;
+  max-width: min(92vw, 520px);
+  pointer-events: none;
   transform: translateX(-50%);
   border: 1px solid #c98a47;
   border-radius: 14px;
@@ -2888,9 +2886,6 @@ textarea:focus {
 .inbox-page .information-read-toolbar > [role="status"] { flex-basis: 100%; }
 .inbox-page .information-read-toolbar button { min-height: 44px; }
 
-.pwa-update-notice { flex-wrap: wrap; }
-.pwa-update-notice > p { flex-basis: 100%; margin: 0; }
-.pwa-update-notice button { min-height: 44px; }
 
 .conversation-photo-drafts { min-width:0; max-height:min(32dvh,17rem); overflow:auto; margin:0; border:1px solid var(--border,#cbd5d1); border-radius:8px; padding:.5rem; }
 .conversation-photo-drafts .attachment-upload-role {display:none}

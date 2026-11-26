@@ -100,7 +100,7 @@ export function LoginPage(): React.JSX.Element {
       <section className="login-card">
         <LoginBrand />
 
-        <div className="login-content">
+        <div className="login-content" data-pwa-clean-login>
           <h1>{brand.productName}</h1>
           <p className="muted">{brand.loginSupportingCopy}</p>
 
