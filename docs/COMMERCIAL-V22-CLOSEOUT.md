@@ -6,6 +6,30 @@ In a separate protected window on 29 November, local Codex installed the approve
 
 After a 610-second minimum PUT wait, one PostgreSQL transaction held SHARE locks on 26 Auth, seven Storage and 24 public application tables, plus Realtime subscriptions and Vault secrets. Its PID and transaction identity stayed constant through the verified DDL and COMMIT. A fresh connection confirmed LEGACY 1–22 and the expected ACL changes. Only the ledger changed among the 64 datasets. [Installed deployment IDs and digests](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
 
+### Writer exclusion, migration and recovery
+
+Local Codex prepared Railway, PostgreSQL and the recovery evidence online, then ran the complete window from one prompt. The v21 API drained on SIGTERM, reported COMPLETE with zero pending or unresolved operations and retired its replica. After 616.011 seconds for outstanding PUTs, a session-mode `pg.Client` using TLS `verify-full` acquired all 59 SHARE NOWAIT locks. The same backend held them from checkpoint comparison through DDL and final verification.
+
+The executor retained `validateCommercialV22Migration`, `assertApprovedProductionCa`, the expected database owner, `classifySchema` at LEGACY v21, `verifyProductionV22Operator` and the exact eight historical service-role grants. Within the caller's BEGIN it applied the canonical timeouts and v22 advisory lock, ran `applySchemaMigrationV22(db, true)`, and checked ledger 1–22, `verifySchemaMigrationV22`, ACL/RLS, dataset fingerprints and lock continuity before its single COMMIT. `runValidatedMigration` opens another connection. `migrateLegacyDevTestSchema` commits internally. Both wrappers release control over the guarded transaction.
+
+If the COMMIT acknowledgement is lost, keep maintenance active. From a fresh connection establish that the former transaction ended, then compare ledger, schema, ACL/RLS and all fingerprints before reopening. The rehearsal showed both outcomes. A disconnect before server COMMIT left v21 and 64/64 original fingerprints. Loss of acknowledgement after server COMMIT left verified v22. An ambiguous result keeps the service in maintenance without replaying the migration. In the live window a new connection confirmed v22 3.503 seconds after COMMIT. [Recovery by verified schema](RELEASE-ROLLBACK.md)
+
+Checkpoint reuse was authorized for this Commercial window because it had no active client, Storage was empty and the independently restored archive (1,510/1,510 PASS) matched the protected current state in full. The comparison included sequence state, logical columns, owners, grants, roles, RLS, extensions, Storage objects and multipart uploads. Incomplete equivalence or loss of protection ends eligibility. Client Production requires separate authorization, target-specific verified backups and recovery covering real database records and photo binaries.
+
+### Acceptance and elapsed time
+
+PostgreSQL 17.6 was LEGACY v22. Push and delivery were ON, photos and attachments OFF. All four Push subscriptions survived. Of 64 datasets, only `public.schema_migrations` changed, by the addition of version 22. Both readiness routes returned HTTP 200. Instructor independently confirmed Railway SUCCESS for API and Web at `6e1999e24e91611fb7051b8e064646bc13bc393a`. Technical acceptance covered these checks and the served PWA assets. Manual end-user acceptance, physical Push delivery and Safari installation remain unverified.
+
+| Measured interval | Elapsed |
+| --- | --- |
+| Earlier window, outgoing SIGTERM to normal Railway SUCCESS | 2 h 00 min 01 s |
+| Successful window, outgoing SIGTERM to HTTP 200 direct and through Web | 13 min 22.599 s |
+| Online preparation before SIGTERM | 16 min 59.165 s |
+| Protected transaction through COMMIT | 16.884 s |
+| Complete release including verification and report | 34 min 5.899 s |
+
+The recorded downtime fell by about 1 h 46 min 38 s. Online preparation and reuse of the restored checkpoint under continuous protection removed work from the maintenance window. One executor eliminated the manual handoffs. The successful window required zero manual interventions, new backups, live restores or rollbacks.
+
 ## Commercial v22 attempt closed on 29 November 2026
 
 **Disposition.** Commercial resumed v21. The v22 migration and application deployment were not executed. The preserved checkpoint passed independent recovery. Writer protection ended after the snapshot, so this checkpoint has no automatic eligibility for a future migration. This record closes the attempt.

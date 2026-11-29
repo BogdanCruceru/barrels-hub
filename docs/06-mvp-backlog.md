@@ -1,5 +1,13 @@
 # Backlog MVP
 
+## Obiective după instalarea Commercial v22 — 29 noiembrie 2026
+
+1. Activarea fotografiilor Commercial. Fotografiile și atașamentele sunt OFF în versiunea instalată.
+2. Actualizarea Client Production la v22 cu executor unic, autorizare distinctă și recuperare verificată a bazei de date și a fotografiilor reale.
+3. Universal PWA Installation & Safari Support.
+
+Cele trei obiective sunt în backlog. [Închiderea tehnică a release-ului Commercial v22](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+
 ## Convenții
 
 - `Must` — obligatoriu pentru pilot;
