@@ -2,20 +2,28 @@
 
 ## Commercial v22 installation on 29 November 2026
 
-Commercial API and Web reached Railway SUCCESS at `6e1999e24e91611fb7051b8e064646bc13bc393a`. The API runs normal/verify on LEGACY v22 over verified TLS. PostgreSQL has consecutive ledger entries 1–22. Attachments and conversation photographs are off. Push and Push delivery are on.
+Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags, Push and Push delivery are on.
+
+The Commercial project `iejwixsxkesqyfrwscdr` uses the private `barrels-hub-attachments` bucket with a 10 MiB object limit. The dedicated S3 credential is held by `report-track-api`. The Product Owner accepted project-wide S3 access and the provider’s standard CORS. Hosted functional tests passed. The independent checkpoint restored 64 PostgreSQL datasets and all five private objects. [Photo activation and recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
+
+Railway accepted the explicit Commercial API SHA on 29 November. Readiness returned HTTP 200 with `photos-v22` both directly and through Web after the old API was removed. The outgoing API reported a complete drain with zero pending and unresolved operations. The following table gives the active deployments.
 
 | Service | Railway deployment | Image digest |
 |---|---|---|
-| API | `5caa6db2-50ef-4f3f-98d4-a62616afc445` | `sha256:bd6145e344aa9e43107dcbc2af8223e6434659c97ec1ae6db44a1f7057b9fad6` |
+| API | `f4c41e32-d8b8-4627-9351-c9d0b3f2e411` | `sha256:dbbff7407911443c7a4d7cd3760dec7f3ebcdab6b1e8808cc98669394ef58641` |
 | Web | `93cba257-d319-4a2d-b8cf-1697163da3a5` | `sha256:ca47a4c9b20f29721bdb24c3f9fd9228eafd6e465eea5abb9d9d4d9833066476` |
 
-Direct and Web-proxied readiness returned HTTP 200 with the v22 protocol. The Commercial manifest, page build and service worker agreed. PWA build `62994489-1955-4d10-8130-a3560e76d589`. The interval from outgoing SIGTERM to observed normal readiness on both routes was 802.599 seconds. [Recovery and migration record](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+At the earlier v22 schema installation, the Commercial manifest, page build and service worker agreed on PWA build `62994489-1955-4d10-8130-a3560e76d589`. That installation took 802.599 seconds from outgoing SIGTERM to observed normal readiness on both routes. [Recovery and migration record](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
 
 ## Commercial v21 service recovery on 29 November 2026
 
 Railway rolled back the Commercial API to the normal deployment `df5f98fe-6acf-4e12-b4ff-1c2611cfc62d`. The replacement `1dcd521d-04a1-441e-b7ff-2042705394fe` runs `f66bd2f7153c7bf8a10af218435c17aca49dd99d`. Railway recorded the rollback at 14:23:59.593 UTC, SUCCESS at 14:24:10.573 and removal of the maintenance deployment `4b1436d1-9e00-4a03-8b0e-e22a94fd9f93` at 14:26:27.570. The Web deployment `0028ee49-1891-4a1a-8471-a2e524b64ed9` served the same v21 release. [API deployment](https://railway.com/project/e46cb947-e96d-4fbe-8812-cefb98b64425/service/bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d?environmentId=05f0f479-ad4a-4594-a747-465f008784bb&id=1dcd521d-04a1-441e-b7ff-2042705394fe)
 
 Read-only SQL on `iejwixsxkesqyfrwscdr` confirmed LEGACY origin, the complete ledger 1–21 and row-level security on `public.task_conversation_messages`. The API verified v21 at startup. Its deployed configuration showed `normal/verify`, a 60-second drain and zero overlap. The service used TLS `verify-full`, with `WEB_PUSH_ENABLED=true`, `WEB_PUSH_DELIVERY_ENABLED=true` and `ATTACHMENTS_ENABLED=false`. The API and Web proxy both returned HTTP 200 and `ready` on `/api/v1/health/ready`.
+
+## Development/Test API on 29 November 2026
+
+Railway deployment `38454ef4-7a72-4fa5-8504-5d18a112c253` runs API `0930edb6e326443cc4f1fb0e26d32b3dfd4cd329` with TLS `verify-full` and the approved public Supabase CA. The previous v22 API `8267ea4d7d505472776fb83e1d50564a22656ed8` can be redeployed by explicit commit SHA with the corrected service startup settings. Web/PWA continues to run the build in the 26 November record. Readiness returned HTTP 200. The five authenticated photo-ticket routes returned `private, no-store`. Anonymous requests received 401 on all five. [Hosted validation](TASK-CONVERSATION-PHOTOS-V22.md#validarea-găzduită-și-recuperarea-commercial)
 
 ## Development/Test v22 on 26 November 2026
 
