@@ -2,6 +2,23 @@
 
 Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first, then the relevant existing guides. Real verified repository and infrastructure state remains authoritative.
 
+## Simplicity first — proportionate risk
+
+Product Owner policy, effective 29 November 2026.
+
+1. Assign one primary executor to each release. That executor owns preparation, the protected window, recovery and the final report.
+2. Use one complete prompt per objective. Include the target, allowed operations, acceptance, time budget, rollback and stop conditions together.
+3. Before maintenance, demonstrate from that executor's actual session the required repository, Railway, database, credential, container and independent recovery access. Keep credentials out of output. A missing capability keeps the service online.
+4. Reuse working procedures and evidence tied to the same source, target and conditions. Recheck the parts affected by drift or a failed gate.
+5. Remove duplicate tests, audits, backups and approvals. Preserve required compatibility, verified recovery, target-specific authority and checks that depend on current state.
+6. Prefer the simplest existing method that meets those requirements. Introduce a new mechanism only for an identified protection gap.
+7. Size the controls to the instance's data, users, active writers and impact of downtime. Keep security, isolation and data-protection requirements enforceable.
+8. For Commercial with no active customer, record the actual exposure and use the minimum sufficient operating steps. Client Production keeps its stricter safeguards for critical customer data.
+9. Complete everything possible while the application is online, including rehearsals, credentials, rollback selection and checking the exact source and tools.
+10. Involve the Product Owner only for an indispensable decision, missing authority, access held exclusively by the owner or a material change in risk or scope. Reuse authority already granted for the exact action.
+11. Deliver one consolidated final report with outcome, evidence, elapsed time, remaining risk and any decision required. Escalate an immediate operational blocker when it occurs.
+12. Record wall-clock preparation, downtime and recovery separately. Set a stop time before starting, stop repeated investigations and follow the authorized recovery path when a gate fails.
+
 ## Update distribution policy - 2026-11-14
 
 - Recommend Update Manager first for the exact instances and changes it actually supports and finds eligible. Follow the [canonical distribution and reconciliation workflow](docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Unsupported categories remain blocked; a manual deployment is not an automatic bypass.

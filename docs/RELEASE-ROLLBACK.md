@@ -1,5 +1,7 @@
 # Controlled release and rollback
 
+The 29 November Commercial attempt ended on v21 after the transaction protecting the checkpoint lost its connection. Use the [Commercial close-out and proposed writer exclusion](COMMERCIAL-V22-CLOSEOUT.md) and the [permanent operating policy](../AGENTS.md#simplicity-first--proportionate-risk) when preparing a future target-specific decision.
+
 ## v22 promotion and recovery
 
 Development/Test runs the [accepted Web and API images](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026). The post-release PostgreSQL checkpoint is documented in [the release record](DEVTEST-CONSOLIDATED-V22.md#checkpoint-post-release-v22). Its Storage-file exception applies only to Development/Test.
