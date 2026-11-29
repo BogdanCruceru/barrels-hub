@@ -2,7 +2,7 @@
 
 ## Commercial v22 on 29 November 2026
 
-Commercial runs the verified v22 API and Web with PostgreSQL LEGACY v22. Commercial photographs are off and Push is on. The earlier same-day attempt and the later successful installation have separate records. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+Commercial runs LEGACY v22. Development/Test and Commercial have the signed-photo-URL API fix. Commercial photographs are off and Push is on. The next photo activation gate is joint recovery of PostgreSQL v22 and private Storage originals and thumbnails. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
 
 ## Development/Test acceptance on 26 November 2026
 

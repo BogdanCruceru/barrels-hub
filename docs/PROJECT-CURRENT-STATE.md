@@ -2,7 +2,7 @@
 
 ## Commercial v22 installation on 29 November 2026
 
-Commercial is online on LEGACY v22. Both services run the validated Commercial candidate, with photographs off and Push delivery on. The operator reconciled the schema from a new session and verified production readiness, branding and PWA assets. [Installed releases and measured downtime](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+Commercial is online on LEGACY v22. The API runs the signed-photo-URL cache fix with photographs off and Push delivery on. Web continues to serve the accepted v22 release. Direct and Web-proxied readiness passed after the API replacement. Commercial photo activation awaits an isolated rehearsal of the complete recovery procedure on a populated v22 fixture and independently retrieved archive. [Installed releases and recovery status](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
 
 ## Commercial v22 attempt closed on 29 November 2026
 
