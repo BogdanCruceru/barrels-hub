@@ -51,6 +51,22 @@ API-ul a procesat cu Sharp trei originale PNG de 240 × 160 și a servit o minia
 
 Finalizarea înainte de transfer a primit HTTP 409. După upload, același atașament a ajuns `AVAILABLE`. Reîncercarea workerului la eroare tranzitorie și reconcilierea rezultatului au trecut în testul izolat al codului instalat. Inbox a răspuns 200 în sesiunea autorizată, iar API-ul a confirmat Push activ. Baza restaurată a păstrat cinci notificări manageriale ale taskului și zece evenimente outbox asociate probei.
 
+Înaintea testelor, alege rolurile din `COMMON-PERMISSIONS.md` și verifică pentru fiecare rută accesul la locație, eligibilitatea pentru atribuire și autoritatea managerială. Pentru această sesizare independentă, un Manager de locație limitat la zona QA a atribuit lucrarea utilizatorului Staff. Administratorul cu zero locații operaționale nu putea parcurge acel flux. [Roluri și permisiuni canonice](03-roles-and-permissions.md)
+
+### Durata activării și disponibilitatea
+
+Activarea a durat **94 min 58 s**, între 20:08:05 și 21:43:03, ora României. Estimarea inițială a fost 80–120 min. Toate cele 28 de probe HTTP directe și prin Web au răspuns 200. Downtime HTTP observat în eșantion: **0 s**. Fotografiile au fost temporar OFF **19 min 01 s**, între 21:19:02 și 21:38:03, față de 11–16 min estimate. Fereastra a inclus expirarea PUT, custodia, descărcarea independentă, restaurarea și redeschiderea. Alegerea rolului pentru atribuirea sesizării a prelungit pregătirea QA.
+
+| Etapă | Estimat | Efectiv |
+| --- | ---: | ---: |
+| Identificarea componentelor reutilizabile | 5–8 min | 3 min 30 s |
+| Adaptarea locală și pregătirea fixture-ului | 12–20 min | 10 min 39 s |
+| Arhivă și restaurare sintetică independentă | 12–20 min | 12 min 29 s |
+| Checkpoint preactivare și restaurare | 8–15 min | 10 min 21 s |
+| Cheie dedicată, activare inițială și probe QA | 15–22 min | 32 min 20 s |
+| Checkpoint populat, restaurare și verificarea redeschiderii | 23–30 min | 22 min 37 s |
+| Închidere documentară, curățare și raport | 3–5 min | 3 min 02 s |
+
 ### Recuperarea independentă a fotografiilor Commercial
 
 | Checkpoint v22 | SHA-256 al arhivei AES-256 descărcate din Drive | Restaurare izolată |

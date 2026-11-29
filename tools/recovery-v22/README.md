@@ -1,6 +1,6 @@
 # Checkpoint PostgreSQL și fotografii private pentru LEGACY v22
 
-Acest director conține componentele locale pentru compararea unui checkpoint v22 cu restaurarea sa. Captura Commercial folosește un export PostgreSQL și citiri S3 condiționate de ETag. Restaurarea scrie doar în PostgreSQL și în bucketul privat din laborator. Parola arhivei se introduce în interfața locală a custodelui. Instrucțiunile și recipisele fiecărui run rămân în directorul său operațional.
+Procedura descrie componentele folosite în laborator. Implementarea verificată se află în commitul local `f13bb0bad0f7f88c4300a9c764330849fc5e4e8e`, pe ramura `codex/commercial-v22-photo-activation`. Exemplele de mai jos se execută din acel checkout, cu autorizarea instanței vizate. Captura Commercial folosește un export PostgreSQL și citiri S3 condiționate de ETag. Restaurarea scrie doar în PostgreSQL și în bucketul privat din laborator. Parola arhivei se introduce în interfața locală a custodelui. Instrucțiunile și recipisele fiecărui run rămân în directorul său operațional.
 
 ## Captură
 

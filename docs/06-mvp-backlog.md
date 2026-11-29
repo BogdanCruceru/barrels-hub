@@ -2,11 +2,11 @@
 
 ## Obiective după instalarea Commercial v22 — 29 noiembrie 2026
 
-1. Activarea fotografiilor Commercial. Fotografiile și atașamentele sunt OFF în versiunea instalată.
-2. Actualizarea Client Production la v22 cu executor unic, autorizare distinctă și recuperare verificată a bazei de date și a fotografiilor reale.
+1. Activarea fotografiilor Commercial a trecut probele tehnice. Rămân verificările fizice pe iPhone și Android pentru cameră, galerie, formate reale, afișare și recepția Push.
+2. Actualizarea Client Production la v22 cu executor unic, patchul comun de cache pentru cele cinci rute API, autorizare distinctă și recuperare verificată a bazei de date și a fotografiilor reale.
 3. Universal PWA Installation & Safari Support.
 
-Cele trei obiective sunt în backlog. [Închiderea tehnică a release-ului Commercial v22](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+[Activarea și probele Commercial](TASK-CONVERSATION-PHOTOS-V22.md). Celelalte două obiective rămân în backlog. [Închiderea tehnică a release-ului Commercial v22](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
 
 ## Convenții
 
