@@ -18,6 +18,12 @@ Product Owner policy, effective 29 November 2026.
 10. Involve the Product Owner only for an indispensable decision, missing authority, access held exclusively by the owner or a material change in risk or scope. Reuse authority already granted for the exact action.
 11. Deliver one consolidated final report with outcome, evidence, elapsed time, remaining risk and any decision required. Escalate an immediate operational blocker when it occurs.
 12. Record wall-clock preparation, downtime and recovery separately. Set a stop time before starting, stop repeated investigations and follow the authorized recovery path when a gate fails.
+13. **Time estimation & progress monitoring.** Apply this rule to every technical operation performed by Codex or ChatGPT Work across all project conversations.
+
+    - **Before execution**, give the start time in `Europe/Bucharest`, the main stages and an estimate for each, the total estimated duration, the expected finish time, the maximum time budget and the expected downtime where applicable.
+    - **During execution**, update at every stage change and at least every five minutes during longer stages when execution permits. Show the current Romanian time, current stage and its estimated duration, total elapsed time, estimated time remaining, updated finish time, cumulative downtime, blockers and any delay against the initial estimate with its cause.
+    - **At completion**, include the original total estimate, actual total duration, actual duration of each stage, variance from the estimate, actual downtime, causes of delay and opportunities to simplify. Identify any missing baseline or unmeasured interval explicitly.
+    - Base estimates on the complexity and comparable past operations. Give a range and explain the uncertainty when needed. Keep the maximum budget fixed unless explicitly changed. Report progress inline while work continues, without separate reports, pauses for reporting or Product Owner intervention.
 
 ## Update distribution policy - 2026-11-14
 
