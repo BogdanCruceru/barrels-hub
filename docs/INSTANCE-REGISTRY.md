@@ -1,5 +1,11 @@
 # Instance registry
 
+## Commercial v21 service recovery on 29 November 2026
+
+Railway rolled back the Commercial API to the normal deployment `df5f98fe-6acf-4e12-b4ff-1c2611cfc62d`. The replacement `1dcd521d-04a1-441e-b7ff-2042705394fe` runs `f66bd2f7153c7bf8a10af218435c17aca49dd99d`. Railway recorded the rollback at 14:23:59.593 UTC, SUCCESS at 14:24:10.573 and removal of the maintenance deployment `4b1436d1-9e00-4a03-8b0e-e22a94fd9f93` at 14:26:27.570. The Web deployment `0028ee49-1891-4a1a-8471-a2e524b64ed9` served the same v21 release. [API deployment](https://railway.com/project/e46cb947-e96d-4fbe-8812-cefb98b64425/service/bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d?environmentId=05f0f479-ad4a-4594-a747-465f008784bb&id=1dcd521d-04a1-441e-b7ff-2042705394fe)
+
+Read-only SQL on `iejwixsxkesqyfrwscdr` confirmed LEGACY origin, the complete ledger 1–21 and row-level security on `public.task_conversation_messages`. The API verified v21 at startup. Its deployed configuration showed `normal/verify`, a 60-second drain and zero overlap. The service used TLS `verify-full`, with `WEB_PUSH_ENABLED=true`, `WEB_PUSH_DELIVERY_ENABLED=true` and `ATTACHMENTS_ENABLED=false`. The API and Web proxy both returned HTTP 200 and `ready` on `/api/v1/health/ready`.
+
 ## Development/Test v22 on 26 November 2026
 
 Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, Supabase `ogjorcenpvkrknjvarve`. The project and service bindings appear in the table below. Both services have status SUCCESS. The database has LEGACY origin, consecutive ledger 1–22 and 24 application tables.
@@ -11,7 +17,7 @@ Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f4814
 
 The final Web patch added automatic PWA updates, which accounts for the different SHAs. API runs in `normal/verify` with native draining 60 seconds and overlap zero. The environment had zero staged changes at close-out. The native-drain test established the transition through maintenance before the next normal writer started. [Railway evidence](RAILWAY-NATIVE-API-DRAIN.md)
 
-Client Production and Commercial remain at the v21 baselines recorded below. Their API drain settings require an individual check at promotion. No live application acceptance or equivalent 60/0 validation is claimed for either target in this release.
+On 26 November, Client Production and Commercial retained their respective v21 baselines. Each future promotion requires a fresh check of the target's API drain settings. The [29 November recovery](#commercial-v21-service-recovery-on-29-november-2026) records the subsequent Commercial configuration.
 
 ## Accepted v21 installations on 20 November 2026
 
