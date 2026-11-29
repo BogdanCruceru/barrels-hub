@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Commercial v22 attempt closed on 29 November 2026
+
+Commercial resumed v21 with verified direct and Web readiness. The independently restored checkpoint passed 1,510/1,510 checks across 64 datasets. The writer guard lost its transaction before migration. The v22 attempt is closed. [Timeline, recovery and future eligibility](COMMERCIAL-V22-CLOSEOUT.md)
+
 ## Commercial security assessment on 29 November 2026
 
 **Security gate for the historical record: PASS.** The evidence documents credentials written to a local operator transcript. Current unauthorized access or release-source modification has not been established. The data-handling action for that transcript and the exact conditions for stopping a Commercial operation are recorded in the [release procedure](RELEASE-ROLLBACK.md#commercial-operator-record-of-31-october-2026). This assessment grants no deployment or migration authorization.
