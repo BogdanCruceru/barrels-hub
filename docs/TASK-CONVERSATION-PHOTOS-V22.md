@@ -41,16 +41,24 @@ Pentru revenire pe v22, entrypoint-ul distribuției API este `dist/main-conversa
 
 ## Commercial
 
+### Decizia Commercial privind S3 și CORS
+
+La 29 noiembrie 2026, Product Owner a acceptat cheia S3 permanentă dedicată exclusiv backendului Commercial, inclusiv accesul la toate bucketurile proiectului și ocolirea RLS. Acceptarea CORS standard este condiționată de protecția obiectelor private și de autorizarea emiterii URL-urilor. Decizia este limitată la proiectul `iejwixsxkesqyfrwscdr` și la arhitectura verificată. Cheia secretă aparține exclusiv API-ului. URL-ul presemnat este o autorizație temporară pentru deținător, pentru un singur obiect și o singură metodă. Durata este 600 s pentru PUT în staging și 60 s pentru GET. [Autentificare S3](https://supabase.com/docs/guides/storage/s3/authentication)
+
+**Activarea rămâne blocată la SHA `6e1999e24e91611fb7051b8e064646bc13bc393a`.** Într-o probă izolată cu controlerul și serviciul compilate din acest SHA, răspunsurile autorizate pentru imagine, fotografia sesizării-sursă și miniatură au fost toate HTTP 200, cu `ETag` și fără `Cache-Control`. Un client HTTP cu cache privat în modul implicit a păstrat pe disc răspunsul după o singură citire autorizată. Proba a folosit un URL inert, fără fotografii sau credențiale reale. Politica HTTP permite stocarea privată chiar când răspunsul trebuie revalidat înainte de reutilizare. Proba anonimă API a primit 401. Un GET S3 nesemnat pe o cheie sintetică absentă a primit 403 `AccessDenied`. [Standardul HTTP pentru no-store](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5)
+
+Remediul minim este antetul `Cache-Control: private, no-store` pe răspunsurile API care conțin URL-uri presemnate, inclusiv inițierea uploadului. Verificarea de acceptare este o citire sintetică autorizată care lasă zero intrări în cache. Directiva se aplică răspunsului JSON. Obiectele procesate au deja propria directivă `private, no-store`, iar service workerul exclude API și Storage. Adaptorul și traseul direct acceptate de Product Owner pot fi păstrate. Până la remediere, fotografiile sunt OFF. Cheia, deploymentul, probele foto Commercial și recuperarea cu fișiere sunt în așteptare.
+
 ### Verificarea din 29 noiembrie 2026
 
 **Activare blocată.** În proiectul Supabase Commercial `iejwixsxkesqyfrwscdr` a fost creat bucketul privat `barrels-hub-attachments`, cu plafonul de 10.485.760 octeți folosit de API. PostgreSQL a confirmat prin TLS `verify-full` un bucket privat, zero obiecte și zero atașamente. RLS este activ pe `storage.buckets` și `storage.objects`, cu zero politici pe aceste două tabele. Listarea S3 anonimă a primit HTTP 403 `AccessDenied`. Protocolul S3 este activ în `eu-central-1`. Proiectul are zero chei S3 permanente.
 
-| Condiție pentru activare | Rezultat pe Commercial |
+| Condiție evaluată înaintea deciziei Product Owner | Rezultat pe Commercial |
 |---|---|
 | Drepturi limitate la operațiunile necesare pe fotografii | Consola furnizorului confirmă că o cheie S3 permanentă permite toate operațiunile pe toate bucketurile și ocolește RLS. Adaptorul instalat acceptă doar ID și secret. Calea Supabase pentru acces limitat prin RLS cere și un token de sesiune. [Autentificare S3](https://supabase.com/docs/guides/storage/s3/authentication) |
 | CORS limitat la Web Commercial | Web trimite fișierul direct la URL-ul S3 presemnat. Pe bucketul privat, patru cereri `OPTIONS` pentru GET și PUT din originea Commercial și din `https://cors-control.invalid` au primit HTTP 200 cu `Access-Control-Allow-Origin: *`. Supabase listează `GetBucketCors` și `PutBucketCors` ca nesuportate. [Compatibilitate S3](https://supabase.com/docs/guides/storage/s3/compatibility) |
 
-Pentru reluare, adaptorul are nevoie de o identitate tehnică Commercial cu token de sesiune reînnoibil și politici RLS pentru bucket, cheile de obiect și operațiunile necesare, ori de un mecanism echivalent cu drepturi restrânse. Traseul de transfer folosit de browser trebuie să aplice lista de origini. Dacă transferul trece prin API, acesta trebuie să autorizeze fiecare operațiune și să păstreze URL-urile S3 pe server. Impunerea listei de origini chiar pe endpointul S3 cere un control oferit de furnizor.
+Limitele furnizorului de mai sus au motivat prima oprire. Decizia Product Owner și rezultatul verificării aplicației sunt consemnate în [condițiile actuale pentru Commercial](#decizia-commercial-privind-s3-și-cors).
 
 **Recuperare.** Checkpointul Commercial `131e3d1f33d9f56a2d7bf70dac49f5ab043a7c8f96478f40a8aa75c84c0f09ee` a trecut 1.510/1.510 verificări pe 64 de seturi la v21, cu zero bucketuri și obiecte. Executorul acelui checkpoint se oprește când inventarul Storage este nenul. Dovada pentru fotografii cere un checkpoint comun cu rândurile v22, imaginile canonice și miniaturile private. Din copia independentă se verifică în izolare legăturile aplicației, cheile, lungimile și SHA-256 ale fișierelor. Proba se face pe date Commercial identificabile după remedierea accesului. [Procedura de promovare și recuperare](RELEASE-ROLLBACK.md#v22-promotion-and-recovery)
 
