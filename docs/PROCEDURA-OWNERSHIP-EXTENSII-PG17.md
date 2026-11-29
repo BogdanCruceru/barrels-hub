@@ -2,6 +2,8 @@
 
 Procedură locală verificată pentru imaginea `supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8` și inventarul LEGACY v21 din acest checkpoint. Pentru alt snapshot se citesc întâi proprietarii, versiunile și schemele din manifestul său.
 
+La 29 noiembrie 2026, restaurările izolate ale fixture-ului v22 și ale checkpointului Commercial anterior activării fotografiilor au reprodus același profil de cinci extensii. Executorul verifică și granturile bazei create sub un nume local. [Procedura v22 pentru PostgreSQL și Storage](../tools/recovery-v22/README.md)
+
 1. Verifică arhiva independentă, extracția autentificată și manifestul. Creează o bază nouă din `template0`, cu proprietar `postgres`, în instanța de restaurare fără rețea. Păstrează baza primei probe.
 2. Pornește o singură conexiune locală de inițializare ca `supabase_admin` cu `PGOPTIONS=-c session_preload_libraries=`. Opțiunea este limitată la acea conexiune. Încărcătorul Supabase `supautils` atribuia toate cele trei extensii rolului privilegiat chiar după `SET ROLE postgres`. În conexiunea nativă, PostgreSQL permite rolului `postgres` să creeze cele două extensii marcate `trusted`.
 3. Rulează tranzacția de mai jos exclusiv în baza nouă. Pentru extensia care cere superutilizator, rolul temporar NOLOGIN există într-o singură tranzacție. Funcțiile și vederile păstrează proprietarii observați în prima restaurare. Înainte de `REASSIGN OWNED` PostgreSQL trebuie să găsească un singur obiect deținut de rolul temporar, chiar extensia `pg_stat_statements` din această bază. Tranzacția elimină rolul înainte de commit.

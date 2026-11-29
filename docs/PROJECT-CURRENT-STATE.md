@@ -2,7 +2,7 @@
 
 ## Commercial v22 installation on 29 November 2026
 
-Commercial is online on LEGACY v22. The API runs the signed-photo-URL cache fix with photographs off and Push delivery on. Web continues to serve the accepted v22 release. Direct and Web-proxied readiness passed after the API replacement. Commercial photo activation awaits an isolated rehearsal of the complete recovery procedure on a populated v22 fixture and independently retrieved archive. [Installed releases and recovery status](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+Commercial is online on LEGACY v22 with photographs and Push delivery enabled. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices remain open. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026)
 
 ## Commercial v22 attempt closed on 29 November 2026
 

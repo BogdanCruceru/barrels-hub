@@ -41,6 +41,27 @@ Pentru revenire pe v22, entrypoint-ul distribuției API este `dist/main-conversa
 
 ## Commercial
 
+### Probe foto în Commercial pe 29 noiembrie 2026
+
+**Activare verificată.** API-ul Commercial a redeschis ambele opțiuni foto pe SHA `e0043f14c74fee52c0c69ddc0ec856c1b4447601` după restaurarea independentă. Push și livrarea Push sunt active. Railway a păstrat drain/overlap 60/0. Între comutările la OFF și la ON au trecut 19 min 01 s, iar probele de readiness au răspuns 200. [Deploymenturile și imaginile instalate](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+
+În zona de test `QA_FOTO_180805`, un Manager de locație a atribuit sesizarea `BH-2026-0001` unui utilizator Staff. Taskul `BT-2026-0001` a ajuns la rezolvare. Contul managerial avea autoritate exclusiv asupra locației QA. Ambele conturi de probă au fost dezactivate, iar sesizarea, mesajul, rezolvarea și fotografiile au fost păstrate.
+
+API-ul a procesat cu Sharp trei originale PNG de 240 × 160 și a servit o miniatură JPEG de 1.135 de octeți pentru conversație. Citirea s-a făcut prin rutele de sesizare-sursă, conversație și rezolvare. Toate răspunsurile cu URL-uri semnate au avut `Cache-Control: private, no-store`. Accesul S3 direct anonim a primit HTTP 403 la toate cele patru citiri. Cele șapte probe API anonime sau fără drept pentru operațiune au primit 401 ori 404. Înainte de publicare, managerul nu putea obține originalul sau miniatura draftului Staff.
+
+Finalizarea înainte de transfer a primit HTTP 409. După upload, același atașament a ajuns `AVAILABLE`. Reîncercarea workerului la eroare tranzitorie și reconcilierea rezultatului au trecut în testul izolat al codului instalat. Inbox a răspuns 200 în sesiunea autorizată, iar API-ul a confirmat Push activ. Baza restaurată a păstrat cinci notificări manageriale ale taskului și zece evenimente outbox asociate probei.
+
+### Recuperarea independentă a fotografiilor Commercial
+
+| Checkpoint v22 | SHA-256 al arhivei AES-256 descărcate din Drive | Restaurare izolată |
+| --- | --- | --- |
+| Înainte de activare | `37f404561974f15de97e49738b61cbad929bfec6e0a43fd742bb90c1602fb94b` | 64/64 seturi PostgreSQL și bucket privat gol |
+| După probe, 21:31:02 Europe/Bucharest | `cff3e9df5cbeb22b8508db1a022e1ac6ec2dcbe9fb5ea0f2ccba0f12335a326b` | 64/64 seturi și 5/5 obiecte, 6.309 octeți |
+
+La reconcilierea finală trecuseră 627 s de la confirmarea retragerii replicii care putea emite PUT. Aplicația avea trei atașamente disponibile, zero uploaduri în curs și zero uploaduri multipart. Captura comună a protejat 59 de relații timp de 26,516 s. Arhiva finală de 101.744 de octeți, cu antete criptate, a fost descărcată prin contul independent și deschisă cu parola custodelui.
+
+Restaurarea în PostgreSQL 17.6 și într-un bucket privat izolat a reprodus datele, 24 de tabele ale aplicației, patru secvențe, 30 de roluri, 24 de apartenențe, cinci extensii cu proprietarii lor și 80 de relații de cheie străină. Toate cele cinci obiecte au trecut verificarea SHA-256 și accesul anonim a fost refuzat. Trei erau originale, unul era miniatura conversației și unul era un fișier de staging încă asociat. Cele patru imagini publicate au fost decodate la 240 × 160 și s-au potrivit cu octeții serviți în proba găzduită. [Procedura reutilizabilă și condițiile pentru Client Production](../tools/recovery-v22/README.md)
+
 ### Decizia Commercial privind S3 și CORS
 
 La 29 noiembrie 2026, Product Owner a acceptat cheia S3 permanentă dedicată exclusiv backendului Commercial, inclusiv accesul la toate bucketurile proiectului și ocolirea RLS. Acceptarea CORS standard este condiționată de protecția obiectelor private și de autorizarea emiterii URL-urilor. Decizia este limitată la proiectul `iejwixsxkesqyfrwscdr` și la arhitectura verificată. Cheia secretă aparține exclusiv API-ului. URL-ul presemnat este o autorizație temporară pentru deținător, pentru un singur obiect și o singură metodă. Durata este 600 s pentru PUT în staging și 60 s pentru GET. [Autentificare S3](https://supabase.com/docs/guides/storage/s3/authentication)
@@ -55,7 +76,7 @@ La 29 noiembrie 2026, GitHub a confirmat commiturile `0930edb6e326443cc4f1fb0e26
 
 Deploymentul Development/Test s-a oprit la verificarea TLS. Driverul `pg` 8.23.0 a interpretat atât configurația snapshotului activ `4ce36f67-b5c8-4c8c-b8d9-1eea05e2f3e4`, cât și configurația disponibilă următorului deployment ca `ssl=false`. Ambele aveau drain/overlap 60/0. Pe endpointul proiectului `ogjorcenpvkrknjvarve`, o negociere TLS 1.3 a validat numele gazdei cu CA Supabase aprobată. Lanțul implicit al executorului a fost respins. Proba s-a încheiat înainte de autentificarea PostgreSQL. Pentru reluare era necesară configurarea explicită a modului `verify-full` și a încrederii în CA pentru API Development/Test, apoi validarea găzduită a celor cinci rute.
 
-Commercial a continuat pe versiunea v22 cu fotografii OFF. Emiterea cheii S3, probele funcționale cu fotografii și restaurarea comună a bazei v22, originalelor și miniaturilor rămân în așteptare. [Candidat Development/Test](https://github.com/BogdanCruceru/barrels-hub/commit/0930edb6e326443cc4f1fb0e26d32b3dfd4cd329) · [Candidat Commercial](https://github.com/BogdanCruceru/barrels-hub/commit/e0043f14c74fee52c0c69ddc0ec856c1b4447601)
+La publicarea corecției de cache, Commercial continua pe v22 cu fotografii OFF. Emiterea cheii S3, probele foto și recuperarea comună au făcut obiectul operațiunii Commercial ulterioare. [Candidat Development/Test](https://github.com/BogdanCruceru/barrels-hub/commit/0930edb6e326443cc4f1fb0e26d32b3dfd4cd329) · [Candidat Commercial](https://github.com/BogdanCruceru/barrels-hub/commit/e0043f14c74fee52c0c69ddc0ec856c1b4447601)
 
 ### Validarea găzduită și recuperarea Commercial
 
@@ -65,11 +86,11 @@ Cu cache-ul normal al browserului activ, API-ul a răspuns cu `private, no-store
 
 API-ul Commercial a primit corecția cu fotografiile OFF. După retragerea replicii vechi, API-ul și proxy-ul Web au răspuns cu HTTP 200 și protocolul `photos-v22`. Proiectul păstrează un bucket privat gol, RLS activă, Push și livrarea Push active. Nicio cheie S3 dedicată nu a fost emisă în această operațiune. [Versiuni instalate](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
 
-Proba locală a restaurat în PostgreSQL două referințe sintetice. Originalul și miniatura aferente au fost reîncărcate în MinIO privat. Cheile, dimensiunile și SHA-256 s-au potrivit pentru ambele obiecte, cu acces anonim refuzat. Executorul checkpointului Commercial validează v21 și impune Storage gol. Executarea lui pe schema actuală se oprește înainte de export. Înainte de activare, executorul destinat Commercial se verifică pe o bază v22 izolată cu date sintetice, un inventar nenul și o copie criptată recitită independent. După activare se aplică aceeași procedură unui checkpoint real cu fotografii de test Commercial. Pentru conversații, inventarul include `conversation/<id>/image` și `conversation/<id>/thumbnail.jpg`. Cheia miniaturii este derivată din ID. Inventarul se reconciliază cu toate obiectele și referințele din snapshot. Pentru checkpointul cu fotografii de test se rezervă minimum 610 s de la ultima emitere posibilă a unui PUT, plus timpul pentru arhivare, recitire independentă și verificare izolată. [Procedura de recuperare](RELEASE-ROLLBACK.md#v22-promotion-and-recovery)
+Prima probă locală a restaurat în PostgreSQL două referințe sintetice și a recitit originalul și miniatura din MinIO privat. Executorul istoric v21 impunea Storage gol. Pentru schema v22, executorul reconciliază toate referințele PostgreSQL cu inventarul S3 și cu octeții din copia independentă. Pentru conversații verifică și cheia derivată `conversation/<id>/thumbnail.jpg`. Intervalul de 610 s începe după ultima emitere posibilă a unui PUT. [Procedura și verificările v22](../tools/recovery-v22/README.md)
 
 ### Verificarea din 29 noiembrie 2026
 
-**Starea la prima verificare.** În proiectul Supabase Commercial `iejwixsxkesqyfrwscdr` a fost creat bucketul privat `barrels-hub-attachments`, cu plafonul de 10.485.760 octeți folosit de API. PostgreSQL a confirmat prin TLS `verify-full` un bucket privat, zero obiecte și zero atașamente. RLS este activ pe `storage.buckets` și `storage.objects`, cu zero politici pe aceste două tabele. Listarea S3 anonimă a primit HTTP 403 `AccessDenied`. Protocolul S3 este activ în `eu-central-1`. Proiectul are zero chei S3 permanente.
+**Starea la prima verificare.** În proiectul Supabase Commercial `iejwixsxkesqyfrwscdr` a fost creat bucketul privat `barrels-hub-attachments`, cu plafonul de 10.485.760 octeți folosit de API. PostgreSQL a confirmat prin TLS `verify-full` un bucket privat, zero obiecte și zero atașamente. RLS este activ pe `storage.buckets` și `storage.objects`, cu zero politici pe aceste două tabele. Listarea S3 anonimă a primit HTTP 403 `AccessDenied`. Protocolul S3 este activ în `eu-central-1`. La acea verificare, proiectul avea zero chei S3 permanente.
 
 | Condiție evaluată înaintea deciziei Product Owner | Rezultat pe Commercial |
 |---|---|
@@ -82,4 +103,4 @@ Limitele furnizorului de mai sus au motivat prima oprire. Decizia Product Owner 
 
 **Revenire la toate fotografiile OFF.** Pentru schema și formatul v22 actuale, configurația API verificată folosește `ATTACHMENTS_ENABLED=false`, `TASK_CONVERSATION_PHOTOS_ENABLED=false`, `API_SCHEMA_POLICY=verify` și modul `verify-legacy-v22`. Se preferă SHA-ul instalat `e0043f14c74fee52c0c69ddc0ec856c1b4447601` cu ambele flaguri OFF. Imaginea v22 precedentă `6e1999e24e91611fb7051b8e064646bc13bc393a` a fost confirmată disponibilă pentru redeploy cu fotografiile OFF. Se păstrează Web v22, TLS `verify-full`, Push și livrarea Push. La revenire se specifică SHA-ul explicit și drain/overlap 60/0. După oprirea emiterii URL-urilor se așteaptă cel puțin 610 s de la ultimul moment în care API-ul putea emite un URL PUT și se reconciliază operațiunile în curs. Se păstrează schema, relațiile și obiectele. Entrypoint-ul de rollback al conversației dezactivează separat scrierile foto din conversații. [Deploymenturile disponibile](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
 
-La închiderea verificării, API și Web serveau v22. Inbox s-a încărcat în sesiunea autentificată. Push și livrarea Push erau active. Dintre cele patru abonamente Push, trei erau active și neexpirate. Probele Commercial pentru sesizare, conversație, rezolvare, imagini și miniaturi, acces pe utilizator, procesare Sharp, retry și restaurarea cu obiecte rămân de efectuat. Pe iPhone și Android rămân de verificat camera, galeria, formatul camerei și livrarea fizică Push.
+La prima verificare, API și Web serveau v22, Inbox s-a încărcat în sesiunea autentificată și livrarea Push era activă. Dintre cele patru abonamente Push, trei erau active și neexpirate. Camera, galeria, formatele reale, afișarea și livrarea Push pe iPhone și Android necesită o probă pe dispozitive fizice.

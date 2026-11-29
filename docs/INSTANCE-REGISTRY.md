@@ -2,15 +2,15 @@
 
 ## Commercial v22 installation on 29 November 2026
 
-Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags are off. Push and Push delivery are on.
+Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags, Push and Push delivery are on.
 
-The Commercial project has one private `barrels-hub-attachments` bucket with a 10 MiB limit. After the API deployment, read-only PostgreSQL verification found zero Storage objects and zero attachment rows. The backend has no S3 credential. The Product Owner approved the provider’s backend-only key and standard CORS. Activation awaits a Commercial v22 checkpoint procedure that covers nonempty Storage and independent recovery of both originals and thumbnails. [Photo activation and recovery](TASK-CONVERSATION-PHOTOS-V22.md#validarea-găzduită-și-recuperarea-commercial)
+The Commercial project `iejwixsxkesqyfrwscdr` uses the private `barrels-hub-attachments` bucket with a 10 MiB object limit. The dedicated S3 credential is held by `report-track-api`. The Product Owner accepted project-wide S3 access and the provider’s standard CORS. Hosted functional tests passed. The independent checkpoint restored 64 PostgreSQL datasets and all five private objects. [Photo activation and recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
 
 Railway accepted the explicit Commercial API SHA on 29 November. Readiness returned HTTP 200 with `photos-v22` both directly and through Web after the old API was removed. The outgoing API reported a complete drain with zero pending and unresolved operations. The following table gives the active deployments.
 
 | Service | Railway deployment | Image digest |
 |---|---|---|
-| API | `ac692cfb-9ac8-4bc5-8ae0-72a460fb1cd7` | `sha256:8386596044be26b0b6d68296424c5178547fe394c4c5dc4e09a8a2db236a4ed8` |
+| API | `f4c41e32-d8b8-4627-9351-c9d0b3f2e411` | `sha256:dbbff7407911443c7a4d7cd3760dec7f3ebcdab6b1e8808cc98669394ef58641` |
 | Web | `93cba257-d319-4a2d-b8cf-1697163da3a5` | `sha256:ca47a4c9b20f29721bdb24c3f9fd9228eafd6e465eea5abb9d9d4d9833066476` |
 
 At the earlier v22 schema installation, the Commercial manifest, page build and service worker agreed on PWA build `62994489-1955-4d10-8130-a3560e76d589`. That installation took 802.599 seconds from outgoing SIGTERM to observed normal readiness on both routes. [Recovery and migration record](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)

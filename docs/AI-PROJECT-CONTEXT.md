@@ -2,7 +2,7 @@
 
 ## Commercial v22 on 29 November 2026
 
-Commercial runs LEGACY v22. Development/Test and Commercial have the signed-photo-URL API fix. Commercial photographs are off and Push is on. The next photo activation gate is joint recovery of PostgreSQL v22 and private Storage originals and thumbnails. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+Commercial runs LEGACY v22 with photographs and Push enabled. Development/Test and Commercial have the signed-photo-URL API fix. The independent Commercial checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
 
 ## Development/Test acceptance on 26 November 2026
 
