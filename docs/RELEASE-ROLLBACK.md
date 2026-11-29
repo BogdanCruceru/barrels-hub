@@ -1,6 +1,10 @@
 # Controlled release and rollback
 
-The 29 November Commercial attempt ended on v21 after the transaction protecting the checkpoint lost its connection. Use the [Commercial close-out and proposed writer exclusion](COMMERCIAL-V22-CLOSEOUT.md) and the [permanent operating policy](../AGENTS.md#simplicity-first--proportionate-risk) when preparing a future target-specific decision.
+## Transaction ownership for Commercial v22
+
+For the authorized Commercial installation, the operator used one session-mode PostgreSQL connection and one caller-owned transaction. The canonical Commercial target, CA, database owner, LEGACY ledger, source ACLs and production operator checks ran before `applySchemaMigrationV22`. The caller retained the complete writer lock set through checkpoint comparison, DDL, invariant and data checks, and the single explicit COMMIT. The stock CLI opens another connection and the higher-level migration function commits internally. Reconcile a lost acknowledgement through the ledger, schema, ACLs and data on a fresh connection before any other action. Once the previous transaction has ended, a verified v21 database can serve the previously verified normal v21 API and Web. With verified v22, retain schema and data and use the compatible v22 API reader `apps/api/dist/main-conversation-photo-rollback.js` with a v22 Web build. Keep maintenance active while the result is ambiguous and do not replay the migration. [Verified Commercial window](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+
+On 29 November, Commercial first returned to v21 after losing writer protection. A later authorized window installed v22. [Commercial release record](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation) · [Permanent operating policy](../AGENTS.md#simplicity-first--proportionate-risk)
 
 ## v22 promotion and recovery
 

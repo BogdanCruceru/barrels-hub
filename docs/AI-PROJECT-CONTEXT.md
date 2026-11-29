@@ -1,8 +1,12 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial v22 on 29 November 2026
+
+Commercial runs the verified v22 API and Web with PostgreSQL LEGACY v22. Commercial photographs are off and Push is on. The earlier same-day attempt and the later successful installation have separate records. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+
 ## Development/Test acceptance on 26 November 2026
 
-Development/Test runs LEGACY v22. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). Client Production and Commercial each retain their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
+Development/Test runs LEGACY v22. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). At that date, Client Production and Commercial each retained their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
 
 ## Application baseline on 20 November 2026
 
