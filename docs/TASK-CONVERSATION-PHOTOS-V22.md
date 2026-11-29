@@ -49,6 +49,14 @@ La 29 noiembrie 2026, Product Owner a acceptat cheia S3 permanentă dedicată ex
 
 Remediul minim este antetul `Cache-Control: private, no-store` pe răspunsurile API care conțin URL-uri presemnate, inclusiv inițierea uploadului. Verificarea de acceptare este o citire sintetică autorizată care lasă zero intrări în cache. Directiva se aplică răspunsului JSON. Obiectele procesate au deja propria directivă `private, no-store`, iar service workerul exclude API și Storage. Adaptorul și traseul direct acceptate de Product Owner pot fi păstrate. Până la remediere, fotografiile sunt OFF. Cheia, deploymentul, probele foto Commercial și recuperarea cu fișiere sunt în așteptare.
 
+### Publicarea corecției de cache și preflight-ul Development/Test
+
+La 29 noiembrie 2026, GitHub a confirmat commiturile `0930edb6e326443cc4f1fb0e26d32b3dfd4cd329` pentru API Development/Test și `e0043f14c74fee52c0c69ddc0ec856c1b4447601` pentru API Commercial. Cele două conțin același patch, aplicabil și candidatului Client v22. Proba locală a găsit antetul pe cele cinci rute și zero intrări în cache după citirea autorizată. Cele șase deploymenturi API/Web și-au păstrat ID-urile și SHA-urile după publicare.
+
+Deploymentul Development/Test s-a oprit la verificarea TLS. Driverul `pg` 8.23.0 a interpretat atât configurația snapshotului activ `4ce36f67-b5c8-4c8c-b8d9-1eea05e2f3e4`, cât și configurația disponibilă următorului deployment ca `ssl=false`. Ambele aveau drain/overlap 60/0. Pe endpointul proiectului `ogjorcenpvkrknjvarve`, o negociere TLS 1.3 a validat numele gazdei cu CA Supabase aprobată. Lanțul implicit al executorului a fost respins. Proba s-a încheiat înainte de autentificarea PostgreSQL. Reluarea cere configurarea explicită a modului `verify-full` și a încrederii în CA pentru API Development/Test, apoi validarea găzduită a celor cinci rute.
+
+Commercial a continuat pe versiunea v22 cu fotografii OFF. Emiterea cheii S3, probele funcționale cu fotografii și restaurarea comună a bazei v22, originalelor și miniaturilor rămân în așteptare. [Candidat Development/Test](https://github.com/BogdanCruceru/barrels-hub/commit/0930edb6e326443cc4f1fb0e26d32b3dfd4cd329) · [Candidat Commercial](https://github.com/BogdanCruceru/barrels-hub/commit/e0043f14c74fee52c0c69ddc0ec856c1b4447601)
+
 ### Verificarea din 29 noiembrie 2026
 
 **Activare blocată.** În proiectul Supabase Commercial `iejwixsxkesqyfrwscdr` a fost creat bucketul privat `barrels-hub-attachments`, cu plafonul de 10.485.760 octeți folosit de API. PostgreSQL a confirmat prin TLS `verify-full` un bucket privat, zero obiecte și zero atașamente. RLS este activ pe `storage.buckets` și `storage.objects`, cu zero politici pe aceste două tabele. Listarea S3 anonimă a primit HTTP 403 `AccessDenied`. Protocolul S3 este activ în `eu-central-1`. Proiectul are zero chei S3 permanente.

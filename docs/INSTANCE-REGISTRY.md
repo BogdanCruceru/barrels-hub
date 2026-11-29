@@ -6,6 +6,8 @@ Commercial API and Web reached Railway SUCCESS at `6e1999e24e91611fb7051b8e06464
 
 The Commercial Supabase project has one private `barrels-hub-attachments` bucket with a 10 MiB file limit and zero objects at verification. The Product Owner accepted the provider's permanent backend key scope and standard CORS subject to application authorization. The key has not been issued. Activation is blocked because successful responses carrying photo URLs permit private HTTP cache storage. A local test of the installed candidate recorded one disk cache entry after an authorized read. [Commercial decision, evidence and minimum fix](TASK-CONVERSATION-PHOTOS-V22.md#decizia-commercial-privind-s3-și-cors)
 
+GitHub holds the shared signed-URL cache fix for the Development/Test and Commercial APIs. Deployment stopped at the Development/Test PostgreSQL TLS preflight. Commercial still serves the API and Web deployments listed below. [Candidate SHAs and TLS evidence](TASK-CONVERSATION-PHOTOS-V22.md#publicarea-corecției-de-cache-și-preflight-ul-developmenttest)
+
 | Service | Railway deployment | Image digest |
 |---|---|---|
 | API | `5caa6db2-50ef-4f3f-98d4-a62616afc445` | `sha256:bd6145e344aa9e43107dcbc2af8223e6434659c97ec1ae6db44a1f7057b9fad6` |
