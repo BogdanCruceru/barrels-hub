@@ -9,6 +9,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -26,6 +27,7 @@ export class AttachmentsController {
   constructor(private readonly attachments: AttachmentsService) {}
 
   @Post("requests/:requestId/initiate")
+  @Header("Cache-Control", "private, no-store")
   initiateForRequest(
     @Param("requestId") requestId: string,
     @Body() input: unknown,
@@ -35,6 +37,7 @@ export class AttachmentsController {
   }
 
   @Post("tasks/:taskId/initiate")
+  @Header("Cache-Control", "private, no-store")
   initiateForTask(
     @Param("taskId") taskId: string,
     @Body() input: unknown,
@@ -92,6 +95,7 @@ export class AttachmentsController {
   }
 
   @Get("tasks/:taskId/source-report/:attachmentId/download")
+  @Header("Cache-Control", "private, no-store")
   downloadSourceReportForTask(
     @Param("taskId") taskId: string,
     @Param("attachmentId") attachmentId: string,
@@ -101,11 +105,13 @@ export class AttachmentsController {
   }
 
   @Get(":attachmentId/thumbnail")
+  @Header("Cache-Control", "private, no-store")
   thumbnail(@Param("attachmentId") id: string, @CurrentPrincipal() principal: AuthPrincipal) {
     return this.attachments.createDownload(id,principal,true);
   }
 
   @Get(":attachmentId/download")
+  @Header("Cache-Control", "private, no-store")
   download(
     @Param("attachmentId") attachmentId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
