@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Commercial security assessment on 29 November 2026
+
+**Security gate for the historical record: PASS.** The evidence documents credentials written to a local operator transcript. Current unauthorized access or release-source modification has not been established. The data-handling action for that transcript and the exact conditions for stopping a Commercial operation are recorded in the [release procedure](RELEASE-ROLLBACK.md#commercial-operator-record-of-31-october-2026). This assessment grants no deployment or migration authorization.
+
 ## Development/Test v22 acceptance on 26 November 2026
 
 | Change | Accepted behavior and evidence |
