@@ -4,6 +4,8 @@
 
 Commercial API and Web reached Railway SUCCESS at `6e1999e24e91611fb7051b8e064646bc13bc393a`. The API runs normal/verify on LEGACY v22 over verified TLS. PostgreSQL has consecutive ledger entries 1–22. Attachments and conversation photographs are off. Push and Push delivery are on.
 
+The Commercial Supabase project now has one private `barrels-hub-attachments` bucket with a 10 MiB file limit and zero objects. The API has no S3 credentials. Activation is blocked by the scope of the S3 keys supported by the installed API and the wildcard CORS response on the direct browser transfer. [Commercial Storage and recovery evidence](TASK-CONVERSATION-PHOTOS-V22.md#verificarea-din-29-noiembrie-2026)
+
 | Service | Railway deployment | Image digest |
 |---|---|---|
 | API | `5caa6db2-50ef-4f3f-98d4-a62616afc445` | `sha256:bd6145e344aa9e43107dcbc2af8223e6434659c97ec1ae6db44a1f7057b9fad6` |
