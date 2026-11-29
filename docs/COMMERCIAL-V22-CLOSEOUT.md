@@ -1,4 +1,12 @@
-# Commercial v22 attempt closed on 29 November 2026
+# Commercial v22 release on 29 November 2026
+
+## Single-executor installation
+
+In a separate protected window on 29 November, local Codex installed the approved Commercial candidate. The independent archive `131e3d1f33d9f56a2d7bf70dac49f5ab043a7c8f96478f40a8aa75c84c0f09ee` matched all 64 datasets, 614 logical columns, four sequences, 1,176 effective privilege checks and the empty Storage inventory under the new guard. Two previously dropped Auth columns explained the only physical numbering differences.
+
+After a 610-second minimum PUT wait, one PostgreSQL transaction held SHARE locks on 26 Auth, seven Storage and 24 public application tables, plus Realtime subscriptions and Vault secrets. Its PID and transaction identity stayed constant through the verified DDL and COMMIT. A fresh connection confirmed LEGACY 1–22 and the expected ACL changes. Only the ledger changed among the 64 datasets. [Installed deployment IDs and digests](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+
+## Commercial v22 attempt closed on 29 November 2026
 
 **Disposition.** Commercial resumed v21. The v22 migration and application deployment were not executed. The preserved checkpoint passed independent recovery. Writer protection ended after the snapshot, so this checkpoint has no automatic eligibility for a future migration. This record closes the attempt.
 

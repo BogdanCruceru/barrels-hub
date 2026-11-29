@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Commercial v22 installation on 29 November 2026
+
+Commercial is online on LEGACY v22. Both services run the validated Commercial candidate, with photographs off and Push delivery on. The operator reconciled the schema from a new session and verified production readiness, branding and PWA assets. [Installed releases and measured downtime](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026)
+
 ## Commercial v22 attempt closed on 29 November 2026
 
 Commercial resumed v21 with verified direct and Web readiness. The independently restored checkpoint passed 1,510/1,510 checks across 64 datasets. The writer guard lost its transaction before migration. The v22 attempt is closed. [Timeline, recovery and future eligibility](COMMERCIAL-V22-CLOSEOUT.md)

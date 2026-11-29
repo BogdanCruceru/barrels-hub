@@ -1,5 +1,16 @@
 # Instance registry
 
+## Commercial v22 installation on 29 November 2026
+
+Commercial API and Web reached Railway SUCCESS at `6e1999e24e91611fb7051b8e064646bc13bc393a`. The API runs normal/verify on LEGACY v22 over verified TLS. PostgreSQL has consecutive ledger entries 1–22. Attachments and conversation photographs are off. Push and Push delivery are on.
+
+| Service | Railway deployment | Image digest |
+|---|---|---|
+| API | `5caa6db2-50ef-4f3f-98d4-a62616afc445` | `sha256:bd6145e344aa9e43107dcbc2af8223e6434659c97ec1ae6db44a1f7057b9fad6` |
+| Web | `93cba257-d319-4a2d-b8cf-1697163da3a5` | `sha256:ca47a4c9b20f29721bdb24c3f9fd9228eafd6e465eea5abb9d9d4d9833066476` |
+
+Direct and Web-proxied readiness returned HTTP 200 with the v22 protocol. The Commercial manifest, page build and service worker agreed. PWA build `62994489-1955-4d10-8130-a3560e76d589`. The interval from outgoing SIGTERM to observed normal readiness on both routes was 802.599 seconds. [Recovery and migration record](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+
 ## Commercial v21 service recovery on 29 November 2026
 
 Railway rolled back the Commercial API to the normal deployment `df5f98fe-6acf-4e12-b4ff-1c2611cfc62d`. The replacement `1dcd521d-04a1-441e-b7ff-2042705394fe` runs `f66bd2f7153c7bf8a10af218435c17aca49dd99d`. Railway recorded the rollback at 14:23:59.593 UTC, SUCCESS at 14:24:10.573 and removal of the maintenance deployment `4b1436d1-9e00-4a03-8b0e-e22a94fd9f93` at 14:26:27.570. The Web deployment `0028ee49-1891-4a1a-8471-a2e524b64ed9` served the same v21 release. [API deployment](https://railway.com/project/e46cb947-e96d-4fbe-8812-cefb98b64425/service/bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d?environmentId=05f0f479-ad4a-4594-a747-465f008784bb&id=1dcd521d-04a1-441e-b7ff-2042705394fe)
