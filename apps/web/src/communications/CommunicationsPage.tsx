@@ -13,6 +13,7 @@ import { useAuth } from "../auth";
 import { pwaOperations } from "../pwa-update-safety";
 import { CommunicationComposer } from "./CommunicationComposer";
 import { CommunicationThread } from "./CommunicationThread";
+import { CommunicationReadControls } from "./CommunicationReadControls";
 
 import { useShellCounters } from "../attention-overview";
 import { messageDay, messageTime, unreadConversations } from "./presentation";
@@ -126,9 +127,11 @@ function CommunicationList({
     };
     window.addEventListener("focus", update);
     window.addEventListener("online", update);
+    window.addEventListener("barrels:communications-changed", update);
     return () => {
       window.removeEventListener("focus", update);
       window.removeEventListener("online", update);
+      window.removeEventListener("barrels:communications-changed", update);
     };
   }, []);
   const prefix = "barrels:communication:" + recoveryInstance() + ":" + userId + ":";
@@ -169,6 +172,7 @@ function CommunicationList({
         >
           {archived ? "Lista principală" : "Arhivate"}
         </button>
+        <CommunicationReadControls token={token} />
       </div>
       {Object.keys(localStorage)
         .filter((k) => k.startsWith(prefix))

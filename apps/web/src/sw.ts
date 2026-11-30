@@ -228,11 +228,13 @@ worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEve
             return false;
           }
         });
-        if (existing) {
+        if (existing && !target.startsWith("/communications/")) {
           await existing.focus();
           return;
         }
-        const peer=clients.find(c=>new URL(c.url).origin===worker.location.origin);
+        // Chrome can retain the last document URL after client-side navigation.
+        // Let the app check its live route and draft even when the worker URL matches.
+        const peer=existing ?? clients.find(c=>new URL(c.url).origin===worker.location.origin);
         if(peer){
           await peer.focus();
           if(await ask(peer,{action:"barrels-open-notification",url:target})===true)return;

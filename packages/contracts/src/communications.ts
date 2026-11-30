@@ -42,6 +42,13 @@ export const communicationWrite = z.discriminatedUnion("kind", [
   }),
 ]);
 export type CommunicationWrite = z.infer<typeof communicationWrite>;
+export const communicationReadSelection = z.strictObject({
+  threads: z.array(z.strictObject({
+    id: z.uuid(),
+    through: z.number().int().positive().max(2147483647),
+  })).min(1).max(500),
+});
+export type CommunicationReadCutoff = z.infer<typeof communicationReadSelection>["threads"][number];
 export const communicationPreference = z.strictObject({
   muted: z.boolean().optional(),
   archived: z.boolean().optional(),
@@ -97,6 +104,7 @@ export interface CommunicationSignal {
   key: string;
   conversationId: string;
   at: string;
+  alreadyRead?: boolean;
 }
 export interface CommunicationSummary {
   id: string;

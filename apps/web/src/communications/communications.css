@@ -7,6 +7,9 @@
   pointer-events: none;
 }
 .communication-toast {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 44px;
   display: block;
   padding: 10px 16px;
   background: var(--comm-accent);
@@ -145,6 +148,16 @@
 }
 .inbox-communications span {
   font-size: 0.85rem;
+}
+.inbox-communications > a {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  color: inherit;
+  text-decoration: none;
 }
 .communication-composer {
   min-width: 0;

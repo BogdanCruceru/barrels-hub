@@ -152,6 +152,40 @@ describe.skipIf(!source)("Release B · PostgreSQL privat", () => {
     ]);
     expect(await service.members(peer, id, 0)).toHaveLength(4);
   });
+  it("freezes bulk read across visible, muted and archived conversations and retries only for the active participant", async () => {
+    const reader = ids[483]!, other = ids[484]!, stranger = ids[485]!;
+    const { id: visible } = await thread(named(reader, other));
+    const { id: muted } = await thread(named(reader));
+    const { id: archived } = await thread(named(reader));
+    await service.preferences(reader, muted, { muted: true });
+    await service.preferences(reader, archived, { archived: true });
+    const threads = await service.readSelection(reader);
+    expect(threads).toEqual(expect.arrayContaining([visible, muted, archived].map(id => ({ id, through: 1 }))));
+    const selected = { threads };
+    const reply = { kind: "REPLY", operationId: randomUUID(), media: [], body: "După selectare" };
+    await Promise.all([service.markSelectedRead(reader, selected), service.publish(owner, visible, reply)]);
+    const later = await thread(named(reader));
+    await service.markSelectedRead(reader, selected);
+    expect(await service.detail(reader, visible)).toMatchObject({ unread: 1, lastRead: 1 });
+    expect(await service.detail(reader, muted)).toMatchObject({ muted: true, unread: 0 });
+    expect(await service.detail(reader, archived)).toMatchObject({ archived: true, unread: 0 });
+    expect(await service.detail(reader, later.id)).toMatchObject({ unread: 1, lastRead: 0 });
+    expect(await service.detail(other, visible)).toMatchObject({ unread: 2, lastRead: 0 });
+    expect(await service.participantReadPage(owner, archived, 0)).toMatchObject({ upToDate: 1 });
+    await service.markSelectedRead(owner, { threads: [{ id: archived, through: 1 }] });
+    expect((await service.detail(owner, archived)).lastRead).toBe(0);
+    await service.markSelectedRead(stranger, { threads: [{ id: visible, through: 2 }] });
+    await service.markSelectedRead(reader, { threads: [{ id: visible, through: 100 }] });
+    expect((await service.detail(reader, visible)).lastRead).toBe(1);
+    expect(() => service.markSelectedRead(reader, { ...selected, userId: other })).toThrow();
+    await db.query("UPDATE users SET active=false WHERE id=$1", [reader]);
+    try {
+      await expect(service.readSelection(reader)).rejects.toMatchObject({ status: 403 });
+      await expect(service.markSelectedRead(reader, selected)).rejects.toMatchObject({ status: 403 });
+    } finally {
+      await db.query("UPDATE users SET active=true WHERE id=$1", [reader]);
+    }
+  });
   it("restricts nominal unread status to the creator and counts recipients across pages", async () => {
     const recipients = ids.slice(1, 34);
     const { id } = await thread(named(...recipients));
@@ -407,7 +441,8 @@ describe.skipIf(!source)("Release B · PostgreSQL privat", () => {
     expect((await latest(owner))?.conversationId).not.toBe(id);
     expect((await latest(stranger))?.conversationId).not.toBe(id);
     await service.preferences(receiver, id, { readThrough: 1, archived: true });
-    expect(await latest(receiver)).toEqual(first);
+    expect(first).toMatchObject({ alreadyRead: false });
+    expect(await latest(receiver)).toEqual({ ...first, alreadyRead: true });
     expect((await service.history(receiver, id, 2147483647, 0))[0]?.authorId).toBe(owner);
     await service.preferences(receiver, id, { muted: true });
     const post = () =>

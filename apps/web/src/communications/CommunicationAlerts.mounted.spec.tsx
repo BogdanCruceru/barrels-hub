@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { enableReactActEnvironment, mountReact } from "../test/mounted-react";
+import { dispatchClick, enableReactActEnvironment, mountReact } from "../test/mounted-react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { PushNavigation } from "../PushNavigation";
+import { assertPwaUpdateSafe } from "../pwa-update-safety";
 import { CommunicationAlerts } from "./CommunicationAlerts";
 import { claimCommunicationSignal } from "./communication-signal";
 import { communicationAudioReady, playCommunicationTone } from "./communication-tone";
@@ -31,6 +34,13 @@ it("presents a new message once in an audio-enabled visible window beside anothe
     hasFocus.mockReturnValue(true);
     await view.rerender(<CommunicationAlerts signal={signal} checkedAt={at(5)} />);
     expect(playCommunicationTone).toHaveBeenCalledOnce();
+    // Bulk read can finish between two shell polls, before the next signal has been presented.
+    await view.rerender(<CommunicationAlerts signal={{ ...signal, id: "acknowledged", at: at(6), alreadyRead: true }} checkedAt={at(7)} />);
+    expect(playCommunicationTone).toHaveBeenCalledOnce();
+    expect(claim).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new CustomEvent("barrels:communications-changed", { detail: { visibleMessageId: "live" } }));
+    await view.rerender(<CommunicationAlerts signal={{ ...signal, id: "live", key: "live", at: at(8), alreadyRead: true }} checkedAt={at(9)} />);
+    expect(playCommunicationTone).toHaveBeenCalledTimes(2);
   } finally {
     await view.unmount();
     vi.clearAllMocks();
@@ -40,6 +50,40 @@ it("presents a new message once in an audio-enabled visible window beside anothe
   }
 });
 
+it("opens only the clicked conversation and keeps a draft until navigation is safe", async () => {
+  const restore = enableReactActEnvironment();
+  vi.stubGlobal("localStorage", { length: 0 });
+  vi.stubGlobal("sessionStorage", { length: 0 });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.mocked(claimCommunicationSignal).mockResolvedValue("first");
+  const target = "a4f355cc-ed7a-4aad-9778-4551b86e4e75";
+  const start = "2026-01-01T12:00:00Z", later = "2026-01-01T12:00:02Z";
+  function Route() { return <output>{useLocation().pathname}</output>; }
+  const render = (incoming: boolean, draft: boolean) => <MemoryRouter initialEntries={["/"]}>
+    <PushNavigation/><Route/>{draft && <textarea defaultValue="Ciornă"/>}
+    <CommunicationAlerts checkedAt={incoming ? later : start} signal={incoming ? {
+      id: "single", key: "single", conversationId: target, at: later,
+    } : null}/>
+  </MemoryRouter>;
+  const view = await mountReact(render(false, true));
+  try {
+    await view.rerender(render(true, true));
+    expect(view.container.querySelector("output")?.textContent).toBe("/");
+    await dispatchClick(view.container.querySelector(".communication-toast")!);
+    expect(view.container.querySelector("textarea")?.value).toBe("Ciornă");
+    expect(view.container.querySelector("output")?.textContent).toBe("/");
+    await view.rerender(render(true, false));
+    expect(() => assertPwaUpdateSafe()).not.toThrow();
+    await dispatchClick(view.container.querySelector("aside button")!);
+    expect(view.container.querySelector("output")?.textContent).toBe("/communications/" + target);
+  } finally {
+    await view.unmount();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    restore();
+  }
+});
 it("shares the Push group with the worker and avoids replay on mount, repeat, or worker-first delivery", async () => {
   const restore = enableReactActEnvironment();
   const at = (second: number) => new Date(2026, 0, 1, 12, 0, second).toISOString();

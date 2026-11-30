@@ -9,7 +9,7 @@ import type {
 } from "@barrels/contracts";
 import { informationReadSelectionSchema as selection } from "@barrels/contracts";
 import { DatabaseService } from "../database/database.service";
-import {latestSignalSql, unreadThreadsSql} from "../communications/communication.service";
+import {hiddenUnreadSql, latestSignalSql, unreadThreadsSql} from "../communications/communication.service";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { TaskAttentionService } from "./task-attention.service";
 import { TaskConversationService } from "./task-conversation.service";
@@ -17,9 +17,9 @@ import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsService } from "./work-requests.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 
-type GeneralCounters = Pick<AttentionBadgeDto, "communicationUnread" | "communicationSignal" | "communicationCheckedAt">;
+type GeneralCounters = Pick<AttentionBadgeDto, "communicationUnread" | "communicationHiddenUnread" | "communicationSignal" | "communicationCheckedAt">;
 const generalCountersSql = `(${unreadThreadsSql}) AS "communicationUnread", (${latestSignalSql}) AS "communicationSignal",
-  statement_timestamp() AS "communicationCheckedAt"`;
+  ${hiddenUnreadSql} AS "communicationHiddenUnread", statement_timestamp() AS "communicationCheckedAt"`;
 
 export function parseInformationSelection(input: unknown): AttentionNoticeRef[] {
   const parsed = selection.safeParse(input);

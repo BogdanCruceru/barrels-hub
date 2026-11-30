@@ -1511,6 +1511,7 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
 }
 export interface AttentionBadgeDto {
   communicationUnread?:number;
+  communicationHiddenUnread?:boolean;
   communicationSignal?: import("./communications").CommunicationSignal | null;
   communicationCheckedAt?: string;
   signalCount: number;
@@ -1518,6 +1519,7 @@ export interface AttentionBadgeDto {
 
 export interface AttentionOverviewDto {
   communicationUnread?:number;
+  communicationHiddenUnread?:boolean;
   communicationSignal?: import("./communications").CommunicationSignal | null;
   communicationCheckedAt?: string;
   tasks: TaskAttentionStateDto[];

@@ -6,6 +6,7 @@ import { watchTaskAccess } from "./task-access-refresh";
 
 export interface ShellCounters {
   communicationUnread?:number;
+  communicationHiddenUnread?:boolean;
   taskSummary: TaskSummaryDto | null;
   notificationSummary: ManagerNotificationSummaryDto | null;
   singleActiveTaskId: string | null;

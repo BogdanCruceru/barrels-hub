@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CommunicationSignal } from "@barrels/contracts";
 import { pushNotificationOptions, pushNotificationTitle } from "../push-payload";
 import { claimCommunicationSignal } from "./communication-signal";
+import { openForegroundNotification } from "../PushNavigation";
 import { communicationAudioReady, prepareCommunicationAudio, playCommunicationTone } from "./communication-tone";
 
 export function CommunicationAlerts({
@@ -12,24 +13,30 @@ export function CommunicationAlerts({
   checkedAt?: string;
 }) {
   const baseline = useRef<number | null>(null),
-    last = useRef("");
-  const [message, setMessage] = useState("");
+    last = useRef(""), visibleMessage = useRef("");
+  const [message, setMessage] = useState<CommunicationSignal | null>(null);
   useEffect(() => {
     const reset = () => {
       if (document.hidden) {
         baseline.current = null;
-        setMessage("");
+        setMessage(null);
       }
+    };
+    const rememberVisibleRead = (event: Event) => {
+      const id = (event as CustomEvent).detail?.visibleMessageId;
+      if (typeof id === "string") visibleMessage.current = id;
     };
     const unlock = () => {
       if (!document.hidden) void prepareCommunicationAudio();
     };
     window.addEventListener("click", unlock, true);
     window.addEventListener("keydown", unlock);
+    window.addEventListener("barrels:communications-changed", rememberVisibleRead);
     document.addEventListener("visibilitychange", reset);
     return () => {
       window.removeEventListener("click", unlock, true);
       window.removeEventListener("keydown", unlock);
+      window.removeEventListener("barrels:communications-changed", rememberVisibleRead);
       document.removeEventListener("visibilitychange", reset);
     };
   }, []);
@@ -41,6 +48,12 @@ export function CommunicationAlerts({
       return;
     }
     if (!signal || last.current === signal.id || Date.parse(signal.at) <= baseline.current) return;
+    // A bulk-read refresh can be the first poll to see an already acknowledged message.
+    // An open conversation still presents its live replies alongside automatic visible-read.
+    if (signal.alreadyRead && visibleMessage.current !== signal.id) {
+      last.current = signal.id;
+      return;
+    }
     let active = true;
     // A visible, audio-enabled recipient window can be beside the sender's focused window.
     // The shared receipt still selects a single presenter across windows and Push.
@@ -84,22 +97,25 @@ export function CommunicationAlerts({
           /* Permission can change after the subscription check. */
         }
       }
-      setMessage(signal.id);
+      setMessage(signal);
       playCommunicationTone();
     })();
     return () => {
       active = false;
     };
-  }, [signal?.id, signal?.key, signal?.at, checkedAt]);
+  }, [signal?.id, signal?.key, signal?.at, signal?.alreadyRead, checkedAt]);
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(() => setMessage(""), 4500);
+    const timer = setTimeout(() => setMessage(null), 8000);
     return () => clearTimeout(timer);
   }, [message]);
   if (!message) return null;
   return (
     <div className="communication-alert-region" role="status" aria-live="polite">
-      {message && <span className="communication-toast">Mesaj nou în Informări</span>}
+      <button type="button" className="communication-toast" onClick={() => {
+        openForegroundNotification("/communications/" + message.conversationId);
+        setMessage(null);
+      }}>Mesaj nou în Informări</button>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { unreadConversations } from "./communications/presentation";
+import { CommunicationReadControls } from "./communications/CommunicationReadControls";
 import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls } from "./attention-overview";
 import type {
   AuthPrincipal,
@@ -1489,10 +1490,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         {inbox ? [
           ...actionableFeedItems.map(renderFeedItem),
           attention.data?.communicationUnread !== undefined && (
-            <Link key="communications" className="inbox-communications" to="/communications">
-              <strong>Conversații</strong>
-              <span>{unreadConversations(attention.data.communicationUnread)} ›</span>
-            </Link>
+            <section key="communications" className="inbox-communications" aria-label="Conversații">
+              <Link to="/communications"><strong>Conversații</strong>
+                <span>{unreadConversations(attention.data.communicationUnread)} ›</span></Link>
+              {auth.token && <CommunicationReadControls key={auth.principal?.userId} token={auth.token} />}
+            </section>
           ),
           <h2 className="inbox-information-heading" key="information-heading">
             {attention.data?.communicationUnread === undefined ? "Informări" : "Informări operaționale"}

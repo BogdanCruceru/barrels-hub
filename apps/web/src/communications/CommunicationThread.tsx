@@ -2,7 +2,7 @@ import { pwaOperations } from "../pwa-update-safety";
 import { Modal, Dropdown, Segmented } from "antd";
 import { messageDay, messageTime } from "./presentation";
 import { useVisibleRead } from "./useVisibleRead";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type {
   CommunicationMessage,
@@ -39,6 +39,7 @@ export function CommunicationThread({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [freshIds, setFreshIds] = useState<string[]>([]);
+  const refreshMembers = useRef<(() => void) | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -79,7 +80,10 @@ export function CommunicationThread({
       }
       if (alive.current) {
         setDetail((old) => old && { ...old, lastRead: Math.max(old.lastRead, through) });
-        window.dispatchEvent(new Event("barrels:communications-changed"));
+        const visibleIncoming = items.findLast(m => m.seq <= through && m.authorId !== userId);
+        window.dispatchEvent(new CustomEvent("barrels:communications-changed", {
+          detail: { visibleMessageId: visibleIncoming?.id },
+        }));
       }
     },
   );
@@ -140,8 +144,10 @@ export function CommunicationThread({
         if (!abort.signal.aborted) {
           setError(errorText(e));
           if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+            setError("Conversația nu este disponibilă sau nu mai ai acces la ea.");
             setDetail(undefined);
             setItems([]);
+            setPane(null);
           }
         }
       } finally {
@@ -157,16 +163,28 @@ export function CommunicationThread({
     };
     refresh.current = () => void sync(true);
     const focus = () => {
-      if (!document.hidden) void sync(true);
+      if (!document.hidden) {
+        if (refreshMembers.current) refreshMembers.current();
+        else void sync(true);
+      }
     };
     void sync(true);
-    const timer = setInterval(() => void sync(), 20000);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      if (refreshMembers.current) refreshMembers.current();
+      else void sync();
+    }, 20000);
+    window.addEventListener("barrels:communications-changed", focusMembers);
+    function focusMembers() {
+      if (!document.hidden) refreshMembers.current?.();
+    }
     window.addEventListener("online", focus);
     window.addEventListener("focus", focus);
     document.addEventListener("visibilitychange", focus);
     return () => {
       abort.abort();
       clearInterval(timer);
+      window.removeEventListener("barrels:communications-changed", focusMembers);
       window.removeEventListener("online", focus);
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
@@ -314,6 +332,8 @@ export function CommunicationThread({
                     id={id}
                     kind={pane}
                     creatorId={userId === detail.creator ? userId : undefined}
+                    refreshMembers={refreshMembers}
+                    onAccessLost={refresh.current}
                   />
                 </>
               )
@@ -402,10 +422,14 @@ function Archive({
   id,
   kind,
   creatorId,
+  refreshMembers,
+  onAccessLost,
 }: {
   token: string;
   id: string;
   creatorId?: string;
+  refreshMembers: RefObject<(() => void) | null>;
+  onAccessLost: () => void;
   kind: "members" | "PHOTO" | "PDF";
 }) {
   const [loading, setLoading] = useState(true);
@@ -420,33 +444,47 @@ function Archive({
     setMedia([]);
     setError("");
     const suffix = "offset=" + page * 30;
-    const req =
-      kind === "members"
-        ? communicationApi<DirectoryPerson[] | ParticipantReadPage>(
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        if (kind === "members") {
+          const result = await communicationApi<DirectoryPerson[] | ParticipantReadPage>(
             token,
             "/" + id + "/participants?" + suffix + (creatorId ? "&readStatus=1" : ""),
             undefined,
             undefined,
             a.signal,
-          ).then((result) => {
-            if (!a.signal.aborted) setParticipants(result);
-          })
-        : communicationApi<MediaItem[]>(
+          );
+          if (!a.signal.aborted) setParticipants(result);
+        } else {
+          const result = await communicationApi<MediaItem[]>(
             token,
             "/" + id + "/media?kind=" + kind + "&" + suffix,
             undefined,
             undefined,
             a.signal,
-          ).then(setMedia);
-    void req
-      .catch((e) => {
-        if (!a.signal.aborted) setError(errorText(e));
-      })
-      .finally(() => {
+          );
+          if (!a.signal.aborted) setMedia(result);
+        }
+        if (!a.signal.aborted) setError("");
+      } catch (e) {
+        if (!a.signal.aborted) {
+          setError(errorText(e));
+          setParticipants([]);
+          setMedia([]);
+          if (e instanceof ApiError && [401, 403, 404].includes(e.status)) onAccessLost();
+        }
+      } finally {
+        pending = false;
         if (!a.signal.aborted) setLoading(false);
-      });
-    return () => a.abort();
-  }, [token, id, kind, page, creatorId]);
+      }
+    };
+    if (kind === "members" && creatorId) refreshMembers.current = load;
+    void load();
+    return () => { a.abort(); refreshMembers.current = null; };
+  }, [token, id, kind, page, creatorId, refreshMembers, onAccessLost]);
   const statuses = creatorId && !Array.isArray(participants) ? participants : undefined;
   const people: (DirectoryPerson & { hasUnread?: boolean })[] = Array.isArray(participants)
     ? participants

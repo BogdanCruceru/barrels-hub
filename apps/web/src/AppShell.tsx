@@ -146,6 +146,11 @@ export function AppShell(): React.JSX.Element {
       }
     });
     window.addEventListener("barrels:communications-changed", refreshCommunications);
+    const onBulkRead = (event: StorageEvent) => {
+      if (event.key === "barrels:communications-read-change")
+        window.dispatchEvent(new Event("barrels:communications-changed"));
+    };
+    window.addEventListener("storage", onBulkRead);
     load();
     // A blur/hidden -> focus/visible pair is one return to the application.
     const reset = (): void => {
@@ -200,6 +205,7 @@ export function AppShell(): React.JSX.Element {
       active = false;
       unsubscribeRelease();
       window.removeEventListener("barrels:communications-changed", refreshCommunications);
+      window.removeEventListener("storage", onBulkRead);
       refreshCounters.current = null;
       for (const slot of Object.values(counterSlots.current)) slot.pending = false;
       window.clearInterval(timer);
@@ -398,6 +404,7 @@ export function AppShell(): React.JSX.Element {
         ) : null}
         <Outlet context={{
           communicationUnread:result?.communicationUnread,
+          communicationHiddenUnread:result?.communicationHiddenUnread,
           taskSummary: currentCounters ? taskSummary : null,
           notificationSummary: currentCounters ? notificationSummary : null,
           singleActiveTaskId: currentCounters ? singleActiveTaskId : null,

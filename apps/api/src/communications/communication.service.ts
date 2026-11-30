@@ -9,6 +9,8 @@ import {
 import {
   communicationWrite,
   communicationPreference,
+  communicationReadSelection,
+  type CommunicationReadCutoff,
   communicationPreview,
   type DirectoryPerson,
   type ParticipantReadPage,
@@ -27,16 +29,18 @@ const summary = `SELECT c.id,c.subject,c.creator_id AS creator,c.last_seq AS "la
     (SELECT CASE WHEN a.kind='PHOTO' THEN 'Fotografie' ELSE 'Document PDF' END FROM communication_media a WHERE a.message_id=m.id ORDER BY a.id LIMIT 1) END,'') AS excerpt
   FROM communication_participants p JOIN communications c ON c.id=p.conversation_id
   JOIN communication_messages m ON m.conversation_id=c.id AND m.seq=c.last_seq WHERE p.user_id=$1`;
-export const unreadThreadsSql = `SELECT count(*)::int AS count FROM communication_participants p
- JOIN communications c ON c.id=p.conversation_id WHERE p.user_id=$1 AND NOT p.muted AND NOT p.archived
+const unreadParticipation = `FROM communication_participants p
+ JOIN communications c ON c.id=p.conversation_id WHERE p.user_id=$1
  AND c.last_seq>p.last_read_seq AND EXISTS(SELECT FROM communication_messages n WHERE n.conversation_id=c.id
  AND n.seq>p.last_read_seq AND n.author_id<>p.user_id)`;
+export const unreadThreadsSql = `SELECT count(*)::int AS count ${unreadParticipation} AND NOT p.muted AND NOT p.archived`;
+export const hiddenUnreadSql = `EXISTS(SELECT 1 ${unreadParticipation} AND (p.muted OR p.archived))`;
 
 // Bound the lookup to recently active participant threads. A grouped Push and its
 // foreground equivalent share the outbox event ID, even across browser windows.
 export const latestSignalSql = `SELECT jsonb_build_object('id',latest.id,'conversationId',latest.conversation_id,
-  'at',latest.created_at,'key',coalesce(push.id,latest.id)) FROM (
-    SELECT inbound.* FROM communication_participants p JOIN communications c ON c.id=p.conversation_id
+  'at',latest.created_at,'key',coalesce(push.id,latest.id),'alreadyRead',latest.seq<=latest.last_read_seq) FROM (
+    SELECT inbound.*,p.last_read_seq FROM communication_participants p JOIN communications c ON c.id=p.conversation_id
     JOIN users recipient ON recipient.id=p.user_id AND recipient.active
     CROSS JOIN LATERAL (SELECT m.id,m.seq,m.conversation_id,m.created_at FROM communication_messages m
       WHERE m.conversation_id=p.conversation_id AND m.seq>p.push_after_seq AND m.author_id<>p.user_id
@@ -129,6 +133,29 @@ export class CommunicationService {
           )
         ).rows,
     );
+  }
+  readSelection(user: string) {
+    return this.asUser(user, async (tx) => (await tx.query<CommunicationReadCutoff>(
+      `SELECT c.id,c.last_seq AS through ${unreadParticipation} ORDER BY c.id`, [user],
+    )).rows);
+  }
+  markSelectedRead(user: string, raw: unknown) {
+    requireWrites();
+    const { threads } = parseInput(communicationReadSelection, raw);
+    return this.asUser(user, async (tx) => {
+      // A retry reuses the same upper bounds, even if another publication has committed.
+      await tx.query(
+        `UPDATE communication_participants p SET last_read_seq=s.through
+         FROM (SELECT id,max(through) AS through FROM unnest($2::uuid[], $3::int[]) AS cut(id,through)
+               GROUP BY id) s JOIN communications c ON c.id=s.id
+         WHERE p.user_id=$1 AND p.conversation_id=s.id AND c.subject IS NOT NULL
+         AND s.through<=c.last_seq AND p.last_read_seq<s.through
+         AND EXISTS (SELECT FROM communication_messages m WHERE m.conversation_id=s.id
+                     AND m.seq>p.last_read_seq AND m.seq<=s.through AND m.author_id<>p.user_id)`,
+        [user, threads.map(t => t.id), threads.map(t => t.through)],
+      );
+      return { saved: true };
+    });
   }
   detail(user: string, id: string) {
     return this.asUser(user, async (tx) => {

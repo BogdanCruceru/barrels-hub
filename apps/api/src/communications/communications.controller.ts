@@ -62,6 +62,16 @@ export class CommunicationsController {
   draft(@CurrentPrincipal() user: AuthPrincipal, @Param("id", ParseUUIDPipe) id: string) {
     return this.service.draft(user.userId, id);
   }
+  @Get("read-selection")
+  @Header("Cache-Control", "private, no-store")
+  readSelection(@CurrentPrincipal() user: AuthPrincipal) {
+    return this.service.readSelection(user.userId);
+  }
+  @Post("read-selection")
+  @Header("Cache-Control", "private, no-store")
+  markSelectedRead(@CurrentPrincipal() user: AuthPrincipal, @Body() input: unknown) {
+    return this.service.markSelectedRead(user.userId, input);
+  }
   @Get(":id")
   @Header("Cache-Control", "private, no-store")
   detail(@CurrentPrincipal() user: AuthPrincipal, @Param("id", ParseUUIDPipe) id: string) {

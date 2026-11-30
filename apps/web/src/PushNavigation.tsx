@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { allowedPushNotificationTarget } from "./push-payload";
 import { assertPwaUpdateSafe, pwaOperations } from "./pwa-update-safety";
+
+const notificationClick = "barrels:notification-click";
+export function openForegroundNotification(url: string) {
+  window.dispatchEvent(new CustomEvent(notificationClick, { detail: url }));
+}
 
 export function PushNavigation() {
   const navigate = useNavigate(),
     [pending, setPending] = useState<string | null>(null);
+  const location = useLocation();
+  const currentRoute = location.pathname + location.search + location.hash;
   const open = useCallback(
     (target: string) => {
+      if (target === currentRoute) {
+        setPending(null);
+        return;
+      }
       try {
         if (pwaOperations.held) throw Error();
         assertPwaUpdateSafe();
@@ -18,8 +29,16 @@ export function PushNavigation() {
       setPending(null);
       navigate(target);
     },
-    [navigate],
+    [currentRoute, navigate],
   );
+  useEffect(() => {
+    const clicked = (event: Event) => {
+      const target = allowedPushNotificationTarget((event as CustomEvent).detail, window.location.origin);
+      if (target) open(target);
+    };
+    window.addEventListener(notificationClick, clicked);
+    return () => window.removeEventListener(notificationClick, clicked);
+  }, [open]);
   useEffect(() => {
     const sw = navigator.serviceWorker;
     if (!sw) return;
@@ -27,7 +46,7 @@ export function PushNavigation() {
       if (!event.source || event.data?.action !== "barrels-open-notification") return;
       const sender = sw.controller ?? (await sw.getRegistration().catch(() => undefined))?.active;
       if (event.source !== sender) return;
-      const target = allowedPushNotificationTarget(event.data.url, location.origin);
+      const target = allowedPushNotificationTarget(event.data.url, window.location.origin);
       if (target) {
         event.ports[0]?.postMessage(true);
         open(target);
