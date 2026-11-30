@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { brand } from "./brand";
 import { getReleaseCompatibility, subscribeReleaseCompatibility } from "./api";
 import { getUpdateMessage, subscribeUpdateMessage } from "./pwa-updates";
 
@@ -26,52 +27,107 @@ export function isStandaloneMode(
   return displayModeMatches || navigatorStandalone;
 }
 
-export function shouldShowInstallButton(
-  promptAvailable: boolean,
-  standalone: boolean,
-): boolean {
-  return promptAvailable && !standalone;
+// Capture the single-use browser event even while Home is not mounted (for example, at login).
+type InstallState = BeforeInstallPromptEvent | "prompting" | "installed" | null;
+let installState: InstallState = null;
+const installListeners = new Set<() => void>();
+
+function publishInstallState(next: InstallState): void {
+  installState = next;
+  for (const notify of installListeners) notify();
+}
+
+function subscribeInstall(listener: () => void): () => void {
+  installListeners.add(listener);
+  return () => { installListeners.delete(listener); };
+}
+
+export function listenForAppInstallation(): () => void {
+  const capturePrompt = (event: Event): void => {
+    event.preventDefault();
+    publishInstallState(event as BeforeInstallPromptEvent);
+  };
+  const installed = (): void => publishInstallState("installed");
+  window.addEventListener("beforeinstallprompt", capturePrompt);
+  window.addEventListener("appinstalled", installed);
+  return () => {
+    window.removeEventListener("beforeinstallprompt", capturePrompt);
+    window.removeEventListener("appinstalled", installed);
+    publishInstallState(null);
+  };
+}
+
+export function installInstructions({userAgent, platform, maxTouchPoints}: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">): string {
+  const ios = /iPhone|iPad|iPod/.test(userAgent) || (platform === "MacIntel" && maxTouchPoints > 1);
+  const safari = /Version\/.+Safari\//.test(userAgent) && !/Chrome|Chromium|CriOS|FxiOS|Edg|OPR/.test(userAgent);
+  if (ios) {
+    const steps = "Deschide meniul de partajare și alege „Adăugați la ecranul principal”. Dacă apare „Deschidere ca aplicație web”, activeaz-o. Atinge „Adăugați”.";
+    return safari ? steps : steps + " Dacă opțiunea lipsește, deschide pagina în Safari.";
+  }
+  if (/Android/.test(userAgent)) {
+    return "În meniul browserului (⋮), caută opțiunea de instalare sau de adăugare pe ecranul de pornire. În Chrome, alege „Instalează și creează o comandă rapidă” → „Instalează”, dacă apare.";
+  }
+  if (safari && /Macintosh/.test(userAgent)) {
+    return "În Safari pe macOS Sonoma 14 sau mai nou, deschide Fișier → Adaugă în Dock, apoi alege „Adaugă”.";
+  }
+  if (/Edg\//.test(userAgent)) {
+    return "În meniul Edge (…), deschide Mai multe instrumente → Aplicații și alege instalarea acestui site ca aplicație.";
+  }
+  if (/Chrome\/|Chromium\//.test(userAgent) && !/OPR\//.test(userAgent)) {
+    return "În meniul Chrome (⋮), alege „Salvează și trimite” → „Instalează pagina ca aplicație”.";
+  }
+  return "Caută opțiunea de instalare în meniul browserului. Dacă lipsește, deschide această pagină în Chrome sau Edge.";
 }
 
 export function InstallAppButton(): React.JSX.Element | null {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const state = useSyncExternalStore(subscribeInstall, () => installState, () => null);
   const [standalone, setStandalone] = useState(() => isStandaloneMode());
+  const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
     const displayMode = window.matchMedia("(display-mode: standalone)");
-    const updateStandalone = (): void => setStandalone(isStandaloneMode());
-    const capturePrompt = (event: Event): void => {
-      event.preventDefault();
-      if (!isStandaloneMode()) setDeferredPrompt(event as BeforeInstallPromptEvent);
-    };
-    const markInstalled = (): void => {
-      setDeferredPrompt(null);
-      setStandalone(true);
-    };
-
-    window.addEventListener("beforeinstallprompt", capturePrompt);
-    window.addEventListener("appinstalled", markInstalled);
-    displayMode.addEventListener("change", updateStandalone);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", capturePrompt);
-      window.removeEventListener("appinstalled", markInstalled);
-      displayMode.removeEventListener("change", updateStandalone);
-    };
+    const update = (): void => setStandalone(isStandaloneMode());
+    displayMode.addEventListener("change", update);
+    update();
+    return () => displayMode.removeEventListener("change", update);
   }, []);
 
-  if (!shouldShowInstallButton(Boolean(deferredPrompt), standalone)) return null;
+  if (standalone || state === "installed") return null;
 
   async function install(): Promise<void> {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+    const prompt = installState;
+    if (prompt === "prompting" || prompt === "installed") return;
+    if (!prompt) {
+      setShowHelp(open => !open);
+      return;
+    }
+    setShowHelp(false);
+    publishInstallState("prompting");
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+    } catch {
+      setShowHelp(true);
+    } finally {
+      if (installState === "prompting") publishInstallState(null);
+    }
   }
 
   return (
-    <button className="secondary install-app-button" onClick={() => void install()} type="button">
-      Instalează aplicația
-    </button>
+    <>
+      <button
+        aria-expanded={state === null ? showHelp : undefined}
+        className="secondary install-app-button"
+        disabled={state === "prompting"}
+        onClick={() => void install()}
+        type="button"
+      >
+        Instalează aplicația
+      </button>
+      {showHelp && state === null ? (
+        <p className="install-app-help"><strong>{brand.productName}</strong> · {installInstructions(navigator)}</p>
+      ) : null}
+    </>
   );
 }
 

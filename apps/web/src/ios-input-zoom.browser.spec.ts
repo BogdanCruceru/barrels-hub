@@ -22,6 +22,7 @@ const fixture = [
   "const h=React.createElement;",
   "function Fixture(){",
   " const [username,setUsername]=useState(''); const [pin,setPin]=useState('');",
+  " const [deadline,setDeadline]=useState({date:'2035-01-01',hour:'14',minute:'00'});",
   " return h('main',{style:{maxWidth:420,margin:'auto',padding:16}},",
   "  h('section',{className:'login-card'},h('div',{className:'login-content'},h(LoginForm,{username,pin,onUsernameChange:setUsername,onPinChange:setPin,onSubmit:e=>e.preventDefault(),error:'',pending:false}))),",
   "  h('label',null,'Native search',h('input',{id:'native-search',type:'search'})),",
@@ -33,7 +34,7 @@ const fixture = [
   "  h(Input,{id:'antd-input',placeholder:'Ant input'}),",
   "  h(Input.TextArea,{id:'antd-textarea',placeholder:'Ant textarea'}),",
   "  h(Select,{id:'antd-select',showSearch:true,style:{width:'100%'},options:[{value:'a',label:'Alpha'},{value:'b',label:'Beta'}]}),",
-  "  h(TaskDeadlinePicker,{value:{date:'2035-01-01',hour:'14',minute:'00'},onClear:()=>{},onConfirm:()=>{}}),",
+  "  h(TaskDeadlinePicker,{value:deadline,onClear:()=>{},onConfirm:setDeadline}),",
   "  h('label',{style:{fontSize:'24px'}},'Large inherited',h('input',{id:'large-inherited'})),",
   "  h('input',{id:'large-explicit',style:{fontSize:'22px'}})",
   " );",
@@ -63,7 +64,7 @@ beforeAll(async () => {
           s.middlewares.use("/ios-input-fixture", (_request, response) => {
             response.setHeader("Content-Type", "text/html");
             response.end(
-              '<html lang="ro"><head>' + viewport +
+              '<!doctype html><html lang="ro"><head>' + viewport +
               '<script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>' +
               '</head><body><div id="root"></div><script type="module" src="/@id/virtual:ios-input-fixture"></script></body></html>',
             );
@@ -107,6 +108,48 @@ async function fixturePage(browser: any, options: any) {
   await page.locator(".ant-picker-input input").waitFor();
   return { context, page, external };
 }
+
+describe("side-by-side deadline popup", () => {
+  it.each([[320, 568], [360, 800], [390, 800], [430, 800], [568, 320], [1280, 800]])("keeps all controls reachable at %i × %i", async (width, height) => {
+    const f = await fixturePage(webkit, { viewport: { width, height } });
+    try {
+      const input = f.page.locator(".assignment-deadline-picker input");
+      await input.click();
+      const popup = f.page.locator(".assignment-deadline-popup:visible");
+      await popup.locator(".ant-picker-header-next-btn").click();
+      await popup.locator(".ant-picker-header-prev-btn").click();
+      await popup.locator(".ant-picker-cell-in-view").filter({ hasText: /^12$/ }).click();
+      const times = popup.locator(".ant-picker-time-panel-column");
+      await times.nth(0).getByText("16", { exact: true }).click();
+      await times.nth(1).getByText("35", { exact: true }).click();
+      const geometry = await popup.evaluate((element: HTMLElement) => {
+        const rect = element.getBoundingClientRect();
+        const date = element.querySelector(".ant-picker-date-panel")!.getBoundingClientRect();
+        const time = element.querySelector(".ant-picker-time-panel")!.getBoundingClientRect();
+        const days = Array.from(element.querySelectorAll(".ant-picker-date-panel thead th"));
+        return {
+          bounds: [rect.x, rect.y, rect.width, rect.height, innerWidth, innerHeight],
+          visible: rect.left >= -1 && rect.right <= innerWidth + 1 && rect.top >= -1 && rect.bottom <= innerHeight + 1,
+          beside: date.right <= time.left + 1 && Math.abs(date.top - time.top) < 1,
+          days: days.filter(day => day.getBoundingClientRect().width >= 24).length,
+          scroll: document.documentElement.scrollWidth > innerWidth,
+        };
+      });
+      expect(geometry, JSON.stringify(geometry.bounds)).toMatchObject({ visible: true, beside: true, days: 7, scroll: false });
+      await popup.getByRole("button", { name: "OK" }).click();
+      await popup.waitFor({ state: "hidden" });
+      expect(await input.inputValue()).toBe("12.01.2035 16:35");
+      await input.click();
+      await times.nth(1).getByText("45", { exact: true }).click();
+      await input.press("Escape");
+      await popup.waitFor({ state: "hidden" });
+      expect(await input.inputValue()).toBe("12.01.2035 16:35");
+      expect(f.external).toEqual([]);
+    } finally {
+      await f.context.close();
+    }
+  });
+});
 
 // Desktop WebKit lacks this iOS-only feature. Activate the exact contents of
 // the application rule when necessary, so the real WebKit cascade is tested.
