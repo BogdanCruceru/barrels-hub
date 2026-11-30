@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Commercial Release B preparation on 1 December 2026
+
+The Commercial preflight verified the active Release A deployments, LEGACY v22, effective photo configuration, TLS and private Storage inventory. The candidate builds and focused local tests passed. The Product Owner confirmed that Commercial is currently unused and authorized the necessary technical downtime. [Commercial release and physical checklist](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+
 ## Release B in Development/Test
 
 On 30 November 2026 Development/Test moved from LEGACY v22 to v23. The independent database readback found one v23 ledger entry, versions 1–23 in order, and matching fingerprints for all 64 historical datasets. [Installed deployments](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
