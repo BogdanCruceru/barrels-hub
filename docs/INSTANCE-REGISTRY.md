@@ -1,5 +1,18 @@
 # Instance registry
 
+## Client Production on 30 November 2026
+
+Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web use `c124459427a4f4f148cac948caa062fd93e7811c`. The API runs in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery are enabled. The PWA identifies itself as `Barrels Hub`. Each service had one running replica at verification.
+
+| Service | Railway deployment | Image digest |
+| --- | --- | --- |
+| API | `ae4f0f8c-8e50-4f87-a71c-430840427aa8` | `sha256:af3fa551ef5774c927ed084936ee5bf9aab6a73229366d12f79d300a4f38f085` |
+| Web | `5b516b59-01cb-48a8-9130-822600035d08` | `sha256:9cd55751f47a39308ffce92fcabd7b45171bdb737e9ba72310879cc7bc1a74cd` |
+
+### Earlier v21 recovery, 00:40
+
+At 00:40 Bucharest time, API and Web again served `dc4be4ae60378a02df18c39b08c6df72701ac74f`. The transition API deployment was `a43caa5a-6baa-4beb-a2b3-a677b5f9d634` and the Web deployment was `d0a2f2ff-dff6-4f5c-ac43-f92105a30dab`. The API used normal/verify, TLS `verify-full`, native drain 60 s and overlap 0 s. Push was on. Direct and same-origin readiness both returned HTTP 200. The independent database reconciliation found ledger entries 1–21 and verified the end of the guarded transaction. [Release record](PROJECT-CURRENT-STATE.md#client-production-release-attempt-on-30-november-2026)
+
 ## Commercial v22 installation on 29 November 2026
 
 Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags, Push and Push delivery are on.
@@ -69,7 +82,7 @@ These instances retain separate deployments, databases, Storage, credentials and
 ## Eligibility and protection
 
 - **Development/Test:** validate the exact candidate, current configuration and applicable compatibility/recovery evidence; a prior success or unrelated CI result does not waive the gates.
-- **Client Production:** contains real data and Storage. Only the exact approved iPhone Web patch has the scoped recovery exception recorded in the [release procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery). Other changes retain their own recovery gates; complete PostgreSQL/Vault/Storage recovery remains uncertified.
+- **Client Production** contains real employee data and private photographs. The independent v21 archive from 00:32 on 30 November restored 65 PostgreSQL datasets and all 33 private objects. New releases require a checkpoint at their own protected cutoff. [Client release record](PROJECT-CURRENT-STATE.md#client-production-release-attempt-on-30-november-2026)
 - **Commercial:** the 14 November iPhone Web operation has a recorded VERIFIED_SUCCESS and separate physical iPhone PASS under its own Web rollback exception. See the v21 recovery record above for subsequent database restore evidence. Future changes require their own compatibility, recovery and approval checks.
 
 ## Commercial iPhone operation - recorded result, 2026-11-14

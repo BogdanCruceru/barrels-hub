@@ -1,0 +1,92 @@
+# Client Production v22 — 30 November 2026
+
+The three v22 deployments remain isolated. Client kept its two functioning S3 keys. During its protected migration window, the verified provider Storage write paths were covered by PostgreSQL locks, native API drain, PUT expiry and reconciliation of transfers. Private objects were captured by conditional reads and validated individually, including the zero-byte marker. Existing keys and read-only backup tooling alone do not exclude other writers. [Client writer protection and recovery](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#client-writer-guard-and-checkpoint-custody)
+
+## Earlier Project Source preserved in full
+
+# Commercial v22 photo activation — 29 November 2026
+
+The Commercial API alone holds the dedicated S3 access key. Private objects in barrels-hub-attachments have a 10 MiB application limit. The Product Owner accepted the Commercial key's access to all buckets in this project, its bypass of Storage RLS and the provider's standard wildcard CORS. API authorization controls issuance. A signed URL grants the holder access to one object and method for 600 seconds for staging PUT or 60 seconds for GET. Five issuing routes apply `Cache-Control: private, no-store`. The decision is scoped to the Commercial project. [Storage decision and cache controls](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/TASK-CONVERSATION-PHOTOS-V22.md)
+
+## Earlier Project Source preserved in full
+
+# Common architecture — shared v18 product
+
+## Current architecture and proposed updater — 2026-11-06
+
+The shared product runs as separately deployed instances with independent databases, Storage and credentials. An updater is proposed only: versioned non-secret instance registry, release manifest, compatibility and backup checks, explicit client approval, target-specific deployment, health/login/log checks, recorded results and schema-compatible code rollback. Database recovery remains separate. An MVP can use existing GitHub/Railway tools; no orchestration service is implemented. Older version labels below are historical.
+
+---
+Historical material retained below; earlier current-state statements are superseded by the dated section above.
+
+
+Shared architecture only: no target-specific deployed SHA, domain, recovery path or runtime certification here. Read the appropriate INSTANCE file before operations.
+
+## Components and boundaries
+
+Monorepo: apps/web (React/TypeScript/PWA, Vite), apps/api (NestJS/TypeScript modular monolith), packages/contracts (TypeScript/Zod DTO/input schemas). Modular controllers/services/policies/repositories, not microservices or a generalized workflow engine.
+
+Browser/PWA → Web serving/proxy layer → NestJS /api/v1 → PostgreSQL application persistence. Optional branches are Object Storage attachment processing and external Web Push delivery. API validation/authorization is authoritative; UI visibility/state is not a security boundary.
+
+One codebase, isolated deployment/database/Storage/secrets/domains per instance. NOT a multi-tenant shared database; no tenant_id assumption. Temporary release/documentation branches do not authorize permanent customer forks.
+
+Web profile selectors choose presentation per deployment (barrel-hub or report-track); missing retains legacy, invalid explicit values fail. Branding does not select data or grant permissions. API profile affects branded export filenames. Instance routing can be public API or same-origin proxy; never transfer one instance's routing assumptions blindly.
+
+## Authentication and authorization
+
+IdentityService owns application identities/PIN validation; this is not Supabase Auth. Legacy bearer JWT and optional renewable sessions share current identity validation. Renewable mode uses short-lived access JWT, HttpOnly rotating refresh credentials, persisted family/token records, reuse detection, bounded conflict handling and revocation. Activation is independent API/Web configuration, not inferred from source presence.
+
+Task read, Task writes, independent Request access, linked approvals, reporting and administration use separate policies. Current database identity, canonical entity fields, Location access and applicable active scopes are authoritative. RLS/direct client-role privilege restrictions protect tables but do not replace API end-user authorization; privileged DB connections may bypass RLS.
+
+## Persistence and migrations
+
+PostgreSQL through pg; local PGlite supported; optional memory is nonpersistent, not equivalent authority/rollback. PostgreSQL transactions use a checked-out client; PGlite uses its transaction mechanism. Locks/CAS and optimistic versions protect lifecycle changes.
+
+DatabaseService and schema modules own migrations/invariant checks. Startup may write schema. Historical migrations are retained; LEGACY upgrade appends v17 provenance and v18 foundation. v17/v18 have separate transaction boundaries; do not imply the complete upgrade is one transaction.
+
+schema_initialization records immutable provenance where applicable. LEGACY retains real historical ledger rows; CLEAN_BASELINE uses verified immutable baseline coverage rather than fabricated 1–16 rows. Shared CLEAN tooling existing in source is not activation/certification for any instance; new provisioning requires its own reviewed path.
+
+v18: tasks.predecessor_task_id is nullable for historical Tasks, no self-link, same-source-Request relation and one-direct-child partial unique index. task_operational_events persists typed BLOCKED_CLARIFICATION, RESOLUTION_CORRECTION and FOLLOW_UP_CREATED with actor/instruction/time, direct-child relationship and actor/Task/type/key idempotency fingerprint contract. PostgreSQL constraints, RLS and exposed-role revocations guard integrity/security.
+
+Request payload.assignedTaskId is the only current Task pointer; no active_task_id duplication. Follow-up compound transaction and narrow read-only capability are described in COMMON-AI-PROJECT-CONTEXT.md.
+
+## Organization/work/reporting
+
+Persisted Users, Locations, Divisions, active mappings, memberships and management scopes. New catalog Locations grant no automatic access. Legacy technical Location seeds and CLEAN-origin behavior must not be conflated. Tasks carry canonical source/assignee/location/Division/deadline plus lifecycle payload.
+
+Task states include ASSIGNED, ACKNOWLEDGED, IN_PROGRESS, BLOCKED, RESOLVED and ADMIN_CLOSED. Manager acceptance is managerDecision=CLOSED on a resolved Task, not a separate CLOSED status. Linked approval fulfillment gates remain distinct from administrative closure and independent Problem Report follow-up.
+
+Reporting is Executive-only with authorized Location filters; Task and Request preview/export share normalized filters. XLSX limit 10,000; larger exports rejected, not silently truncated. Formula-injection sanitization and audited export are retained. Export is not a read-only diagnostic because it writes audit. Correction/follow-up do not change columns/order.
+
+## Inbox, audit, outbox and optional files
+
+Manager notifications/read-state and durable audit accompany workflow writes. PostgreSQL outbox_events / push_deliveries support leases, retries, deduplication and current recipient revalidation. Delivery workers are feature-gated; external sends are not rollbackable with a DB transaction.
+
+Attachments are OPTIONAL deployment capability: protected parent authorization, metadata/hashes/lifecycle in PostgreSQL, binary images in separate private S3-compatible Object Storage. AWS SDK, Sharp/libvips processing, quarantine/normalized object paths and gated staging/cleanup workers. Signed links remain bearer capabilities until expiry. DB restore alone cannot recover bytes; enabled state/scope is instance-specific.
+
+Web is built then served through Caddy; API runs compiled NestJS. Ant Design 6.5.0/dayjs 1.11.23 and TaskDeadlinePicker preserve local-time → UTC and confirm/cancel semantics. Mounted/jsdom tests cannot certify all physical-browser geometry.
+
+GET /api/v1/health reports configured storage/persistent state after startup; it does not query PostgreSQL on every request or expose schema. Combine health with authorized startup/schema evidence and manual acceptance.
+
+No claim of deployed Redis, Resend, AI recommendations, tenant engine or broad configurable workflow engine.
+
+---
+
+## 2026-10-22 addendum — v20 Dev/Test and scheduled notification behavior
+
+The shared v18 foundation above remains historical architecture. Development/Test later reported v19/v20 incremental functionality for persisted manager clarification cycles, Inbox/workload and automated assignment reminders. Confirm exact migrations/schema/controller routes against actual repo; this export has not independently inspected SQL/TypeScript.
+
+Assignment reminder uses existing scheduled worker/scanner and persistent Inbox/outbox pathways; logical idempotency and canonical assignment-cycle timing are essential. Generation and external Web Push delivery are **independently controlled**. At last verified Codex report for Dev/Test, generation was enabled and Push delivery disabled. External Web Push was not tested. An experimental recipient-filter patch was committed locally as `825d823` but deliberately **not deployed**; keep its branch/commit separate from UX work. Web Push enablement requires checking actual subscriptions, pending outbox work, secrets (without disclosing values), scope and provider readiness. Keep attachment processing/cleanup separately disabled where so configured.
+
+Mobile-first UX compaction belongs to apps/web and existing styling/components, not a new backend workflow. Maintain current endpoint contracts and API authorization, test Chromium and physical-device results separately. The local UX branch SHA is not the deployed Web SHA.
+
+
+## Development/Test v22 close-out — 26 November 2026
+
+Development/Test LEGACY v22 reuses the Inbox and authorized conversation paths. Narrow counter queries refresh after relevant actions and foreground return. Task details share a zoomable photo viewer. The conversation includes paginated operational history loaded on demand. A confirmed correction persists the instruction, official reason, reopening, audit and notification effects atomically. Ordinary conversation preserves Task status. [Accepted behavior](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/PROJECT-CURRENT-STATE.md)
+
+Slice C links published photos and thumbnails to Task messages. A text-free message requires a published photo. Publication and correction share the transaction boundary. Drafts stay private until committed. The archive counts distinct accessible images and loads a full-size image on demand. The v22 rollback API can serve published photos with the compatible Web. [Data and object lifecycle](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/TASK-CONVERSATION-PHOTOS-V22.md)
+
+The PWA safely coordinates handoff across windows, pending writes and active uploads. The later Web-only change accounts for the different hosted Web/API SHAs. Native drain passes through maintenance before a new normal writer starts. [PWA handoff](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/PWA-AUTOMATIC-UPDATES.md) · [Drain procedure](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RAILWAY-NATIVE-API-DRAIN.md)
+
+Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).

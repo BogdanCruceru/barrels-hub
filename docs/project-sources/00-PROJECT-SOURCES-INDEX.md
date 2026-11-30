@@ -1,0 +1,228 @@
+# Client Production v22 — 30 November 2026
+
+Development/Test, Commercial and Client Production now run v22. Client release PASS and separately authorized QA cleanup PASS. INSTANCE-CLIENT-PRODUCTION.md records the installed services and acceptance. COMMON-AGENTS.md and COMMON-PERMISSIONS.md contain rule 14. COMMON-RELEASE-RECOVERY.md distinguishes the v21 migration cutoff from a current v22 checkpoint. The remaining backlog covers physical checks on Client and Commercial, and Universal PWA Installation & Safari Support. [Release record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Backlog](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/06-mvp-backlog.md)
+
+## Earlier Project Source preserved in full
+
+# Commercial v22 photo activation — 29 November 2026
+
+Commercial photos are active. The installed API and Web are identified in INSTANCE-COMMERCIAL.md. The independent database and photo restore is in COMMON-RELEASE-RECOVERY.md. INSTANCE-DEVTEST.md records the signed-URL fix and verified PostgreSQL TLS. INSTANCE-CLIENT-PRODUCTION.md identifies the patch and recovery requirements for the future candidate. COMMON-PERMISSIONS.md covers QA role selection. COMMON-AGENTS.md contains rule 13 for Work and Codex. Physical Commercial checks on iPhone and Android, Client v22 and Universal PWA Installation & Safari Support remain open. [Canonical photo record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/TASK-CONVERSATION-PHOTOS-V22.md)
+
+## Earlier Project Source preserved in full
+
+# Commercial v22 installed — 29 November 2026
+
+Current Commercial baseline: v22 installed, common API/Web SHA `6e1999e24e91611fb7051b8e064646bc13bc393a`, LEGACY ledger 1–22. `INSTANCE-COMMERCIAL.md` records deployments, configuration and technical acceptance. `COMMON-RELEASE-RECOVERY.md` covers the transaction, uncertain COMMIT and schema-compatible recovery. `COMMON-AI-PROJECT-CONTEXT.md` records the outcome. `COMMON-AGENTS.md` retains SIMPLICITY FIRST — PROPORTIONATE RISK. Three separate backlog objectives remain open: Commercial photos, Client Production v22 with a single executor and complete real-data/photo recovery, and Universal PWA Installation & Safari Support. [Release record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation) · [Backlog](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/06-mvp-backlog.md)
+
+## Earlier Project Source preserved in full
+
+# Commercial v22 close-out and permanent operating policy | 29 November 2026
+
+The current policy is in COMMON-AGENTS.md. COMMON-RELEASE-RECOVERY.md records the complete timeline, independent recovery, reason for stopping and the proposed single-executor strategy. INSTANCE-COMMERCIAL.md records the operational baseline. COMMON-AI-PROJECT-CONTEXT.md records the disposition. Each 29 November close-out revision retains its entire preceding source below.
+
+Canonical repository documents are AGENTS.md, docs/COMMERCIAL-V22-CLOSEOUT.md, docs/PROCEDURA-OWNERSHIP-EXTENSII-PG17.md, docs/RELEASE-ROLLBACK.md, docs/PROJECT-CURRENT-STATE.md and docs/INSTANCE-REGISTRY.md.
+
+## Earlier Project Source preserved in full
+
+# Barrel Hub / Report & Track — official Update Manager source index, 2026-11-14
+
+## Update Manager close-out and Project Sources map — 2026-11-18 (Europe/Bucharest)
+
+The accepted Desktop release is `c7457dfa306d333f10793fc34141981e499a1292` on `codex/update-manager-evidence-progress-ux`. The canonical close-out is pinned at `a0237181474255e1a1a2e0d5a9d162098256c5c6` on `codex/docs-update-manager-closeout-20261118`. The Desktop selector checks each instance and service separately against the exact active Railway deployment and a verified local receipt. All three configured catalogs displayed **Toate actualizările sunt la zi** at delivery. The read-only progress panel reports applicable stages, the latest check and SUCCESS, BLOCKED or UNKNOWN. Long-running progress and reconnect were tested in simulation. There was no active live operation during the visual delivery check. [Desktop close-out](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/tools/update-manager-browser/README.md#technical-and-operational-close-out)
+
+| Project Source | Contents and canonical reference |
+| --- | --- |
+| `COMMON-AI-PROJECT-CONTEXT.md` | Architecture, available Web/API paths, selector, progress evidence and limits. [AI orientation](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/AI-PROJECT-CONTEXT.md#update-manager-close-out--2026-11-18) |
+| `COMMON-RELEASE-RECOVERY.md` | Preflight, fresh confirmation, durable SQLite claims, no automatic replay, UNKNOWN_SUPERSEDED history and Desktop/hosted rollback boundaries. [Release and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow) |
+| `INSTANCE-DEVTEST.md` | API `56494d3`, Web `b11f5ff`, Development/Test-specific evidence and validation boundaries. [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) |
+| `INSTANCE-CLIENT-PRODUCTION.md` | API `56494d3`, Web `2bdd698`, Client-specific release and recovery evidence. [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) |
+| `INSTANCE-COMMERCIAL.md` | Native API `70ec476ccbc87f20f92b3692dec3d8181b0bf664`, iPhone Web `1b91a58c6ec763222b8a13518cacca103efb5445`, separate verified receipts and the original UNKNOWN signal history. [Commercial delivery](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#evidence-based-ux-desktop-delivery--2026-11-18) |
+
+The five mapped sources were replaced cumulatively and downloaded after reloading the project to verify SHA-256 before the old copies were retired. This index follows those five replacements. The other ten Project Sources remain outside this revision, including the engineering rules and historical handovers. Use the dated snapshots as a reading map and obtain fresh exact-instance evidence before acting. Apply each instance's recovery policy independently. The Commercial checkpoint proves archive integrity, with FULL RESTORE still unproved. [Project current state](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/PROJECT-CURRENT-STATE.md#update-manager-close-out--2026-11-18) · [Recovery limits](https://github.com/BogdanCruceru/barrels-hub/blob/a0237181474255e1a1a2e0d5a9d162098256c5c6/docs/BACKUP-RESTORE.md#commercial-v20-checkpoint--2026-11-17)
+
+The earlier dated project index follows in full. Use the close-out above for the later delivery and source map.
+
+## Commercial iPhone closeout and source map — synchronized 2026-11-15
+
+Source: `BogdanCruceru/barrels-hub`, `main`, [merged PR #2](https://github.com/BogdanCruceru/barrels-hub/pull/2), merge commit [`321b3277c7ab6bbf07303e2344d052d8b1ae8bde`](https://github.com/BogdanCruceru/barrels-hub/commit/321b3277c7ab6bbf07303e2344d052d8b1ae8bde). The relevant files read from `main` matched this immutable commit. The operation evidence is dated **2026-11-14**; this Project Sources revision is **2026-11-15**.
+
+The newest Commercial evidence is the [official Commercial final record](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/COMMERCIAL-IPHONE-WEB-PREPARATION.md), read alongside the [operational state](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/PROJECT-CURRENT-STATE.md), [instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/INSTANCE-REGISTRY.md) and [release/recovery procedure](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/RELEASE-ROLLBACK.md). Read this section before the retained earlier source maps and current-state snapshots below.
+
+| Commercial evidence | Recorded result |
+| --- | --- |
+| Web SHA | `1b91a58c6ec763222b8a13518cacca103efb5445` |
+| Web deployment | `f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd`, **SUCCESS** |
+| API baseline | `e24a1e8c81245eeaf079917c59baa5cb4422b29b`, **unchanged** |
+| Update Manager | Operation `0c4abf54-72c2-42f3-9443-767e4a722203`, **VERIFIED_SUCCESS** |
+| Dispatch / reconciliation | **1 dispatch and 1 matching reconciliation event**; no reinstallation, duplicate dispatch or rollback during final reconciliation |
+| Physical iPhone acceptance | **PASS**, separately confirmed by the Product Owner for automatic input-zoom correction |
+| Full Commercial PostgreSQL/Storage restoration | **NOT_TESTED** |
+
+### Updated Project Sources map
+
+| Existing Project Source | Relevant new official information |
+| --- | --- |
+| INSTANCE-COMMERCIAL.md | Exact Web deployment/API baseline, operation result and provenance, physical acceptance, limited Web rollback policy and retained incident/authentication history from [official Commercial final record](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/COMMERCIAL-IPHONE-WEB-PREPARATION.md) and the [registry](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/INSTANCE-REGISTRY.md) |
+| COMMON-AI-PROJECT-CONTEXT.md | Commercial result and evidence/implementation/recovery distinctions from the [AI orientation](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/AI-PROJECT-CONTEXT.md) and [operational state](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/PROJECT-CURRENT-STATE.md) |
+| COMMON-RELEASE-RECOVERY.md | `COMMERCIAL_IPHONE_WEB_ROLLBACK_V1`, exact baseline/candidate pair, NOT_TESTED full restore and preserved authorization/reconciliation safeguards from the [release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/RELEASE-ROLLBACK.md) |
+| 00-PROJECT-SOURCES-INDEX.md | Final Commercial state and links to the published PR #2 sources and the four updated mirrors |
+
+These four files require revision because their previous snapshots still described Commercial installation as unvalidated. The other **12 existing Project Sources remain unchanged** in this four-file synchronization, including `INSTANCE-DEVTEST.md`, `INSTANCE-CLIENT-PRODUCTION.md`, `COMMON-AGENTS.md`, `COMMON-ARCHITECTURE.md`, `COMMON-PERMISSIONS.md` and the historical/work handovers. No file is renamed and no separate Project Source is added for the new GitHub Commercial record; its relevant information is incorporated into the existing mirrors above.
+
+The official [repository engineering rules](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/AGENTS.md) also narrows the old Commercial-unvalidated statement to the exact successful iPhone operation. The unchanged `COMMON-AGENTS.md` snapshot retains its earlier dated Commercial status; use this newer closeout and `INSTANCE-COMMERCIAL.md` for that exact operation while retaining all compatible engineering/protection rules.
+
+### Preservation and evidence boundaries
+
+The [official Commercial final record](https://github.com/BogdanCruceru/barrels-hub/blob/321b3277c7ab6bbf07303e2344d052d8b1ae8bde/docs/COMMERCIAL-IPHONE-WEB-PREPARATION.md) distinguishes operator-confirmed deployment/API status and physical acceptance from the source closeout's independent read-only SQLite observation at `2026-11-14T21:15:53.319Z`. The durable event records the outcome, receipt and evidence digest; it does not contain individual HTTP traces or physical-device acceptance. This synchronization reads published documentation and Project Sources only; it repeats no live authentication, reconciliation, provider inspection, application test or journal query.
+
+**Scope and historical precedence:** the final result supersedes earlier Commercial “unvalidated” or pending statements below **only for this exact iPhone Web operation**. Those statements, earlier deployment/backup/acceptance records and the complete previous source content remain retained with their original dates. Other Commercial releases still need their own evidence, recovery and exact-target authorization. Development/Test and Client Production records, bindings, rules and recovery limits are unchanged. Existing compatible permanent rules and the common distribution/reconciliation workflow remain in force.
+
+The limited Commercial Web rollback exception does not certify full PostgreSQL/Storage recovery or other releases. The prior authorization incident and failed authentication attempt remain in `INSTANCE-COMMERCIAL.md` and `COMMON-RELEASE-RECOVERY.md`; the final success does not retroactively authorize an earlier out-of-scope dispatch.
+
+PR #2 publication is complete, verified independently of the source document's earlier preparation-stage **PENDING** wording. This Project Sources synchronization preserves separate original backups, uploads the revised file before removing its old attachment, and requires page reload plus download/SHA-256 comparison before each old-copy removal. A Library copy alone is not a Project Sources update.
+
+---
+
+## Earlier source revision — retained with original dates
+
+The complete pre-sync content follows without removal or rewriting. Apply the scoped Commercial closeout above when interpreting older Commercial status statements.
+
+
+**Cumulative Project Sources revision: 2026-11-14.** Official source: `BogdanCruceru/barrels-hub`, branch `main`, merge commit [`2adbc22e417fe15f135520d7dc5bece01bbf391e`](https://github.com/BogdanCruceru/barrels-hub/commit/2adbc22e417fe15f135520d7dc5bece01bbf391e), [merged PR #1](https://github.com/BogdanCruceru/barrels-hub/pull/1). This revision was prepared from the documents at that immutable commit.
+
+The dated policy and operation records in this addendum supersede conflicting older distribution/status statements only within their stated scope. All pre-sync source content is retained unchanged below; its historical headings such as “current” or “latest” do not establish live state. This is a documentation synchronization, with no new infrastructure/application verification, deployment, credential change or SQLite-journal operation. Published documentation is distinct from updater code, Desktop installation and release authorization.
+
+## Current distribution policy and evidence
+
+Update Manager is the preferred standard only for the instances and changes it supports and finds eligible. Development/Test is the normal first-validation target. Exact candidate/target, compatibility, current configuration, recovery and explicit live-operation authorization remain required. The canonical procedure is mirrored in `COMMON-RELEASE-RECOVERY.md` from the [official distribution and reconciliation procedure](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow); blocked or unsupported classes do not become eligible by choosing manual deployment.
+
+| Instance | Published dated operation evidence | Interpretation |
+| --- | --- | --- |
+| Development/Test | Result-only reconciliation on 2026-11-12: operation `731d5ed2-e32c-4a66-8c35-8d0bcc6dc80e`, Web `b11f5ff60486771beafc87734e4f55bef94d020d`, deployment `6295f3fd-6144-4455-a10b-a34a9009f9bc`; API `ef323e859a961782b859a0b871447852e2a8b648` | VERIFIED_SUCCESS for that operation, including scoped authenticated smoke; reconciliation dispatched no new deployment |
+| Client Production | Exact iPhone Web operation on 2026-11-14: Web `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`; API `155039f0f8dc0459cdfb87ae109901376e760b7f` | VERIFIED_SUCCESS; ordinary LOGIN, /api/v1/me, Web/health/authenticated smoke passed; separate physical iPhone acceptance; one dispatch and one reconciliation |
+| Commercial | Live installation through Update Manager unvalidated | Separate instance; no inferred general eligibility or inherited recovery exception |
+
+These are dated exact-operation records, not fresh current deployment or schema observations. Neither previous VERIFIED_SUCCESS nor Client physical acceptance certifies the latest simplified graphical flow end to end. Local UI/progress implementation `69828623394ac1667f747f2806f17e91c9b1a046` is distinct from the installed Desktop version. Workflow availability/local tests alone do not establish approved exact-candidate CI coverage. Complete Client PostgreSQL/Vault/Storage recovery remains uncertified.
+
+## Updated source map
+
+| Existing Project Source | Official material integrated at the pinned main commit |
+| --- | --- |
+| COMMON-AGENTS.md | [AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/AGENTS.md); supported-update priority and exact-action safety rules |
+| COMMON-AI-PROJECT-CONTEXT.md | [docs/AI-PROJECT-CONTEXT.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/AI-PROJECT-CONTEXT.md); [docs/PROJECT-CURRENT-STATE.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/PROJECT-CURRENT-STATE.md); orientation, recorded evidence and implementation limits |
+| COMMON-RELEASE-RECOVERY.md | [docs/RELEASE-ROLLBACK.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/RELEASE-ROLLBACK.md); complete development/validation/installation/reconciliation/recovery procedure |
+| INSTANCE-DEVTEST.md | [docs/INSTANCE-REGISTRY.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/INSTANCE-REGISTRY.md); [dated operation evidence and limitations](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/PROJECT-CURRENT-STATE.md); DevTest-specific binding, exact operation and eligibility limits |
+| INSTANCE-CLIENT-PRODUCTION.md | [official instance bindings and protection](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/INSTANCE-REGISTRY.md); [dated operation evidence and limitations](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/PROJECT-CURRENT-STATE.md); [docs/RELEASE-ROLLBACK.md](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/RELEASE-ROLLBACK.md); exact Client patch/recovery exception and data protection |
+| INSTANCE-COMMERCIAL.md | [official instance bindings and protection](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/INSTANCE-REGISTRY.md); [dated operation evidence and limitations](https://github.com/BogdanCruceru/barrels-hub/blob/2adbc22e417fe15f135520d7dc5bece01bbf391e/docs/PROJECT-CURRENT-STATE.md); unsupported live-installation boundary |
+| 00-PROJECT-SOURCES-INDEX.md | Cross-reference of all five official documents and these seven cumulative mirrors |
+
+`COMMON-ARCHITECTURE.md`, `COMMON-PERMISSIONS.md` and the other historical/work handover sources remain unchanged by this seven-file synchronization. Their dated records do not override the newer scoped policy/evidence above.
+
+## Publication scope and preservation
+
+PR #1 published five documentation files; it transferred no application/updater implementation and installed no launcher. Its source documentation commit is `607e7213f7ade1e766a41e1d9092d5d4d267cf04`; the previous main base `bc80afd43c812eece810c6783eccfe8040e8cb5d` lacked those five documents and the full Update Manager implementation. Real repository/infrastructure state remains authoritative.
+
+All seven original Project Source downloads are retained outside the project. For each replacement, upload the cumulative version in Project Sources, reload, download and match SHA-256 before removing the old attachment. A Library copy alone does not update Project Sources. The retained source below preserves all earlier release and migration history.
+
+---
+
+# Preserved pre-sync Project Source — historical content
+
+The complete original source follows unchanged. Read dated records with the scoped precedence and evidence limits in the 2026-11-14 addendum above. Compatible permanent product, engineering and protection rules continue to apply.
+
+# Barrel Hub / Report & Track — Project Sources index
+
+## Development/Test iPhone Web release — 2026-11-09
+
+The Development/Test Web service was deployed from codex/approval-no-self-20261030 at f2b73e6992f38c5693dbb401bc4f339f3b630551 (Railway deployment 026bfd7e-917b-482b-a0aa-a10165a825b1, SUCCESS). Its API was not redeployed and remains at ef323e859a961782b859a0b871447852e2a8b648. This later DevTest-only observation supersedes the earlier equal-Web/API-SHA snapshot below for the Web deployment; the 2026-11-05 schema and the dated Client Production and Commercial evidence remain preserved and require fresh verification before operations.
+
+The Product Owner confirms physical iPhone Safari and installed PWA PASS for focus without automatic zoom. Local evidence: 138 focused regressions and 32 browser checks PASS, plus Web typecheck and build PASS. Browser coverage used Android/desktop emulation and simulated iOS-rule activation in desktop WebKit; physical acceptance does not independently certify pinch zoom. No API, DB schema, permissions or infrastructure change was made for this release.
+
+Read INSTANCE-DEVTEST.md for the scope and COMMON-RELEASE-RECOVERY.md for the Web rollback boundary. The complete [release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/bde947ac598ba3a8e9ce1ddbf86fec9e36dceded/docs/IOS-INPUT-ZOOM-DEVTEST-RELEASE-20261109.md) is pinned to the separate documentation commit bde947ac598ba3a8e9ce1ddbf86fec9e36dceded; this documentation does not authorize a deployment or promotion.
+
+## Current orientation — 2026-11-06
+
+This package supersedes the 2026-10-22 consolidated snapshots for current operational facts. Historical sections below and the separate 2026-10-27 current-state source are dated evidence, not current runtime truth. Verify providers before any operation. On 2026-11-05 Railway API/Web SHAs were Dev/Test ef323e859a961782b859a0b871447852e2a8b648, Client Production 155039f0f8dc0459cdfb87ae109901376e760b7f and Commercial e24a1e8c81245eeaf079917c59baa5cb4422b29b; all three schemas were v20 by dated evidence. The instances are separate. Commercial uses Report & Track branding, strict verified TLS and LEGACY v20 startup verification; functional acceptance and Push delivery remain incomplete. Client checkpoint/restore limits are in INSTANCE-CLIENT-PRODUCTION.md. This snapshot is not authorization to deploy, migrate, or alter credentials. Repository docs commit: d190af07db721444d2b5ded641e42c5492ae55be.
+
+---
+Historical material retained below; earlier current-state statements are superseded by the dated section above.
+
+
+**Consolidated update: 2026-10-22.** Read this file first. The original nine-file snapshot was prepared 2026-10-04 and documented the accepted v18 releases. This update retains its historical facts and adds dated, Product Owner/Codex-reported evidence through 2026-10-22. **It is not an independent fresh Railway/Supabase/Git audit.** Verify live state before any operation.
+
+## Product and protection boundaries
+
+Barrel Hub / Report & Track manages operational Requests, Tasks, Locations, Divisions, reporting, assignment, execution, blockage, managerial review, Inbox, and follow-up. A shared codebase serves **three isolated instances** with separate deployments, PostgreSQL, Storage where enabled, secrets and domains; no shared customer database/multitenancy is implied.
+
+**Client Production data and Storage are critical.** Development/Test is the experimental environment, currently used solely by the Product Owner and with test data; Commercial is separate and presently has only test/demo data by operator report. This does not reduce baseline security, isolation, or the need to verify the actual target. Work in Development/Test does not authorize any change to Client Production or Commercial.
+
+## Reading map
+
+| File | Read for |
+|---|---|
+| COMMON-AGENTS.md | Engineering + Work-first workflow, autonomy, approval and safety gates |
+| COMMON-AI-PROJECT-CONTEXT.md | Product, B/C1/C2 and later workload/reminder flows, UX direction |
+| COMMON-ARCHITECTURE.md | Shared code/data/notifications and schema additions |
+| COMMON-PERMISSIONS.md | Roles, scopes, Inbox and notification authorization |
+| COMMON-RELEASE-RECOVERY.md | Controlled releases, migrations, recovery and branch safety |
+| INSTANCE-DEVTEST.md | Current reported v20 state, Web Push status, local UX work, blockers |
+| INSTANCE-CLIENT-PRODUCTION.md | Protected Client production, last accepted v18 reference |
+| INSTANCE-COMMERCIAL.md | Separate commercial instance, last accepted v18 reference |
+
+## Most recent reported state (not independently audited)
+
+| Instance | Reported application/release | DB schema | State / confidence |
+|---|---|---|---|
+| **Development/Test**, Railway `talented-wisdom`, Supabase `ogjorcenpvkrknjvarve` | API hotfix `b5510fba5ccca9dcc7120486a7cd9a0a7330ee34` deployed; existing Web retained from preceding release | **LEGACY v20** | Hosted API/Web online and authenticated Inbox route HTTP 200 at hotfix acceptance; reminder generation enabled and E2E Inbox tests PASS; Push delivery disabled. Evidence from Codex/Product Owner Oct 2026; runtime should be rechecked before another change |
+| **Client Production** / Owners | `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c` | v18 at **2026-10-04 accepted snapshot** | Protected. No changes reported by Oct 2026 Development/Test work. Do not claim fresh live SHA/schema without verification |
+| **Commercial** / Report & Track | `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2` | v18 at **2026-10-04 accepted snapshot** | Separate; no changes reported by recent tests. Current runtime must be checked before any operation |
+
+### Current Development/Test development vs deployment (keep distinct)
+
+- **Hosted:** Inbox route hotfix `b5510fba...`, schema LEGACY v20, reminder generation ON; Web Push delivery OFF; Edge Rules ON; GitHub autodeploy OFF; attachment processing/cleanup OFF. Automatic Web Push was not accepted or enabled. Client/Commercial untouched.
+- **Local UX:** branch `codex/ux-workflow-simplification`, commit `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`; 398 reported tests PASS (10 Chromium), typecheck/build PASS, working tree clean at that checkpoint. **Not pushed, not deployed or manually accepted on physical devices.** Visual review of 48 real Chromium screenshots found excessive scrolling and a mobile ACK below the fold. Next proposed slice UX-2: compacting and prioritizing controls.
+- **Local Web Push:** experimental recipient filter commit `825d823` remains **not deployed**; do not accidentally include it in another release. Separate local docs/checkpoints include `e40e8c8` (Web Push pause) and `d90387f` (Inbox acceptance). Verify branch graph and exact changes before selecting a release source.
+- **Railway:** UI showed “Deploys have been paused temporarily” when Codex last checked on 2026-10-20. **This is a dated blocker, not a claim that it remains active today.** Recheck before hosted changes, without repeated unnecessary deployment attempts.
+
+## Primary UX conclusion (Product Owner + Work visual review, Oct 2026)
+
+The new design makes information clearer but increases vertical scrolling in some views. Captured comparison heights on mobile: Tasks +21%, Inbox +6%, Managerial Workload +31%, Task detail +11%; on desktop: Tasks +19%, Inbox +8%, Workload +46%, Task detail +9%. These figures describe the captured scenarios, **not** universal runtime performance or layout measurements.
+
+Next **Slice UX-2** priority: show eligible “Confirmă preluarea” above mobile fold while retaining description; compact Task and Workload cards without reducing 44px tap targets; put Inbox “Necesită acțiune” before “Informări”; fix desktop navigation overlay; retain successful simplified Requests design. No new backend/schema change. Real device acceptance remains pending. See COMMON-AI-PROJECT-CONTEXT.md and Work handover file accompanying the update package.
+
+## Authority, freshness and workflow
+
+**ChatGPT Work is preferred for future end-to-end sessions**: inspect available browser, local workspace, connected repo/provider files and evidence; carry out approved low-risk analysis/local edits/tests/documentation within the authorized scope. Codex can remain a code executor when materially useful, but the Product Owner should not be asked to manually ferry prompts, captures, or updates that Work can perform directly.
+
+**Project Sources are a dated mirror, not the source of truth.** Actual Git/branch/worktree, deployed services, DB schema and provider configuration override snapshots. Update repository docs first when applicable, then mirror changes to these Project Sources and confirm replacement; creating a local ZIP or Library copy alone does not replace Project Sources. Do not imply Project Sources have been updated until the Project interface confirms the nine current files are replaced or explicitly versioned.
+
+Analysis/local UI changes do not authorize production writes, migrations, credential/config edits, branch pushes, hosting or backups/restores. Request separate explicit Product Owner approval for sensitive and hosted operations. Never remove existing source files without verifying the new versions and preserving a recovery copy.
+
+## 2026-11-19 — Supabase monitoring and Inbox backlog
+
+See `COMMON-RELEASE-RECOVERY.md` for release monitoring and `COMMON-AI-PROJECT-CONTEXT.md` for the November observations and proposed Inbox optimizations. The canonical [release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/0f9286521d652bcb96fef01113b8bcc00dc9a0e3/docs/RELEASE-ROLLBACK.md#supabase-usage-monitoring) and [technical backlog](https://github.com/BogdanCruceru/barrels-hub/blob/0f9286521d652bcb96fef01113b8bcc00dc9a0e3/docs/06-mvp-backlog.md#backlog-tehnic-pentru-inbox) were integrated in [PR #3](https://github.com/BogdanCruceru/barrels-hub/pull/3).
+
+
+## Accepted v21 baseline and recovery on 20 November 2026
+
+The three INSTANCE files now cover the accepted v21 deployments. COMMON-AI-PROJECT-CONTEXT records the Task and Push acceptance. COMMON-RELEASE-RECOVERY records the independently restored Client and Commercial backups, the Development/Test decision and target-specific rollback. [Verified instance bindings and deployments](https://github.com/BogdanCruceru/barrels-hub/blob/aa90cb7be8d0d6687e43883dd2d2b3dc485358b0/docs/INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026) · [Product Owner acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/aa90cb7be8d0d6687e43883dd2d2b3dc485358b0/docs/PROJECT-CURRENT-STATE.md#accepted-task-workflows-on-20-november-2026) · [Archive verification and code rollback](https://github.com/BogdanCruceru/barrels-hub/blob/aa90cb7be8d0d6687e43883dd2d2b3dc485358b0/docs/RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback)
+
+The Supabase monitoring procedure and the dated Inbox optimization backlog remain in the cumulative source set. [Supabase monitoring](https://github.com/BogdanCruceru/barrels-hub/blob/aa90cb7be8d0d6687e43883dd2d2b3dc485358b0/docs/RELEASE-ROLLBACK.md#supabase-usage-monitoring) · [Inbox backlog](https://github.com/BogdanCruceru/barrels-hub/blob/aa90cb7be8d0d6687e43883dd2d2b3dc485358b0/docs/06-mvp-backlog.md#backlog-tehnic-pentru-inbox)
+
+
+## Development/Test v22 close-out — 26 November 2026
+
+Development/Test v22, the physical PWA and Railway native drain are accepted. Client Production and Commercial remain on their accepted v21 baselines. The canonical documents were merged in [PR #5](https://github.com/BogdanCruceru/barrels-hub/pull/5).
+
+| Project Sources | Canonical material |
+| --- | --- |
+| INSTANCE-DEVTEST.md | [Registry, deployments and digests](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/INSTANCE-REGISTRY.md) and [checkpoint, migration and exceptions](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/DEVTEST-CONSOLIDATED-V22.md). |
+| INSTANCE-CLIENT-PRODUCTION.md and INSTANCE-COMMERCIAL.md | [Per-instance promotion, complete recovery and rollback requirements](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RELEASE-ROLLBACK.md). |
+| COMMON-AI-PROJECT-CONTEXT.md | [Scope and observed acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/PROJECT-CURRENT-STATE.md). |
+| COMMON-ARCHITECTURE.md | [Photo architecture](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/TASK-CONVERSATION-PHOTOS-V22.md) and [PWA protocol](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/PWA-AUTOMATIC-UPDATES.md). |
+| COMMON-PERMISSIONS.md | [LEGACY ACL preflight and operator boundary](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/DEVTEST-CONSOLIDATED-V22.md) and [photo access](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/TASK-CONVERSATION-PHOTOS-V22.md). |
+| COMMON-RELEASE-RECOVERY.md | [Native drain](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RAILWAY-NATIVE-API-DRAIN.md), [rollback and future checkpoint gates](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RELEASE-ROLLBACK.md). |
+
+Hosted background polling and billed egress improvement remain inconclusive. Observe the next real hosted two-build PWA handoff. The post-release PostgreSQL restore used local ciphertext. Independent Drive download remains unverified.
+
+Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).
