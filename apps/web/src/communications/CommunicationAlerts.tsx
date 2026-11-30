@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CommunicationSignal } from "@barrels/contracts";
 import { pushNotificationOptions, pushNotificationTitle } from "../push-payload";
 import { claimCommunicationSignal } from "./communication-signal";
-import { prepareCommunicationAudio, playCommunicationTone } from "./communication-tone";
+import { communicationAudioReady, prepareCommunicationAudio, playCommunicationTone } from "./communication-tone";
 
 export function CommunicationAlerts({
   signal,
@@ -24,11 +24,11 @@ export function CommunicationAlerts({
     const unlock = () => {
       if (!document.hidden) void prepareCommunicationAudio();
     };
-    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("click", unlock, true);
     window.addEventListener("keydown", unlock);
     document.addEventListener("visibilitychange", reset);
     return () => {
-      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("click", unlock, true);
       window.removeEventListener("keydown", unlock);
       document.removeEventListener("visibilitychange", reset);
     };
@@ -42,7 +42,9 @@ export function CommunicationAlerts({
     }
     if (!signal || last.current === signal.id || Date.parse(signal.at) <= baseline.current) return;
     let active = true;
-    const eligible = () => active && !document.hidden && document.hasFocus();
+    // A visible, audio-enabled recipient window can be beside the sender's focused window.
+    // The shared receipt still selects a single presenter across windows and Push.
+    const eligible = () => active && !document.hidden && (document.hasFocus() || communicationAudioReady());
     void (async () => {
       // A local subscription uses the same system notification/tag and sound as the
       // worker. Other devices subscribed for this user do not disable in-page audio.

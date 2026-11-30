@@ -3,13 +3,42 @@ import { expect, it, vi } from "vitest";
 import { enableReactActEnvironment, mountReact } from "../test/mounted-react";
 import { CommunicationAlerts } from "./CommunicationAlerts";
 import { claimCommunicationSignal } from "./communication-signal";
-import { playCommunicationTone } from "./communication-tone";
+import { communicationAudioReady, playCommunicationTone } from "./communication-tone";
 
 vi.mock("./communication-signal", () => ({ claimCommunicationSignal: vi.fn() }));
 vi.mock("./communication-tone", () => ({
   prepareCommunicationAudio: vi.fn(),
+  communicationAudioReady: vi.fn(() => false),
   playCommunicationTone: vi.fn(),
 }));
+
+it("presents a new message once in an audio-enabled visible window beside another session", async () => {
+  const restore = enableReactActEnvironment();
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const enabled = vi.mocked(communicationAudioReady).mockReturnValue(true);
+  const claim = vi.mocked(claimCommunicationSignal).mockResolvedValue("first");
+  const at = (second: number) => new Date(2026, 0, 1, 10, 0, second).toISOString();
+  const signal = { id: "incoming", key: "incoming", conversationId: "thread", at: at(2) };
+  const view = await mountReact(<CommunicationAlerts checkedAt={at(1)} />);
+  try {
+    enabled.mockReturnValue(false);
+    await view.rerender(<CommunicationAlerts signal={signal} checkedAt={at(3)} />);
+    expect(claim).not.toHaveBeenCalled();
+    enabled.mockReturnValue(true);
+    await view.rerender(<CommunicationAlerts signal={signal} checkedAt={at(4)} />);
+    expect(playCommunicationTone).toHaveBeenCalledOnce();
+    expect(view.container.textContent).toBe("Mesaj nou în Informări");
+    hasFocus.mockReturnValue(true);
+    await view.rerender(<CommunicationAlerts signal={signal} checkedAt={at(5)} />);
+    expect(playCommunicationTone).toHaveBeenCalledOnce();
+  } finally {
+    await view.unmount();
+    vi.clearAllMocks();
+    enabled.mockReturnValue(false);
+    vi.restoreAllMocks();
+    restore();
+  }
+});
 
 it("shares the Push group with the worker and avoids replay on mount, repeat, or worker-first delivery", async () => {
   const restore = enableReactActEnvironment();

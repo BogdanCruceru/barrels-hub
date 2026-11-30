@@ -1,10 +1,13 @@
-// Uses the short two-note Inbox sound from the project's notifications.ts.
+// Keep the two pitches of the project's Inbox chime.
 let audio: AudioContext | undefined;
+export function communicationAudioReady(): boolean {
+  return audio?.state === "running";
+}
 export async function prepareCommunicationAudio() {
   try {
     if (!window.AudioContext) return;
-    audio ??= new window.AudioContext();
-    if (audio.state === "suspended") await audio.resume();
+    if (!audio || audio.state === "closed") audio = new window.AudioContext();
+    if (audio.state !== "running") await audio.resume();
   } catch {
     /* The browser or the device can keep audio disabled. */
   }
@@ -17,10 +20,12 @@ export function playCommunicationTone() {
       now = audio.currentTime;
     oscillator.type = "sine";
     oscillator.frequency.setValueAtTime(880, now);
-    oscillator.frequency.setValueAtTime(1175, now + 0.11);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+    oscillator.frequency.setValueAtTime(1175, now + 0.14);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    // Sustain both notes before the release, including the second pitch.
+    gain.gain.setValueAtTime(0.16, now + 0.26);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
     oscillator.connect(gain);
     gain.connect(audio.destination);
     oscillator.onended = () => {
@@ -28,7 +33,7 @@ export function playCommunicationTone() {
       gain.disconnect();
     };
     oscillator.start();
-    oscillator.stop(now + 0.27);
+    oscillator.stop(now + 0.35);
   } catch {
     /* Visual indicators remain available when audio is interrupted. */
   }
