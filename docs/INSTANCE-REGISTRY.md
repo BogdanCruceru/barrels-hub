@@ -6,6 +6,8 @@ The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map
 
 On 1 December 2026 the compact chat Web reached `6ae21fb154db5c7036dc28fcc461cc0152683ed1` in Railway deployment `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429`, build `6fad3992-f2e1-49e2-8404-b87e0d951283`. API continues to serve the following 30 November deployment on LEGACY v23. [Compact chat checks](PROJECT-CURRENT-STATE.md#compact-mobile-chat-on-1-december-2026)
 
+The Product Owner accepted Compact Mobile Chat on Android 9/9 and iPhone 9/9. Across the original release (14/14 per platform), the PDF and notification patch (7/7 per platform) and Compact Mobile Chat, Development/Test physical acceptance closed at **60/60 PASS**.
+
 On 30 November 2026 the Development/Test API and Web reached `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23, ledger 1–23. The API deployment is `fbe6244f-9cad-4f43-b777-bb4d0cefab35` and the Web deployment is `e717d22b-646b-4a58-b0d1-06db35d1da35`. Each served one running replica. Web uses the Barrel Hub brand profile. [Verification](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
 
 The original v23 installation served `22050325523fdcecf4e295b5493e9734e5027c8e` on API `d83350a3-b12e-4d68-8bc5-fc153efad484` and Web `6e020044-d370-46f4-a208-0a5d6c90ca8c`. The Product Owner confirmed Android 14/14 and iPhone 14/14 on that baseline.
