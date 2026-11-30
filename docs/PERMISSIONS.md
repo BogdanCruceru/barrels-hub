@@ -2,7 +2,7 @@
 
 ## Informări · local v23
 
-Any active colleague can select other active colleagues. Reading a general thread or signing a media URL requires active participation. Only the active creator can add participants. [Authorization and data model](RELEASE-B-INFORMARI-v23.md#date-și-autorizare).
+Any active colleague can select other active colleagues. Reading a general thread or signing a media URL requires active participation. Only the active creator can add participants or request individual unread status and its recipient summary. Other participants can request the ordinary list of names. [Authorization and data model](RELEASE-B-INFORMARI-v23.md#date-și-autorizare).
 
 ## Private conversation photos · local v22
 

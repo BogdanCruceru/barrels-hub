@@ -11,6 +11,7 @@ import {
   communicationPreference,
   communicationPreview,
   type DirectoryPerson,
+  type ParticipantReadPage,
   type CommunicationSummary,
   type CommunicationMessage,
 } from "@barrels/contracts";
@@ -153,6 +154,28 @@ export class CommunicationService {
           [id, offset],
         )
       ).rows;
+    });
+  }
+  participantReadPage(user: string, id: string, offset: number) {
+    return this.asUser(user, async (tx) => {
+      const conversation = await access(tx, id, user);
+      if (conversation.creator_id !== user) throw new ForbiddenException();
+      // Keep the page and the all-recipient summary on the same database snapshot.
+      const result = await tx.query<ParticipantReadPage>(
+        `WITH members AS MATERIALIZED (
+          SELECT p.user_id AS id, u.display_name AS name, EXISTS (
+            SELECT FROM communication_messages m WHERE m.conversation_id=p.conversation_id
+            AND m.seq>p.last_read_seq AND m.author_id<>p.user_id
+          ) AS "hasUnread"
+          FROM communication_participants p JOIN users u ON u.id=p.user_id
+          WHERE p.conversation_id=$1
+        ), page AS (SELECT * FROM members ORDER BY name,id LIMIT 30 OFFSET $2)
+        SELECT (SELECT coalesce(jsonb_agg(to_jsonb(page) ORDER BY name,id),'[]'::jsonb) FROM page) AS people,
+          count(*) FILTER (WHERE id<>$3)::int AS recipients,
+          count(*) FILTER (WHERE id<>$3 AND NOT "hasUnread")::int AS "upToDate" FROM members`,
+        [id, offset, user],
+      );
+      return result.rows[0]!;
     });
   }
   history(user: string, id: string, before: number, after: number) {

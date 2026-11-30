@@ -281,27 +281,52 @@
   color: var(--comm-ink);
   margin: 0 0 4px;
 }
-.communication-options-trigger {
+.communication-thread .secondary.communication-options-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  gap: 8px;
+  gap: 4px;
   min-width: 44px;
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 0.875rem;
+  font-weight: 600;
   line-height: 1.2;
 }
 .communication-options-dots {
-  font-size: 1.3rem;
-  font-weight: 800;
+  font-size: 1rem;
+  font-weight: 700;
   line-height: 1;
 }
-.communication-options-caret {
-  font-size: 0.82rem;
+@media (max-width: 680px), (pointer: coarse) {
+  .communication-thread .secondary.communication-options-trigger {
+    min-height: 44px;
+  }
 }
-.communication-options-trigger[aria-expanded="true"] .communication-options-caret {
-  transform: rotate(180deg);
+.communication-read-summary p {
+  margin: 4px 0 10px;
+  color: var(--comm-muted);
+  font-size: 0.875rem;
+}
+.communication-member-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.communication-member-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--comm-border);
+  overflow-wrap: anywhere;
+}
+.communication-member-status {
+  flex: none;
+  color: var(--comm-ink);
+  font-size: 0.875rem;
 }
 .communication-options-trigger:focus-visible {
   outline: 3px solid var(--comm-accent);

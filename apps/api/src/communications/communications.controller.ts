@@ -73,8 +73,11 @@ export class CommunicationsController {
     @CurrentPrincipal() user: AuthPrincipal,
     @Param("id", ParseUUIDPipe) id: string,
     @Query("offset") offset?: string,
+    @Query("readStatus") readStatus?: string,
   ) {
-    return this.service.members(user.userId, id, page(offset));
+    return readStatus === "1"
+      ? this.service.participantReadPage(user.userId, id, page(offset))
+      : this.service.members(user.userId, id, page(offset));
   }
   @Get(":id/messages")
   @Header("Cache-Control", "private, no-store")

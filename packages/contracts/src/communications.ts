@@ -62,6 +62,11 @@ export interface DirectoryPerson {
   id: string;
   name: string;
 }
+export interface ParticipantReadPage {
+  people: (DirectoryPerson & { hasUnread: boolean })[];
+  recipients: number;
+  upToDate: number;
+}
 export interface CommunicationPreview {
   people: DirectoryPerson[];
   total: number;

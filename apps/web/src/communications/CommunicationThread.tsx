@@ -8,6 +8,7 @@ import type {
   CommunicationMessage,
   CommunicationSummary,
   DirectoryPerson,
+  ParticipantReadPage,
   MediaItem,
 } from "@barrels/contracts";
 import { ApiError, communicationApi } from "../api";
@@ -239,7 +240,7 @@ export function CommunicationThread({
             >
               <button
                 type="button"
-                className="primary communication-options-trigger"
+                className="secondary compact communication-options-trigger"
                 aria-label="Opțiuni"
                 aria-expanded={optionsOpen}
                 aria-haspopup="menu"
@@ -247,10 +248,7 @@ export function CommunicationThread({
                 <span aria-hidden="true" className="communication-options-dots">
                   ⋮
                 </span>
-                Opțiuni{" "}
-                <span className="communication-options-caret" aria-hidden="true">
-                  ▾
-                </span>
+                Opțiuni
               </button>
             </Dropdown>
           </div>
@@ -310,7 +308,13 @@ export function CommunicationThread({
                       ]}
                     />
                   )}
-                  <Archive key={pane} token={token} id={id} kind={pane} />
+                  <Archive
+                    key={pane}
+                    token={token}
+                    id={id}
+                    kind={pane}
+                    creatorId={userId === detail.creator ? userId : undefined}
+                  />
                 </>
               )
             )}
@@ -397,32 +401,36 @@ function Archive({
   token,
   id,
   kind,
+  creatorId,
 }: {
   token: string;
   id: string;
+  creatorId?: string;
   kind: "members" | "PHOTO" | "PDF";
 }) {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0),
-    [people, setPeople] = useState<DirectoryPerson[]>([]),
+    [participants, setParticipants] = useState<DirectoryPerson[] | ParticipantReadPage>([]),
     [media, setMedia] = useState<MediaItem[]>([]),
     [error, setError] = useState("");
   useEffect(() => {
     const a = new AbortController();
     setLoading(true);
-    setPeople([]);
+    setParticipants([]);
     setMedia([]);
     setError("");
     const suffix = "offset=" + page * 30;
     const req =
       kind === "members"
-        ? communicationApi<DirectoryPerson[]>(
+        ? communicationApi<DirectoryPerson[] | ParticipantReadPage>(
             token,
-            "/" + id + "/participants?" + suffix,
+            "/" + id + "/participants?" + suffix + (creatorId ? "&readStatus=1" : ""),
             undefined,
             undefined,
             a.signal,
-          ).then(setPeople)
+          ).then((result) => {
+            if (!a.signal.aborted) setParticipants(result);
+          })
         : communicationApi<MediaItem[]>(
             token,
             "/" + id + "/media?kind=" + kind + "&" + suffix,
@@ -438,7 +446,11 @@ function Archive({
         if (!a.signal.aborted) setLoading(false);
       });
     return () => a.abort();
-  }, [token, id, kind, page]);
+  }, [token, id, kind, page, creatorId]);
+  const statuses = creatorId && !Array.isArray(participants) ? participants : undefined;
+  const people: (DirectoryPerson & { hasUnread?: boolean })[] = Array.isArray(participants)
+    ? participants
+    : participants.people;
   return (
     <>
       {loading && <p role="status">Se încarcă…</p>}
@@ -451,11 +463,34 @@ function Archive({
       )}
       {error && <p role="alert">{error}</p>}
       {kind === "members" ? (
-        <ul>
-          {people.map((p) => (
-            <li key={p.id}>{p.name}</li>
-          ))}
-        </ul>
+        <>
+          {statuses && (
+            <div className="communication-read-summary">
+              <strong>
+                Destinatari la zi · {statuses.upToDate} din {statuses.recipients}
+              </strong>
+              <p>
+                La zi înseamnă că nu sunt mesaje necitite de la ceilalți. Pentru participanții
+                adăugați ulterior, se iau în calcul mesajele de la adăugare.
+              </p>
+            </div>
+          )}
+          <ul className="communication-member-list">
+            {people.map((p) => (
+              <li key={p.id}>
+                <span>
+                  {p.name}
+                  {statuses && p.id === creatorId && <small> · Creator</small>}
+                </span>
+                {statuses && (
+                  <span className="communication-member-status">
+                    {p.hasUnread ? "Mesaje necitite" : "La zi"}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       ) : (
         <CommunicationFiles token={token} id={id} items={media} />
       )}

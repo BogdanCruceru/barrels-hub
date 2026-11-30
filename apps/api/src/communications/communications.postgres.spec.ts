@@ -152,6 +152,56 @@ describe.skipIf(!source)("Release B · PostgreSQL privat", () => {
     ]);
     expect(await service.members(peer, id, 0)).toHaveLength(4);
   });
+  it("restricts nominal unread status to the creator and counts recipients across pages", async () => {
+    const recipients = ids.slice(1, 34);
+    const { id } = await thread(named(...recipients));
+    const late = ids[40]!;
+    await expect(service.participantReadPage(late, id, 0)).rejects.toMatchObject({ status: 404 });
+    await expect(service.participantReadPage(executive, id, 0)).rejects.toMatchObject({
+      status: 403,
+    });
+    for (const person of await service.members(executive, id, 0)) {
+      expect(Object.keys(person).sort()).toEqual(["id", "name"]);
+    }
+    const readPage = (offset = 0) => service.participantReadPage(owner, id, offset);
+    expect(await readPage()).toMatchObject({ upToDate: 0, recipients: 33 });
+    await service.preferences(peer, id, { readThrough: 1, muted: true, archived: true });
+    await service.publish(peer, id, {
+      kind: "REPLY",
+      operationId: randomUUID(),
+      body: "Răspuns",
+      media: [],
+    });
+    const [first, second, emptyPage] = await Promise.all([readPage(), readPage(30), readPage(60)]);
+    for (const page of [first, second, emptyPage])
+      expect(page).toMatchObject({ upToDate: 1, recipients: 33 });
+    expect(first.people).toHaveLength(30);
+    expect(second.people).toHaveLength(4);
+    expect(emptyPage.people).toEqual([]);
+    const all = [...first.people, ...second.people];
+    expect(all.find((p) => p.id === peer)?.hasUnread).toBe(false);
+    expect(all.find((p) => p.id === owner)?.hasUnread).toBe(true);
+    await service.publish(owner, id, {
+      kind: "ADDED",
+      operationId: randomUUID(),
+      confirmedHistory: true,
+      recipients: await approval(named(late), id),
+    });
+    const beforeRead = await service.detail(late, id);
+    expect(beforeRead).toMatchObject({ lastRead: 2, unread: 1 });
+    const statuses = async () => [...(await readPage()).people, ...(await readPage(30)).people];
+    expect((await statuses()).find((p) => p.id === late)?.hasUnread).toBe(true);
+    expect((await statuses()).find((p) => p.id === peer)?.hasUnread).toBe(true);
+    await service.preferences(late, id, { readThrough: 3 });
+    expect((await statuses()).find((p) => p.id === late)?.hasUnread).toBe(false);
+    expect(await readPage()).toMatchObject({ upToDate: 1, recipients: 34 });
+    await db.query("UPDATE users SET active=false WHERE id=$1", [owner]);
+    try {
+      await expect(readPage()).rejects.toMatchObject({ status: 403 });
+    } finally {
+      await db.query("UPDATE users SET active=true WHERE id=$1", [owner]);
+    }
+  });
   it("revalidates subscriptions, counts other authors, preserves preferences and read cursors", async () => {
     await db.query(
       `INSERT INTO push_subscriptions(endpoint,user_id,payload,created_at,updated_at) VALUES('https://push.invalid/b',$1,'{}',now(),now())`,
