@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Release A on 30 November 2026
+
+All three Web instances run the responsive deadline picker and platform-specific PWA installation. All APIs continue on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
+
 ## Client Production on 30 November 2026
 
 Development/Test, Commercial and Client Production now run v22 on their separate targets. Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)

@@ -4,9 +4,10 @@
 
 1. Activarea fotografiilor Commercial a trecut probele tehnice. Rămân verificările fizice pe iPhone și Android pentru cameră, galerie, formate reale, afișare și recepția Push.
 2. Client Production este instalat la v22 și curățarea QA a trecut. Rămân probele fizice pe dispozitive Client pentru cameră, galerie, deschiderea unei fotografii și recepția Push. Se aplică regula 14 inclusiv pentru un GET care scrie în audit.
-3. Universal PWA Installation & Safari Support.
+3. Release A este instalat pe toate cele trei instanțe. Acceptarea fizică Android și iPhone în Development/Test este 8/8. Rămâne verificarea fizică a calendarului și a instalării în Commercial și Client.
+4. Release B — Internal Communication & Voice Messages (sugestii, informări și mesaje vocale) rămâne neimplementat.
 
-[Activarea și probele Commercial](TASK-CONVERSATION-PHOTOS-V22.md). Verificările fizice de mai sus și Universal PWA Installation & Safari Support rămân în backlog. [Închiderea tehnică a release-ului Client](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026). [Închiderea tehnică a release-ului Commercial v22](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+[Activarea și probele Commercial](TASK-CONVERSATION-PHOTOS-V22.md). [Rezultatele Release A](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa). [Închiderea tehnică a release-ului Client](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026). [Închiderea tehnică a release-ului Commercial v22](COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
 
 ## Convenții
 

@@ -1,5 +1,19 @@
 # Barrel Hub operational state
 
+## Release A mobile UX and PWA
+
+On 30 November 2026, Release A reached Development/Test, Report & Track Commercial and Client Production in that order. All three Web deployments succeeded on their separately approved SHAs. The existing APIs remained online on LEGACY v22. The distribution made no database, Storage, credentials, permissions or infrastructure changes. [Installed versions](INSTANCE-REGISTRY.md#release-a-web-deployments) · [Rollback images](RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+| Instance | Technical verification | Device acceptance |
+| --- | --- | --- |
+| Development/Test | 517 distinct Web tests, 20/20 responsive cases and both branded builds passed. In an authenticated hosted manager session, Create and Inbox at 320 px showed seven date columns, hours, minutes and OK. Cancel preserved the confirmed value. An existing Chrome window updated automatically and retained its session. All 33 Web probes returned HTTP 200. | Product Owner confirmed 8/8 on Android and iPhone. |
+| Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Physical Release A acceptance pending. |
+| Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | Physical Release A acceptance pending. |
+
+Each promotion applied the same seven-file Web diff, Git patch ID `44c6c069f7265559c456e0382d989b6288960011`. Typecheck and production build passed for each target. Chrome ran Create at 360 px and Inbox at 320 px on both local candidates. After each deployment, a separate check of the actual served assets exercised the 320 px Inbox calendar and the installation control on loopback with synthetic data. No application login or operational writes were used for these checks on the two destination instances. Anonymous observation windows saw the served build change. Neither recorded its original tab switching builds during the observation interval. [PWA verification](PWA-AUTOMATIC-UPDATES.md#release-a-installation-and-update-observation)
+
+Update Manager's compatibility profile covers CSS-only and basic request-creation changes. This release used the approved Railway Web-only procedure with the exact environment, service and commit. The previous images remained eligible for rollback. Railway reported identical Web build/deploy settings across the Commercial and Client transitions.
+
 ## Client Production v22 on 30 November 2026
 
 The third protected window captured the Client v21 cutoff at 01:05:03 Bucharest time. The independently downloaded AES-256 archive (`01f631e3f594033e03142cd2ef5c3e79c5b37eca05daddc8b1b586f86231d5be`) restored all 65 datasets and 33 private Storage objects, including 32 original photos and one zero-byte marker. All 19,558,068 bytes matched the recorded SHA-256 values. The comparison also covered four sequences, 30 roles, 24 memberships, five extension owners and 79 foreign keys.
@@ -52,7 +66,7 @@ Commercial resumed v21 with verified direct and Web readiness. The independently
 | Slice C | Authorized participants can publish photos in messages and corrections. Published originals and thumbnails retain their Task/message links and access checks. The archive counts distinct accessible images and opens them in the shared viewer. [Photo lifecycle and rollback](TASK-CONVERSATION-PHOTOS-V22.md) |
 | Migration | The first v22 attempt rolled back atomically and returned to Slice 0 on LEGACY v21. The corrected migrator handles the exact eight legacy grants for `service_role` on `public.attachments` and rejects unexpected access. The final migration installed v22 once. [Incident, preflight and migration procedure](DEVTEST-CONSOLIDATED-V22.md) |
 | Physical acceptance | The Product Owner accepted the v22 functional checks **12/12**. The installed PWA passed **6/6 on Android and 6/6 on iPhone** for update notice, session, Inbox, foreground return, Push receipt and notification destination. |
-| PWA handoff | Consecutive builds passed locally. Automatic handoff between two hosted builds that both use the new mechanism remains to be observed at the next real Web release. [PWA evidence](PWA-AUTOMATIC-UPDATES.md) |
+| PWA handoff | Consecutive builds passed locally. The hosted Chrome handoff was subsequently observed in Development/Test during Release A on 30 November. [PWA evidence](PWA-AUTOMATIC-UPDATES.md) |
 | Native Railway drain | PASS on Development/Test with the same API image. Railway sent SIGTERM. The outgoing API logged `release_drain COMPLETE`, `pending=0`, `unresolved=0`, and its sole replica exited. Only maintenance was running before the replacement normal API was created. [Timestamped evidence](RAILWAY-NATIVE-API-DRAIN.md) |
 
 The integrated Web suite passed 1,348 tests following 18 justified historical fixture or expectation corrections. The API, migration on restored data and schema-compatible rollback evidence remain tied to their tested revisions. The physical acceptance and native-drain tests were reused for close-out. [Final image IDs](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026)
