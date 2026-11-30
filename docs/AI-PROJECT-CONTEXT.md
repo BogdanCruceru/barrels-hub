@@ -2,7 +2,7 @@
 
 ## Release B on 30 November 2026
 
-Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The compact layout awaits Android and iPhone acceptance. The Product Owner completed 28/28 physical checks on the preceding Release B baseline. The Product Owner also confirmed the PDF and notification-navigation patch on Android (7/7) and iPhone (7/7). Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The Product Owner accepted Android and iPhone for the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform), and Compact Mobile Chat (9/9 per platform). Development/Test Release B closed at **60/60 PASS**. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
 ## Release A on 30 November 2026
 
@@ -10,7 +10,7 @@ All three Web instances received the responsive deadline picker and platform-spe
 
 ## Client Production on 30 November 2026
 
-Development/Test, Commercial and Client Production now run v22 on their separate targets. Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
+The 30 November Client Production installation brought all three separate instances to v22 at that checkpoint. Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
 
 ## Commercial v22 on 29 November 2026
 
@@ -18,7 +18,7 @@ Commercial runs LEGACY v22 with photographs and Push enabled. Development/Test a
 
 ## Development/Test acceptance on 26 November 2026
 
-Development/Test runs LEGACY v22. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). At that date, Client Production and Commercial each retained their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
+Development/Test ran LEGACY v22 at the 26 November checkpoint. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). At that date, Client Production and Commercial each retained their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
 
 ## Application baseline on 20 November 2026
 

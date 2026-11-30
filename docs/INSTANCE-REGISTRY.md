@@ -37,6 +37,12 @@ Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API 
 
 At 00:40 Bucharest time, API and Web again served `dc4be4ae60378a02df18c39b08c6df72701ac74f`. The transition API deployment was `a43caa5a-6baa-4beb-a2b3-a677b5f9d634` and the Web deployment was `d0a2f2ff-dff6-4f5c-ac43-f92105a30dab`. The API used normal/verify, TLS `verify-full`, native drain 60 s and overlap 0 s. Push was on. Direct and same-origin readiness both returned HTTP 200. The independent database reconciliation found ledger entries 1–21 and verified the end of the guarded transaction. [Release record](PROJECT-CURRENT-STATE.md#client-production-release-attempt-on-30-november-2026)
 
+## Commercial maintenance policy on 1 December 2026
+
+The Product Owner confirmed that Report & Track Commercial has no active customers or users and is currently unused. While that condition holds, an authorized Commercial release can take the necessary technical downtime without a formal maintenance window, user notice, maintenance page, or additional downtime approval. Reconfirm the condition for future releases.
+
+The deployment still requires native API drain, continuous writer exclusion, expiration of outstanding signed uploads when applicable, a consistent PostgreSQL and private Storage checkpoint, independent Google Drive download, verified isolated restoration, controlled migration, rollback readiness and post-deployment checks. This policy applies only to Report & Track Commercial.
+
 ## Commercial v22 installation on 29 November 2026
 
 Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags, Push and Push delivery are on.
