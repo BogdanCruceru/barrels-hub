@@ -1,5 +1,9 @@
 # Current permissions — read and write are separate
 
+## Informări · local v23
+
+Any active colleague can select other active colleagues. Reading a general thread or signing a media URL requires active participation. Only the active creator can add participants. [Authorization and data model](RELEASE-B-INFORMARI-v23.md#date-și-autorizare).
+
 ## Private conversation photos · local v22
 
 Each photo reservation belongs to an author and a Task. Draft listing and finalization require current participation and ownership. Chat photo listing, archive inclusion and both read signatures require current conversation access. A history-only reader can see the official textual reason. Operational images keep their existing authorization paths. [Data model and access rules](TASK-CONVERSATION-PHOTOS-V22.md).

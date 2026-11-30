@@ -1,5 +1,9 @@
 # Environment-variable inventory (names only)
 
+## Release B · local v23
+
+The optional API runtime setting `COMMUNICATIONS_READ_ONLY=true` suspends general writes, general Push claims and media cleanup. Normal mode permits participant-authorized writes. [Readiness and rollback](RELEASE-B-INFORMARI-v23.md#migrare-rollback-și-recovery).
+
 Derived from tracked code/config at the [base checkpoint](PROJECT-CURRENT-STATE.md). No live Railway/Supabase variable values were read. No tracked `.env.example`/`.env.template` or pre-existing operational scripts were found. Do not open local `.env` files to populate this inventory.
 
 R = runtime; B = build; T = test/operations process. “Public” means non-secret configuration, not necessarily something to publish. URLs, paths and user allowlists can still be sensitive operational information. All actual secret values belong in protected operator/hosting configuration, never Web builds, Git, command transcripts or chats.

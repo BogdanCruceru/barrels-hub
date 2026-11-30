@@ -5,6 +5,7 @@ import { getAttentionOverview, markInformationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
 
 export interface ShellCounters {
+  communicationUnread?:number;
   taskSummary: TaskSummaryDto | null;
   notificationSummary: ManagerNotificationSummaryDto | null;
   singleActiveTaskId: string | null;

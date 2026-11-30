@@ -90,6 +90,10 @@ let releaseCompatibility: ReleaseCompatibility = "checking";
 let releaseCheck = 0;
 let timelineProtocol: boolean | undefined;
 let photoProtocol = false;
+let communicationProtocol=false;
+let communicationWrites=false;
+export const supportsCommunications=()=>communicationProtocol;
+export const canWriteCommunications=()=>communicationProtocol && communicationWrites;
 export const supportsConversationPhotos = () => photoProtocol;
 export const supportsTaskTimeline = () => timelineProtocol;
 const releaseListeners = new Set<() => void>();
@@ -106,7 +110,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
   const version = ++releaseCheck;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
-    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; }
+    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; communicationProtocol=false;communicationWrites=false; }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -117,6 +121,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
     if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
     const value = await response.json();
     const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    if (version===releaseCheck) {communicationProtocol=compatible && value.protocols?.communications==="communications-v23";communicationWrites=value.protocols?.communicationWrites===true;}
     if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
     if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
     publish(compatible ? "ready" : "incompatible");
@@ -192,7 +197,8 @@ async function request<T>(
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
   const { pwaReceipt, ...http } = options;
-  return pwaOperations.run(http.method ?? "GET", () => performRequest(path, http, baseUrl, mayRenew, decode), pwaReceipt);
+  const trackedMethod=path==="/communications/preview" ? "GET" : http.method ?? "GET";
+  return pwaOperations.run(trackedMethod, () => performRequest(path, http, baseUrl, mayRenew, decode), pwaReceipt);
 }
 
 async function performRequest<T>(path: string, options: RequestInit, baseUrl: string, mayRenew: boolean,
@@ -246,6 +252,9 @@ async function performRequest<T>(path: string, options: RequestInit, baseUrl: st
   return decode(response);
 }
 
+export function communicationApi<T>(token:string,path:string,body?:unknown,receipt?:string,signal?:AbortSignal) {
+  return request<T>("/communications"+path,{...authorized(token,{method:body===undefined?"GET":"POST",body:body===undefined?undefined:JSON.stringify(body),signal}),pwaReceipt:receipt});
+}
 function authorized(token: string, options: RequestInit = {}): RequestInit {
   return {
     ...options,
@@ -1202,7 +1211,7 @@ export function sendTaskConversationMessage(token: string, taskId: string, input
 export function getAttentionOverview(token: string, includeConversation?: boolean): Promise<AttentionOverviewDto>;
 export function getAttentionOverview(token: string, includeConversation: true, view: "badge"): Promise<AttentionOverviewDto | AttentionBadgeDto>;
 export function getAttentionOverview(token: string, includeConversation = false, view?: "badge") {
-  const path = includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview";
+  const path = includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1"+(supportsCommunications()?"&general=1":"") : "/attention-overview";
   return request<AttentionOverviewDto | AttentionBadgeDto>(view ? path + "&view=badge" : path, authorized(token, { cache: "no-store" }));
 }
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>

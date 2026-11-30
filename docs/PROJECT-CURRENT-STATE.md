@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Release B · candidat local, 30 noiembrie 2026
+
+Informările cu text, fotografii și documente PDF au fost implementate pe baza Release A. Acceptarea Product Owner și promovarea Development/Test sunt etape distincte. [Specificație livrată, pornire și probe locale](RELEASE-B-INFORMARI-v23.md).
+
 ## Development/Test v22 migration compatibility · 2026-11-26
 
 The first hosted v22 attempt rolled back before commit. Development/Test resumed Slice 0 Web/API on LEGACY v21. A local correction removes the exact legacy attachment grant to `service_role` in the v22 transaction and retains the owner-only verification. Migration, a pre-commit failure, and normal/fallback startup were exercised on private clones of the restored checkpoint. The corrected candidate requires separate promotion approval. See the [incident, permissions preflight and checkpoint rules](DEVTEST-CONSOLIDATED-V22.md#incident-și-preflight-de-permisiuni--26-noiembrie-2026).

@@ -365,6 +365,7 @@ export function AppShell(): React.JSX.Element {
           </p>
         ) : null}
         <Outlet context={{
+          communicationUnread:result?.communicationUnread,
           taskSummary: currentCounters ? taskSummary : null,
           notificationSummary: currentCounters ? notificationSummary : null,
           singleActiveTaskId: currentCounters ? singleActiveTaskId : null,

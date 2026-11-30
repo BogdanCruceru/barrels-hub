@@ -5,6 +5,7 @@ import {
   deadlineNotificationOptions,
   parseDeadlinePushPayload,
   parseRequestPushPayload,
+  parsePushPayload,
   parseTaskPushPayload,
   pushNotificationOptions,
   pushNotificationTitle,
@@ -271,4 +272,15 @@ describe("notification click target", () => {
     expect(allowedTaskNotificationTarget(`/admin?taskId=${taskId}`, origin)).toBeNull();
     expect(allowedTaskNotificationTarget(`/tasks?taskId=${taskId}#secret`, origin)).toBeNull();
   });
+});
+
+it("limits general notifications to generic content and the exact same-origin thread",()=>{
+  const payload={v:1 as const,type:"COMMUNICATION_MESSAGE" as const,eventId,conversationId:taskId,url:"/communications/"+taskId};
+  expect(parsePushPayload(payload)).toEqual(payload);
+  expect(parsePushPayload({...payload,subject:"privat"})).toBeNull();
+  expect(parsePushPayload({...payload,url:"/communications/"+requestId})).toBeNull();
+  expect(pushNotificationOptions(payload).body).toBe("Mesaj nou");
+  expect(pushNotificationTitle(payload)).toBe(taskPushNotificationTitle);
+  const origin="https://example.invalid";expect(allowedPushNotificationTarget(payload.url,origin)).toBe(payload.url);
+  for(const path of ["https://other.invalid"+payload.url,payload.url+"?media=x",payload.url+"#x"])expect(allowedPushNotificationTarget(path,origin)).toBeNull();
 });

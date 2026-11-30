@@ -42,6 +42,7 @@ export function taskPushNotificationUrl(type: TaskPushNotificationType, taskId: 
 }
 
 export const derivedPushEventTypes = [
+  "push.communication.message",
   ...Object.values(personalTaskPushEventTypes),
   "push.task.justification_requested",
   "push.task.assignment_cycle",
@@ -102,6 +103,7 @@ export interface PushRecipient {
 }
 
 export type PushExpectedState =
+  | {kind:"COMMUNICATION";firstSeq:number;until:string}
   | { kind: "TASK_NOTICE"; expiresAt: string }
   | { kind: "JUSTIFICATION_PENDING"; assigneeId: string; assignmentCycleId: string; justificationRequestId: string }
   | { kind: "ASSIGNMENT_CYCLE"; assigneeId: string; assignmentCycleId: string; reminder: boolean }
@@ -164,7 +166,8 @@ export interface DerivedRequestPushEventPayload extends DerivedPushEventPayloadB
 
 export type DerivedPushEventPayload =
   | DerivedRequestPushEventPayload
-  | DerivedTaskPushEventPayload;
+  | DerivedTaskPushEventPayload
+  | (DerivedPushEventPayloadBase & {type:"COMMUNICATION_MESSAGE";conversationId:string});
 
 export interface StoredPushSubscription {
   active: boolean;

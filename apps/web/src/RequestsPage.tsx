@@ -1426,6 +1426,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+      {inbox && attention.data?.communicationUnread!==undefined && <Link to="/communications">Informări · {attention.data.communicationUnread} conversații necitite</Link>}
 
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>

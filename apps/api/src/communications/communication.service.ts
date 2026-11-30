@@ -1,0 +1,243 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+} from "@nestjs/common";
+import {
+  communicationWrite,
+  communicationPreference,
+  communicationPreview,
+  type DirectoryPerson,
+  type CommunicationSummary,
+  type CommunicationMessage,
+} from "@barrels/contracts";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { access, requireActive, requireWrites, parseInput } from "./communication-access";
+import { approvedRecipients, previewRecipients } from "./communication-directory";
+import { queueCommunicationPush } from "./communication-push";
+
+const unread = `SELECT count(*)::integer FROM communication_messages n WHERE n.conversation_id=c.id AND n.seq>p.last_read_seq AND n.author_id<>p.user_id`;
+const summary = `SELECT c.id,c.subject,c.creator_id AS creator,c.last_seq AS "lastSeq",p.last_read_seq AS "lastRead",c.activity_at AS at,p.muted,p.archived,
+  (SELECT count(*)::int FROM communication_participants a WHERE a.conversation_id=c.id) AS participants,(${unread}) AS unread,
+  coalesce(left(m.body,120),CASE WHEN m.kind='ADDED' THEN 'Participanți adăugați' ELSE
+    (SELECT CASE WHEN a.kind='PHOTO' THEN 'Fotografie' ELSE 'Document PDF' END FROM communication_media a WHERE a.message_id=m.id ORDER BY a.id LIMIT 1) END,'') AS excerpt
+  FROM communication_participants p JOIN communications c ON c.id=p.conversation_id
+  JOIN communication_messages m ON m.conversation_id=c.id AND m.seq=c.last_seq WHERE p.user_id=$1`;
+export const unreadThreadsSql = `SELECT count(*)::int AS count FROM communication_participants p
+ JOIN communications c ON c.id=p.conversation_id WHERE p.user_id=$1 AND NOT p.muted AND NOT p.archived
+ AND c.last_seq>p.last_read_seq AND EXISTS(SELECT FROM communication_messages n WHERE n.conversation_id=c.id
+ AND n.seq>p.last_read_seq AND n.author_id<>p.user_id)`;
+
+@Injectable()
+export class CommunicationService {
+  constructor(private readonly db: DatabaseService) {}
+  asUser<T>(user: string, work: (tx: DatabaseTransaction) => Promise<T>) {
+    return this.db.transaction(async (tx) => {
+      await requireActive(tx, user);
+      return work(tx);
+    });
+  }
+  preview(user: string, raw: unknown) {
+    const input = parseInput(communicationPreview, raw);
+    return this.asUser(user, async (tx) => {
+      const { ids: _, ...page } = await previewRecipients(
+        tx,
+        user,
+        input.conversationId ?? null,
+        input.criteria,
+        input.offset,
+      );
+      return page;
+    });
+  }
+  catalog(user: string) {
+    return this.asUser(user, async (tx) => ({
+      locations: (
+        await tx.query<DirectoryPerson>(
+          "SELECT id,name FROM locations WHERE active ORDER BY name,id",
+        )
+      ).rows,
+      divisions: (
+        await tx.query<DirectoryPerson>(
+          "SELECT id,name FROM divisions WHERE active ORDER BY name,id",
+        )
+      ).rows,
+    }));
+  }
+  directory(user: string, q: string, offset: number) {
+    return this.asUser(
+      user,
+      async (tx) =>
+        (
+          await tx.query<DirectoryPerson>(
+            `SELECT id,display_name AS name FROM users WHERE active
+      AND id<>$1 AND position(lower($2) in lower(display_name))>0 ORDER BY display_name,id LIMIT 30 OFFSET $3`,
+            [user, q.slice(0, 120), offset],
+          )
+        ).rows,
+    );
+  }
+  draft(user: string, id: string) {
+    requireWrites();
+    return this.asUser(user, async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,23))", [user]);
+      const existing = (
+        await tx.query("SELECT creator_id,subject FROM communications WHERE id=$1", [id])
+      ).rows[0];
+      if (existing) {
+        if (existing.creator_id !== user || existing.subject !== null)
+          throw new ConflictException();
+        return { id };
+      }
+      const count = await tx.query(
+        "SELECT count(*)::int n FROM communications WHERE creator_id=$1 AND subject IS NULL AND created_at>now()-interval '24 hours'",
+        [user],
+      );
+      if (count.rows[0]!.n >= 20)
+        throw new HttpException("Prea multe informări în pregătire.", 429);
+      await tx.query("INSERT INTO communications(id,creator_id) VALUES($1,$2)", [id, user]);
+      return { id };
+    });
+  }
+  list(user: string, archived: boolean, offset: number) {
+    return this.asUser(
+      user,
+      async (tx) =>
+        (
+          await tx.query<CommunicationSummary>(
+            summary + " AND p.archived=$2 ORDER BY c.activity_at DESC,c.id DESC LIMIT 30 OFFSET $3",
+            [user, archived, offset],
+          )
+        ).rows,
+    );
+  }
+  detail(user: string, id: string) {
+    return this.asUser(user, async (tx) => {
+      await access(tx, id, user);
+      return (await tx.query<CommunicationSummary>(summary + " AND c.id=$2", [user, id])).rows[0]!;
+    });
+  }
+  members(user: string, id: string, offset: number) {
+    return this.asUser(user, async (tx) => {
+      await access(tx, id, user);
+      return (
+        await tx.query<DirectoryPerson>(
+          `SELECT u.id,u.display_name AS name
+      FROM communication_participants p JOIN users u ON u.id=p.user_id WHERE p.conversation_id=$1 ORDER BY u.display_name,u.id LIMIT 30 OFFSET $2`,
+          [id, offset],
+        )
+      ).rows;
+    });
+  }
+  history(user: string, id: string, before: number, after: number) {
+    return this.asUser(user, async (tx) => {
+      await access(tx, id, user);
+      const { rows } = await tx.query<CommunicationMessage>(
+        `SELECT m.id,m.seq,m.kind,m.body,m.created_at AS at,u.display_name AS author,
+        ARRAY(SELECT au.display_name FROM unnest(m.added_users) a(id) JOIN users au ON au.id=a.id ORDER BY au.display_name,au.id) AS added,
+        coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'kind',a.kind,'filename',a.filename,'bytes',a.bytes,'at',a.created_at,'owner',a.owner_id) ORDER BY a.created_at,a.id)
+        FROM communication_media a WHERE a.message_id=m.id),'[]') AS media
+        FROM communication_messages m JOIN users u ON u.id=m.author_id WHERE m.conversation_id=$1 AND m.seq<$2 AND m.seq>$3
+        ORDER BY m.seq ${after ? "ASC" : "DESC"} LIMIT 30`,
+        [id, before, after],
+      );
+      return after ? rows : rows.reverse();
+    });
+  }
+  preferences(user: string, id: string, raw: unknown) {
+    requireWrites();
+    const p = parseInput(communicationPreference, raw);
+    return this.asUser(user, async (tx) => {
+      const c = await access(tx, id, user);
+      if ((p.readThrough ?? 0) > c.last_seq) throw new BadRequestException();
+      await tx.query(
+        `UPDATE communication_participants SET muted=coalesce($3,muted),archived=coalesce($4,archived),
+        last_read_seq=greatest(last_read_seq,coalesce($5,0)) WHERE conversation_id=$1 AND user_id=$2`,
+        [id, user, p.muted ?? null, p.archived ?? null, p.readThrough ?? null],
+      );
+      return { saved: true };
+    });
+  }
+  receipt(user: string, id: string, operation: string) {
+    return this.asUser(user, async (tx) => {
+      await access(tx, id, user, true);
+      const row = (
+        await tx.query(
+          "SELECT id,seq FROM communication_messages WHERE conversation_id=$1 AND author_id=$2 AND operation_id=$3",
+          [id, user, operation],
+        )
+      ).rows[0];
+      return { committed: !!row, id: row?.id, seq: row?.seq };
+    });
+  }
+  publish(user: string, id: string, raw: unknown) {
+    requireWrites();
+    const input = parseInput(communicationWrite, raw);
+    const hash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    return this.asUser(user, async (tx) => {
+      const c = await access(tx, id, user, true, true);
+      const previous = (
+        await tx.query(
+          "SELECT id,seq,operation_hash FROM communication_messages WHERE conversation_id=$1 AND author_id=$2 AND operation_id=$3",
+          [id, user, input.operationId],
+        )
+      ).rows[0];
+      if (previous) {
+        if (previous.operation_hash !== hash)
+          throw new ConflictException("Cheie reutilizată cu alt conținut.");
+        return { id: previous.id as string, seq: previous.seq as number };
+      }
+      if ((input.kind === "FIRST") !== (c.subject === null)) throw new ConflictException();
+      const seq = c.last_seq + 1,
+        messageId = randomUUID();
+      let added: string[] = [];
+      if (input.kind !== "REPLY") {
+        if (c.creator_id !== user) throw new ForbiddenException();
+        added = await approvedRecipients(tx, user, input.kind === "ADDED" ? id : null, input);
+        const participants = input.kind === "FIRST" ? [user, ...added] : added;
+        await tx.query(
+          `INSERT INTO communication_participants(conversation_id,user_id,last_read_seq)
+          SELECT $1,who,$3 FROM unnest($2::uuid[]) who`,
+          [id, participants, c.last_seq],
+        );
+      }
+      const body = input.kind === "ADDED" ? null : input.body || null;
+      const media = input.kind === "ADDED" ? [] : input.media;
+      if (input.kind !== "ADDED" && !media.length && !body)
+        throw new BadRequestException("Scrie un mesaj sau atașează un fișier.");
+      await tx.query(
+        `INSERT INTO communication_messages(id,conversation_id,seq,author_id,operation_id,operation_hash,kind,body,added_users)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          messageId,
+          id,
+          seq,
+          user,
+          input.operationId,
+          hash,
+          input.kind,
+          body,
+          input.kind === "ADDED" ? added : [],
+        ],
+      );
+      if (media.length) {
+        const linked = await tx.query(
+          `UPDATE communication_media SET message_id=$1 WHERE conversation_id=$2 AND owner_id=$3
+          AND id=ANY($4::uuid[]) AND message_id IS NULL AND status='READY' AND expires_at>clock_timestamp() RETURNING id`,
+          [messageId, id, user, media],
+        );
+        if (linked.rows.length !== media.length)
+          throw new ConflictException("Verifică atașamentele înainte de trimitere.");
+      }
+      await tx.query(
+        "UPDATE communications SET last_seq=$2,activity_at=clock_timestamp(),subject=coalesce(subject,$3) WHERE id=$1",
+        [id, seq, input.kind === "FIRST" ? input.subject : null],
+      );
+      await queueCommunicationPush(tx, id, user, messageId, seq);
+      return { id: messageId, seq };
+    });
+  }
+}

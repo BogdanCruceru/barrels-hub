@@ -1,0 +1,109 @@
+# Release B · Informări, fotografii și documente PDF
+
+**LOCAL IMPLEMENTED · candidat pentru acceptarea Product Owner.** Baza aplicației este Web Release A `0678bd0990b4d041c753a7933d5aad99eb0081d7`. Arborele API și pachetele comune corespund API-ului `0930edb6e326443cc4f1fb0e26d32b3dfd4cd329`. Referința documentară consultată este main `cfc7bfc3f6b1e912d04edf35d88045575fdd8abc`, PR #11. Acest ghid descrie candidatul local din 30 noiembrie 2026. Starea instalată a fiecărei instanțe se verifică separat înainte de promovare.
+
+## Ce poate face un coleg
+
+Din Acasă, **Sugestii și informări** oferă fluxul existent **Sugestie** și lista **Informări**. Fiecare publicare creează o conversație cu subiect permanent, cel puțin un destinatar și text ori fișier valid. Participanții activi pot răspunde. Lista arată activitatea recentă, numărul participanților, textul sau tipul ultimului mesaj, data, necititele și starea Mute. Meniul conversației cuprinde participanții, fotografiile, documentele și preferințele personale.
+
+Directorul dedicat expune doar identificatorul și numele afișat, în pagini de 30. Criteriile folosesc OR între valori și AND între categorii. Locația și divizia trebuie să aparțină aceleiași apartenențe active, inclusiv asocierea activă locație–divizie. Filtrul de rol folosește catalogul comun al aplicației, inclusiv rolurile funcționale existente pe conturile cu roluri multiple. Numele adăugate explicit completează selecția. Numărul și lista exclud creatorul, duplicatele și conturile inactive. Confirmarea pentru întreaga companie arată numărul final. Publicarea recalculează selecția. O modificare a mulțimii impune o previzualizare nouă.
+
+Numai creatorul activ poate adăuga persoane. Confirmarea explică accesul la întregul istoric și la toate fișierele publicate. Participanții noi încep cu progresul citirii la secvența precedentă adăugării. Evenimentul adăugării și mesajele ulterioare se contorizează normal. Mesajul de sistem identifică autorul, persoanele adăugate și data. Participarea persistă la schimbarea organigramei. Dezactivarea oprește accesul și emiterea de URL-uri noi. Reactivarea aceluiași cont redeschide istoricul și preferințele, fără livrări Push retroactive. Cât timp creatorul este inactiv, participanții continuă conversația. Identitatea unui cont aparține aceleiași persoane pe toată durata sa de viață.
+
+**VOICE DEFERRED — COMPATIBILITY NOT DEMONSTRATED.** Probele desktop existente au fost reutilizate. În laborator au lipsit perechea fizică Android–iPhone și o origine HTTPS locală de încredere pe ambele dispozitive. Redarea bidirecțională, durata, derularea și eliberarea microfonului pe cele două dispozitive rămân nedemonstrate. Schema, UI-ul și runtime-ul livrat conțin doar text, fotografii și PDF.
+
+## Date și autorizare
+
+| Tabel nou | Responsabilitate |
+| --- | --- |
+| `communications` | Creator, draft privat, subiect, ultima secvență și ultima activitate |
+| `communication_participants` | Participarea stabilită explicit, data intrării, Mute, arhivare, progres de citire și pragul de reactivare Push |
+| `communication_messages` | Mesaje și evenimente de adăugare, secvență unică pe conversație, autor, cheie de operație și amprenta cererii |
+| `communication_media` | Proprietar, conversație, asocierea la mesaj, tip, nume, dimensiuni, MIME, SHA-256, expirarea rezervării și starea staging |
+
+O singură tranzacție publică mesajul, participanții, legăturile fișierelor și intențiile de notificare. Blocarea rândului conversației serializează secvențele. Cererea repetată cu aceeași cheie și același conținut returnează receipt-ul inițial. O cheie refolosită cu alt conținut este refuzată. Cheile externe compuse leagă autorul, mesajul și conversația unui fișier. Triggerul de conținut verifică mesajul la COMMIT, după asocierea fișierelor. Asocierea publicată este imuabilă. Indexurile acoperă participanții, secvențele, arhiva și rezervările. Modelul Task își păstrează triggerul, limita foto și politicile proprii.
+
+API-ul verifică autentificarea și contul activ. Orice coleg activ poate selecta orice alt cont activ al aceleiași instanțe, inclusiv un manager sau un coleg fără acces operațional la locații. Pentru istoric, fișiere, membri și URL-uri semnate se verifică participarea. Rolul Executive nu conferă acces implicit. Draftul aparține creatorului, iar rezervarea autorului ei. Preferințele și progresul se actualizează exclusiv pentru identitatea autentificată. Tabelele au RLS, acces direct restricționat și proprietar verificat. Verificatorul v23 controlează coloanele, constrângerile, cheile, indexurile, funcțiile, triggerele și ACL-urile.
+
+## Fișiere private
+
+Cele trei opțiuni ale agrafei sunt Cameră, Galerie și Document PDF. Se acceptă maximum 10 fișiere mixte pe mesaj și maximum 10 MiB per fișier. Fiecare rezervare primește o cheie atribuită de server în bucketul privat existent, în prefixul `communications/<id-rezervare>/`. Numărul destinatarilor nu multiplică obiectele. URL-ul PUT expiră la 600 s și semnează dimensiunea declarată. API-ul verifică dimensiunea reală din Storage și limitează citirea efectivă. Rezervările expiră după 24 h. Cleanup-ul blochează rândul, așteaptă peste 610 s de la ultima emitere PUT și verifică starea publicării înainte să șteargă staging sau fișierele unui draft abandonat. Pentru un fișier publicat poate elimina numai staging.
+
+Fotografiile folosesc Sharp/libvips și limitele existente pentru decodare și normalizare. Miniatura JPEG are cel mult 12 KiB. Galeria refolosește vizualizarea și zoomul fotografic. Fișierul mare se încarcă la cerere.
+
+**PDF-ul acceptat păstrează exact octeții încărcați.** Validarea Linux folosește executabilul local qpdf, adăugat exclusiv în imaginea API. Se verifică antetul și finalul, apoi structura, integritatea și dicționarele PDF cu recuperarea automată dezactivată. Parserul rulează pe un fișier temporar privat, cu două inspecții succesive, fiecare limitată la 256 MiB spațiu virtual, 6 s CPU, 8 s timp total și 4 MiB de ieșire. Sistemul admite cel mult două procesări generale simultane. Documentele criptate, deteriorate, cu avertismente, acțiuni, scripturi, fișiere încorporate sau funcții active interzise sunt refuzate. Politica poate refuza inclusiv formulare legitime și documente cu hyperlinkuri active. Controlul structural nu certifică absența malware. Versiunea Alpine verificată a fost 12.3.2-r0. Licența este Apache-2.0. [Licența qpdf](https://qpdf.readthedocs.io/en/stable/license.html) · [Opțiunile de inspecție](https://qpdf.readthedocs.io/en/stable/cli.html)
+
+Mesajul și arhiva afișează pictograma PDF, numele curățat și dimensiunea. Descărcarea explicită cere API-ului un URL semnat de 60 s. Obiectul are `Content-Disposition: attachment` și `Cache-Control: private, no-store`. Browserul salvează fișierul cu numele afișat. Utilizatorul îl poate deschide din descărcările dispozitivului. Platformele cu partajare nativă de fișiere pot oferi și meniul sistemului. Aplicația nu randează pagini, nu extrage text și nu încarcă un PDF pentru a afișa lista. Revocarea accesului oprește imediat emiterea altor URL-uri. Un URL deja semnat poate funcționa până la propria expirare.
+
+## Inbox, Push și PWA
+
+Inbox are o singură intrare pentru Informări. Contorul numără conversațiile distincte cu mesaje necitite ale altor autori, excluzând conversațiile arhivate sau muted. Contorul operațional continuă să numere acțiunile și informările Task conform regulilor Release A. În interiorul unei conversații, necititele rămân vizibile indiferent de preferințe. Marcarea explicită avansează monoton până la ultima secvență afișată. Un răspuns propriu păstrează mesajele colegilor necitite.
+
+Notificările generale folosesc outbox-ul și worker-ul existent. Semnalele se grupează pe conversație, destinatar și minut calendaristic. Livrarea este programată după închiderea ferestrei. Un mesaj din fereastra următoare poate crea un semnal nou. Publicarea materializează în lot destinatarii eligibili și abonamentele active. Worker-ul reverifică participantul, contul, abonamentul, Mute și existența mesajelor necitite înaintea livrării sau reîncercării. Expeditorul nu primește notificare pentru propriul mesaj. Arhivarea singură păstrează Push activ. Ecranul blocat afișează brandingul instanței și „Mesaj nou”. Datele de navigare conțin identificatori și ruta conversației.
+
+Lista se reîmprospătează la focus, revenirea online și după acțiuni. Conversația vizibilă citește incremental, câte 30 de mesaje, la aproximativ 20 s. În fundal temporizatorul nu emite cereri. Contorul general folosește ciclul existent. PWA păstrează protocolul Release A pentru ferestre multiple. Trackerul protejează textul, fișierele selectate, uploadurile, publicarea, retry-ul și rezultatele incerte. Un click Push către altă conversație oferă deschiderea după salvarea sau închiderea formularului. Receipt-ul salvat local conține doar identificatori. Închiderea forțată de sistem poate pierde textul și fișierele nesalvate din RAM. Receipt-ul unei publicări deja expediate se verifică din lista Informări.
+
+## Migrare, rollback și recovery
+
+V23 este aditivă, fără rescrierea migrațiilor istorice. Tranziția LEGACY explicită acceptă numai v22 și identitatea așteptată a bazei PostgreSQL 17. Ledgerul rezultat este 1–23. Profilul CLEAN păstrează baseline-ul v16 și ledgerul 17–23. Startup normal verifică schema. Respectă procedura fiecărei instanțe pentru identificarea țintei, TLS `verify-full`, CA aprobat, drain complet, excluderea tuturor writerilor și expirarea ultimelor PUT. Un COMMIT cu răspuns incert cere reverificarea independentă a ledgerului, structurii și datelor înainte de reluare.
+
+După COMMIT v23, revenirea minimă păstrează API B și schema v23. `COMMUNICATIONS_READ_ONLY=true` suspendă scrierile generale, preluarea notificărilor generale și cleanup-ul lor. Istoricul și fișierele publicate rămân accesibile participanților. Readiness declară capabilitatea de scriere. Pentru a relua, se reactivează același API compatibil și se verifică readiness. Web A poate servi fluxurile operaționale împreună cu API B. Web B detectează API A și păstrează Sugestie disponibilă. API A refuză ledgerul v23. Restaurarea integrală este o intervenție distinctă, dependentă de țintă și de propriul checkpoint.
+
+Instrumentele din `tools/recovery-v23` extind sursa recovery v22 `f13bb0bad0f7f88c4300a9c764330849fc5e4e8e`. Inventarul include mesajele, participanții, metadatele, fotografiile, miniaturile, PDF-urile și fișierele private ale drafturilor după expirarea PUT. Sunt verificate obiectele lipsă, suplimentare și neasociate, dimensiunile, SHA-256 și antetele PDF. Proba locală ia un snapshot PostgreSQL sub blocarea writerilor, folosește `pg_dump`/`pg_restore`, restaurează într-o bază separată și într-un Storage separat și recitește integral conținutul. Laboratorul folosește MinIO și catalog PostgreSQL local. Catalogul și copiile providerului real se verifică independent la o viitoare promovare autorizată.
+
+## Pornire și verificare locală
+
+Necesită PowerShell 7, Docker Desktop cu containere Linux, Node și pnpm conform manifestului. Execută în rădăcina worktree-ului Release B. Pe această stație, pnpm 11.16.0 se află în cache-ul Corepack. Pentru o copie nouă, primele trei comenzi pregătesc pachetele locale. În worktree-ul livrat se poate începe direct de la Start.
+
+```powershell
+$pnpmLocal = Join-Path $env:LOCALAPPDATA 'node/corepack/v1/pnpm/11.16.0/bin/pnpm.cjs'
+node $pnpmLocal install --frozen-lockfile
+node $pnpmLocal --filter @barrels/contracts build
+node $pnpmLocal --filter @barrels/api build
+.\tools\release-b-lab\lab.ps1 -Action Start
+.\tools\release-b-lab\lab.ps1 -Action Status
+.\tools\release-b-lab\lab.ps1 -Action CopyTestPin
+```
+
+Deschide [Web local](http://127.0.0.1:59112). Conturile sintetice sunt `lab-staff`, `lab-exec` și `lab-dept`. Lipește PIN-ul din clipboard în câmpul de autentificare. Scriptul păstrează secretele în profilul utilizatorului Windows sub DPAPI. [Readiness API](http://127.0.0.1:59111/api/v1/health/ready)
+
+```powershell
+.\tools\release-b-lab\lab.ps1 -Action Verify
+.\tools\release-b-lab\lab.ps1 -Action ReadOnly
+.\tools\release-b-lab\lab.ps1 -Action VerifyReadOnly
+.\tools\release-b-lab\lab.ps1 -Action Recovery
+.\tools\release-b-lab\lab.ps1 -Action ResumeWrites
+.\tools\release-b-lab\lab.ps1 -Action Stop
+```
+
+`Verify` creează exclusiv în laborator o conversație Staff → Executive cu fotografie și PDF și verifică inclusiv refuzul pentru Department Manager. `Recovery` necesită încetarea scrierilor și expirarea a cel puțin 610 s de la ultimul PUT. Fiecare rulare folosește o bază și un volum nou de restaurare. `Stop` oprește containerele și păstrează volumele locale. Laboratorul este legat numai la loopback și folosește exclusiv date sintetice.
+
+## Dovezi locale de acceptare tehnică
+
+| Suprafață | Probe executate |
+| --- | --- |
+| PostgreSQL 17 | Migrare din LEGACY v22 populat și separat din CLEAN v22 populat, conservarea datelor și ledgerului, profile CLEAN standalone și managed, verificarea catalogului v23 și pornirea în modul verify |
+| Destinatari și concurență | 20, 100 și 500 de destinatari, roluri multiple, locație și divizie pe aceeași apartenență, excluderea inactivilor, refuz la schimbarea selecției, publicări și adăugări simultane, istoric paginat în ambele sensuri, citire concurentă cu o replică |
+| Acces și notificări | Acces prin identificator cunoscut, neparticipant, draft străin, fișier din altă conversație, creator exclusiv, reactivare, contor distinct, arhivare, Mute înainte de retry și suspendarea revendicării generale din outbox. Transportul Push a fost înlocuit în test cu un expeditor local controlat |
+| Media | Intrare de pe dispozitiv, upload semnat care include dimensiunea, fotografie Sharp și miniatură, PDF valid, invalid, deteriorat, criptat inclusiv cu parolă de deschidere goală, supradimensionat și cu acțiune interzisă, hash identic al PDF-ului descărcat, 403 anonim și fallback standard de descărcare |
+| Interfață și versiuni mixte | Chrome la 1280 × 800 și Edge la 390 × 844, sugestie înregistrată, confirmarea destinatarilor, publicare PDF fără text, font de cel puțin 16 px, fără depășire orizontală, draft protejat la navigare din Push, rută exactă după login cu refuz pentru un neparticipant, Web A/PWA A cu API B și Web B cu API A |
+| Restaurare independentă | Snapshotul final a reprodus 28 de tabele și ledgerul v23 în altă bază. Toate cele 23 de obiecte private, în total 8.295 de octeți, au avut același SHA-256 după restaurarea în volumul nou. Au fost recitite cu autorizare șapte PDF-uri originale |
+| Rollback | API A refuză ledgerul v23. API B în mod read-only recitește fișierul original și contoarele, iar draftul, publicarea, rezervarea și preferințele primesc 503 |
+| Dispozitive și găzduire | Acceptarea fizică Android/iPhone, livrarea de la un provider Push real, consumul facturat și comportamentul providerului găzduit rămân de verificat pe o țintă autorizată |
+
+## Volum și cost estimat
+
+Istoricul documentat pentru 12 noiembrie–12 decembrie consemnează 7,929 GB egress din limita de 5 GB și aproximativ 92% din traficul Shared Pooler provenit din Development/Test în intervalul analizat. Acestea sunt valori istorice ale organizației. [Istoric egress](06-mvp-backlog.md)
+
+Scenariu de dimensionare pentru o lună cu 1.000 de fotografii normalizate de 400 KiB și câte o miniatură de 12 KiB, plus 200 de PDF-uri de 1 MiB. Rezultă aproximativ **602 MiB Storage canonic**. Staging-ul temporar și copiile de siguranță se adaugă separat. Trei descărcări pentru fiecare PDF înseamnă aproximativ **600 MiB egress PDF**. O deschidere a fiecărei fotografii și trei vizualizări ale fiecărei miniaturi adaugă aproximativ **426 MiB**. La citirea staging pentru validare se adaugă dimensiunea originală a fiecărui upload. Verificarea independentă a backupului citește din nou fișierele. Lista celor 500 de participanți nu multiplică stocarea. În cazul vizualizării aceluiași document de către 500 de persoane, un PDF de 1 MiB poate genera 500 MiB de descărcări.
+
+Railway folosește același API și aceiași workeri. Pentru 200 PDF, plafonul celor două procese de inspecție succesive ar permite până la circa 2.400 s CPU cumulat la limitele configurate. Consumul efectiv depinde de documente. Nu există proces extern facturabil sau serviciu recurent nou. Monitorizarea viitoare trebuie să distingă CPU/RAM API, Storage egress, Shared Pooler și loguri. Acestea sunt estimări, nu măsurători de facturare.
+
+## Acceptarea manuală și promovarea ulterioară
+
+1. Din Acasă deschide Sugestie, apoi Informări. Creează o informare către un coleg. Verifică subiectul, numele și numărul destinatarilor.
+2. Atașează o fotografie și un PDF cunoscut. Din al doilea cont deschide conversația, descarcă documentul și deschide-l din sistem. Verifică fotografia și cele două categorii din arhivă.
+3. Adaugă al treilea cont și verifică mesajul de sistem, accesul la istoric și necititele. Verifică Mute și arhivarea independent pe al doilea cont.
+4. Pregătește un răspuns nesalvat. Verifică protecția la actualizarea PWA și navigarea Push acolo unde platforma locală o permite. Probează separat dispozitivele fizice și interfața nativă la acceptarea pe o origine sigură aprobată.
+
+Pentru Development/Test, după acceptarea locală se pregătește un prompt separat, cu SHA-ul ales, matricea versiunilor, declanșatoarele de deployment, checkpoint complet cu restore independent, revenire v23 și buget pentru drain, egress și downtime. Promovarea documentației se face cumulativ peste main curent.

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Local Release B · 30 November 2026
+
+The isolated v23 candidate adds participant-only general communications, private photos and original PDF downloads. [Release B architecture, local acceptance and recovery](RELEASE-B-INFORMARI-v23.md).
+
 ## Local automatic PWA update candidate · 26 November 2026
 
 The separate Web candidate starts from the approved Development/Test v22 source `8267ea4d7d505472776fb83e1d50564a22656ed8`. It coordinates service worker activation across windows and acknowledges the running Web build after navigation. [Client compatibility, validation and Web rollback](PWA-AUTOMATIC-UPDATES.md).

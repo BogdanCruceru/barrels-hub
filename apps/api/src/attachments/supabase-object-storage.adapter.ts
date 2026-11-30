@@ -6,6 +6,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import {generalKey,generalKeyName} from "../communications/communication-keys";
 import { conversationObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
@@ -155,6 +156,8 @@ export function createSupabaseS3Client(config: SupabaseS3Config): S3Client {
 }
 
 function attachmentObjectKind(objectKey: string): AttachmentObjectKind {
+  const general=generalKeyName(objectKey);
+  if (general) return general==="raw" ? "staging" : "normalized";
   if (isStagingObjectKey(objectKey)) return "staging";
   if (isNormalizedObjectKey(objectKey) || isConversationObjectKey(objectKey)) return "normalized";
   throw new InvalidObjectKeyError();
@@ -252,12 +255,13 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
     this.presigner = dependencies.presigner ?? defaultPresigner;
   }
 
-  async createSignedUpload(objectKey: string): Promise<SignedStorageUrl> {
+  async createSignedUpload(objectKey: string,sizeBytes?:number): Promise<SignedStorageUrl> {
     requireObjectKey(objectKey, ["staging"]);
+    if(generalKeyName(objectKey)==="raw" && (!Number.isSafeInteger(sizeBytes) || sizeBytes!<1 || sizeBytes!>10485760)) throw new StorageWriteError();
     try {
       const url = await this.presigner(
         this.client,
-        new PutObjectCommand({ Bucket: ATTACHMENTS_BUCKET, Key: objectKey }),
+        new PutObjectCommand({ Bucket: ATTACHMENTS_BUCKET, Key: objectKey,ContentLength:sizeBytes }),
         { expiresIn: SIGNED_UPLOAD_TTL_SECONDS },
       );
       return { url };
@@ -350,7 +354,8 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
     contentType: string,
   ): Promise<void> {
     requireObjectKey(objectKey, ["normalized"]);
-    if (contentType !== "image/jpeg" && contentType !== "image/png") {
+    const pdf=generalKeyName(objectKey)==="document.pdf";
+    if (pdf ? contentType!=="application/pdf" : contentType !== "image/jpeg" && contentType !== "image/png") {
       throw new StorageWriteError();
     }
     try {
@@ -362,6 +367,7 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
             CacheControl: "private, no-store",
             ContentLength: content.byteLength,
             ContentType: contentType,
+            ...(pdf ? {ContentDisposition:"attachment"} : {}),
             Key: objectKey,
           }),
           { abortSignal },
@@ -396,6 +402,10 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
   async deleteKnownStagingObject(objectKey: string): Promise<void> {
     requireObjectKey(objectKey, ["staging"]);
     return this.deleteExact(objectKey);
+  }
+
+  override async deleteGeneralDraftObjects(id:string) {
+    for(const name of ["photo","thumbnail.jpg","document.pdf"] as const) await this.deleteExact(generalKey(id,name));
   }
 
   override async deleteConversationDraftObjects(id: string): Promise<void> {

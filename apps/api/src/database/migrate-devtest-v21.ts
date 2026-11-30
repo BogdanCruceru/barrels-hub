@@ -2,7 +2,7 @@ import { DevTestMigrationError, runDevTestMigration } from "./migrate-devtest-v1
 import { prepareDevTestPredeploy } from "./migrate-devtest-v20";
 import { readFileSync } from "node:fs";
 
-export function runVersionedDevTestCli(target: 21 | 22) {
+export function runVersionedDevTestCli(target: 21 | 22 | 23) {
   const args = process.argv.slice(2);
   if (args.length === 3 && args[0] === "--prepare-predeploy" && args[1] === "--ca-file") {
     try { console.log(JSON.stringify(prepareDevTestPredeploy(readFileSync(args[2]!), target))); }

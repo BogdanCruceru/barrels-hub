@@ -123,10 +123,10 @@ export function HomePage(): React.JSX.Element {
           <strong>Solicită o aprobare</strong>
           <small>Obține o decizie urmărită și auditată</small>
         </Link>
-        <Link className="action-card suggestion" to="/new?kind=SUGGESTION">
+        <Link className="action-card suggestion" to="/suggestions">
           <span>03</span>
-          <strong>Trimite o sugestie</strong>
-          <small>Propune o idee pentru echipă sau locație</small>
+          <strong>Sugestii și informări</strong>
+          <small>{counters?.communicationUnread ? counters.communicationUnread+" conversații necitite":"Propune o idee sau scrie colegilor"}</small>
         </Link>
       </div>
     </section>

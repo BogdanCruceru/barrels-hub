@@ -581,7 +581,7 @@ describe.skipIf(!harness.target.allowed)(
       expect(await readMetadataContract(asExecutor(f.app))).toEqual(metadata.postgres);
       await assertZeroOperationalRows(asExecutor(f.app));
       expect((await f.app.query("SELECT version FROM schema_migrations")).rows).toEqual([
-        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 },
+        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 }, { version: 23 },
       ]);
       expect(await f.make().initializeClean(f.binding)).toEqual({ status: "ALREADY_INITIALIZED" });
       await expect(
@@ -806,7 +806,7 @@ describe.skipIf(!harness.target.allowed)(
       const ledger = (await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
       const restarted = f.make();
       await restarted.onModuleInit();
-      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 22 });
+      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 23 });
       expect(await providerSnapshot(f)).toBe(before);
       expect(await readSchemaContract(asExecutor(f.app), APPLICATION_TABLES)).toEqual(app);
       expect((await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(

@@ -1,0 +1,74 @@
+name: barrels-release-b-local
+services:
+  source-db:
+    image: postgres:17.11
+    environment: &pg
+      POSTGRES_DB: release_b_test
+      POSTGRES_PASSWORD: ${BH_LAB_PG:?local lab secret required}
+    command: [postgres, -c, bh103.disposable_cluster=on]
+    ports: ["127.0.0.1:59114:5432"]
+    volumes: [source-db:/var/lib/postgresql/data]
+    healthcheck: &pghealth
+      test: [CMD-SHELL, "pg_isready -U postgres -d release_b_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  restore-db:
+    image: postgres:17.11
+    environment: *pg
+    command: [postgres, -c, bh103.disposable_cluster=on]
+    ports: ["127.0.0.1:59115:5432"]
+    volumes: [restore-db:/var/lib/postgresql/data]
+    healthcheck: *pghealth
+  source-store:
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: [server, /data, --address, ":59110", --console-address, "127.0.0.1:9001"]
+    environment: &s3
+      MINIO_ROOT_USER: ${BH_LAB_S3_ID:?local lab identity required}
+      MINIO_ROOT_PASSWORD: ${BH_LAB_S3_KEY:?local lab secret required}
+    ports: ["127.0.0.1:59110:59110", "127.0.0.1:59111:3000"]
+    volumes: [source-store:/data]
+  restore-store:
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: [server, /data, --address, ":59113", --console-address, "127.0.0.1:9001"]
+    environment: *s3
+    ports: ["127.0.0.1:59113:59113"]
+    volumes: [restore-store:/data]
+  api:
+    image: barrels-release-b:lab-20261130
+    build: {context: ../.., dockerfile: Dockerfile.api}
+    network_mode: service:source-store
+    depends_on:
+      source-db: {condition: service_healthy}
+      source-store: {condition: service_started}
+    environment:
+      NODE_ENV: development
+      DEMO_USERS_ENABLED: "false"
+      JWT_SECRET: ${BH_LAB_JWT:?local lab secret required}
+      DATA_STORE: postgres
+      API_SCHEMA_POLICY: apply
+      DATABASE_URL: postgres://postgres:${BH_LAB_PG}@source-db:5432/release_b_test
+      WEB_ORIGIN: http://127.0.0.1:59112
+      ATTACHMENTS_ENABLED: "true"
+      TASK_CONVERSATION_ENABLED: "true"
+      TASK_CONVERSATION_PHOTOS_ENABLED: "true"
+      COMMUNICATIONS_READ_ONLY: ${BH_LAB_READ_ONLY:-false}
+      SUPABASE_STORAGE_S3_ACCESS_KEY_ID: ${BH_LAB_S3_ID}
+      SUPABASE_STORAGE_S3_SECRET_ACCESS_KEY: ${BH_LAB_S3_KEY}
+      SUPABASE_STORAGE_S3_REGION: us-east-1
+      SUPABASE_STORAGE_S3_ENDPOINT: http://127.0.0.1:59110/storage/v1/s3
+    command: [node, tools/release-b-lab/api.cjs]
+  web:
+    image: barrels-release-b-web:lab-20261130
+    build:
+      context: ../..
+      dockerfile: Dockerfile.web
+      args: {VITE_API_URL: /api/v1, VITE_BRAND_PROFILE: report-track}
+    environment: {API_PROXY_UPSTREAM: "source-store:3000"}
+    ports: ["127.0.0.1:59112:8080"]
+volumes:
+  source-db: {}
+  restore-db: {}
+  source-store: {}
+  restore-store:
+    name: ${BH_LAB_RESTORE_VOLUME:-barrels-release-b-local_restore-store}

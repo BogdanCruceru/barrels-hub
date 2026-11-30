@@ -37,14 +37,14 @@ export function assertPwaUpdateSafe(doc: Document = document, online = navigator
   if (pwaOperations.active) throw new PwaUpdateBlocked("Așteaptă finalizarea operațiunilor, apoi actualizează.");
   for (const [store, prefix] of [[sessionStorage, "barrels:reassignment:"], [localStorage, "barrels:photo-send:"]] as const) {
     for (let i = 0; i < store.length; i++) {
-      if (store.key(i)?.startsWith(prefix)) throw new PwaUpdateBlocked("Se verifică rezultatul unei operațiuni.");
+      if (store.key(i)?.startsWith(prefix) || (store===localStorage && store.key(i)?.startsWith("barrels:communication:"))) throw new PwaUpdateBlocked("Se verifică rezultatul unei operațiuni.");
     }
   }
   // Fail closed: even an apparently clean editor may contain controlled defaults,
   // selected files or an async save. Do not attempt to infer React form ownership.
   if (doc.querySelector('[data-pwa-draft="true"], .attachment-uploader, [aria-busy="true"], [contenteditable]:not([contenteditable="false"])') ||
       Array.from(doc.querySelectorAll("form,input,textarea,select")).some(control =>
-        !control.closest("[data-pwa-clean-login]") ||
+        !control.closest('[data-pwa-clean-login],[data-pwa-clean-communication="true"]') ||
         (control instanceof HTMLInputElement && !!control.value)))
     throw new PwaUpdateBlocked("Închide formularele după salvare și revino la Acasă pentru actualizare.");
 }

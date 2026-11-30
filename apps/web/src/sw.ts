@@ -218,15 +218,19 @@ worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEve
       .then(async (clients) => {
         const existing = clients.find((client) => {
           try {
-            return new URL(client.url).origin === worker.location.origin;
+            return new URL(client.url).href === new URL(target,worker.location.origin).href;
           } catch {
             return false;
           }
         });
         if (existing) {
-          const navigated = await existing.navigate(target);
-          await (navigated ?? existing).focus();
+          await existing.focus();
           return;
+        }
+        const peer=clients.find(c=>new URL(c.url).origin===worker.location.origin);
+        if(peer){
+          await peer.focus();
+          if(await ask(peer,{action:"barrels-open-notification",url:target})===true)return;
         }
         await worker.clients.openWindow(target);
       }),

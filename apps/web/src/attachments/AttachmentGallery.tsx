@@ -173,6 +173,7 @@ interface PreviewPhoto {
 }
 
 interface PhotoActions {
+  thumbnailResolver?:AttachmentDownloadResolver;
   active: boolean;
   onOpen(id: string, trigger: HTMLButtonElement): void;
   onPreviewPhoto(photo: PreviewPhoto): void;
@@ -183,6 +184,7 @@ function photoLabel(attachment: AttachmentDto): string {
 }
 
 function SignedAttachmentImage({
+  thumbnailResolver,
   active,
   attachment,
   downloadResolver,
@@ -209,13 +211,13 @@ function SignedAttachmentImage({
     () =>
       new SignedAttachmentImageController({
         attachmentId: attachment.id,
-        downloadResolver:separateThumbnail ? conversationThumbnail : downloadResolver,
-        downloadScope:separateThumbnail ? "conversation-thumbnail" : downloadScope,
+        downloadResolver:separateThumbnail ? thumbnailResolver ?? conversationThumbnail : downloadResolver,
+        downloadScope:separateThumbnail ? (downloadScope ?? "conversation")+"-thumbnail" : downloadScope,
         setError,
         setUrl,
         token,
       }),
-    [attachment.id, downloadResolver, downloadScope, token,separateThumbnail],
+    [attachment.id, downloadResolver, downloadScope, token,separateThumbnail,thumbnailResolver],
   );
 
   useEffect(() => {
@@ -233,7 +235,7 @@ function SignedAttachmentImage({
   }, [active, inView, deferHistoricalImage]);
 
   const fullController=useMemo(()=>new SignedAttachmentImageController({attachmentId:attachment.id,token,
-    downloadResolver,downloadScope:separateThumbnail ? "conversation-full" : downloadScope,setUrl:setFullUrl,setError:setFullError}),[attachment.id,token,downloadResolver,downloadScope,separateThumbnail]);
+    downloadResolver,downloadScope:separateThumbnail ? (downloadScope ?? "conversation")+"-full" : downloadScope,setUrl:setFullUrl,setError:setFullError}),[attachment.id,token,downloadResolver,downloadScope,separateThumbnail]);
   useEffect(()=>{
     if (!active || !fullOnOpen) return;
     setFullUrl(undefined); setFullError(false); fullController.mount();
@@ -323,6 +325,7 @@ function AttachmentItem({
 }
 
 interface AttachmentGalleryProps {
+  thumbnailResolver?:AttachmentDownloadResolver;
   ariaLabel?: string;
   attachments: readonly AttachmentDto[];
   downloadResolver?: AttachmentDownloadResolver;
@@ -341,7 +344,7 @@ export function AttachmentGallery(props: AttachmentGalleryProps): React.JSX.Elem
 }
 
 function Gallery({
-  ariaLabel, attachments, downloadResolver, downloadScope, groupByRole, groupByTaskCategory, token,
+  ariaLabel, attachments, downloadResolver, thumbnailResolver, downloadScope, groupByRole, groupByTaskCategory, token,
 }: AttachmentGalleryProps): React.JSX.Element {
   const [selectedId, select] = useState<string>();
   const [previewPhoto, setPreviewPhoto] = useState<PreviewPhoto>();
@@ -409,6 +412,7 @@ function Gallery({
                 onOpen={openPhoto}
                 onPreviewPhoto={setPreviewPhoto}
                 attachment={attachment}
+                thumbnailResolver={thumbnailResolver}
                 downloadResolver={downloadResolver}
                 downloadScope={downloadScope}
                 key={attachment.id}

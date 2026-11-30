@@ -1,5 +1,9 @@
 # Database and object backup / isolated restore
 
+## Informări · local v23
+
+Include all four communications tables and the private originals, thumbnails, PDFs and drained draft objects. Compare SQL and object hashes on an independent restore. [Migration and recovery procedure](RELEASE-B-INFORMARI-v23.md#migrare-rollback-și-recovery).
+
 ## Conversation photos · local v22
 
 Include both existing tables and the canonical and thumbnail objects for every published conversation photo, alongside the historical operational objects. Verify relational links and object bytes from a recovered copy. Protect each instance independently. [Synthetic restore and future checkpoint scope](TASK-CONVERSATION-PHOTOS-V22.md).

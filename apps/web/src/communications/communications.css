@@ -1,0 +1,82 @@
+.communication-thread,
+.communication-panel,
+.communication-composer,
+.communication-recipients {
+  min-width: 0;
+}
+.communication-row {
+  margin-block: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.communication-panel,
+.communication-history li {
+  border: 1px solid var(--border, #ccd6dc);
+  border-radius: 0.6rem;
+  padding: 0.75rem;
+}
+.communication-history {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+}
+.communication-history li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.communication-history li > p {
+  white-space: pre-wrap;
+  margin-block: 0.4rem;
+}
+.communication-history time,
+.communication-document small {
+  font-size: 0.85rem;
+}
+.communication-options,
+.communication-file-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+.communication-composer {
+  margin-block: 0.8rem;
+}
+.communication-composer fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.6rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.communication-composer label:not(.ant-checkbox-wrapper) {
+  display: grid;
+  gap: 0.2rem;
+}
+.communication-composer .ant-select,
+.communication-composer textarea,
+.communication-composer input:not([type="checkbox"]) {
+  max-width: 100%;
+  width: 100%;
+}
+.communication-composer input,
+.communication-composer textarea,
+.communication-composer .ant-select input {
+  font-size: max(16px, 1rem);
+}
+.communication-document {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+}
+.communication-document b {
+  font-size: 0.78rem;
+}
+.communication-thread summary,
+.communication-options button {
+  min-height: 44px;
+}
