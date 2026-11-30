@@ -265,3 +265,8 @@ Use the dated Commercial operator decision in COMMON-RELEASE-RECOVERY.md and INS
 All three instances run Release A on LEGACY v22. The shared Web patch keeps date and time together on mobile and provides native installation or platform instructions. Development/Test has technical and physical Android/iPhone acceptance (8/8). Commercial and Client have technical verification with their existing branding. Physical acceptance remains pending there. Release B — Internal Communication & Voice Messages remains unimplemented.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Release B in Development/Test on 30 November 2026
+
+The v22 Release A record above describes the earlier state. Development/Test now serves Release B at 22050325523fdcecf4e295b5493e9734e5027c8e on LEGACY v23. Internal communications are enabled. Voice remains deferred. The Product Owner reserved sending a message with a PDF and testing notifications for physical Android and iPhone acceptance. Commercial and Client Production received no Release B changes.

@@ -233,3 +233,8 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 The three instance sources now record the active Release A Web and API identities, device acceptance and prior Web deployment. Common Architecture covers the mobile picker and installation experience, Common Release Recovery identifies the rollback images, and Common AI Project Context records Release B as pending. Development/Test has Android/iPhone acceptance at 8/8. Commercial and Client have technical verification.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Backup operations on 30 November 2026
+
+BACKUP-RESTORE.md is the central registry for backup locations and Windows archive password entry. INSTANCE-DEVTEST.md records the 30 November Release B attempt.

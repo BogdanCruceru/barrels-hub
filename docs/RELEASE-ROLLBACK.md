@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Development/Test after the v23 commit
+
+Keep the v23-compatible API and schema together. The verified containment setting `COMMUNICATIONS_READ_ONLY=true` suspends communication writes and their Push dispatch while preserving operational Task workflows. The v22 API rejects ledger v23. The encrypted pre-v23 checkpoint supports isolated recovery. Restoring it over the hosted instance requires a separate target-specific decision that accounts for subsequent writes. [Installed versions](INSTANCE-REGISTRY.md#release-b-in-developmenttest) · [Checkpoint evidence](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+
 ## Release A Web rollback
 
 Railway reported each predecessor available after the corresponding replacement. Use the complete prior Web image for the affected instance. The Commercial and Client predecessors use the same effective Web build/deploy settings as their replacements. Before any separately authorized rollback, recheck the target, image availability, environment configuration and pending changes.

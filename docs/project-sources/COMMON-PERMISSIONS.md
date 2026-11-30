@@ -83,3 +83,8 @@ The Development/Test v22 timeline preserves existing endpoint-specific authority
 The original migrator rejected an existing LEGACY ACL on public.attachments. The fixed migrator recognizes only the exact eight direct, non-grantable service_role privileges from the verified owner and removes them in the migration transaction. Unexpected grants stop the operation. CLEAN retains its restrictive contract. RLS and backend authorization remain enforced. Before future maintenance, check the real target and its effective privileges under verified TLS. A successful read-only preflight does not authorize execution on another instance. [Incident and target boundary](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/DEVTEST-CONSOLIDATED-V22.md)
 
 Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).
+
+
+## Release B in Development/Test on 30 November 2026
+
+On Development/Test v23 the backend checks conversation participation for messages and attachments. A creator alone may request named recipient unread status. The application measures unread messages from other people using the participant sequence cursor. Opening a photograph or downloading a PDF has no content acknowledgement meaning. Private drafts stay with their owner, and downloads require attached, published media.

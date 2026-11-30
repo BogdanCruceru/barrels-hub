@@ -1,5 +1,15 @@
 # Barrel Hub operational state
 
+## Release B in Development/Test
+
+On 30 November 2026 Development/Test moved from LEGACY v22 to v23. The independent database readback found one v23 ledger entry, versions 1–23 in order, and matching fingerprints for all 64 historical datasets. [Installed deployments](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
+
+The v22 checkpoint was taken at 19:24:42 UTC. Its encrypted archive contained the PostgreSQL dump and 28 private Storage objects. The independent Drive download matched the protected local copy at 5,480,785 bytes and SHA-256 `d527575e30f6e51ec3ef08688f94833ccbe85f4f17ab170c710b8dfe8ad2e29d`. Isolated restoration matched 64 datasets, four sequences, 31 roles, 25 memberships, 80 foreign keys and all 28 object hashes. The release retained continuous writer exclusion from checkpoint through transaction commit. [Backup registry and recovery procedure](BACKUP-RESTORE.md)
+
+API readiness passed directly and through Web. The installed PWA worker matched the new shell build, and the existing Chrome session opened Tasks, Requests, Inbox, Suggestions and Communications. A historical photograph matched its stored hash through a 60-second signed URL, with private/no-store caching and HTTP 403 for unsigned access. The hosted API build installed qpdf 12.3.2-r0. The Push worker completed an observed scan. Voice remains deferred.
+
+The Product Owner reserved sending a message with an attached PDF for the Android and iPhone test. Foreground sound, notifications in the background or with the screen locked, opening the exact thread, mute, bulk read and the attachment round trip await physical acceptance.
+
 ## Release A mobile UX and PWA
 
 On 30 November 2026, Release A reached Development/Test, Report & Track Commercial and Client Production in that order. All three Web deployments succeeded on their separately approved SHAs. The existing APIs remained online on LEGACY v22. The distribution made no database, Storage, credentials, permissions or infrastructure changes. [Installed versions](INSTANCE-REGISTRY.md#release-a-web-deployments) · [Rollback images](RELEASE-ROLLBACK.md#release-a-web-rollback)

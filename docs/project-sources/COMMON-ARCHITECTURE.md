@@ -97,3 +97,8 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 The shared deadline picker displays all seven date columns, hours, minutes and OK in one responsive popup. The home page offers native installation where available, platform guidance otherwise, and hides the invitation in standalone mode. The build-ID and multi-window update protocol, dirty-form and upload guards, session handling, Push and private signed-URL cache policy continue to apply. Hosted Chrome handoff with an existing authenticated session was verified on Development/Test.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Release B in Development/Test on 30 November 2026
+
+Development/Test now supports private internal conversations, recipient selection, unread counts, photographs and original PDF attachments on LEGACY v23. The server validates PDFs with qpdf and stores the original bytes. Authorized users download them through short-lived signed URLs. The Web application delegates opening documents to the device. Voice is deferred. Historical data, user sessions and the protected PWA update path were preserved during this promotion.

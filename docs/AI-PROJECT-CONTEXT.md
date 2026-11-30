@@ -1,8 +1,12 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Release B on 30 November 2026
+
+Development/Test serves internal communications on LEGACY v23. Voice remains deferred. The Product Owner will verify message delivery and attachments on Android and iPhone. The remaining instances retain their previously released versions. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+
 ## Release A on 30 November 2026
 
-All three Web instances run the responsive deadline picker and platform-specific PWA installation. All APIs continue on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
+All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
 
 ## Client Production on 30 November 2026
 

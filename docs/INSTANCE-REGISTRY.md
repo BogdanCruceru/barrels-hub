@@ -2,9 +2,13 @@
 
 The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
 
+## Release B in Development/Test
+
+On 30 November 2026 the Development/Test API and Web reached `22050325523fdcecf4e295b5493e9734e5027c8e` on LEGACY v23. The API deployment is `d83350a3-b12e-4d68-8bc5-fc153efad484` and the Web deployment is `6e020044-d370-46f4-a208-0a5d6c90ca8c`. Both served one running replica. The Web uses the Barrel Hub brand profile. Commercial and Client Production retained their respective Release A deployments. [Verification](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
+
 ## Release A Web deployments
 
-Installed on 30 November 2026. Each Web candidate retains its instance's baseline and shares the accepted Release A patch. All three databases have LEGACY origin and consecutive ledger entries 1–22.
+Installed earlier on 30 November 2026. Each Web candidate retained its instance's baseline and shared the accepted Release A patch. At that time all three databases had LEGACY origin and consecutive ledger entries 1–22.
 
 | Instance | Web branch and SHA | Web deployment | Existing API SHA and deployment |
 | --- | --- | --- | --- |
