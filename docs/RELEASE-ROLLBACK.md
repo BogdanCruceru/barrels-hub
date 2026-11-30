@@ -2,6 +2,8 @@
 
 ## Development/Test after the v23 commit
 
+The 30 November PDF and notification patch replaced only application images. Railway confirmed the preceding v23 API and Web deployments still support rollback and redeployment. The API baseline digest is `sha256:226a809dda1f221c7e9031c45e6e6b29f322ba13c5bc06f41eaa821738c196f5`, and the Web baseline digest is `sha256:eefbff7842d1fe980742fc62d5dfa6d51e48255b7503398c298f57a96a7ff73f`. An authorized rollback keeps the database, private bucket and object keys in place. Previously published PDFs remain downloadable because both APIs authorize and sign the stored object without rerunning upload validation. The older validator may reject a fresh or unfinished upload of that same file. Recheck exact deployment IDs and configuration, drain the outgoing API and verify the resulting route and readiness. [Instance registry](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
+
 Keep the v23-compatible API and schema together. The verified containment setting `COMMUNICATIONS_READ_ONLY=true` suspends communication writes and their Push dispatch while preserving operational Task workflows. The v22 API rejects ledger v23. The encrypted pre-v23 checkpoint supports isolated recovery. Restoring it over the hosted instance requires a separate target-specific decision that accounts for subsequent writes. [Installed versions](INSTANCE-REGISTRY.md#release-b-in-developmenttest) · [Checkpoint evidence](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
 ## Release A Web rollback

@@ -4,7 +4,9 @@ The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map
 
 ## Release B in Development/Test
 
-On 30 November 2026 the Development/Test API and Web reached `22050325523fdcecf4e295b5493e9734e5027c8e` on LEGACY v23. The API deployment is `d83350a3-b12e-4d68-8bc5-fc153efad484` and the Web deployment is `6e020044-d370-46f4-a208-0a5d6c90ca8c`. Both served one running replica. The Web uses the Barrel Hub brand profile. Commercial and Client Production retained their respective Release A deployments. [Verification](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
+On 30 November 2026 the Development/Test API and Web reached `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23, ledger 1–23. The API deployment is `fbe6244f-9cad-4f43-b777-bb4d0cefab35` and the Web deployment is `e717d22b-646b-4a58-b0d1-06db35d1da35`. Each served one running replica. Web uses the Barrel Hub brand profile. [Verification](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
+
+The original v23 installation served `22050325523fdcecf4e295b5493e9734e5027c8e` on API `d83350a3-b12e-4d68-8bc5-fc153efad484` and Web `6e020044-d370-46f4-a208-0a5d6c90ca8c`. The Product Owner confirmed Android 14/14 and iPhone 14/14 on that baseline.
 
 ## Release A Web deployments
 
