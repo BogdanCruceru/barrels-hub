@@ -1,5 +1,9 @@
 # Roluri și permisiuni
 
+## Verificarea permisiunilor în Client Production
+
+Regula 14 limitează verificarea standard la citirea configurației, accesului autorizat și datelor existente. Nu crea identități, apartenențe, arii manageriale sau înregistrări operaționale pentru testare. Orice excepție necesită aprobarea distinctă, explicită și prealabilă a Product Owner. [Reguli permanente](../AGENTS.md#simplicity-first--proportionate-risk)
+
 ## 1. Model de autorizare
 
 Accesul este determinat de:

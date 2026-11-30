@@ -2,6 +2,10 @@
 
 Procedura descrie componentele folosite în laborator. Implementarea verificată se află în commitul local `f13bb0bad0f7f88c4300a9c764330849fc5e4e8e`, pe ramura `codex/commercial-v22-photo-activation`. Exemplele de mai jos se execută din acel checkout, cu autorizarea instanței vizate. Captura Commercial folosește un export PostgreSQL și citiri S3 condiționate de ETag. Restaurarea scrie doar în PostgreSQL și în bucketul privat din laborator. Parola arhivei se introduce în interfața locală a custodelui. Instrucțiunile și recipisele fiecărui run rămân în directorul său operațional.
 
+## Verificări în Client Production după release
+
+Aplică regula permanentă 14. Toate scrierile pentru probe de recovery, inclusiv generarea datelor de test sau restaurarea PostgreSQL și Storage, au loc în laboratorul izolat. La verificarea standard a producției se folosesc citiri autorizate și date existente. Verifică efectele reale ale endpointurilor înainte de apel. Emiterea URL-urilor foto în API-ul v22 creează un eveniment de audit. Fotografiile din copia independentă se pot verifica și decoda în memorie, fără apelul live. [Politica permanentă](../../AGENTS.md#simplicity-first--proportionate-risk)
+
 ## Captură
 
 1. Identifică proiectul, serviciul API, SHA-ul, endpointul S3, regiunea și bucketul autorizate pentru instanța respectivă. Confirmă TLS `verify-full`, CA, operatorul, inventarul rolurilor, LEGACY v22 și ledgerul 1–22. Verifică accesul la destinația independentă și la parola de recuperare.
@@ -9,6 +13,8 @@ Procedura descrie componentele folosite în laborator. Implementarea verificată
 3. Folosește protecția scriitorilor stabilită pentru instanță. Ține un snapshot `REPEATABLE READ READ ONLY` deschis până când `pg_dump --format=custom --snapshot` și verificările au terminat. Execută `snapshot(client, verifyV22)` din `checkpoint.cjs` în acea tranzacție. Compară pozițiile secvențelor și reverifică blocările înainte de eliberare.
 4. Folosește `objectsClient(sdk, config).capture(plan, store)` pentru inventar, HEAD/GET condiționat, metadata și SHA-256. `planStorage` leagă fotografiile de sesizări, taskuri și mesaje. Pentru conversații cere originalul și `conversation/<id>/thumbnail.jpg`. Obiectele străine, legăturile rupte, versiunile neacoperite ori operațiunile în curs opresc captura. Materialul decriptat se păstrează în spațiul volatil al laboratorului.
 5. Verifică tabelele din arhiva PostgreSQL, manifestul fișierelor și toate hashurile. Sigilează cu 7-Zip AES-256 și antete criptate. Consemnează SHA-256 al arhivei în afara acesteia. Trimite doar arhiva criptată în directorul privat autorizat al instanței și descarc-o prin contul independent. Compară lungimea și SHA-256 cu originalul.
+
+În callbackul `store(item, bytes)`, calculează SHA-256 cu `verifyBytes(item, bytes)` și compară digestul complet cu SHA-256 al fișierului recitit după scriere. Unele intrări, inclusiv markerul de director, primesc câmpul `sha256` în manifest după întoarcerea callbackului. Pentru un marker de zero octeți, digestul obligatoriu este `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. La restaurare, recitește și acest obiect din bucketul privat și compară lungimea și digestul cu manifestul.
 
 ## Restaurare izolată
 

@@ -25,6 +25,12 @@ Product Owner policy, effective 29 November 2026.
     - **At completion**, include the original total estimate, actual total duration, actual duration of each stage, variance from the estimate, actual downtime, causes of delay and opportunities to simplify. Identify any missing baseline or unmeasured interval explicitly.
     - Base estimates on the complexity and comparable past operations. Give a range and explain the uncertainty when needed. Keep the maximum budget fixed unless explicitly changed. Report progress inline while work continues, without separate reports, pauses for reporting or Product Owner intervention.
 
+14. **Client Production protection.** Client Production is a protected operational environment. Standard post-release verification is read-only. Check the deployment IDs and SHAs, health, liveness and readiness, schema and data integrity, authorized access to existing data and photographs, configuration, security, logs and worker state. Inspect the actual side effects of each endpoint before calling it. A GET can record an audit event, renew a session or mark an item as read.
+
+    Never create test users or accounts, locations, divisions, memberships, management scopes, tasks, reports, approvals, conversations, comments, photographs, attachments, Inbox or Push notifications, or any other fictitious records in Client Production. Do not modify real records for testing, run technical experiments or execute automated tests that produce operational writes. Run write-based functional tests in Development/Test, Commercial without active customers, or an isolated laboratory.
+
+    Release authorization grants no permission to create test data. Each exception requires separate, explicit and prior Product Owner approval. If an executor accidentally creates QA data, stop writes immediately, report the exact records and effects, and request remediation authority. Preserve records and audit history. Never delete records automatically.
+
 ## Update distribution policy - 2026-11-14
 
 - Recommend Update Manager first for the exact instances and changes it actually supports and finds eligible. Follow the [canonical distribution and reconciliation workflow](docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Unsupported categories remain blocked; a manual deployment is not an automatic bypass.

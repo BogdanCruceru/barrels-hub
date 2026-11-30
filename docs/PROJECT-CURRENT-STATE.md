@@ -1,5 +1,19 @@
 # Barrel Hub operational state
 
+## Client Production v22 on 30 November 2026
+
+The third protected window captured the Client v21 cutoff at 01:05:03 Bucharest time. The independently downloaded AES-256 archive (`01f631e3f594033e03142cd2ef5c3e79c5b37eca05daddc8b1b586f86231d5be`) restored all 65 datasets and 33 private Storage objects, including 32 original photos and one zero-byte marker. All 19,558,068 bytes matched the recorded SHA-256 values. The comparison also covered four sequences, 30 roles, 24 memberships, five extension owners and 79 foreign keys.
+
+The operator reconciled the v22 COMMIT at 01:11:18 with the legacy contents intact across all 65 datasets. Direct and same-origin readiness returned 200 at 01:12:20. Railway confirmed API and Web at the candidate by 01:14:19. Observed downtime across the three attempts totaled 51 min 47 s. The independent archive represents the last v21 cutoff. Post-COMMIT recovery uses the compatible v22 reader. [Deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026) · [Release controls](RELEASE-ROLLBACK.md#client-production-protection-after-release)
+
+The standard post-release checks found 31 of 34 public and Storage tables wholly unchanged after excluding the new administrative records identified below. Only audit and the two authentication session tables differed. The real operational records and user permissions matched the cutoff. One temporary JwtAuthGuard verification error appeared in the API log at 01:19:33. Subsequent authenticated administrative operations succeeded. All 32 available photographs decoded from the independent restore. Issuing the application's live signed photo URL writes an audit event. Physical camera, gallery and Push delivery on Client devices were not exercised.
+
+Before the Product Owner narrowed verification to read-only, the executor created the temporary Staff and Location Manager accounts `qa.v22.staff.205629` and `qa.v22.manager.205629`, location and division `QA_V22_205629`, their link, one Staff membership and the Manager's location scope. The executor stopped the write tests before creating any request, task, approval, conversation, photo, Inbox or Push notification. Under separate remediation approval both accounts and both catalog entries were deactivated. Read-only reconciliation confirmed their exact IDs, zero sessions, zero operational dependencies, and eleven retained audit events. The new permanent rule 14 requires separate prior Product Owner approval for any such exception. [Client policy](project-sources/INSTANCE-CLIENT-PRODUCTION.md) · [Permission rules](project-sources/COMMON-PERMISSIONS.md)
+
+## Client Production release attempt on 30 November 2026
+
+At 00:40 Bucharest time, Client Production returned to v21. During the second maintenance window, the operator took one new PostgreSQL and Storage checkpoint. It contained 65 database datasets, 32 original photographs and one empty directory marker. The writer guard enforced the earlier deadline already loaded into its process. Its transaction ended before the independent restore was available. The operator reconciled schema v21 before reopening the API. All 34 application and Storage table counts, the photo ID and hash pairs, and the Storage object IDs, versions and keys matched the checkpoint at reopening. The observed downtime across the first two attempts was 34 min 12 s. [Transition deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
+
 ## Commercial v22 installation on 29 November 2026
 
 Commercial is online on LEGACY v22 with photographs and Push delivery enabled. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices remain open. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026)
@@ -65,7 +79,7 @@ GitHub Actions compatibility infrastructure exists, but not every Web change cla
 
 ## Recovery limits
 
-Client Production contains real data and Storage. Its iPhone CSS recovery exception is restricted to that exact approved patch; complete Client PostgreSQL/Vault/Storage recovery remains uncertified. Web rollback is not data restoration and may restore service configuration. The [release and recovery procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery) retains separate authorization and post-rollback verification.
+The November iPhone CSS exception applied to its exact Web patch. On 30 November an isolated Client PostgreSQL and private Storage restore passed for the 00:32 snapshot. Railway code rollback can also restore service configuration. The release procedure requires separate database recovery authorization and post-rollback checks. [Client recovery record](#client-production-release-attempt-on-30-november-2026) · [Release and recovery procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery)
 
 At the 14 November iPhone Web close-out, full Commercial PostgreSQL/Storage restoration was recorded as NOT_TESTED. The separate v21 recovery record above gives the application restore actually exercised and the remaining provider limits. Revalidate rollback availability and configuration differences before future use.
 

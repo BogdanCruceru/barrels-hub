@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Client Production on 30 November 2026
+
+Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
+
 ## Commercial v22 on 29 November 2026
 
 Commercial runs LEGACY v22 with photographs and Push enabled. Development/Test and Commercial have the signed-photo-URL API fix. The independent Commercial checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
