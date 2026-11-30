@@ -12,6 +12,20 @@ Before the Product Owner narrowed verification to read-only, the executor create
 
 At 02:05:58 Bucharest time on 30 November 2026, PostgreSQL confirmed the separately authorized cleanup. One transaction removed the two QA accounts, their location and division, the location–division link, the Staff membership and the Manager's scope. An independent read-only connection found none of the seven IDs and verified the full contents of all eleven original audit events by SHA-256. Counts and hashes for the other rows matched across all 65 datasets, as did access controls, schema v22 and sequences. API liveness, direct and same-origin readiness, and the Client Web page returned HTTP 200. The seven-row encrypted recovery copy had been restored and verified in isolation before deletion.
 
+### Client release and cleanup timing
+
+All three isolated instances now run v22. The Product Owner's independent Railway check confirmed the two Client deployments in the registry. The release ran from 22:56:29 on 29 November to 01:39:11 on 30 November (Bucharest time). The operator recorded 2 h 42 min 43 s against an initial 65–95 min estimate, 1 h 07 min 43 s above the upper estimate. The last window took approximately 49 min 12 s against 26–40 min estimated.
+
+| Release interval | Observed result |
+| --- | --- |
+| Before the first maintenance window | An initial stop to resolve direct S3 writer coverage took 19 min 16 s with zero downtime. |
+| First and second maintenance windows | Two safe returns to v21 before COMMIT. Window 01 stopped on verification of the empty marker. Archive 02 restored after the running guard reached its original deadline. Combined downtime was 34 min 12.364 s. |
+| Third maintenance window | A fresh protected cutoff and archive 03 qualified. From first unavailability at 00:54:45.563 to normal readiness at 01:12:20.589 elapsed 17 min 35.026 s. The executor verified both final services by 01:14:25. |
+| Observed downtime over all three windows | 51 min 47.390 s against the authorized 75 min ceiling. |
+| Separately authorized QA cleanup | 01:59:38–02:08:41, 9 min 03 s against 5–10 min estimated. COMMIT confirmed at 02:05:58. The independent check at 02:06:38 preserved 11/11 complete audit records and verified 65/65 datasets. Observed downtime was 0 s. |
+
+The rebuilt v21 transition image required reconciliation. Correcting empty-marker verification, transferring and independently reopening the archive, two safe returns and manual catalog confirmation also took time. The first two windows established why custody forms, Drive handling and the guard's effective deadline belong in the online preparation. The protected final archive records the pre-migration v21 state. No full post-release v22 checkpoint is evidenced by this run. [Writer protection and recovery](RELEASE-ROLLBACK.md#client-writer-guard-and-checkpoint-custody)
+
 ## Client Production release attempt on 30 November 2026
 
 At 00:40 Bucharest time, Client Production returned to v21. During the second maintenance window, the operator took one new PostgreSQL and Storage checkpoint. It contained 65 database datasets, 32 original photographs and one empty directory marker. The writer guard enforced the earlier deadline already loaded into its process. Its transaction ended before the independent restore was available. The operator reconciled schema v21 before reopening the API. All 34 application and Storage table counts, the photo ID and hash pairs, and the Storage object IDs, versions and keys matched the checkpoint at reopening. The observed downtime across the first two attempts was 34 min 12 s. [Transition deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
