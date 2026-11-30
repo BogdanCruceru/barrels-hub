@@ -2,7 +2,7 @@
 
 ## Release B on 30 November 2026
 
-Development/Test serves internal communications on LEGACY v23. Voice remains deferred. The Product Owner will verify message delivery and attachments on Android and iPhone. The remaining instances retain their previously released versions. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+Development/Test serves internal communications on LEGACY v23. The Product Owner completed physical acceptance on Android and iPhone, 28/28. Two observations about PDF validation and notification navigation have local corrections pending a Development/Test patch release. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
 ## Release A on 30 November 2026
 

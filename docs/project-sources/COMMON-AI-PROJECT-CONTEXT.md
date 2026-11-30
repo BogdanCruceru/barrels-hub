@@ -269,4 +269,4 @@ All three instances run Release A on LEGACY v22. The shared Web patch keeps date
 
 ## Release B in Development/Test on 30 November 2026
 
-The v22 Release A record above describes the earlier state. Development/Test now serves Release B at 22050325523fdcecf4e295b5493e9734e5027c8e on LEGACY v23. Internal communications are enabled. Voice remains deferred. The Product Owner reserved sending a message with a PDF and testing notifications for physical Android and iPhone acceptance. Commercial and Client Production received no Release B changes.
+Development/Test serves Release B at `22050325523fdcecf4e295b5493e9734e5027c8e` on LEGACY v23. Internal communications are enabled and voice remains deferred. The Product Owner confirmed Android 14/14 and iPhone 14/14. Two observations concerned a valid PDF with an outline and a notification click blocked on Home. Corrections were prepared locally for a later Development/Test patch release. [Acceptance record](../PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)

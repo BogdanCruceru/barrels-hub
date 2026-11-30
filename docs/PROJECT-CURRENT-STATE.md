@@ -8,7 +8,9 @@ The v22 checkpoint was taken at 19:24:42 UTC. Its encrypted archive contained th
 
 API readiness passed directly and through Web. The installed PWA worker matched the new shell build, and the existing Chrome session opened Tasks, Requests, Inbox, Suggestions and Communications. A historical photograph matched its stored hash through a 60-second signed URL, with private/no-store caching and HTTP 403 for unsigned access. The hosted API build installed qpdf 12.3.2-r0. The Push worker completed an observed scan. Voice remains deferred.
 
-The Product Owner reserved sending a message with an attached PDF for the Android and iPhone test. Foreground sound, notifications in the background or with the screen locked, opening the exact thread, mute, bulk read and the attachment round trip await physical acceptance.
+The Product Owner completed physical acceptance on the installed Release B baseline, Android 14/14 and iPhone 14/14. Coverage included PWA update and session continuity, foreground sound and visual alerts, background and locked-screen Push, exact conversation navigation, photographs and PDFs, automatic reading and recipient status, bulk read, mute and operational Task notifications.
+
+Two observations have local fixes in candidate `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`. The installed validator returned HTTP 422 for a structurally valid 894,850-byte PDF with nine backward outline links. An offline comparison reproduced the result for the original and a synthetic outline. The patch accepted both. A notification click on Home could also trigger the application-update guard during a read or because of another window's recovery receipt. The patch uses local draft and write state for route navigation. Local Chrome tests exercised two windows in both brands at 390 and 1280 pixels. Physical verification of these two corrections follows a separate Development/Test patch deployment.
 
 ## Release A mobile UX and PWA
 
