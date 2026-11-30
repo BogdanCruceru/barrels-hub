@@ -90,3 +90,10 @@ Slice C links published photos and thumbnails to Task messages. A text-free mess
 The PWA safely coordinates handoff across windows, pending writes and active uploads. The later Web-only change accounts for the different hosted Web/API SHAs. Native drain passes through maintenance before a new normal writer starts. [PWA handoff](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/PWA-AUTOMATIC-UPDATES.md) · [Drain procedure](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RAILWAY-NATIVE-API-DRAIN.md)
 
 Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).
+
+
+## Release A — Mobile UX & PWA · 30 November 2026
+
+The shared deadline picker displays all seven date columns, hours, minutes and OK in one responsive popup. The home page offers native installation where available, platform guidance otherwise, and hides the invitation in standalone mode. The build-ID and multi-window update protocol, dirty-form and upload guards, session handling, Push and private signed-URL cache policy continue to apply. Hosted Chrome handoff with an existing authenticated session was verified on Development/Test.
+
+[Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)

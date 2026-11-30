@@ -295,3 +295,10 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 ## Commercial operator record reviewed on 29 November 2026
 
 For the Commercial v22 installation with photos disabled, the 31 October entry does not establish a current release blocker. Stop the dependent operation if current evidence identifies unauthorized access or if the operator cannot establish the necessary target authority or writer exclusion. The historical access JWT had a recorded expiry on 31 October. Renewal, OAuth revocation and PostgreSQL password disclosure remain unverified. The retained operator transcript requires restricted custody and secure redaction before sharing. A credential change or a change to the sole administrative access path requires separate authorization. Historical report prompts are superseded on this point.
+
+
+## Release A — Mobile UX & PWA · 30 November 2026
+
+Release A changed only Web. The rollback target is the previous complete image of the affected service. The verified previous Web deployments are `e6d12d42-2093-40ea-8f5a-3581d0815f2b` for Development/Test, `93cba257-d319-4a2d-b8cf-1697163da3a5` for Commercial and `5b516b59-01cb-48a8-9130-822600035d08` for Client. Recheck the target's image digest and configuration before an authorized rollback. Preserve the running v22 API and the database and allow the existing service-worker protocol to complete its safe handoff.
+
+[Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)

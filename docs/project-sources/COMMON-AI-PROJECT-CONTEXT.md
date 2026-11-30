@@ -258,3 +258,10 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 ## Commercial release assessments after 29 November 2026
 
 Use the dated Commercial operator decision in COMMON-RELEASE-RECOVERY.md and INSTANCE-COMMERCIAL.md when reading older assessments. The 31 October redirect recorded credentials. Current compromise has not been demonstrated. Apply current operator authority and writer-exclusion checks to the actual operation.
+
+
+## Release A — Mobile UX & PWA · 30 November 2026
+
+All three instances run Release A on LEGACY v22. The shared Web patch keeps date and time together on mobile and provides native installation or platform instructions. Development/Test has technical and physical Android/iPhone acceptance (8/8). Commercial and Client have technical verification with their existing branding. Physical acceptance remains pending there. Release B — Internal Communication & Voice Messages remains unimplemented.
+
+[Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
