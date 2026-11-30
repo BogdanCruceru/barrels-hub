@@ -69,6 +69,7 @@ export function TaskDeadlinePicker({
   value,
 }: TaskDeadlinePickerProps): React.JSX.Element {
   const committedValue = toDayjs(value);
+  const compactPopup = typeof window !== "undefined" && (window.innerWidth <= 600 || window.innerHeight <= 480);
   const [open, setOpen] = useState(false);
   const [draftValue, setDraftValue] = useState<Dayjs | null>(committedValue);
   const confirmedRef = useRef(false);
@@ -116,10 +117,13 @@ export function TaskDeadlinePicker({
       aria-describedby={describedBy}
       aria-invalid={status === "error" || undefined}
       className="assignment-deadline-picker"
+      classNames={{ popup: { root: "assignment-deadline-popup" } }}
       disabled={disabled}
       disabledDate={(current) => current.valueOf() < dayjs().startOf("day").valueOf()}
       format={deadlineDisplayFormat}
-      getPopupContainer={(trigger) => trigger.parentElement ?? document.body}
+      getPopupContainer={(trigger) => compactPopup
+        ? document.body
+        : trigger.parentElement ?? document.body}
       inputReadOnly
       needConfirm
       onCalendarChange={handleDraftChange}
@@ -130,6 +134,10 @@ export function TaskDeadlinePicker({
       open={open}
       panelRender={renderDeadlinePanel}
       placeholder={deadlineDisplayFormat}
+      popupAlign={{
+        ...(compactPopup && { offset: [0, 0] }),
+        overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true },
+      }}
       showTime={{
         defaultValue: dayjs().startOf("day"),
         format: "HH:mm",
@@ -138,7 +146,7 @@ export function TaskDeadlinePicker({
       }}
       showNow={false}
       status={status}
-      value={draftValue}
+      value={open ? draftValue : committedValue}
     />
   );
 }

@@ -236,6 +236,11 @@ textarea:focus {
 .install-app-button {
   margin-top: 14px;
 }
+.install-app-help {
+  max-width: 52ch;
+  margin: 8px 0;
+  line-height: 1.5;
+}
 .push-notifications-card {
   margin-top: 18px;
   padding: 18px;
@@ -963,6 +968,53 @@ textarea:focus {
 .assignment-deadline-time-label {
   flex: 0 0 var(--assignment-deadline-time-column-width);
   text-align: center;
+}
+@media (max-width: 600px) {
+  .assignment-deadline-panel {
+    --assignment-deadline-time-column-width: 44px;
+    --ant-date-picker-time-column-width: var(--assignment-deadline-time-column-width);
+    --ant-date-picker-time-cell-height: 40px;
+  }
+  .assignment-deadline-popup .ant-picker-date-panel {
+    width: min(288px, calc(100vw - 16px - 2 * var(--assignment-deadline-time-column-width) - 1px));
+  }
+  .assignment-deadline-popup .ant-picker-date-panel .ant-picker-body {
+    padding-inline: 4px;
+  }
+  .assignment-deadline-popup .ant-picker-header > button {
+    min-width: 28px;
+    min-height: 44px;
+  }
+  .assignment-deadline-popup .ant-picker-time-panel-column .ant-picker-time-panel-cell .ant-picker-time-panel-cell-inner {
+    padding-inline: 0;
+    text-align: center;
+  }
+  .assignment-deadline-popup .ant-picker-ok button {
+    min-width: 48px;
+    min-height: 44px;
+  }
+  .assignment-deadline-time-labels {
+    padding-inline-end: 0;
+  }
+}
+@media (max-height: 480px) {
+  .assignment-deadline-panel {
+    --ant-date-picker-time-column-height: 168px;
+  }
+  .assignment-deadline-popup .ant-picker-date-panel .ant-picker-body {
+    padding-block: 0;
+  }
+  .assignment-deadline-popup .ant-picker-content .ant-picker-cell {
+    padding-block: 1px;
+  }
+  .assignment-deadline-popup .assignment-deadline-time-labels {
+    min-height: 20px;
+    line-height: 20px;
+  }
+  .assignment-deadline-popup .ant-picker-panel-container {
+    max-height: calc(100dvh - 12px);
+    overflow-y: auto;
+  }
 }
 .proposal-summary {
   display: grid;

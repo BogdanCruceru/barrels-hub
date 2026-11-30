@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   isStandaloneMode,
   PwaUpdateNotice,
-  shouldShowInstallButton,
+  installInstructions,
 } from "./pwa";
 import { pwaManifest } from "./pwa-manifest";
 
@@ -53,10 +53,17 @@ describe("PWA manifest", () => {
 });
 
 describe("PWA install visibility", () => {
-  it("shows install only when the browser supplied a prompt and the app is not standalone", () => {
-    expect(shouldShowInstallButton(true, false)).toBe(true);
-    expect(shouldShowInstallButton(false, false)).toBe(false);
-    expect(shouldShowInstallButton(true, true)).toBe(false);
+  it.each([
+    ["iPhone Version/18 Mobile Safari/605", "iPhone", 5, "Deschidere ca aplicație web"],
+    ["iPhone CriOS/150 Mobile Safari/605", "iPhone", 5, "deschide pagina în Safari"],
+    ["Macintosh Version/18 Safari/605", "MacIntel", 5, "ecranul principal"],
+    ["Macintosh Version/18 Safari/605", "MacIntel", 0, "Adaugă în Dock"],
+    ["Android Chrome/150", "Linux", 5, "ecranul de pornire"],
+    ["Windows Chrome/150 Safari/537", "Win32", 0, "meniul Chrome"],
+    ["Windows Chrome/150 Safari/537 Edg/150", "Win32", 0, "meniul Edge"],
+    ["Windows Firefox/150", "Win32", 0, "Chrome sau Edge"],
+  ] as const)("offers platform instructions for %s, %s, %s touch points", (userAgent, platform, maxTouchPoints, expected) => {
+    expect(installInstructions({ userAgent, platform, maxTouchPoints })).toContain(expected);
   });
 
   it("detects standalone display mode and iOS navigator standalone", () => {
