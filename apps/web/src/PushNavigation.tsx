@@ -13,12 +13,18 @@ export function openForegroundNotification(url: string) {
 
 // SPA navigation unmounts only the current route. Other windows keep their editors,
 // durable recovery receipts, and their independent vote on a full PWA update.
-function navigationBlocker(edited: WeakSet<Element>) {
+export function managedNavigationBlocker() {
   if (pwaOperations.held) return "Actualizarea aplicației este în curs.";
   if (pwaOperations.activeWrites) return "Se finalizează o operațiune în această fereastră.";
   if (pwaOperations.uncertainWrite) return "Verifică rezultatul operațiunii neconfirmate.";
   if (document.querySelector('[data-navigation-draft="true"], [data-pwa-draft="true"]:not([data-navigation-draft])'))
     return draftMessage;
+  return null;
+}
+
+function navigationBlocker(edited: WeakSet<Element>) {
+  const reason = managedNavigationBlocker();
+  if (reason) return reason;
   // Preserve drafts in older editors, including restored text and files selected
   // before the notification listener mounted. An empty control is safe to leave.
   const controls = document.querySelectorAll('input:not([type="hidden"]), textarea, select, .attachment-upload-item, [contenteditable="true"], .ant-select-selection-item, .ant-select-content-value');

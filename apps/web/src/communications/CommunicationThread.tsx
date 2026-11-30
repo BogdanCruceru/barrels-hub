@@ -37,10 +37,21 @@ export function CommunicationThread({
     follow = useRef(true);
   const position = useRef<{ first: number; last: number; height: number } | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [freshIds, setFreshIds] = useState<string[]>([]);
   const refreshMembers = useRef<(() => void) | null>(null);
   const alive = useRef(true);
+  const hasDetail = Boolean(detail);
+  useLayoutEffect(() => {
+    const history = list.current;
+    if (!history || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) history.scrollTop = history.scrollHeight;
+    });
+    observer.observe(history);
+    return () => observer.disconnect();
+  }, [hasDetail]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -53,14 +64,8 @@ export function CommunicationThread({
     const first = items[0]!.seq,
       last = items.at(-1)!.seq,
       old = position.current;
-    if (!old) {
-      const unread = el.querySelector<HTMLElement>(
-        '[data-message-seq="' + (detail.lastRead + 1) + '"]',
-      );
-      if (unread)
-        el.scrollTop += unread.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      else el.scrollTop = el.scrollHeight;
-    } else if (first < old.first) el.scrollTop += el.scrollHeight - old.height;
+    if (!old) el.scrollTop = el.scrollHeight;
+    else if (first < old.first) el.scrollTop += el.scrollHeight - old.height;
     else if (last > old.last && follow.current) el.scrollTop = el.scrollHeight;
     position.current = { first, last, height: el.scrollHeight };
   }, [items, detail]);
@@ -68,7 +73,7 @@ export function CommunicationThread({
     list,
     detail?.lastRead ?? 0,
     items,
-    !!detail && writes && !pane && !optionsOpen,
+    !!detail && writes && !pane && !optionsOpen && !attachmentsOpen,
     async (through) => {
       const receipt = "communication-read:" + userId + ":" + id;
       // An interrupted monotonic read acknowledgement is safe to repeat after reload.
@@ -110,14 +115,7 @@ export function CommunicationThread({
         const previous = older.current;
         older.current = false;
         const state = first || manual ? await get<CommunicationSummary>("") : undefined;
-        const query =
-          first && state && state.lastSeq - state.lastRead > 30
-            ? "?before=" + (state.lastRead + 31)
-            : previous
-              ? "?before=" + head.current
-              : tail.current
-                ? "?after=" + tail.current
-                : "";
+        const query = previous ? "?before=" + head.current : tail.current ? "?after=" + tail.current : "";
         const page = await get<CommunicationMessage[]>("/messages" + query);
         const current = state ?? (page.length ? await get<CommunicationSummary>("") : undefined);
         if (abort.signal.aborted) return;
@@ -207,9 +205,12 @@ export function CommunicationThread({
       setError(errorText(e));
     }
   };
+  const words = detail?.subject.trim().split(/\s+/) ?? [];
+  const shortSubject = words.length > 7 ? words.slice(0, 7).join(" ") + "…" : detail?.subject;
+  const wideTitle = (detail?.subject.length ?? 0) > 32;
   return (
     <section className="page communication-thread">
-      <Link to="/communications">Informări</Link>
+      {!detail && <Link to="/communications">Informări</Link>}
       {error && (
         <p role="alert">
           {error} <button onClick={() => refresh.current()}>Reîncearcă</button>
@@ -217,9 +218,15 @@ export function CommunicationThread({
       )}
       {detail && (
         <>
-          <div className="communication-thread-bar">
+          <div className={"communication-thread-bar" + (wideTitle ? " wide-title" : "")}>
+            <Link to="/communications" className="communication-back" aria-label="Înapoi la Informări">
+              <span aria-hidden="true">←</span><span className="back-label"> Informări</span>
+            </Link>
             <div className="communication-thread-title">
-              <h1>{detail.subject}</h1>
+              <h1 aria-label={detail.subject} title={detail.subject}>
+                <span className="full-subject">{detail.subject}</span>
+                <span className="mobile-subject">{shortSubject}</span>
+              </h1>
               <span>{detail.participants} participanți</span>
             </div>
             <Dropdown
@@ -339,18 +346,6 @@ export function CommunicationThread({
               )
             )}
           </Modal>
-          {head.current > 1 && (
-            <button
-              className="secondary compact"
-              disabled={busy}
-              onClick={() => {
-                older.current = true;
-                refresh.current();
-              }}
-            >
-              Mesaje anterioare
-            </button>
-          )}
           <ol
             className="communication-history"
             ref={list}
@@ -361,6 +356,16 @@ export function CommunicationThread({
               follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 42;
             }}
           >
+            {head.current > 1 && (
+              <li>
+                <button className="secondary compact" disabled={busy} onClick={() => {
+                  older.current = true;
+                  refresh.current();
+                }}>
+                  Mesaje anterioare
+                </button>
+              </li>
+            )}
             {items.map((m, index) => (
               <Fragment key={m.id}>
                 {(index === 0 || messageDay(items[index - 1]!.at) !== messageDay(m.at)) && (
@@ -409,6 +414,7 @@ export function CommunicationThread({
               id={id}
               userId={userId}
               kind="REPLY"
+              onAttachmentMenuChange={setAttachmentsOpen}
               onSent={changed}
             />
           )}

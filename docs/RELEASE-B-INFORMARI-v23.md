@@ -1,6 +1,14 @@
 # Release B · Informări, fotografii și documente PDF
 
-**Development/Test · LEGACY v23.** La 30 noiembrie 2026, API și Web serveau `22050325523fdcecf4e295b5493e9734e5027c8e`. Product Owner a confirmat Android 14/14 și iPhone 14/14 pentru funcționalitățile principale. Cele două observații de mai jos au fost reproduse și corectate local. Verificarea fizică a corecțiilor urmează după publicarea unui patch în Development/Test.
+**Development/Test · LEGACY v23.** Product Owner a confirmat Android 14/14 și iPhone 14/14 pentru Release B inițial (`22050325523fdcecf4e295b5493e9734e5027c8e`). Pentru patch-ul instalat pe API și Web (`66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`), acceptarea fizică a validării PDF și navigării din notificări a fost Android 7/7 și iPhone 7/7.
+
+## Conversația compactă · candidat Web local
+
+Pe telefon, conversația păstrează logo-ul profilului, identitatea utilizatorului, accesul administrativ și toate destinațiile rolului. Săgeata revine la lista Informărilor. Antetul mobil prezintă până la șapte cuvinte din subiect, în maximum trei rânduri. Pentru titlurile lungi, primele două rânduri pot ocupa și zona de deasupra butonului Opțiuni. Lista afișează subiectul integral. Pe desktop se păstrează antetul și navigarea existente.
+
+La deschidere se afișează ultima pagină. La începutul istoricului, „Mesaje anterioare” încarcă pagina precedentă și păstrează poziția. Citirea automată avansează numai prin secvențe consecutive observate. Agrafa deschide un panou cu Cameră, Galerie și Document PDF pe același rând. Se închide la selecție, la o nouă apăsare a agrafei, la clic în exterior sau cu Escape. Un răspuns în lucru rămâne protejat la navigarea spre alt ecran. Acceptarea fizică a tastaturii și a zonelor de siguranță pentru acest candidat este separată de acceptarea patch-ului precedent.
+
+La 320 × 720 și 390 × 844 CSS px, în ambele profiluri, istoricul vizibil pentru Staff a crescut de la 200 la 511 px, respectiv de la 324 la 635 px. Composer-ul gol ocupă 55 px, bara inferioară 49 px, iar antetul global cu nume scurt 52 px. La 320 px, un nume lung de Executive Manager folosește un antet de 77 px. În același scenariu, un subiect lung folosește un antet de conversație de 96 px și rămân 443 px pentru mesaje. Măsurătorile provin din capturi Chrome la zoom 100%, cu panoul agrafei închis.
 
 ## Ce poate face un coleg
 

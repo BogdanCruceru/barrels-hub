@@ -1,4 +1,5 @@
 import { CommunicationAlerts } from "./communications/CommunicationAlerts";
+import { ChatIcon } from "./communications/ChatIcon";
 import { unreadConversations } from "./communications/presentation";
 import type {
   ManagerNotificationSummaryDto,
@@ -22,6 +23,32 @@ type CounterSlot = { inFlight: boolean; pending: boolean };
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
+  const chatDetail = /^\/communications\/(?!new\/?$)[^/]+\/?$/.test(location.pathname);
+  const shell = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = shell.current?.parentElement;
+    if (!chatDetail || !viewport || !element) return;
+    // Mobile keyboards can resize the visual viewport without resizing the page.
+    const resize = () => {
+      if (viewport.scale !== 1) return;
+      element.style.setProperty("--chat-height", viewport.height + "px");
+      element.style.setProperty("--chat-offset", viewport.offsetTop + "px");
+      element.toggleAttribute("data-chat-tight-keyboard", viewport.height < 320 &&
+        window.innerHeight - viewport.height > 120 &&
+        document.activeElement?.matches(".mode-reply textarea") === true);
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      element.style.removeProperty("--chat-height");
+      element.style.removeProperty("--chat-offset");
+      element.removeAttribute("data-chat-tight-keyboard");
+    };
+  }, [chatDetail]);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
@@ -258,10 +285,13 @@ export function AppShell(): React.JSX.Element {
   };
 
   return (
-    <div className="app-shell">
+    <div ref={shell} className={chatDetail ? "app-shell chat-detail" : "app-shell"}>
       <header className="topbar">
         <div className="topbar-brand">
-          {brand.logo.compact ? <img className="topbar-logo" src={brand.logo.src} alt={brand.logo.alt} /> : null}
+          {(brand.logo.compact || chatDetail) && (
+            <img className={brand.logo.compact ? "topbar-logo" : "topbar-logo chat-mobile-logo"}
+              src={brand.logo.src} alt={brand.logo.alt} />
+          )}
           <div>
             <p className="eyebrow">{brand.headerLabel}</p>
             <strong>{auth.principal?.displayName}</strong>
@@ -361,10 +391,11 @@ export function AppShell(): React.JSX.Element {
           checkedAt={result?.communicationCheckedAt} />
       )}
       <nav className="bottom-nav" aria-label="Navigație principală">
-        <NavLink to="/">Acasă</NavLink>
-        <NavLink to="/new">Creează</NavLink>
-        <NavLink to="/requests">Cereri</NavLink>
+        <NavLink to="/">{chatDetail && <ChatIcon name="home" />}Acasă</NavLink>
+        <NavLink to="/new">{chatDetail && <ChatIcon name="new" />}Creează</NavLink>
+        <NavLink to="/requests">{chatDetail && <ChatIcon name="requests" />}Cereri</NavLink>
         <NavLink to="/tasks">
+          {chatDetail && <ChatIcon name="tasks" />}
           Taskuri
           {currentCounters && taskSummary?.active ? (
             <span
@@ -380,7 +411,7 @@ export function AppShell(): React.JSX.Element {
           ) : null}
         </NavLink>
         <NavLink to="/inbox" className={({ isActive }) => [isActive && "active", result?.communicationUnread && "has-communication-badge"].filter(Boolean).join(" ")}>
-          Inbox
+          {chatDetail && <ChatIcon name="inbox" />}Inbox
           <span className="inbox-tab-signals">
             {inboxSignalCount ? (
               <span className="notification-badge" title="Taskuri sau cereri de urmărit"
@@ -394,7 +425,7 @@ export function AppShell(): React.JSX.Element {
             )}
           </span>
         </NavLink>
-        {manager ? <NavLink to="/workload">Workload</NavLink> : null}
+        {manager ? <NavLink to="/workload">{chatDetail && <ChatIcon name="workload" />}Workload</NavLink> : null}
       </nav>
       <main className="content">
         <div id="notification-navigation-status" />

@@ -1,6 +1,7 @@
 import { ConfigProvider } from "antd";
+import { ChatIcon } from "./ChatIcon";
 import { recipientCount } from "./presentation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CommunicationWrite } from "@barrels/contracts";
 import { ApiError, communicationApi, recoveryInstance } from "../api";
 import { pwaOperations } from "../pwa-update-safety";
@@ -54,6 +55,7 @@ export function CommunicationComposer({
   kind,
   onSent,
   onSendingChange,
+  onAttachmentMenuChange,
 }: {
   token: string;
   id: string;
@@ -61,6 +63,7 @@ export function CommunicationComposer({
   kind: CommunicationWrite["kind"];
   onSent: () => void;
   onSendingChange?: (pending: boolean) => void;
+  onAttachmentMenuChange?: (open: boolean) => void;
 }) {
   const [subject, setSubject] = useState(""),
     [body, setBody] = useState(""),
@@ -80,6 +83,28 @@ export function CommunicationComposer({
     [uncertain, setUncertain] = useState(false);
   const [menu, showMenu] = useState(false),
     [confirmed, setConfirmed] = useState(false);
+  const menuId = useId();
+  const menuPanel = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu || kind !== "REPLY") return;
+    onAttachmentMenuChange?.(true);
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !menuPanel.current?.contains(e.target) && !menuTrigger.current?.contains(e.target))
+        showMenu(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { showMenu(false); menuTrigger.current?.focus(); }
+    };
+    menuPanel.current?.querySelector("input")?.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+      onAttachmentMenuChange?.(false);
+    };
+  }, [menu, kind, onAttachmentMenuChange]);
   const operation = useRef(crypto.randomUUID()),
     pending = useRef<CommunicationWrite | undefined>(undefined),
     sending = useRef(false);
@@ -320,8 +345,8 @@ export function CommunicationComposer({
           )}
           {kind !== "ADDED" && (
             <>
-              <label>
-                Mesaj
+              <label className="communication-message-field">
+                <span className="message-label">Mesaj</span>
                 <textarea
                   ref={messageField}
                   rows={kind === "REPLY" ? 1 : 2}
@@ -333,7 +358,8 @@ export function CommunicationComposer({
                 />
               </label>
               {menu && (
-                <div className="communication-file-options">
+                <div className="communication-file-options" role="group" aria-label="Atașamente"
+                  id={menuId} ref={menuPanel}>
                   {(["Cameră", "Galerie", "Document PDF"] as const).map((label, i) => (
                     <label className="secondary communication-file-choice" key={label}>
                       <span>{label}</span>
@@ -402,9 +428,12 @@ export function CommunicationComposer({
             disabled={locked}
             onClick={() => showMenu(!menu)}
             aria-expanded={menu}
+            aria-controls={menu ? menuId : undefined}
+            ref={menuTrigger}
             aria-label="Atașează fișiere"
           >
-            📎 Atașează
+            {kind === "REPLY" && <ChatIcon name="attach" />}
+            <span className="reply-action-label">📎 Atașează</span>
           </button>
         )}
         <button
@@ -413,7 +442,8 @@ export function CommunicationComposer({
           disabled={busy || !canSend}
           onClick={() => void send()}
         >
-          {busy
+          {kind === "REPLY" && <ChatIcon name="send" />}
+          <span className={busy || uncertain || confirmed ? "reply-action-status" : "reply-action-label"}>{busy
             ? "Se trimite…"
             : uncertain
               ? "Verifică și reîncearcă"
@@ -423,7 +453,7 @@ export function CommunicationComposer({
                   : "Confirmă trimiterea"
                 : kind === "ADDED"
                   ? "Adaugă participanți"
-                  : "Trimite"}
+                  : "Trimite"}</span>
         </button>
         {confirmed && !busy && !uncertain && (
           <button type="button" className="secondary" onClick={() => setConfirmed(false)}>
