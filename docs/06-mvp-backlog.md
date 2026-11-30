@@ -1,6 +1,14 @@
 # Backlog MVP
 
-> Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
+## Backlog după instalarea v22 pe toate cele trei instanțe — 30 noiembrie 2026
+
+1. Activarea fotografiilor Commercial a trecut probele tehnice. Rămân verificările fizice pe iPhone și Android pentru cameră, galerie, formate reale, afișare și recepția Push.
+2. Client Production este instalat la v22 și curățarea QA a trecut. Rămân probele fizice pe dispozitive Client pentru cameră, galerie, deschiderea unei fotografii și recepția Push. Se aplică regula 14 inclusiv pentru un GET care scrie în audit.
+3. Release A are un candidat local pentru calendarul responsive și instalarea PWA. Rămân review-ul Development/Test, instalarea pe dispozitive și verificarea tranziției găzduite între builduri.
+
+[Activarea și probele Commercial](https://github.com/BogdanCruceru/barrels-hub/blob/a07e4de7b59d325bd64faabe7e51f78577e5a55b/docs/TASK-CONVERSATION-PHOTOS-V22.md). [Închiderea tehnică a release-ului Client](https://github.com/BogdanCruceru/barrels-hub/blob/a07e4de7b59d325bd64faabe7e51f78577e5a55b/docs/PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026). [Închiderea tehnică a release-ului Commercial v22](https://github.com/BogdanCruceru/barrels-hub/blob/a07e4de7b59d325bd64faabe7e51f78577e5a55b/docs/COMMERCIAL-V22-CLOSEOUT.md#single-executor-installation)
+
+În candidatul local, selectorul comun afișează data lângă ore și minute, inclusiv la 320 px. OK confirmă termenul, iar anularea restabilește valoarea confirmată în câmp. Pasul standard rămâne cinci minute, iar reverificarea unui task blocat permite fiecare minut. Validarea locală acoperă ambele profiluri și formularele Creează și Inbox. Pagina principală oferă instalarea nativă când browserul o permite și instrucțiuni specifice platformei în celelalte cazuri. [Instalare și rollback Web](PWA-AUTOMATIC-UPDATES.md#release-a-local-installation-candidate-30-november-2026)
 
 ## Convenții
 
@@ -325,3 +333,26 @@ Pentru fiecare poveste:
 - logurile nu conțin date sensibile inutile;
 - migrațiile sunt reversibile sau au plan explicit de revenire;
 - documentația de utilizare este actualizată.
+
+## Backlog tehnic pentru Inbox
+
+### Observații din 18–19 noiembrie 2026
+
+În ciclul de facturare 12 noiembrie – 12 decembrie 2026, `BogdanCruceru's Org` acumulase la data investigației aproximativ **7,929 GB de Egress**, la o limită de **5 GB**. În intervalul investigat din 18–19 noiembrie, Development/Test a generat aproximativ **92% din traficul Shared Pooler al organizației**.
+
+| Ce s-a observat | Rezultat |
+| --- | --- |
+| Ruta de sinteză Inbox din Development/Test | 10.525 de cereri |
+| O interogare de notificări | 2.494.238 de rânduri returnate cumulat în 17.774 de execuții |
+| Contoarele aplicației | Trei contoare se reîmprospătau automat la fiecare 15 secunde |
+| Traficul în intervalul de seară investigat | A scăzut |
+
+Măsurătorile confirmă citirile repetitive. Acestea sunt explicația cea mai probabilă a vârfului. Volumul exact de Egress în GB atribuibil fiecărei operațiuni rămâne necunoscut. [Procedura de monitorizare la release](https://github.com/BogdanCruceru/barrels-hub/blob/a07e4de7b59d325bd64faabe7e51f78577e5a55b/docs/RELEASE-ROLLBACK.md#supabase-usage-monitoring)
+
+### Optimizări propuse pentru evaluare
+
+Cele trei propuneri sunt în backlog. Livrarea notificărilor Push trebuie să rămână independentă de pollingul contoarelor, inclusiv când aplicația este în fundal.
+
+1. **Polling în fundal.** Suspendarea pollingului celor trei contoare când aplicația trece în fundal, cu actualizarea lor imediată la revenirea în prim-plan.
+2. **Intervalul de actualizare.** Evaluarea în izolare a variantei de 60 de secunde față de cele 15 secunde observate. Se vor compara traficul și timpul până la afișarea noilor valori și se va verifica dacă acțiunile utilizatorului și notificările funcționează fără întârzieri suplimentare. Alegerea intervalului rămâne deschisă.
+3. **Interogările PostgreSQL pentru Inbox.** Evaluarea filtrării eficiente după destinatar și permisiuni, pentru a evita citirea repetată a datelor inutile. Verificarea va compara numărul de rânduri citite și returnate și va confirma că fiecare utilizator vede aceleași elemente conform regulilor de autorizare existente pe server.

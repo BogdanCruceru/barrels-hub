@@ -1,5 +1,33 @@
 # Automatic Web updates
 
+## Release A local installation candidate, 30 November 2026
+
+Home offers **Instalează aplicația** in both brand profiles. A browser install prompt can arrive on any route, including login. Home consumes it once when the user chooses installation. Dismissing the browser prompt leaves the page usable. A later click can show instructions. The control is hidden in standalone mode and after the browser confirms installation in the current page. The update notification continues to come from the existing build-ID handoff.
+
+| Browser without an available native prompt | Instructions on Home |
+| --- | --- |
+| iPhone or iPad Safari | Open Share, choose Add to Home Screen, enable Open as Web App when offered and tap Add. [Apple iPhone guide](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios) |
+| Other iOS browsers | Use the same Share action when available. Open the page in Safari if the browser omits it. [WebKit browser support](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) |
+| Android | Look for the install or home-screen option in the browser menu and choose Install when offered. [Chrome on Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid) |
+| Desktop Chrome or Edge | Use the browser's install option under Cast, save and share (Chrome) or More tools → Apps (Edge). [Chrome](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DDesktop) · [Edge](https://support.microsoft.com/en-us/edge/install-manage-or-uninstall-apps-in-microsoft-edge) |
+| macOS Safari | On Sonoma 14 or later choose File → Add to Dock. [Apple Mac guide](https://support.apple.com/en-us/104996) |
+
+### Release A Web rollback target
+
+The read-only Development/Test deployment listing on 30 November returned Web deployment `e6d12d42-2093-40ea-8f5a-3581d0815f2b` at `e854184dc0ff35b646d9709d5935d4961cd4e00b` and API deployment `38454ef4-7a72-4fa5-8504-5d18a112c253` at `0930edb6e326443cc4f1fb0e26d32b3dfd4cd329`. Both reported SUCCESS. The Web deployment reported rollback capability at inspection. Before a future authorized release, verify the target and continued availability of that exact full image against the digest in the Development/Test installation record below. If unavailable, establish a recoverable full Web image before releasing.
+
+For an authorized Web rollback, restore the complete prior image, including its HTML, hashed assets and worker. Let the existing worker protocol wait for safe windows. Resume suspended clients after saving work. Verify the previous build ID in the served shell and controlling worker, the retained route/session and one completed handoff. The local browser exercise covers safely returning to an earlier participating build. Physical installation and a hosted Release A handoff remain pending.
+
+## Development/Test installation
+
+On 26 November 2026 the isolated GitHub branch `codex/pwa-safe-auto-update` and the Development/Test Web image were verified at `e854184dc0ff35b646d9709d5935d4961cd4e00b`. Railway project `talented-wisdom`, Web service `424378c4-f2a9-48b1-a95c-620871339aa8`. Deployment `e6d12d42-2093-40ea-8f5a-3581d0815f2b` reached SUCCESS at 16:42:21 Bucharest after 39.671 seconds. The image digest is `sha256:6f6336d929075bf6cb1155d40fdc7fcea2db6ea96369e3c9769be47389e9c90d`.
+
+The HTML, JavaScript asset `/assets/index-Cx1tOd2O.js` and worker all returned HTTP 200. Their build ID is `206224a6-662a-45ea-bcb9-3fbe8969af64`. The worker precache includes the active asset. A Chrome window with the existing STAFF session displayed the success notice and then cleared it. A separate browser observed the baseline bundle, the waiting update and the replacement bundle after reopening. A direct query after activation returned the exact build ID from the registered worker. This fresh test document had no controlling worker at the time of that query. Over 6.5 seconds it showed zero reloads, zero page errors and no historical update prompt. The same-origin API readiness check passed, including the v22 conversation-photo protocol. Railway showed both replicas online and no pending operations. API deployment `55c2f1ce-9d3b-4b63-80e4-10ff5c8e5459` remained at `8267ea4d7d505472776fb83e1d50564a22656ed8`.
+
+Railway reported that the prior Web deployment `654bbb72-38bf-4a16-8e22-ab08243e06da` could be rolled back after replacement. Its digest is `sha256:61cb21dc6e1fb38ad0280bf9029b94eb627f6dcf183245c6bce9b402895f20c5`. Use its full Web image for a material regression and check both the served shell and the worker after safe client reopening. This release made no API, PostgreSQL or Storage changes.
+
+The Product Owner accepted all twelve v22 functional checks, including HEIC, background Push and photo correction. For this Web release the Product Owner also confirmed six checks on each installed physical PWA (Android 6/6, iPhone 6/6). On both phones the old update prompt disappeared, the session stayed signed in, Inbox opened, the app resumed from the background, Push arrived and tapping it opened the correct destination. Physical acceptance is complete at 12/12. Automatic handoff between two hosted builds using the new protocol remains to be observed at the next real Web release. The local two-build handoff passed.
+
 ## Scope and previous behavior
 
 Local Web candidate based on Development/Test v22 `8267ea4d7d505472776fb83e1d50564a22656ed8`. The installed Slice 0 and v22 clients intentionally suppress automatic reload. Their confirmation button activates the worker and the “prepared” component remains mounted in the old document. Dismissing that component acknowledges its display in that window. The old client has no durable receipt proving which bundle executed. Browser reproduction can distinguish these states. The sequence of OS suspension, relaunch and notices on any individual phone requires observation on the device.
@@ -32,7 +60,7 @@ Build production Web distributions for Slice 0 (`08aba122`), the installed v22 b
 node apps/web/scripts/test-pwa-updates.mjs <slice0-dist> <v22-dist> <A-dist> <B-dist> <C-dist>
 ```
 
-The fixture binds to loopback and uses only synthetic data. It records timestamps for worker detection, installation, activation, loading the hashed module and showing the notice. Its synthetic Push dispatch exercises Chrome's service worker delivery and notification display without a vendor Push network. A real handset subscription and iOS suspension still require the separately approved physical acceptance.
+The fixture binds to loopback and uses only synthetic data. It records timestamps for worker detection, installation, activation, loading the hashed module and showing the notice. Its synthetic Push dispatch exercises Chrome's service worker delivery and notification display without a vendor Push network. Results from installed phones are recorded under [Development/Test installation](#developmenttest-installation).
 
 ## Evidence collected on 26 November 2026
 
@@ -46,4 +74,4 @@ Chrome 158 on Windows passed the five-distribution test in 68.476 seconds betwee
 
 For A → B the time from prepared to starting activation was 29.796 seconds, including the intentional safety and failure cases. B → C retried after 5.007 seconds. These local timings describe the test machine. They do not estimate a suspended phone's wake-up delay.
 
-The 186 focused Web tests and 66 branding tests passed. Typecheck and production builds for both brand profiles passed. Pixel 7 and iPhone 13 emulation in Chromium preserved typed input and resumed the update when the login form was cleared. Native Safari, installed mobile PWAs and delivery to a live handset subscription remain physical acceptance items.
+The 186 focused Web tests and 66 branding tests passed. Typecheck and production builds for both brand profiles passed. Pixel 7 and iPhone 13 emulation in Chromium preserved typed input and resumed the update when the login form was cleared. The later physical PWA checks are recorded in the installation entry above.
