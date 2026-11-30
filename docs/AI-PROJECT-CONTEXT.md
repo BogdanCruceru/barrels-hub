@@ -4,6 +4,8 @@
 
 Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The Product Owner accepted Android and iPhone for the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform), and Compact Mobile Chat (9/9 per platform). Development/Test Release B closed at **60/60 PASS**. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
+Report & Track Commercial installed Release B on 1 December on LEGACY v23. The independent pre-migration archive restored all 64 database datasets and four private objects. API and Web verification passed. Commercial physical acceptance remains open. Its maintenance policy applies while the instance has no active customers or users. [Commercial release](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+
 ## Release A on 30 November 2026
 
 All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
@@ -14,7 +16,7 @@ The 30 November Client Production installation brought all three separate instan
 
 ## Commercial v22 on 29 November 2026
 
-Commercial runs LEGACY v22 with photographs and Push enabled. Development/Test and Commercial have the signed-photo-URL API fix. The independent Commercial checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
+At the 29 November checkpoint, Commercial ran LEGACY v22 with photographs and Push enabled. The installed v22 source included the signed-photo-URL API fix. Its independent checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [29 November service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
 
 ## Development/Test acceptance on 26 November 2026
 

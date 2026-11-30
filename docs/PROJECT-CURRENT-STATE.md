@@ -1,8 +1,8 @@
 # Barrel Hub operational state
 
-## Commercial Release B preparation on 1 December 2026
+## Commercial Release B v23 on 1 December 2026
 
-The Commercial preflight verified the active Release A deployments, LEGACY v22, effective photo configuration, TLS and private Storage inventory. The candidate builds and focused local tests passed. The Product Owner confirmed that Commercial is currently unused and authorized the necessary technical downtime. [Commercial release and physical checklist](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+Commercial serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The independent Google Drive checkpoint restored 64 datasets and four private objects. Historical data matched after COMMIT. Photos and Push remain enabled and the API build installs qpdf for PDFs. Physical acceptance of Release A and Release B remains open for Android and iPhone. [Commercial release and physical checklist](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
 
 ## Release B in Development/Test
 

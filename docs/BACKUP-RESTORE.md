@@ -14,6 +14,8 @@ Keep private folder identifiers, direct links and recovery credentials in protec
 
 For a release checkpoint, download that checkpoint from Drive. Verify its length and SHA-256 against the local manifest, then restore PostgreSQL and the private Storage objects in an isolated laboratory. Downloading an older archive establishes access to the folder. Record recovery against the exact checkpoint that passed the restore. [v22 checkpoint procedure](../tools/recovery-v22/README.md) · [Release and rollback](RELEASE-ROLLBACK.md)
 
+The 1 December 2026 Commercial checkpoint restored the protected LEGACY v22 cutoff before migration. The independent Drive file matched the protected local copy at 100,752 bytes and restored 64 PostgreSQL datasets and four private objects. [Archive, SHA-256 and restore evidence](COMMERCIAL-RELEASE-B-v23.md#protected-checkpoint-and-migration)
+
 ## Opening the Windows archive password form
 
 The Development/Test operator verified this method on 30 November 2026. A hidden PowerShell launch in the same Windows session as Explorer created the form but left its main window handle at zero. The operator could reach the replacement form via Alt+Tab.

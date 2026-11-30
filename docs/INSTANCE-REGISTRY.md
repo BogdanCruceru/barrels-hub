@@ -43,6 +43,10 @@ The Product Owner confirmed that Report & Track Commercial has no active custome
 
 The deployment still requires native API drain, continuous writer exclusion, expiration of outstanding signed uploads when applicable, a consistent PostgreSQL and private Storage checkpoint, independent Google Drive download, verified isolated restoration, controlled migration, rollback readiness and post-deployment checks. This policy applies only to Report & Track Commercial.
 
+## Commercial Release B v23 on 1 December 2026
+
+The [Report & Track Commercial Web](https://report-track-web-production.up.railway.app/) and its API serve `785d3c958e4508307bda2c51384b5c5c7fee1361` on LEGACY v23, ledger 1–23. API deployment `a15679d2-c4a3-4fca-baf6-cd055125ca48` and Web deployment `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` are SUCCESS. The PWA build is `e3d99894-ec79-4636-b635-e97a81d1e803`. TLS `verify-full`, Push, photographs and private Storage were verified. qpdf 12.3.2-r0 supports the PDF validator. Native drain remains 60 seconds with zero overlap. [Release verification, recovery and physical checklist](COMMERCIAL-RELEASE-B-v23.md)
+
 ## Commercial v22 installation on 29 November 2026
 
 Commercial API runs the signed-photo-URL cache fix at `e0043f14c74fee52c0c69ddc0ec856c1b4447601`. Web runs `6e1999e24e91611fb7051b8e064646bc13bc393a`. PostgreSQL runs LEGACY v22 with consecutive ledger entries 1–22. The API uses normal/verify and TLS `verify-full`. Both photo flags, Push and Push delivery are on.
