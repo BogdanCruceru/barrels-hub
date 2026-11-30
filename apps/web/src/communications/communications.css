@@ -1,0 +1,766 @@
+.communication-alert-region {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  pointer-events: none;
+}
+.communication-toast {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 44px;
+  display: block;
+  padding: 10px 16px;
+  background: var(--comm-accent);
+  color: white;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px #0002;
+  font-weight: 650;
+  white-space: nowrap;
+}
+/* Release B consumes the deployment palette. The fallback values are the legacy surfaces. */
+:where(
+  .communication-entry,
+  .communication-row,
+  .communication-thread,
+  .communication-composer,
+  .communication-modal,
+  .communication-entry-count,
+  .inbox-communications,
+  .communication-nav-badge,
+  .communication-toast
+) {
+  --comm-surface: var(--brand-surface, #fffdf8);
+  --comm-ink: var(--rt-text, #17231d);
+  --comm-muted: var(--rt-text-muted, #536257);
+  --comm-border: var(--brand-border, #d5cfc5);
+  --comm-accent: var(--rt-navy, #244536);
+}
+.action-card.communication-entry {
+  background: var(--comm-accent);
+  color: white;
+}
+.action-card.communication-entry strong,
+.action-card.communication-entry small {
+  color: inherit;
+  opacity: 1;
+}
+.communication-entry-count {
+  width: fit-content;
+  margin-top: 5px;
+  border: 1px solid currentColor;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+.communication-actions,
+.communication-thread-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0 12px;
+}
+.communication-actions a,
+.inbox-communications {
+  text-decoration: none;
+}
+.communication-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 15px;
+  margin: 8px 0;
+  color: var(--comm-ink);
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  border-radius: 13px;
+  text-decoration: none;
+}
+.communication-row-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.communication-row-title strong {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.communication-row small,
+.communication-row .communication-excerpt,
+.communication-thread-bar,
+.communication-hint {
+  color: var(--comm-muted);
+  font-size: 0.86rem;
+}
+.communication-excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.communication-unread,
+.communication-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 12px;
+  font-size: 0.72rem;
+  font-weight: 750;
+  background: var(--comm-accent);
+  color: white;
+  padding: 2px 7px;
+  line-height: 1.3;
+}
+.inbox-tab-signals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.inbox-tab-signals:empty {
+  display: none;
+}
+.bottom-nav a.has-communication-badge {
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 2px 5px;
+}
+.bottom-nav a.active .communication-nav-badge {
+  background: white;
+  color: var(--comm-accent);
+}
+.inbox-communications {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px 14px;
+  color: var(--comm-ink);
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  border-inline-start: 4px solid var(--comm-accent);
+  border-radius: 12px;
+}
+.inbox-communications span {
+  font-size: 0.85rem;
+}
+.inbox-communications > a {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  color: inherit;
+  text-decoration: none;
+}
+.communication-composer {
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+.communication-composer fieldset {
+  display: grid;
+  gap: 0.7rem;
+  border: 0;
+  margin: 0 0 0.4rem;
+  padding: 0;
+  min-width: 0;
+}
+.communication-composer label:not(.ant-checkbox-wrapper, .communication-file-choice) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 650;
+}
+.communication-composer .ant-select {
+  width: 100%;
+  min-height: 44px;
+  font-weight: 400;
+}
+.communication-composer input:not([type="file"], [type="checkbox"]),
+.communication-composer textarea {
+  max-width: 100%;
+  font-size: max(16px, 1rem);
+}
+.communication-composer label.ant-checkbox-wrapper {
+  align-items: center;
+  min-height: 44px;
+}
+.communication-recipients legend {
+  padding: 0;
+  margin: 0 0 4px;
+  font-weight: 750;
+}
+.communication-composer .communication-recipients {
+  padding: 12px;
+  border: 1px solid var(--comm-border);
+  border-radius: 12px;
+  background: var(--comm-surface);
+}
+.communication-recipient-list {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+.communication-composer .secondary,
+.communication-thread .secondary,
+.communication-modal .secondary {
+  min-height: 40px;
+  width: fit-content;
+}
+.communication-hint {
+  display: block;
+  margin: 4px 0 9px;
+}
+.communication-file-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.communication-file-choice {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+}
+.communication-file-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.communication-file-choice:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.communication-selected-files ul {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+}
+.communication-draft-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.communication-draft-file div {
+  flex: 1;
+  min-width: 0;
+}
+.communication-draft-file strong,
+.communication-draft-file small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.communication-draft-file img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.communication-file-icon,
+.communication-document b {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 0.75rem;
+}
+.communication-thread h1 {
+  overflow-wrap: anywhere;
+  margin-bottom: 0.3rem;
+}
+.communication-thread-bar {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.communication-thread-title {
+  min-width: 0;
+}
+.communication-thread-title h1 {
+  overflow-wrap: anywhere;
+  color: var(--comm-ink);
+  margin: 0 0 4px;
+}
+.communication-thread .secondary.communication-options-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.communication-options-dots {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+}
+@media (max-width: 680px), (pointer: coarse) {
+  .communication-thread .secondary.communication-options-trigger {
+    min-height: 44px;
+  }
+}
+.communication-read-summary p {
+  margin: 4px 0 10px;
+  color: var(--comm-muted);
+  font-size: 0.875rem;
+}
+.communication-member-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.communication-member-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--comm-border);
+  overflow-wrap: anywhere;
+}
+.communication-member-status {
+  flex: none;
+  color: var(--comm-ink);
+  font-size: 0.875rem;
+}
+.communication-options-trigger:focus-visible {
+  outline: 3px solid var(--comm-accent);
+  outline-offset: 3px;
+}
+.communication-history {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(55dvh, 540px);
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  margin: 10px 0;
+  padding: 5px 5px 12px;
+  scrollbar-gutter: stable;
+}
+.communication-day,
+.communication-bubble.system {
+  align-self: center;
+  color: var(--comm-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+.communication-day {
+  padding: 6px 10px;
+  font-weight: 650;
+}
+.communication-bubble {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(91%, 39rem);
+  width: fit-content;
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+  padding: 9px 12px;
+}
+.communication-bubble.incoming {
+  align-self: flex-start;
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  color: var(--comm-ink);
+  border-bottom-left-radius: 4px;
+}
+.communication-bubble.outgoing {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--comm-accent) 12%, var(--comm-surface));
+  color: var(--comm-ink);
+  border-bottom-right-radius: 4px;
+}
+.communication-bubble header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+.communication-bubble time {
+  font-size: 0.75rem;
+  color: var(--comm-muted);
+  white-space: nowrap;
+}
+.communication-bubble p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+.communication-bubble.system {
+  max-width: 98%;
+  padding: 2px 5px;
+}
+.communication-bubble.fresh.incoming {
+  border-inline-start: 3px solid var(--comm-accent);
+}
+.communication-modal .ant-modal-body {
+  max-height: 65dvh;
+  overflow: auto;
+}
+.communication-modal .ant-segmented {
+  margin-block: 4px 12px;
+}
+.communication-files .attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 4px 0;
+}
+.communication-files .attachment-item {
+  width: fit-content;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+}
+.communication-files .attachment-status-available .attachment-item-copy {
+  display: none;
+}
+.communication-files .attachment-photo-trigger,
+.communication-files .attachment-thumbnail,
+.communication-files .attachment-thumbnail-loading {
+  width: clamp(78px, 27vw, 124px);
+  height: clamp(70px, 23vw, 98px);
+  border-radius: 9px;
+  object-fit: cover;
+}
+.communication-pdf {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.communication-pdf .communication-document {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 9px;
+  align-items: center;
+  text-align: start;
+  min-width: 0;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 10px;
+}
+.communication-document b {
+  grid-row: span 2;
+}
+.communication-document span {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.communication-document small {
+  font-size: 0.77rem;
+  font-weight: 500;
+}
+.communication-thread .mode-reply {
+  border-top: 1px solid var(--comm-border);
+  padding-top: 8px;
+}
+.mode-reply .communication-hint {
+  margin: 2px 0 5px;
+}
+.communication-composer > button + button {
+  margin-inline-start: 6px;
+}
+.communication-composer .primary:disabled {
+  cursor: default;
+}
+@media (max-width: 600px) {
+  .bottom-nav .has-communication-badge {
+    flex-direction: column;
+  }
+  .bottom-nav .has-communication-badge .inbox-tab-signals {
+    flex-wrap: nowrap;
+  }
+  .communication-composer .secondary,
+  .communication-thread .secondary,
+  .communication-modal .secondary {
+    min-height: 44px;
+  }
+}
+
+.communication-composer textarea {
+  max-height: 9rem;
+  min-height: 44px;
+  resize: vertical;
+  overflow: auto;
+}
+.communication-send-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.communication-send-actions .primary {
+  min-height: 44px;
+}
+.communication-composer .communication-recipients .ant-select-placeholder {
+  color: var(--comm-muted);
+}
+.mode-reply .communication-hint {
+  font-size: 0.8rem;
+}
+.mode-reply fieldset {
+  margin-bottom: 3px;
+}
+.chat-mobile-logo, .chat-icon, .mobile-subject { display: none; }
+
+/* Notices remain in normal flow above the shell. Only the history takes spare height. */
+#root:has(> .chat-detail) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.app-shell.chat-detail, .chat-detail .content, .chat-detail .communication-thread {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.chat-detail .content { padding-bottom: 0; }
+.chat-detail .communication-history {
+  flex: 1 1 0;
+  min-height: 2rem;
+  max-height: none;
+  overflow-anchor: none;
+}
+.chat-detail .communication-history > li { flex: none; }
+.chat-detail .communication-thread .communication-thread-title h1 {
+  font-size: 1.65rem;
+  line-height: 1.18;
+}
+.communication-back {
+  color: var(--comm-accent);
+  text-decoration: none;
+}
+@media (max-width: 719px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  #root:has(> .chat-detail) {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-offset, 0px);
+    height: var(--chat-height, 100dvh);
+    overflow-y: auto;
+  }
+  .app-shell.chat-detail {
+    padding: 0 max(0px, env(safe-area-inset-right)) 0 max(0px, env(safe-area-inset-left));
+  }
+  .chat-detail .topbar {
+    gap: 8px;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 10px 4px;
+  }
+  .chat-detail .topbar-logo { display: block; width: 44px; height: 36px; }
+  .chat-detail .topbar-brand { gap: 7px; }
+  .app-shell.chat-detail .topbar .eyebrow {
+    margin: 0;
+    font-size: .69rem;
+    letter-spacing: .07em;
+    line-height: 1.3;
+  }
+  .chat-detail .topbar-brand strong {
+    font-size: .94rem;
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .chat-detail .topbar-actions { flex: none; }
+  .chat-detail .topbar-actions .ghost { min-height: 44px; padding: 4px 9px; }
+  .chat-detail .content { width: 100%; padding: 0; }
+  .chat-detail .communication-thread { margin: 0; padding: 0; }
+  .chat-detail .communication-thread-bar {
+    flex: none;
+    gap: 4px;
+    margin: 0;
+    padding: 4px 8px 4px 2px;
+    border-bottom: 1px solid var(--comm-border);
+  }
+  .communication-back {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 1.35rem;
+  }
+  .communication-back .back-label { display: none; }
+  .chat-detail .communication-thread-title { flex: 1; }
+  .chat-detail .communication-thread .communication-thread-title h1 {
+    margin: 0;
+    font-size: 1.13rem;
+    line-height: 1.2;
+  }
+  .chat-detail .communication-thread-title > span { font-size: .8rem; }
+  .chat-detail .full-subject { display: none; }
+  .chat-detail .mobile-subject {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  .chat-detail .wide-title {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    column-gap: 4px;
+    row-gap: 0;
+  }
+  .wide-title .communication-back { grid-column: 1; grid-row: 1 / 3; }
+  .wide-title .communication-thread-title { display: contents; }
+  .wide-title h1 { grid-column: 2 / -1; grid-row: 1; }
+  .wide-title .mobile-subject { -webkit-line-clamp: 2; }
+  .wide-title .communication-thread-title > span { grid-column: 2; grid-row: 2; }
+  .wide-title .communication-options-trigger { grid-column: 3; grid-row: 2; }
+  .chat-detail .communication-thread .communication-options-trigger { min-height: 44px; }
+  .chat-detail .communication-history { margin: 0; padding: 8px; }
+  .chat-detail .communication-bubble { padding: 6px 10px; }
+}
+.chat-detail .mode-reply {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  column-gap: 4px;
+  align-items: end;
+  margin: 0;
+  padding: 5px 8px;
+}
+.chat-detail .mode-reply fieldset, .chat-detail .mode-reply .communication-send-actions { display: contents; }
+.chat-detail .mode-reply .message-label, .chat-detail .mode-reply .communication-hint { display: none; }
+.chat-detail .mode-reply .communication-message-field { grid-column: 2; grid-row: 4; }
+.chat-detail .mode-reply textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: min(6rem, 19dvh, calc(var(--chat-height, 100dvh) * .24));
+  border-radius: 20px;
+  padding: 10px 12px;
+  font-weight: 400;
+  resize: none;
+}
+.chat-detail .mode-reply .communication-file-options {
+  position: absolute;
+  z-index: 3;
+  inset-inline-start: 8px;
+  bottom: calc(100% + 4px);
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr;
+  width: min(320px, calc(100% - 16px));
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--comm-border);
+  border-radius: 12px;
+  background: var(--comm-surface);
+  box-shadow: 0 3px 12px #0002;
+}
+.chat-detail .mode-reply .communication-file-choice {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  justify-content: center;
+  padding: 4px;
+  text-align: center;
+}
+.chat-detail .mode-reply .communication-selected-files {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-height: min(9rem, 19dvh, calc(var(--chat-height, 100dvh) * .19));
+  overflow: auto;
+}
+.chat-detail .mode-reply > p { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+.chat-detail .mode-reply .communication-send-actions > button {
+  display: inline-grid;
+  place-items: center;
+  grid-column: 1;
+  grid-row: 4;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+.chat-detail .mode-reply .communication-send-actions > .primary { grid-column: 3; }
+.chat-detail .mode-reply .secondary[aria-expanded] {
+  background: transparent;
+  color: var(--comm-accent);
+  border-color: transparent;
+}
+.chat-detail .mode-reply .secondary[aria-expanded="true"] { border-color: var(--comm-border); }
+.chat-detail .mode-reply .chat-icon {
+  display: block;
+  width: 21px;
+  height: 21px;
+}
+.chat-detail .mode-reply .reply-action-label {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.chat-detail .mode-reply .primary:has(.reply-action-status) {
+  grid-column: 1 / -1;
+  grid-row: 5;
+  width: auto;
+  border-radius: 12px;
+}
+.chat-detail .mode-reply .primary:has(.reply-action-status) svg { display: none; }
+@media (max-width: 719px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .chat-detail .bottom-nav {
+    order: 1;
+    flex: none;
+    position: static;
+    transform: none;
+    width: 100%;
+    margin: 0;
+    padding: 2px 2px calc(2px + env(safe-area-inset-bottom, 0px));
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .chat-detail .bottom-nav a {
+    flex-direction: column;
+    padding: 1px;
+    gap: 1px;
+    min-width: 0;
+    line-height: 1.15;
+  }
+  .chat-detail .bottom-nav .inbox-tab-signals { gap: 1px; }
+  .chat-detail .bottom-nav .chat-icon { display: block; width: 18px; height: 18px; }
+  .chat-detail .bottom-nav a:has(.task-badge, .notification-badge, .communication-nav-badge) .chat-icon { display: none; }
+  .chat-detail .bottom-nav :is(.inbox-tab-signals, .task-badge) { order: -1; }
+  .chat-detail .bottom-nav:has(a[href="/workload"]) a { padding: 1px; gap: 1px; font-size: .73rem; }
+  .chat-detail .bottom-nav .communication-nav-badge { gap: 1px; padding: 1px 3px; }
+  #root[data-chat-tight-keyboard] .bottom-nav { display: none; }
+  #root[data-chat-tight-keyboard] .communication-thread-title { max-height: 3.5rem; overflow: auto; }
+  #root[data-chat-tight-keyboard] .communication-history { min-height: 0; }
+}
+@media (min-width: 680px) {
+  .communication-composer.mode-first {
+    max-width: 700px;
+  }
+  .communication-composer .communication-recipients {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .communication-recipients > :is(.ant-checkbox-wrapper, button, ul, p) {
+    grid-column: 1 / -1;
+  }
+}

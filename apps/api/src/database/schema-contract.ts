@@ -9,8 +9,8 @@ export interface SchemaExecutor {
 }
 
 /** Catalog-only, engine-specific comparison; never reads application row contents. */
-export async function readSchemaContract(db: SchemaExecutor, tables: readonly string[], managed = false) {
-  const queries = {
+function catalogQueries(managed:boolean) {
+  return {
     tables: `SELECT c.relname AS name, c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity
       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname='public' AND c.relname=ANY($1::pg_catalog.text[]) ORDER BY c.relname`,
@@ -72,8 +72,20 @@ export async function readSchemaContract(db: SchemaExecutor, tables: readonly st
         AND (d.defaclnamespace=0 OR n.nspname='public')` : ''}
       ORDER BY owner,schema,d.defaclobjtype,grantee,a.privilege_type`,
   };
+}
+
+export async function readSchemaContract(db: SchemaExecutor, tables: readonly string[], managed = false) {
+  const queries=catalogQueries(managed);
   const contract: Record<string, QueryResultRow[]> = {};
   for (const [name, sql] of Object.entries(queries))
     contract[name] = (await db.query(sql, [tables])).rows;
   return contract;
+}
+
+/** Compare the canonical catalog locally in PostgreSQL and transfer a single digest. */
+export async function readSchemaContractDigest(db:SchemaExecutor,tables:readonly string[]) {
+  const fields=Object.entries(catalogQueries(false)).map(([name,query])=>
+    "'"+name+"', (SELECT coalesce(jsonb_agg(to_jsonb(row) ORDER BY to_jsonb(row)::text COLLATE \"C\"),'[]'::jsonb) FROM ("+query+") row)");
+  const sql="SELECT encode(sha256(convert_to(jsonb_build_object("+fields.join(",")+")::text,'UTF8')),'hex') AS fingerprint";
+  return (await db.query<{fingerprint:string}>(sql,[tables])).rows[0]?.fingerprint;
 }

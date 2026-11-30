@@ -5,6 +5,7 @@ import { runCommercialV22Migration, validateCommercialV22Migration } from "./mig
 import { prepareCommercialV22Predeploy } from "./migrate-devtest-v20";
 import { preflightDatabaseUrl } from "./preflight-v22";
 import { assertApprovedProductionCa } from "./migration-connection";
+import { validateCommercialTarget } from "./migrate-commercial-v20";
 
 const args = ["--execute-commercial-v22", "--writers-excluded", "--ca-file", "/absent-test-ca"];
 // These identifiers are public deployment metadata. No test opens a provider connection.
@@ -47,6 +48,14 @@ describe("Commercial v22 single-use boundary", () => {
     for (const command of ["--execute-commercial-v21", "--execute-devtest-v22"]) {
       expect(() => validateCommercialV22Migration([command, ...args.slice(1)], environment)).toThrow();
     }
+  });
+  it("binds the v23 guarded operator to the exact Commercial target and v22-to-v23 approval", () => {
+    const command = ["--execute-commercial-v23", ...args.slice(1)];
+    const approved = { ...environment, COMMERCIAL_MIGRATION_APPROVED: "v22-to-v23" };
+    expect(validateCommercialTarget(command, approved, 23).caFile).toBe(args[3]);
+    expect(() => validateCommercialTarget(command, environment, 23)).toThrow("EXPLICIT_APPROVAL_REQUIRED");
+    expect(() => validateCommercialTarget(command, { ...approved, RAILWAY_SERVICE_ID: "other" }, 23))
+      .toThrow("COMMERCIAL_TARGET_REQUIRED");
   });
   it("runs the compiled entrypoint without HTTP, workers or a connection on rejection", () => {
     const entry = resolve("dist/database/migrate-commercial-v22.js");

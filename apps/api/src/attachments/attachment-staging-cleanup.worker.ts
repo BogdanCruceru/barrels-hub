@@ -1,12 +1,14 @@
 import {
   Inject,
   Injectable,
+  Optional,
   Logger,
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from "@nestjs/common";
 import { ATTACHMENT_RUNTIME, type AttachmentRuntime } from "./attachment-runtime.provider";
 import { drainBounded, jitteredDelay } from "./attachment-worker.utils";
+import {CommunicationMediaService} from "../communications/communication-media.service";
 import type { ReleaseState } from "../release/release-state";
 
 export const CLEANUP_FIRST_CYCLE_MS = 1_000;
@@ -30,7 +32,7 @@ export class AttachmentStagingCleanupWorker
   private stopping = false;
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(@Inject(ATTACHMENT_RUNTIME) private readonly runtime: AttachmentRuntime) {}
+  constructor(@Inject(ATTACHMENT_RUNTIME) private readonly runtime: AttachmentRuntime,@Optional() private readonly general?:CommunicationMediaService) {}
 
   async onApplicationBootstrap(): Promise<void> {
     if (!this.runtime.enabled) return;
@@ -63,10 +65,11 @@ export class AttachmentStagingCleanupWorker
     if (!this.runtime.enabled || this.stopping) return;
     let nextDelay = CLEANUP_IDLE_MS;
     try {
+      const general=await this.general?.cleanup();
       const result = await this.runtime.cleanupService.processNext();
       this.consecutiveErrors = 0;
       nextDelay =
-        result === "COMPLETED"
+        general || result === "COMPLETED"
           ? CLEANUP_AFTER_SUCCESS_MS
           : jitteredDelay(CLEANUP_IDLE_MS, this.random);
     } catch (error) {

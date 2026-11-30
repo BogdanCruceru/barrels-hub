@@ -1,3 +1,4 @@
+import { claimCommunicationSignal } from "./communications/communication-signal";
 import { ask, buildId, holdMs, protocol, request as updateRequest, windowLock, type UpdateRequest } from "./pwa-handoff";
 import {
   allowedPushNotificationTarget,
@@ -196,12 +197,16 @@ worker.addEventListener("push", ((event: WorkerPushEvent) => {
     return;
   }
   if (!payload) return;
-  event.waitUntil(
-    worker.registration.showNotification(
-      pushNotificationTitle(payload),
-      pushNotificationOptions(payload),
-    ),
-  );
+  const notification = payload;
+  event.waitUntil((async () => {
+    const options = pushNotificationOptions(notification);
+    if ("conversationId" in notification && await claimCommunicationSignal(notification.eventId) === "duplicate") {
+      // userVisibleOnly requires a visible notification. Replace its existing tag
+      // silently when this browser already presented the same delivery group.
+      options.silent = true;
+    }
+    await worker.registration.showNotification(pushNotificationTitle(notification), options);
+  })());
 }) as never);
 
 worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEvent) => {
@@ -218,15 +223,21 @@ worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEve
       .then(async (clients) => {
         const existing = clients.find((client) => {
           try {
-            return new URL(client.url).origin === worker.location.origin;
+            return new URL(client.url).href === new URL(target,worker.location.origin).href;
           } catch {
             return false;
           }
         });
-        if (existing) {
-          const navigated = await existing.navigate(target);
-          await (navigated ?? existing).focus();
+        if (existing && !target.startsWith("/communications/")) {
+          await existing.focus();
           return;
+        }
+        // Chrome can retain the last document URL after client-side navigation.
+        // Let the app check its live route and draft even when the worker URL matches.
+        const peer=existing ?? clients.find(c=>new URL(c.url).origin===worker.location.origin);
+        if(peer){
+          await peer.focus();
+          if(await ask(peer,{action:"barrels-open-notification",url:target})===true)return;
         }
         await worker.clients.openWindow(target);
       }),

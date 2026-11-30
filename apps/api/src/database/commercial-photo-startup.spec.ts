@@ -7,13 +7,13 @@ import { FakeObjectStorageAdapter } from "../attachments/fake-object-storage.ada
 import type { ImageProcessorPort } from "../attachments/image-processor.port";
 import { commercialStartupEnabled } from "./commercial-startup";
 
-const base = { COMMERCIAL_STARTUP_MODE:"verify-legacy-v22", DATABASE_TLS_MODE:"verify-full", DATA_STORE:"postgres", API_SCHEMA_POLICY:"verify" };
+const base = { COMMERCIAL_STARTUP_MODE:"verify-legacy-v23", DATABASE_TLS_MODE:"verify-full", DATA_STORE:"postgres", API_SCHEMA_POLICY:"verify" };
 const s3 = { SUPABASE_STORAGE_S3_ENDPOINT:"https://iejwixsxkesqyfrwscdr.storage.supabase.co/storage/v1/s3",
   SUPABASE_STORAGE_S3_REGION:"eu-central-1", SUPABASE_STORAGE_S3_ACCESS_KEY_ID:"synthetic-id",
   SUPABASE_STORAGE_S3_SECRET_ACCESS_KEY:"synthetic-secret" };
 const on = { ...base, ...s3, ATTACHMENTS_ENABLED:"true", TASK_CONVERSATION_ENABLED:"true", TASK_CONVERSATION_PHOTOS_ENABLED:"true" };
 
-describe("Commercial v22 photo startup", () => {
+describe("Commercial v23 photo startup", () => {
   it("starts with capability off and no Storage configuration", async () => {
     const config = new ConfigService(base);
     expect(commercialStartupEnabled(config)).toBe(true);

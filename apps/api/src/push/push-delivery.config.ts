@@ -28,7 +28,7 @@ export class PushDeliveryConfig {
   }
 
   get deferInitialScan(): boolean {
-    return this.config.get<string>("COMMERCIAL_STARTUP_MODE") === "verify-legacy-v22";
+    return this.config.get<string>("COMMERCIAL_STARTUP_MODE") === "verify-legacy-v23";
   }
 
   get assignmentNotificationsEnabled(): boolean {

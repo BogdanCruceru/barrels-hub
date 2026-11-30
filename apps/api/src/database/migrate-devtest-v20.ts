@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { caSha256, expectedDatabaseOwner } from "./migration-connection";
 
 /** Same reviewed v19 Node wrapper: no shell chaining, exactly one child, strict receipt. Public CA only. */
-function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21 | 22, scope: "devtest" | "client" | "commercial", owner?: string) {
+function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21 | 22 | 23, scope: "devtest" | "client" | "commercial", owner?: string) {
   const certificate = new X509Certificate(bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== caSha256 || !certificate.ca ||
       Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) < Date.now())
@@ -36,7 +36,7 @@ function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21 | 22, scope: "dev
   return { preDeployCommand: ["node -e '" + script + "'"], preDeployTimeoutSeconds: 300 };
 }
 
-export const prepareDevTestPredeploy = (bytes: Buffer, target: 20 | 21 | 22) => preparePinnedPredeploy(bytes, target, "devtest");
+export const prepareDevTestPredeploy = (bytes: Buffer, target: 20 | 21 | 22 | 23) => preparePinnedPredeploy(bytes, target, "devtest");
 export const prepareClientV21Predeploy = (bytes: Buffer) => preparePinnedPredeploy(bytes, 21, "client");
 export const prepareCommercialV21Predeploy = (bytes: Buffer) => preparePinnedPredeploy(bytes, 21, "commercial");
 export const prepareCommercialV22Predeploy = (bytes: Buffer, owner: string) => preparePinnedPredeploy(bytes, 22, "commercial", owner);

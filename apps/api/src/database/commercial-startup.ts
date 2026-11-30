@@ -1,6 +1,7 @@
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { parseSupabaseS3Config } from "../attachments/supabase-object-storage.adapter";
 import { withoutV22AttachmentDelta } from "./schema-v22";
+import { withoutV23UserTrigger } from "./schema-v23";
 import type { ConfigService } from "@nestjs/config";
 import { CLEAN_BASELINE_APPLICATION_TABLES, classifySchema, cleanBaselineContract, verifyBaselineArtifact } from "./database-initialization";
 import { readSchemaContract, type SchemaExecutor } from "./schema-contract";
@@ -14,7 +15,7 @@ export function commercialStartupEnabled(config: ConfigService): boolean {
     }
     return false;
   }
-  if (mode !== "verify-legacy-v22") throw new Error("COMMERCIAL_STARTUP_MODE_INVALID");
+  if (mode !== "verify-legacy-v23") throw new Error("COMMERCIAL_STARTUP_MODE_INVALID");
   if (config.get<string>("DATA_STORE") !== "postgres" || config.get<string>("DATABASE_TLS_MODE") !== "verify-full" ||
       ![undefined, "verify"].includes(config.get<string>("API_SCHEMA_POLICY")))
     throw new Error("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
@@ -36,13 +37,13 @@ export function commercialStartupEnabled(config: ConfigService): boolean {
   return true;
 }
 
-export async function verifyCommercialLegacyV22(db: SchemaExecutor): Promise<void> {
+export async function verifyCommercialLegacyV23(db: SchemaExecutor): Promise<void> {
   const state = await classifySchema(db, "postgres");
-  if (state.origin !== "LEGACY" || state.version !== 22) throw new Error("COMMERCIAL_LEGACY_V22_REQUIRED");
+  if (state.origin !== "LEGACY" || state.version !== 23) throw new Error("COMMERCIAL_LEGACY_V23_REQUIRED");
   verifyBaselineArtifact();
   const expected = cleanBaselineContract("postgres");
-  // classifySchema already verified the complete v22 delta and the effective ACL.
-  const actual = withoutV22AttachmentDelta(await readSchemaContract(db, CLEAN_BASELINE_APPLICATION_TABLES));
+  // classifySchema already verified the v22 and v23 changes and effective access.
+  const actual = withoutV22AttachmentDelta(withoutV23UserTrigger(await readSchemaContract(db, CLEAN_BASELINE_APPLICATION_TABLES)));
   const fields: Record<string, string[]> = {
     tables: ["name", "relkind", "relpersistence", "relrowsecurity", "relforcerowsecurity"],
     columns: ["table_name", "name", "type", "attnotnull", "attidentity", "attgenerated", "default_value"],
@@ -54,6 +55,6 @@ export async function verifyCommercialLegacyV22(db: SchemaExecutor): Promise<voi
     const reference = expected[section as keyof typeof expected] as Array<Record<string, unknown>>;
     const observed = actual[section] as Array<Record<string, unknown>>;
     if (!reference.every(row => observed.some(item => keys.every(key => item[key] === row[key]))))
-      throw new Error(`COMMERCIAL_V22_CONTRACT_INVALID:${section}`);
+      throw new Error(`COMMERCIAL_V23_CONTRACT_INVALID:${section}`);
   }
 }

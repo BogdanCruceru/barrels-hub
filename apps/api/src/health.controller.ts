@@ -13,7 +13,7 @@ export class HealthController {
   async ready() {
     if(!await this.database.readiness()) throw new ServiceUnavailableException({error:"application_not_ready"});
     return {status:"ready", protocols:{reassignment:"reassign-v19-uuid-v1", reconciliation:"reassignment-terminal-v1",
-      ...(this.database.enabled ? {taskTimeline:"timeline-correction-v1",conversationPhotos:"photos-v22"} : {})}};
+      ...(this.database.enabled ? {taskTimeline:"timeline-correction-v1",conversationPhotos:"photos-v22",communications:"communications-v23",communicationWrites:process.env.COMMUNICATIONS_READ_ONLY!=="true"} : {})}};
   }
 
   @Get()
