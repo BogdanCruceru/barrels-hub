@@ -79,11 +79,19 @@ export interface CommunicationMessage {
   id: string;
   seq: number;
   author: string;
+  authorId?: string;
   at: string;
   body: string | null;
   kind: "FIRST" | "REPLY" | "ADDED";
   added: string[];
   media: MediaItem[];
+}
+// Only opaque delivery metadata leaves the participant-scoped foreground query.
+export interface CommunicationSignal {
+  id: string;
+  key: string;
+  conversationId: string;
+  at: string;
 }
 export interface CommunicationSummary {
   id: string;
@@ -97,4 +105,6 @@ export interface CommunicationSummary {
   unread: number;
   lastRead: number;
   excerpt: string;
+  photoCount?: number;
+  pdfCount?: number;
 }

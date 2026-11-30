@@ -1,3 +1,5 @@
+import { CommunicationAlerts } from "./communications/CommunicationAlerts";
+import { unreadConversations } from "./communications/presentation";
 import type {
   ManagerNotificationSummaryDto,
   TaskSummaryDto,
@@ -6,7 +8,10 @@ import type {
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
+import {
+  ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview,
+  subscribeReleaseCompatibility, supportsCommunications,
+} from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
 import type { ShellCounters } from "./attention-overview";
@@ -131,6 +136,16 @@ export function AppShell(): React.JSX.Element {
       else { tasks(poll); notifications(poll); inbox(poll); }
     };
     refreshCounters.current = load;
+    const refreshCommunications = () => load("inbox");
+    let hasCommunications = supportsCommunications();
+    const unsubscribeRelease = subscribeReleaseCompatibility(() => {
+      const available = supportsCommunications();
+      if (available !== hasCommunications) {
+        hasCommunications = available;
+        refreshCommunications();
+      }
+    });
+    window.addEventListener("barrels:communications-changed", refreshCommunications);
     load();
     // A blur/hidden -> focus/visible pair is one return to the application.
     const reset = (): void => {
@@ -183,6 +198,8 @@ export function AppShell(): React.JSX.Element {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      unsubscribeRelease();
+      window.removeEventListener("barrels:communications-changed", refreshCommunications);
       refreshCounters.current = null;
       for (const slot of Object.values(counterSlots.current)) slot.pending = false;
       window.clearInterval(timer);
@@ -333,6 +350,10 @@ export function AppShell(): React.JSX.Element {
           {logoutError}
         </p>
       ) : null}
+      {auth.principal && (
+        <CommunicationAlerts key={auth.principal.userId} signal={result?.communicationSignal}
+          checkedAt={result?.communicationCheckedAt} />
+      )}
       <nav className="bottom-nav" aria-label="Navigație principală">
         <NavLink to="/">Acasă</NavLink>
         <NavLink to="/new">Creează</NavLink>
@@ -352,9 +373,20 @@ export function AppShell(): React.JSX.Element {
             </span>
           ) : null}
         </NavLink>
-        <NavLink to="/inbox">
+        <NavLink to="/inbox" className={({ isActive }) => [isActive && "active", result?.communicationUnread && "has-communication-badge"].filter(Boolean).join(" ")}>
           Inbox
-          {inboxSignalCount ? <span className="notification-badge" title="Taskuri sau cereri de urmărit" aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span> : null}
+          <span className="inbox-tab-signals">
+            {inboxSignalCount ? (
+              <span className="notification-badge" title="Taskuri sau cereri de urmărit"
+                aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span>
+            ) : null}
+            {!!result?.communicationUnread && (
+              <span className="communication-nav-badge" title={unreadConversations(result.communicationUnread)}
+                aria-label={unreadConversations(result.communicationUnread)}>
+                <span aria-hidden="true">✉</span>{result.communicationUnread}
+              </span>
+            )}
+          </span>
         </NavLink>
         {manager ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>

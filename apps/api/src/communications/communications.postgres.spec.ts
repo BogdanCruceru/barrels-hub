@@ -16,7 +16,7 @@ import {
   type CreatedPostgresTestDatabase,
 } from "../../test/postgres-test-harness";
 import { DatabaseService } from "../database/database.service";
-import { CommunicationService, unreadThreadsSql } from "./communication.service";
+import { CommunicationService, latestSignalSql, unreadThreadsSql } from "./communication.service";
 import { createCleanBaseline, applyV17, classifySchema } from "../database/database-initialization";
 import { applySchemaMigrationV18 } from "../database/schema-v18";
 import { applySchemaMigrationV19 } from "../database/schema-v19";
@@ -340,6 +340,41 @@ describe.skipIf(!source)("Release B · PostgreSQL privat", () => {
     expect((await service.detail(executive, id)).unread).toBe(1);
     expect((await service.history(executive, id, 2147483647, 65)).map((m) => m.seq)).toEqual([66]);
   });
+  it("signals incoming activity only to eligible participants, independently of read progress and archive", async () => {
+    const receiver = ids[500]!,
+      stranger = ids[501]!;
+    const latest = async (user: string) =>
+      (
+        await db.query<{ s: { id: string; key: string; conversationId: string } | null }>(
+          "SELECT (" + latestSignalSql + ") AS s",
+          [user],
+        )
+      ).rows[0]!.s;
+    const { id } = await thread(named(receiver));
+    const first = await latest(receiver);
+    expect(first?.conversationId).toBe(id);
+    expect(first?.key).toBe(first?.id);
+    expect((await latest(owner))?.conversationId).not.toBe(id);
+    expect((await latest(stranger))?.conversationId).not.toBe(id);
+    await service.preferences(receiver, id, { readThrough: 1, archived: true });
+    expect(await latest(receiver)).toEqual(first);
+    expect((await service.history(receiver, id, 2147483647, 0))[0]?.authorId).toBe(owner);
+    await service.preferences(receiver, id, { muted: true });
+    const post = () =>
+      service.publish(owner, id, {
+        kind: "REPLY",
+        body: "Nou",
+        media: [],
+        operationId: randomUUID(),
+      });
+    await post();
+    expect((await latest(receiver))?.conversationId).not.toBe(id);
+    expect((await service.detail(receiver, id)).unread).toBe(1);
+    await service.preferences(receiver, id, { muted: false });
+    expect((await latest(receiver))?.conversationId).not.toBe(id);
+    await post();
+    expect((await latest(receiver))?.conversationId).toBe(id);
+  });
   it("suspends grouped Push, sends an archived signal, then rechecks Mute before a provider retry", async () => {
     const recipient = ids[12]!;
     await db.query(
@@ -385,6 +420,17 @@ describe.skipIf(!source)("Release B · PostgreSQL privat", () => {
       body: "Confidențial",
       media: [],
     });
+    const signal = (
+      await db.query<{ s: { key: string } }>("SELECT (" + latestSignalSql + ") s", [recipient])
+    ).rows[0]!.s;
+    expect(
+      (
+        await db.query("SELECT id FROM outbox_events WHERE id=$1 AND aggregate_id=$2", [
+          signal.key,
+          id,
+        ])
+      ).rowCount,
+    ).toBe(1);
     await due(id);
     vi.stubEnv("COMMUNICATIONS_READ_ONLY", "true");
     try {

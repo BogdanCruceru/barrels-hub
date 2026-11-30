@@ -1,3 +1,4 @@
+import { unreadConversations } from "./communications/presentation";
 import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls } from "./attention-overview";
 import type {
   AuthPrincipal,
@@ -1426,7 +1427,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
-      {inbox && attention.data?.communicationUnread!==undefined && <Link to="/communications">Informări · {attention.data.communicationUnread} conversații necitite</Link>}
+
 
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
@@ -1487,7 +1488,15 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       <div className={inbox ? "inbox-list" : "request-list"}>
         {inbox ? [
           ...actionableFeedItems.map(renderFeedItem),
-          <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
+          attention.data?.communicationUnread !== undefined && (
+            <Link key="communications" className="inbox-communications" to="/communications">
+              <strong>Conversații</strong>
+              <span>{unreadConversations(attention.data.communicationUnread)} ›</span>
+            </Link>
+          ),
+          <h2 className="inbox-information-heading" key="information-heading">
+            {attention.data?.communicationUnread === undefined ? "Informări" : "Informări operaționale"}
+          </h2>,
           auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
           assignmentNotices.error ? <p role="alert" key="assignment-error">Informările de atribuire și progres nu pot fi verificate.</p> : null,
           justificationNotices.error ? <p role="alert" key="justification-error">Notificările de justificare nu pot fi încărcate.</p> : null,

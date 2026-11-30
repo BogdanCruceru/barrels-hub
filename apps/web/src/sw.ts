@@ -1,3 +1,4 @@
+import { claimCommunicationSignal } from "./communications/communication-signal";
 import { ask, buildId, holdMs, protocol, request as updateRequest, windowLock, type UpdateRequest } from "./pwa-handoff";
 import {
   allowedPushNotificationTarget,
@@ -196,12 +197,16 @@ worker.addEventListener("push", ((event: WorkerPushEvent) => {
     return;
   }
   if (!payload) return;
-  event.waitUntil(
-    worker.registration.showNotification(
-      pushNotificationTitle(payload),
-      pushNotificationOptions(payload),
-    ),
-  );
+  const notification = payload;
+  event.waitUntil((async () => {
+    const options = pushNotificationOptions(notification);
+    if ("conversationId" in notification && await claimCommunicationSignal(notification.eventId) === "duplicate") {
+      // userVisibleOnly requires a visible notification. Replace its existing tag
+      // silently when this browser already presented the same delivery group.
+      options.silent = true;
+    }
+    await worker.registration.showNotification(pushNotificationTitle(notification), options);
+  })());
 }) as never);
 
 worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEvent) => {

@@ -50,7 +50,9 @@ async function normal(exe, viewport) {
     await page.getByRole("link", { name: "Informare nouă" }).click();
     await page.getByLabel("Subiect", { exact: true }).fill("Interfață " + viewport.width);
     await page.getByLabel("Toți utilizatorii activi").check();
-    const preview = page.getByRole("button", { name: /^2 destinatari$/ });
+    const preview = page.getByRole("button", {
+      name: /2 destinatari selectați.*Vezi lista destinatarilor/,
+    });
     await preview.waitFor();
     await preview.click();
     await page.getByText("lab-exec", { exact: true }).waitFor();

@@ -1,82 +1,511 @@
-.communication-thread,
-.communication-panel,
-.communication-composer,
-.communication-recipients {
-  min-width: 0;
+.communication-alert-region {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  pointer-events: none;
+}
+.communication-toast {
+  display: block;
+  padding: 10px 16px;
+  background: var(--comm-accent);
+  color: white;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px #0002;
+  font-weight: 650;
+  white-space: nowrap;
+}
+/* Release B consumes the deployment palette. The fallback values are the legacy surfaces. */
+:where(
+  .communication-entry,
+  .communication-row,
+  .communication-thread,
+  .communication-composer,
+  .communication-modal,
+  .communication-entry-count,
+  .inbox-communications,
+  .communication-nav-badge,
+  .communication-toast
+) {
+  --comm-surface: var(--brand-surface, #fffdf8);
+  --comm-ink: var(--rt-text, #17231d);
+  --comm-muted: var(--rt-text-muted, #536257);
+  --comm-border: var(--brand-border, #d5cfc5);
+  --comm-accent: var(--rt-navy, #244536);
+}
+.action-card.communication-entry {
+  background: var(--comm-accent);
+  color: white;
+}
+.action-card.communication-entry strong,
+.action-card.communication-entry small {
+  color: inherit;
+  opacity: 1;
+}
+.communication-entry-count {
+  width: fit-content;
+  margin-top: 5px;
+  border: 1px solid currentColor;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+.communication-actions,
+.communication-thread-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0 12px;
+}
+.communication-actions a,
+.inbox-communications {
+  text-decoration: none;
 }
 .communication-row {
-  margin-block: 0.6rem;
-  overflow-wrap: anywhere;
-}
-.communication-panel,
-.communication-history li {
-  border: 1px solid var(--border, #ccd6dc);
-  border-radius: 0.6rem;
-  padding: 0.75rem;
-}
-.communication-history {
-  padding: 0;
-  list-style: none;
   display: grid;
-  gap: 0.5rem;
-}
-.communication-history li {
+  gap: 4px;
   min-width: 0;
+  padding: 12px 15px;
+  margin: 8px 0;
+  color: var(--comm-ink);
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  border-radius: 13px;
+  text-decoration: none;
+}
+.communication-row-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.communication-row-title strong {
+  font-size: 1rem;
   overflow-wrap: anywhere;
 }
-.communication-history li > p {
-  white-space: pre-wrap;
-  margin-block: 0.4rem;
+.communication-row small,
+.communication-row .communication-excerpt,
+.communication-thread-bar,
+.communication-hint {
+  color: var(--comm-muted);
+  font-size: 0.86rem;
 }
-.communication-history time,
-.communication-document small {
+.communication-excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.communication-unread,
+.communication-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 12px;
+  font-size: 0.72rem;
+  font-weight: 750;
+  background: var(--comm-accent);
+  color: white;
+  padding: 2px 7px;
+  line-height: 1.3;
+}
+.inbox-tab-signals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.inbox-tab-signals:empty {
+  display: none;
+}
+.bottom-nav a.has-communication-badge {
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 2px 5px;
+}
+.bottom-nav a.active .communication-nav-badge {
+  background: white;
+  color: var(--comm-accent);
+}
+.inbox-communications {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px 14px;
+  color: var(--comm-ink);
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  border-inline-start: 4px solid var(--comm-accent);
+  border-radius: 12px;
+}
+.inbox-communications span {
   font-size: 0.85rem;
 }
-.communication-options,
+.communication-composer {
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+.communication-composer fieldset {
+  display: grid;
+  gap: 0.7rem;
+  border: 0;
+  margin: 0 0 0.4rem;
+  padding: 0;
+  min-width: 0;
+}
+.communication-composer label:not(.ant-checkbox-wrapper, .communication-file-choice) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 650;
+}
+.communication-composer .ant-select {
+  width: 100%;
+  min-height: 44px;
+  font-weight: 400;
+}
+.communication-composer input:not([type="file"], [type="checkbox"]),
+.communication-composer textarea {
+  max-width: 100%;
+  font-size: max(16px, 1rem);
+}
+.communication-composer label.ant-checkbox-wrapper {
+  align-items: center;
+  min-height: 44px;
+}
+.communication-recipients legend {
+  padding: 0;
+  margin: 0 0 4px;
+  font-weight: 750;
+}
+.communication-composer .communication-recipients {
+  padding: 12px;
+  border: 1px solid var(--comm-border);
+  border-radius: 12px;
+  background: var(--comm-surface);
+}
+.communication-recipient-list {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+.communication-composer .secondary,
+.communication-thread .secondary,
+.communication-modal .secondary {
+  min-height: 40px;
+  width: fit-content;
+}
+.communication-hint {
+  display: block;
+  margin: 4px 0 9px;
+}
 .communication-file-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-block: 0.5rem;
+  gap: 5px;
 }
-.communication-composer {
-  margin-block: 0.8rem;
+.communication-file-choice {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
 }
-.communication-composer fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0 0 0.6rem;
-  display: grid;
-  gap: 0.6rem;
-}
-.communication-composer label:not(.ant-checkbox-wrapper) {
-  display: grid;
-  gap: 0.2rem;
-}
-.communication-composer .ant-select,
-.communication-composer textarea,
-.communication-composer input:not([type="checkbox"]) {
-  max-width: 100%;
+.communication-file-choice input {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
-.communication-composer input,
-.communication-composer textarea,
-.communication-composer .ant-select input {
-  font-size: max(16px, 1rem);
+.communication-file-choice:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
-.communication-document {
+.communication-selected-files ul {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+}
+.communication-draft-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.communication-draft-file div {
+  flex: 1;
+  min-width: 0;
+}
+.communication-draft-file strong,
+.communication-draft-file small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.communication-draft-file img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.communication-file-icon,
+.communication-document b {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 0.75rem;
+}
+.communication-thread h1 {
+  overflow-wrap: anywhere;
+  margin-bottom: 0.3rem;
+}
+.communication-thread-bar {
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.communication-thread-title {
+  min-width: 0;
+}
+.communication-thread-title h1 {
+  overflow-wrap: anywhere;
+  color: var(--comm-ink);
+  margin: 0 0 4px;
+}
+.communication-options-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 10px 14px;
+  line-height: 1.2;
+}
+.communication-options-dots {
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.communication-options-caret {
+  font-size: 0.82rem;
+}
+.communication-options-trigger[aria-expanded="true"] .communication-options-caret {
+  transform: rotate(180deg);
+}
+.communication-options-trigger:focus-visible {
+  outline: 3px solid var(--comm-accent);
+  outline-offset: 3px;
+}
+.communication-history {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(55dvh, 540px);
+  min-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  margin: 10px 0;
+  padding: 5px 5px 12px;
+  scrollbar-gutter: stable;
+}
+.communication-day,
+.communication-bubble.system {
+  align-self: center;
+  color: var(--comm-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+.communication-day {
+  padding: 6px 10px;
+  font-weight: 650;
+}
+.communication-bubble {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(91%, 39rem);
+  width: fit-content;
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+  padding: 9px 12px;
+}
+.communication-bubble.incoming {
+  align-self: flex-start;
+  background: var(--comm-surface);
+  border: 1px solid var(--comm-border);
+  color: var(--comm-ink);
+  border-bottom-left-radius: 4px;
+}
+.communication-bubble.outgoing {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--comm-accent) 12%, var(--comm-surface));
+  color: var(--comm-ink);
+  border-bottom-right-radius: 4px;
+}
+.communication-bubble header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+.communication-bubble time {
+  font-size: 0.75rem;
+  color: var(--comm-muted);
+  white-space: nowrap;
+}
+.communication-bubble p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+.communication-bubble.system {
+  max-width: 98%;
+  padding: 2px 5px;
+}
+.communication-bubble.fresh.incoming {
+  border-inline-start: 3px solid var(--comm-accent);
+}
+.communication-modal .ant-modal-body {
+  max-height: 65dvh;
+  overflow: auto;
+}
+.communication-modal .ant-segmented {
+  margin-block: 4px 12px;
+}
+.communication-files .attachment-list {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
+  gap: 6px;
+  padding: 0;
+  margin: 4px 0;
+}
+.communication-files .attachment-item {
+  width: fit-content;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+}
+.communication-files .attachment-status-available .attachment-item-copy {
+  display: none;
+}
+.communication-files .attachment-photo-trigger,
+.communication-files .attachment-thumbnail,
+.communication-files .attachment-thumbnail-loading {
+  width: clamp(78px, 27vw, 124px);
+  height: clamp(70px, 23vw, 98px);
+  border-radius: 9px;
+  object-fit: cover;
+}
+.communication-pdf {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.communication-pdf .communication-document {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 9px;
+  align-items: center;
   text-align: start;
-  overflow-wrap: anywhere;
+  min-width: 0;
   min-height: 44px;
+  max-width: 100%;
+  padding: 8px 10px;
 }
 .communication-document b {
-  font-size: 0.78rem;
+  grid-row: span 2;
 }
-.communication-thread summary,
-.communication-options button {
+.communication-document span {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.communication-document small {
+  font-size: 0.77rem;
+  font-weight: 500;
+}
+.communication-thread .mode-reply {
+  border-top: 1px solid var(--comm-border);
+  padding-top: 8px;
+}
+.mode-reply .communication-hint {
+  margin: 2px 0 5px;
+}
+.communication-composer > button + button {
+  margin-inline-start: 6px;
+}
+.communication-composer .primary:disabled {
+  cursor: default;
+}
+@media (max-width: 600px) {
+  .bottom-nav .has-communication-badge {
+    flex-direction: column;
+  }
+  .bottom-nav .has-communication-badge .inbox-tab-signals {
+    flex-wrap: nowrap;
+  }
+  .communication-composer .secondary,
+  .communication-thread .secondary,
+  .communication-modal .secondary {
+    min-height: 44px;
+  }
+}
+
+.communication-composer textarea {
+  max-height: 9rem;
   min-height: 44px;
+  resize: vertical;
+  overflow: auto;
+}
+.communication-send-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.communication-send-actions .primary {
+  min-height: 44px;
+}
+.communication-composer .communication-recipients .ant-select-placeholder {
+  color: var(--comm-muted);
+}
+.mode-reply .communication-hint {
+  font-size: 0.8rem;
+}
+.mode-reply fieldset {
+  margin-bottom: 3px;
+}
+.communication-thread .communication-history {
+  max-height: clamp(160px, calc(100dvh - 425px), 540px);
+}
+@media (max-width: 600px) {
+  .communication-thread .communication-history {
+    max-height: clamp(140px, calc(100dvh - 520px), 460px);
+  }
+}
+@media (min-width: 680px) {
+  .communication-composer.mode-first {
+    max-width: 700px;
+  }
+  .communication-composer .communication-recipients {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .communication-recipients > :is(.ant-checkbox-wrapper, button, ul, p) {
+    grid-column: 1 / -1;
+  }
 }

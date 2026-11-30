@@ -31,6 +31,21 @@ export const unreadThreadsSql = `SELECT count(*)::int AS count FROM communicatio
  AND c.last_seq>p.last_read_seq AND EXISTS(SELECT FROM communication_messages n WHERE n.conversation_id=c.id
  AND n.seq>p.last_read_seq AND n.author_id<>p.user_id)`;
 
+// Bound the lookup to recently active participant threads. A grouped Push and its
+// foreground equivalent share the outbox event ID, even across browser windows.
+export const latestSignalSql = `SELECT jsonb_build_object('id',latest.id,'conversationId',latest.conversation_id,
+  'at',latest.created_at,'key',coalesce(push.id,latest.id)) FROM (
+    SELECT inbound.* FROM communication_participants p JOIN communications c ON c.id=p.conversation_id
+    JOIN users recipient ON recipient.id=p.user_id AND recipient.active
+    CROSS JOIN LATERAL (SELECT m.id,m.seq,m.conversation_id,m.created_at FROM communication_messages m
+      WHERE m.conversation_id=p.conversation_id AND m.seq>p.push_after_seq AND m.author_id<>p.user_id
+        AND m.created_at>=p.joined_at AND m.created_at>=statement_timestamp()-interval '2 minutes'
+      ORDER BY m.seq DESC LIMIT 1) inbound
+    WHERE p.user_id=$1 AND NOT p.muted AND c.activity_at>=statement_timestamp()-interval '2 minutes'
+    ORDER BY inbound.created_at DESC,inbound.id DESC LIMIT 1) latest
+  LEFT JOIN outbox_events push ON push.deduplication_key='communication:'||latest.conversation_id::text||':'||($1::uuid)::text||':'||
+    extract(epoch from date_trunc('minute',latest.created_at)+interval '1 minute')::bigint::text`;
+
 @Injectable()
 export class CommunicationService {
   constructor(private readonly db: DatabaseService) {}
@@ -117,7 +132,15 @@ export class CommunicationService {
   detail(user: string, id: string) {
     return this.asUser(user, async (tx) => {
       await access(tx, id, user);
-      return (await tx.query<CommunicationSummary>(summary + " AND c.id=$2", [user, id])).rows[0]!;
+      return (
+        await tx.query<CommunicationSummary>(
+          `SELECT d.*, totals.* FROM (${summary} AND c.id=$2) d
+        CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE kind='PHOTO')::int AS "photoCount",
+          count(*) FILTER (WHERE kind='PDF')::int AS "pdfCount" FROM communication_media
+          WHERE conversation_id=d.id AND message_id IS NOT NULL) totals`,
+          [user, id],
+        )
+      ).rows[0]!;
     });
   }
   members(user: string, id: string, offset: number) {
@@ -136,7 +159,7 @@ export class CommunicationService {
     return this.asUser(user, async (tx) => {
       await access(tx, id, user);
       const { rows } = await tx.query<CommunicationMessage>(
-        `SELECT m.id,m.seq,m.kind,m.body,m.created_at AS at,u.display_name AS author,
+        `SELECT m.id,m.seq,m.kind,m.body,m.created_at AS at,u.display_name AS author,m.author_id AS "authorId",
         ARRAY(SELECT au.display_name FROM unnest(m.added_users) a(id) JOIN users au ON au.id=a.id ORDER BY au.display_name,au.id) AS added,
         coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'kind',a.kind,'filename',a.filename,'bytes',a.bytes,'at',a.created_at,'owner',a.owner_id) ORDER BY a.created_at,a.id)
         FROM communication_media a WHERE a.message_id=m.id),'[]') AS media
@@ -151,12 +174,13 @@ export class CommunicationService {
     requireWrites();
     const p = parseInput(communicationPreference, raw);
     return this.asUser(user, async (tx) => {
-      const c = await access(tx, id, user);
+      const c = await access(tx, id, user, false, p.muted !== undefined);
       if ((p.readThrough ?? 0) > c.last_seq) throw new BadRequestException();
       await tx.query(
         `UPDATE communication_participants SET muted=coalesce($3,muted),archived=coalesce($4,archived),
+        push_after_seq=CASE WHEN muted AND $3::boolean IS FALSE THEN greatest(push_after_seq,$6) ELSE push_after_seq END,
         last_read_seq=greatest(last_read_seq,coalesce($5,0)) WHERE conversation_id=$1 AND user_id=$2`,
-        [id, user, p.muted ?? null, p.archived ?? null, p.readThrough ?? null],
+        [id, user, p.muted ?? null, p.archived ?? null, p.readThrough ?? null, c.last_seq],
       );
       return { saved: true };
     });
@@ -209,8 +233,8 @@ export class CommunicationService {
       if (input.kind !== "ADDED" && !media.length && !body)
         throw new BadRequestException("Scrie un mesaj sau atașează un fișier.");
       await tx.query(
-        `INSERT INTO communication_messages(id,conversation_id,seq,author_id,operation_id,operation_hash,kind,body,added_users)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        `INSERT INTO communication_messages(id,conversation_id,seq,author_id,operation_id,operation_hash,kind,body,added_users,created_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp())`,
         [
           messageId,
           id,

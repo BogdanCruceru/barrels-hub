@@ -1511,11 +1511,15 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
 }
 export interface AttentionBadgeDto {
   communicationUnread?:number;
+  communicationSignal?: import("./communications").CommunicationSignal | null;
+  communicationCheckedAt?: string;
   signalCount: number;
 }
 
 export interface AttentionOverviewDto {
   communicationUnread?:number;
+  communicationSignal?: import("./communications").CommunicationSignal | null;
+  communicationCheckedAt?: string;
   tasks: TaskAttentionStateDto[];
   // Canonical actionable Tasks not already represented by an actionable notice/request.
   taskActions: TaskAttentionStateDto[];

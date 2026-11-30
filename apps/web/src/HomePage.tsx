@@ -1,3 +1,4 @@
+import { unreadConversations } from "./communications/presentation";
 import { useShellCounters } from "./attention-overview";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -126,7 +127,7 @@ export function HomePage(): React.JSX.Element {
         <Link className="action-card suggestion" to="/suggestions">
           <span>03</span>
           <strong>Sugestii și informări</strong>
-          <small>{counters?.communicationUnread ? counters.communicationUnread+" conversații necitite":"Propune o idee sau scrie colegilor"}</small>
+          <small>{counters?.communicationUnread ? unreadConversations(counters.communicationUnread):"Propune o idee sau scrie colegilor"}</small>
         </Link>
       </div>
     </section>

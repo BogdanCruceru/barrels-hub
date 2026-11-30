@@ -14,7 +14,11 @@ import { pwaOperations } from "../pwa-update-safety";
 import { CommunicationComposer } from "./CommunicationComposer";
 import { CommunicationThread } from "./CommunicationThread";
 
+import { useShellCounters } from "../attention-overview";
+import { messageDay, messageTime, unreadConversations } from "./presentation";
+
 export function SuggestionsPage() {
+  const unread = useShellCounters()?.communicationUnread ?? 0;
   const available = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
   return (
     <section className="page">
@@ -25,9 +29,12 @@ export function SuggestionsPage() {
           <small>Propune o idee pentru echipă sau locație</small>
         </Link>
         {available ? (
-          <Link className="action-card" to="/communications">
+          <Link className="action-card communication-entry" to="/communications">
             <strong>Informări</strong>
             <small>Conversații cu colegii</small>
+            {unread > 0 && (
+              <b className="communication-entry-count">{unreadConversations(unread)}</b>
+            )}
           </Link>
         ) : (
           <p>Informările sunt indisponibile pe versiunea curentă a API-ului.</p>
@@ -62,7 +69,7 @@ export function CommunicationsPage({ create = false }: { create?: boolean }) {
             id={draft}
             kind="FIRST"
             onSent={() => {
-              window.dispatchEvent(new Event("barrels:notifications-changed"));
+              window.dispatchEvent(new Event("barrels:communications-changed"));
               navigate("/communications/" + draft, { replace: true });
             }}
           />
@@ -147,7 +154,7 @@ function CommunicationList({
   return (
     <section className="page">
       <h1>Informări</h1>
-      <div className="actions">
+      <div className="communication-actions">
         {writes && (
           <Link className="primary" to="/communications/new">
             Informare nouă
@@ -181,18 +188,23 @@ function CommunicationList({
         )
       )}
       {items.map((item) => (
-        <Link
-          className="action-card communication-row"
-          key={item.id}
-          to={"/communications/" + item.id}
-        >
-          <strong>{item.subject}</strong>
+        <Link className="communication-row" key={item.id} to={"/communications/" + item.id}>
+          <span className="communication-row-title">
+            <strong>{item.subject}</strong>
+            {item.unread > 0 && (
+              <b className="communication-unread">
+                {item.unread === 1 ? "1 necitit" : item.unread + " necitite"}
+              </b>
+            )}
+          </span>
+          <span className="communication-excerpt">{item.excerpt}</span>
           <small>
-            {item.participants} participanți · {new Date(item.at).toLocaleString("ro-RO")}
-            {item.muted ? " · Silențios" : ""}
+            {item.participants} participanți ·{" "}
+            <time dateTime={item.at}>
+              {messageDay(item.at)}, {messageTime(item.at)}
+            </time>
+            {item.muted && " · Notificări oprite"}
           </small>
-          <span>{item.excerpt}</span>
-          {item.unread > 0 && <b>{item.unread} necitite</b>}
         </Link>
       ))}
       {offset > 0 && <button onClick={() => setOffset(offset - 30)}>Înapoi</button>}

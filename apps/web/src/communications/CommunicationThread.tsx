@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { pwaOperations } from "../pwa-update-safety";
+import { Modal, Dropdown, Segmented } from "antd";
+import { messageDay, messageTime } from "./presentation";
+import { useVisibleRead } from "./useVisibleRead";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type {
   CommunicationMessage,
@@ -28,6 +32,56 @@ export function CommunicationThread({
   const [pane, setPane] = useState<Pane | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const list = useRef<HTMLOListElement>(null),
+    follow = useRef(true);
+  const position = useRef<{ first: number; last: number; height: number } | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [freshIds, setFreshIds] = useState<string[]>([]);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || !items.length || !detail) return;
+    const first = items[0]!.seq,
+      last = items.at(-1)!.seq,
+      old = position.current;
+    if (!old) {
+      const unread = el.querySelector<HTMLElement>(
+        '[data-message-seq="' + (detail.lastRead + 1) + '"]',
+      );
+      if (unread)
+        el.scrollTop += unread.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      else el.scrollTop = el.scrollHeight;
+    } else if (first < old.first) el.scrollTop += el.scrollHeight - old.height;
+    else if (last > old.last && follow.current) el.scrollTop = el.scrollHeight;
+    position.current = { first, last, height: el.scrollHeight };
+  }, [items, detail]);
+  const wakeRead = useVisibleRead(
+    list,
+    detail?.lastRead ?? 0,
+    items,
+    !!detail && writes && !pane && !optionsOpen,
+    async (through) => {
+      const receipt = "communication-read:" + userId + ":" + id;
+      // An interrupted monotonic read acknowledgement is safe to repeat after reload.
+      // Only this receipt is cleared. A pending draft or publish keeps its own fence.
+      try {
+        await communicationApi(token, "/" + id + "/preferences", { readThrough: through }, receipt);
+      } finally {
+        pwaOperations.confirm(receipt);
+      }
+      if (alive.current) {
+        setDetail((old) => old && { ...old, lastRead: Math.max(old.lastRead, through) });
+        window.dispatchEvent(new Event("barrels:communications-changed"));
+      }
+    },
+  );
   const tail = useRef(0),
     head = useRef(0),
     older = useRef(false),
@@ -64,6 +118,12 @@ export function CommunicationThread({
         if (abort.signal.aborted) return;
         if (current) setDetail(current);
         if (page.length) {
+          if (!first && !previous)
+            setFreshIds(
+              page
+                .filter((m) => m.authorId && m.authorId !== userId && m.seq > tail.current)
+                .map((m) => m.id),
+            );
           setItems((old) =>
             [...new Map([...old, ...page].map((m) => [m.seq, m])).values()].sort(
               (a, b) => a.seq - b.seq,
@@ -74,6 +134,7 @@ export function CommunicationThread({
         }
         setError("");
         first = false;
+        wakeRead.current();
       } catch (e) {
         if (!abort.signal.aborted) {
           setError(errorText(e));
@@ -109,9 +170,9 @@ export function CommunicationThread({
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
     };
-  }, [token, id]);
+  }, [token, id, userId, wakeRead]);
   const changed = () => {
-    window.dispatchEvent(new Event("barrels:notifications-changed"));
+    window.dispatchEvent(new Event("barrels:communications-changed"));
     refresh.current();
   };
   const save = async (update: Record<string, number | boolean>) => {
@@ -137,56 +198,126 @@ export function CommunicationThread({
       )}
       {detail && (
         <>
-          <h1>{detail.subject}</h1>
-          <details>
-            <summary>{detail.participants} participanți · Opțiuni</summary>
-            <div className="communication-options">
-              <button onClick={() => setPane("members")}>Participanți</button>
-              {writes && userId === detail.creator && (
-                <button onClick={() => setPane("add")}>Adaugă participanți</button>
-              )}
-              <button onClick={() => setPane("PHOTO")}>Fotografii și documente</button>
-              {writes && (
-                <>
-                  <button onClick={() => void save({ muted: !detail.muted })}>
-                    {detail.muted ? "Reactivează Push" : "Dezactivează Push"}
-                  </button>
-                  <button onClick={() => void save({ archived: !detail.archived })}>
-                    {detail.archived ? "Restaurează" : "Arhivează"}
-                  </button>
-                </>
-              )}
+          <div className="communication-thread-bar">
+            <div className="communication-thread-title">
+              <h1>{detail.subject}</h1>
+              <span>{detail.participants} participanți</span>
             </div>
-          </details>
-          {pane && (
-            <aside className="communication-panel">
-              <button onClick={() => setPane(null)}>Închide</button>
-              {pane === "add" ? (
-                <CommunicationComposer
-                  token={token}
-                  id={id}
-                  userId={userId}
-                  kind="ADDED"
-                  onSent={() => {
-                    setPane(null);
-                    changed();
-                  }}
-                />
-              ) : (
+            <Dropdown
+              trigger={["click"]}
+              open={optionsOpen}
+              onOpenChange={setOptionsOpen}
+              menu={{
+                items: [
+                  { key: "members", label: "Participanți" },
+                  ...(writes && userId === detail.creator
+                    ? [{ key: "add", label: "Adaugă participanți" }]
+                    : []),
+                  { key: "PHOTO", label: "Fotografii și documente" },
+                  ...(writes
+                    ? [
+                        {
+                          key: "mute",
+                          label: detail.muted
+                            ? "Activează notificările"
+                            : "Dezactivează notificările",
+                        },
+                        {
+                          key: "archive",
+                          label: detail.archived ? "Readu în lista principală" : "Arhivează",
+                        },
+                      ]
+                    : []),
+                ],
+                onClick: ({ key }) => {
+                  setOptionsOpen(false);
+                  if (key === "mute") void save({ muted: !detail.muted });
+                  else if (key === "archive") void save({ archived: !detail.archived });
+                  else setPane(key as Pane);
+                },
+              }}
+            >
+              <button
+                type="button"
+                className="primary communication-options-trigger"
+                aria-label="Opțiuni"
+                aria-expanded={optionsOpen}
+                aria-haspopup="menu"
+              >
+                <span aria-hidden="true" className="communication-options-dots">
+                  ⋮
+                </span>
+                Opțiuni{" "}
+                <span className="communication-options-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </button>
+            </Dropdown>
+          </div>
+          <Modal
+            open={!!pane}
+            destroyOnHidden
+            onCancel={() => {
+              if (!adding) setPane(null);
+            }}
+            footer={null}
+            keyboard={!adding}
+            mask={{ closable: pane !== "add" }}
+            className="communication-modal"
+            title={
+              pane === "members"
+                ? "Participanți"
+                : pane === "add"
+                  ? "Adaugă participanți"
+                  : "Fotografii și documente"
+            }
+            closable={{ "aria-label": "Închide", disabled: adding }}
+            width={580}
+          >
+            {pane === "add" ? (
+              <CommunicationComposer
+                token={token}
+                id={id}
+                userId={userId}
+                kind="ADDED"
+                onSendingChange={setAdding}
+                onSent={() => {
+                  setPane(null);
+                  changed();
+                }}
+              />
+            ) : (
+              pane && (
                 <>
                   {pane !== "members" && (
-                    <div>
-                      <button onClick={() => setPane("PHOTO")}>Fotografii</button>
-                      <button onClick={() => setPane("PDF")}>Documente</button>
-                    </div>
+                    <Segmented
+                      aria-label="Categorie fișiere"
+                      value={pane}
+                      onChange={(value) => setPane(value as Pane)}
+                      options={[
+                        {
+                          value: "PHOTO",
+                          label:
+                            "Fotografii" +
+                            (detail.photoCount === undefined ? "" : " (" + detail.photoCount + ")"),
+                        },
+                        {
+                          value: "PDF",
+                          label:
+                            "Documente" +
+                            (detail.pdfCount === undefined ? "" : " (" + detail.pdfCount + ")"),
+                        },
+                      ]}
+                    />
                   )}
                   <Archive key={pane} token={token} id={id} kind={pane} />
                 </>
-              )}
-            </aside>
-          )}
+              )
+            )}
+          </Modal>
           {head.current > 1 && (
             <button
+              className="secondary compact"
               disabled={busy}
               onClick={() => {
                 older.current = true;
@@ -196,31 +327,56 @@ export function CommunicationThread({
               Mesaje anterioare
             </button>
           )}
-          <ol className="communication-history">
-            {items.map((m) => (
-              <li key={m.id}>
-                <strong>{m.author}</strong>{" "}
-                <time dateTime={m.at}>{new Date(m.at).toLocaleString("ro-RO")}</time>
-                {m.kind === "ADDED" ? (
-                  <p>A adăugat în conversație {m.added.join(", ")}.</p>
-                ) : (
-                  m.body && <p>{m.body}</p>
+          <ol
+            className="communication-history"
+            ref={list}
+            aria-label="Mesaje"
+            tabIndex={0}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 42;
+            }}
+          >
+            {items.map((m, index) => (
+              <Fragment key={m.id}>
+                {(index === 0 || messageDay(items[index - 1]!.at) !== messageDay(m.at)) && (
+                  <li className="communication-day">{messageDay(m.at)}</li>
                 )}
-                {m.media.length > 0 && <CommunicationFiles token={token} id={id} items={m.media} />}
-              </li>
+                <li
+                  data-message-seq={m.seq}
+                  className={[
+                    "communication-bubble",
+                    m.kind === "ADDED" ? "system" : m.authorId === userId ? "outgoing" : "incoming",
+                    freshIds.includes(m.id) && "fresh",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  {m.kind === "ADDED" ? (
+                    <>
+                      <span>
+                        {m.author} a adăugat {m.added.join(", ")} în conversație.
+                      </span>{" "}
+                      <time dateTime={m.at}>{messageTime(m.at)}</time>
+                    </>
+                  ) : (
+                    <>
+                      <header>
+                        <strong>{m.author}</strong> <time dateTime={m.at}>{messageTime(m.at)}</time>
+                      </header>
+                      {m.body && <p>{m.body}</p>}
+                      {m.media.length > 0 && (
+                        <CommunicationFiles token={token} id={id} items={m.media} />
+                      )}
+                    </>
+                  )}
+                </li>
+              </Fragment>
             ))}
           </ol>
           {detail.lastSeq > tail.current && (
-            <button disabled={busy} onClick={() => refresh.current()}>
+            <button className="secondary compact" disabled={busy} onClick={() => refresh.current()}>
               Mesaje mai noi
-            </button>
-          )}
-          {writes && detail.unread > 0 && tail.current > detail.lastRead && (
-            <button
-              className="secondary"
-              onClick={() => void save({ readThrough: items.at(-1)!.seq })}
-            >
-              Marchează mesajele afișate ca citite
             </button>
           )}
           {writes && (
@@ -246,12 +402,16 @@ function Archive({
   id: string;
   kind: "members" | "PHOTO" | "PDF";
 }) {
+  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0),
     [people, setPeople] = useState<DirectoryPerson[]>([]),
     [media, setMedia] = useState<MediaItem[]>([]),
     [error, setError] = useState("");
   useEffect(() => {
     const a = new AbortController();
+    setLoading(true);
+    setPeople([]);
+    setMedia([]);
     setError("");
     const suffix = "offset=" + page * 30;
     const req =
@@ -270,14 +430,25 @@ function Archive({
             undefined,
             a.signal,
           ).then(setMedia);
-    void req.catch((e) => {
-      if (!a.signal.aborted) setError(errorText(e));
-    });
+    void req
+      .catch((e) => {
+        if (!a.signal.aborted) setError(errorText(e));
+      })
+      .finally(() => {
+        if (!a.signal.aborted) setLoading(false);
+      });
     return () => a.abort();
   }, [token, id, kind, page]);
   return (
     <>
-      <h2>{kind === "members" ? "Participanți" : kind === "PDF" ? "Documente" : "Fotografii"}</h2>
+      {loading && <p role="status">Se încarcă…</p>}
+      {!loading && !error && !(kind === "members" ? people : media).length && (
+        <p className="muted">
+          {kind === "members"
+            ? "Niciun participant pe această pagină."
+            : "Niciun fișier în această categorie."}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {kind === "members" ? (
         <ul>
@@ -288,9 +459,15 @@ function Archive({
       ) : (
         <CommunicationFiles token={token} id={id} items={media} />
       )}
-      {page > 0 && <button onClick={() => setPage(page - 1)}>Înapoi</button>}
+      {page > 0 && (
+        <button className="secondary compact" onClick={() => setPage(page - 1)}>
+          Înapoi
+        </button>
+      )}
       {(kind === "members" ? people : media).length === 30 && (
-        <button onClick={() => setPage(page + 1)}>Mai departe</button>
+        <button className="secondary compact" onClick={() => setPage(page + 1)}>
+          Mai departe
+        </button>
       )}
     </>
   );

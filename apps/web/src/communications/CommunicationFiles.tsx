@@ -81,7 +81,7 @@ export function CommunicationFiles({
       caption: item.filename,
     }));
   return (
-    <>
+    <div className="communication-files">
       {photos.length > 0 && (
         <AttachmentGallery
           ariaLabel="Fotografii"
@@ -95,7 +95,7 @@ export function CommunicationFiles({
       {items
         .filter((item) => item.kind === "PDF")
         .map((item) => (
-          <div key={item.id}>
+          <div className="communication-pdf" key={item.id}>
             <button
               type="button"
               className="secondary communication-document"
@@ -113,8 +113,14 @@ export function CommunicationFiles({
               </small>
             </button>
             {nativeShare && (
-              <button type="button" disabled={loading} onClick={() => void download(item, true)}>
-                Partajează {item.filename}
+              <button
+                type="button"
+                className="secondary compact"
+                aria-label={"Partajează " + item.filename}
+                disabled={loading}
+                onClick={() => void download(item, true)}
+              >
+                Partajează
               </button>
             )}
           </div>
@@ -122,6 +128,7 @@ export function CommunicationFiles({
       {sharing && (
         <button
           type="button"
+          className="secondary compact"
           onClick={() => {
             void navigator
               .share({ files: [sharing] })
@@ -135,6 +142,6 @@ export function CommunicationFiles({
         </button>
       )}
       {error && <p role="alert">{error}</p>}
-    </>
+    </div>
   );
 }

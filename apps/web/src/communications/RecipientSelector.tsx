@@ -1,3 +1,4 @@
+import { recipientCount } from "./presentation";
 import { useEffect, useRef, useState } from "react";
 import { Select, Checkbox } from "antd";
 import {
@@ -115,7 +116,9 @@ export function RecipientSelector({
   const options = (rows: DirectoryPerson[]) => rows.map((p) => ({ value: p.id, label: p.name }));
   return (
     <fieldset className="communication-recipients">
-      <legend>Destinatari</legend>
+      <legend>
+        Destinatari <span aria-label="obligatoriu">*</span>
+      </legend>
       <Checkbox checked={criteria.all} onChange={(e) => change("all", e.target.checked)}>
         Toți utilizatorii activi
       </Checkbox>
@@ -126,6 +129,9 @@ export function RecipientSelector({
             <Select
               mode="multiple"
               aria-label="Persoane"
+              placeholder="Caută colegi după nume"
+              size="large"
+              maxTagCount="responsive"
               value={criteria.people}
               showSearch={{
                 filterOption: false,
@@ -156,6 +162,9 @@ export function RecipientSelector({
               <Select
                 mode="multiple"
                 aria-label={key === "locations" ? "Locații" : "Divizii"}
+                size="large"
+                maxTagCount="responsive"
+                placeholder={key === "locations" ? "Alege locațiile" : "Alege diviziile"}
                 options={options(catalog[key])}
                 value={criteria[key]}
                 onChange={(v) => change(key, v)}
@@ -167,6 +176,9 @@ export function RecipientSelector({
             <Select
               mode="multiple"
               aria-label="Roluri"
+              size="large"
+              maxTagCount="responsive"
+              placeholder="Alege rolurile"
               value={criteria.roles}
               options={roleCodes.map((value) => ({ value, label: accessRoleLabels[value] }))}
               onChange={(v) => change("roles", v)}
@@ -180,22 +192,35 @@ export function RecipientSelector({
         onClick={() => show(!expanded)}
         aria-expanded={expanded}
       >
-        {preview ? preview.total + " destinatari" : "Se verifică destinatarii…"}
+        <span aria-hidden="true">☷ </span>
+        {preview
+          ? recipientCount(preview.total) + (preview.total === 1 ? " selectat" : " selectați")
+          : "Se verifică destinatarii…"}{" "}
+        · {expanded ? "Ascunde lista" : "Vezi lista destinatarilor"}{" "}
+        <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
       </button>
       {expanded && preview && (
         <>
-          <ul>
+          <ul className="communication-recipient-list">
             {preview.people.map((p) => (
               <li key={p.id}>{p.name}</li>
             ))}
           </ul>
           {offset > 0 && (
-            <button type="button" onClick={() => setOffset(offset - 30)}>
+            <button
+              className="secondary compact"
+              type="button"
+              onClick={() => setOffset(offset - 30)}
+            >
               Înapoi
             </button>
           )}
           {offset + 30 < preview.total && (
-            <button type="button" onClick={() => setOffset(offset + 30)}>
+            <button
+              className="secondary compact"
+              type="button"
+              onClick={() => setOffset(offset + 30)}
+            >
               Mai departe
             </button>
           )}

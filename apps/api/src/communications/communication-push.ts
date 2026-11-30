@@ -10,7 +10,7 @@ export async function queueCommunicationPush(
   seq: number,
 ) {
   await tx.query(
-    `WITH boundary AS MATERIALIZED (SELECT date_trunc('minute',clock_timestamp())+interval '1 minute' AS until),
+    `WITH boundary AS MATERIALIZED (SELECT date_trunc('minute',created_at)+interval '1 minute' AS until FROM communication_messages WHERE id=$3),
     eligible AS MATERIALIZED (
       SELECT p.user_id,s.id AS subscription FROM communication_participants p JOIN users u ON u.id=p.user_id AND u.active
       JOIN push_subscriptions s ON s.user_id=u.id AND s.active AND (s.expiration_time IS NULL OR s.expiration_time>now())

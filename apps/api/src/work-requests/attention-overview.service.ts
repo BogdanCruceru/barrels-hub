@@ -9,13 +9,17 @@ import type {
 } from "@barrels/contracts";
 import { informationReadSelectionSchema as selection } from "@barrels/contracts";
 import { DatabaseService } from "../database/database.service";
-import {unreadThreadsSql} from "../communications/communication.service";
+import {latestSignalSql, unreadThreadsSql} from "../communications/communication.service";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { TaskAttentionService } from "./task-attention.service";
 import { TaskConversationService } from "./task-conversation.service";
 import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsService } from "./work-requests.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
+
+type GeneralCounters = Pick<AttentionBadgeDto, "communicationUnread" | "communicationSignal" | "communicationCheckedAt">;
+const generalCountersSql = `(${unreadThreadsSql}) AS "communicationUnread", (${latestSignalSql}) AS "communicationSignal",
+  statement_timestamp() AS "communicationCheckedAt"`;
 
 export function parseInformationSelection(input: unknown): AttentionNoticeRef[] {
   const parsed = selection.safeParse(input);
@@ -129,7 +133,7 @@ export class AttentionOverviewService {
       tasks,
       taskActions,
       entries,
-      ...(includeGeneral && this.database?.enabled ? {communicationUnread:(await this.database.query<{count:number}>(unreadThreadsSql,[actor.userId])).rows[0]!.count}:{}),
+      ...(includeGeneral && this.database?.enabled ? (await this.database.query<GeneralCounters>("SELECT " + generalCountersSql,[actor.userId])).rows[0]:{}),
       actionCount: actionKeys.size,
       unreadInformationCount: entries.filter((e) => !e.action && !e.read).length,
     };
@@ -152,8 +156,8 @@ export class AttentionOverviewService {
 
     // Same personal recipient, current Task visibility and per-kind grants as
     // the detailed feed. Only distinct unread Tasks outside the action set count.
-    const result = await this.database.query<{ count: number; communicationUnread?:number }>(`
-      SELECT count(DISTINCT t.id)::int AS count ${includeGeneral ? `, (${unreadThreadsSql}) AS "communicationUnread"` : ""}
+    const result = await this.database.query<{count:number} & GeneralCounters>(`
+      SELECT count(DISTINCT t.id)::int AS count ${includeGeneral ? `, ${generalCountersSql}` : ""}
       FROM manager_notifications n JOIN tasks t ON t.id=n.task_id JOIN users u ON u.id=$1
       WHERE t.id IN (${TASK_READ_IDS_SQL}) AND t.id<>ALL($3::uuid[])
         AND n.payload->>'recipientUserId'=u.id::text AND n.payload->'readAtByUserId'->>u.id::text IS NULL
@@ -161,7 +165,8 @@ export class AttentionOverviewService {
           OR (n.notification_type='TASK_STARTED' AND (${TASK_MANAGEMENT_READ_SQL}))
           OR ($4::boolean AND n.notification_type='TASK_CONVERSATION_MESSAGE' AND (${TASK_CONVERSATION_PARTICIPANT_SQL})))`,
       [actor.userId, null, [...actionTasks], this.conversation?.enabled === true]);
-    return { ...(includeGeneral?{communicationUnread:result.rows[0]!.communicationUnread}:{}),signalCount: actionTasks.size + independentDecisions.size + result.rows[0]!.count };
+    const {count, ...general} = result.rows[0]!;
+    return { ...(includeGeneral ? general : {}), signalCount: actionTasks.size + independentDecisions.size + count };
   }
 
   async markInformationRead(

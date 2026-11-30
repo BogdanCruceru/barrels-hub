@@ -1,26 +1,78 @@
-import { useRef, useState } from "react";
+import { ConfigProvider } from "antd";
+import { recipientCount } from "./presentation";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CommunicationWrite } from "@barrels/contracts";
 import { ApiError, communicationApi, recoveryInstance } from "../api";
 import { pwaOperations } from "../pwa-update-safety";
 import { RecipientSelector, type RecipientSelection } from "./RecipientSelector";
 
 type FileDraft = { id: string; file: File; kind: "PDF" | "PHOTO" };
+function DraftFile({
+  item,
+  status,
+  remove,
+}: {
+  item: FileDraft;
+  status: string;
+  remove: () => void;
+}) {
+  const [preview, setPreview] = useState("");
+  useEffect(() => {
+    if (item.kind !== "PHOTO" || !URL.createObjectURL) return;
+    const url = URL.createObjectURL(item.file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [item]);
+  return (
+    <li className="communication-draft-file">
+      {preview ? (
+        <img src={preview} alt="" />
+      ) : (
+        <b className="communication-file-icon">{item.kind === "PDF" ? "PDF" : "Foto"}</b>
+      )}
+      <div>
+        <strong>{item.file.name}</strong>
+        <small>
+          {Math.ceil(item.file.size / 1024)} KiB · {status}
+        </small>
+      </div>
+      <button
+        type="button"
+        className="secondary compact"
+        aria-label={"Elimină " + item.file.name}
+        onClick={remove}
+      >
+        Elimină
+      </button>
+    </li>
+  );
+}
 export function CommunicationComposer({
   token,
   id,
   userId,
   kind,
   onSent,
+  onSendingChange,
 }: {
   token: string;
   id: string;
   userId: string;
   kind: CommunicationWrite["kind"];
   onSent: () => void;
+  onSendingChange?: (pending: boolean) => void;
 }) {
   const [subject, setSubject] = useState(""),
     [body, setBody] = useState(""),
     [files, setFiles] = useState<FileDraft[]>([]);
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = messageField.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + 2 + "px";
+    }
+  }, [body]);
   const [recipients, setRecipients] = useState<RecipientSelection>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -31,6 +83,8 @@ export function CommunicationComposer({
   const operation = useRef(crypto.randomUUID()),
     pending = useRef<CommunicationWrite | undefined>(undefined),
     sending = useRef(false);
+  const [activeFile, setActiveFile] = useState<string>(),
+    [failedFile, setFailedFile] = useState<string>();
   const attempted = useRef(new Set<string>());
   const ready = useRef(new Set<string>()),
     draftExists = useRef(false);
@@ -100,6 +154,7 @@ export function CommunicationComposer({
     setBusy(true);
     setError("");
     const marker = operation.current;
+    let uploading: string | undefined;
     try {
       if (uncertain) {
         const known = await communicationApi<{ committed: boolean }>(
@@ -119,6 +174,9 @@ export function CommunicationComposer({
       for (const item of files) {
         if (ready.current.has(item.id)) continue;
         const key = receipt + ":" + item.id;
+        uploading = item.id;
+        setActiveFile(item.id);
+        setFailedFile(undefined);
         attempted.current.add(item.id);
         const upload = await communicationApi<{ ready: boolean; url?: string }>(
           token,
@@ -152,6 +210,8 @@ export function CommunicationComposer({
         pwaOperations.confirm(key + ":put");
         pwaOperations.confirm(key + ":finish");
         ready.current.add(item.id);
+        uploading = undefined;
+        setActiveFile(undefined);
       }
       const approval = recipients && {
         criteria: recipients.criteria,
@@ -170,6 +230,7 @@ export function CommunicationComposer({
       await communicationApi(token, "/" + id + "/messages", pending.current, receipt);
       finish();
     } catch (e) {
+      if (uploading) setFailedFile(uploading);
       if (
         pending.current &&
         e instanceof ApiError &&
@@ -186,6 +247,7 @@ export function CommunicationComposer({
     } finally {
       sending.current = false;
       setBusy(false);
+      setActiveFile(undefined);
     }
     function finish() {
       localStorage.removeItem(receipt);
@@ -200,91 +262,119 @@ export function CommunicationComposer({
       onSent();
     }
   }
+  const missing =
+    kind === "FIRST" && !subject.trim()
+      ? "Completează subiectul informării."
+      : kind !== "REPLY" && !recipients?.total
+        ? "Selectează cel puțin un destinatar."
+        : !messageReady
+          ? "Scrie un mesaj sau atașează o fotografie ori un PDF."
+          : "";
+  useEffect(() => {
+    onSendingChange?.(busy || uncertain);
+    return () => onSendingChange?.(false);
+  }, [busy, uncertain, onSendingChange]);
+  const locked = busy || uncertain || confirmed;
   const dirty = kind !== "REPLY" || !!body || !!files.length || busy || uncertain;
   return (
     <section
-      className="communication-composer"
+      className={"communication-composer mode-" + kind.toLowerCase()}
       data-pwa-draft={dirty}
       data-pwa-clean-communication={!dirty}
       aria-busy={busy}
     >
-      <fieldset disabled={busy || uncertain || confirmed}>
-        {kind === "FIRST" && (
-          <label>
-            Subiect
-            <input
-              value={subject}
-              maxLength={180}
-              onChange={(e) => setSubject(e.target.value)}
-              required
-            />
-          </label>
-        )}
-        {kind !== "REPLY" && (
-          <RecipientSelector
-            token={token}
-            id={kind === "ADDED" ? id : undefined}
-            onChange={setRecipients}
-            revision={revision}
-          />
-        )}
-        {kind !== "ADDED" && (
-          <>
+      <ConfigProvider componentDisabled={locked}>
+        <fieldset disabled={locked}>
+          {kind === "FIRST" && (
             <label>
-              Mesaj
-              <textarea
-                rows={2}
-                aria-label="Mesaj"
-                value={body}
-                maxLength={2000}
-                onChange={(e) => setBody(e.target.value)}
+              <span>
+                Subiect <span aria-hidden="true">*</span>
+              </span>
+              <input
+                aria-label="Subiect"
+                placeholder="Subiectul informării"
+                value={subject}
+                maxLength={180}
+                onChange={(e) => setSubject(e.target.value)}
+                required
               />
             </label>
-            <button
-              type="button"
-              className="secondary compact"
-              onClick={() => showMenu(!menu)}
-              aria-expanded={menu}
-              aria-label="Atașează fișiere"
-            >
-              📎 Atașează
-            </button>
-            {menu && (
-              <div className="communication-file-options">
-                {(["Cameră", "Galerie", "Document PDF"] as const).map((label, i) => (
-                  <label key={label}>
-                    {label}
-                    <input
-                      type="file"
-                      capture={i === 0 ? "environment" : undefined}
-                      accept={i === 2 ? "application/pdf,.pdf" : "image/*"}
-                      multiple={i !== 0}
-                      onChange={(e) => {
-                        choose(e.target.files, i === 2 ? "PDF" : "PHOTO");
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                ))}
-              </div>
-            )}
-            {files.map((f) => (
-              <div key={f.id}>
-                {f.file.name} · {Math.ceil(f.file.size / 1024)} KiB{" "}
-                <button type="button" onClick={() => void removeFile(f.id)}>
-                  Elimină
-                </button>
-              </div>
-            ))}
-          </>
-        )}
-      </fieldset>
+          )}
+          {kind !== "REPLY" && (
+            <RecipientSelector
+              token={token}
+              id={kind === "ADDED" ? id : undefined}
+              onChange={setRecipients}
+              revision={revision}
+            />
+          )}
+          {kind !== "ADDED" && (
+            <>
+              <label>
+                Mesaj
+                <textarea
+                  ref={messageField}
+                  rows={kind === "REPLY" ? 1 : 2}
+                  placeholder="Scrie un mesaj…"
+                  aria-label="Mesaj"
+                  value={body}
+                  maxLength={2000}
+                  onChange={(e) => setBody(e.target.value)}
+                />
+              </label>
+              {menu && (
+                <div className="communication-file-options">
+                  {(["Cameră", "Galerie", "Document PDF"] as const).map((label, i) => (
+                    <label className="secondary communication-file-choice" key={label}>
+                      <span>{label}</span>
+                      <input
+                        type="file"
+                        capture={i === 0 ? "environment" : undefined}
+                        accept={i === 2 ? "application/pdf,.pdf" : "image/*"}
+                        multiple={i !== 0}
+                        onChange={(e) => {
+                          choose(e.target.files, i === 2 ? "PDF" : "PHOTO");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              {files.length > 0 && (
+                <div aria-live="polite" className="communication-selected-files">
+                  <small>{files.length} / 10 atașamente</small>
+                  <ul>
+                    {files.map((f) => (
+                      <DraftFile
+                        key={f.id}
+                        item={f}
+                        status={
+                          ready.current.has(f.id)
+                            ? "Pregătit pentru trimitere"
+                            : activeFile === f.id
+                              ? "Se încarcă…"
+                              : failedFile === f.id
+                                ? "Încărcare eșuată · reîncearcă trimiterea"
+                                : "Selectat pe dispozitiv"
+                        }
+                        remove={() => void removeFile(f.id)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+        </fieldset>
+      </ConfigProvider>
+      {missing && !uncertain && <small className="communication-hint">{missing}</small>}
       {confirmed && (
         <p role="status">
           {kind === "ADDED"
-            ? "Persoanele adăugate vor vedea întregul istoric. "
+            ? "Noii participanți vor avea acces la întregul istoric al informării, inclusiv la mesajele, fotografiile și documentele PDF transmise anterior. "
             : "Trimiți către întreaga companie. "}
-          {recipients?.total} destinatari.
+          {recipientCount(recipients?.total ?? 0)}.
         </p>
       )}
       {error && (
@@ -292,27 +382,43 @@ export function CommunicationComposer({
           {error}
         </p>
       )}
-      <button
-        className="primary"
-        type="button"
-        disabled={busy || !canSend}
-        onClick={() => void send()}
-      >
-        {busy
-          ? "Se trimite…"
-          : uncertain
-            ? "Verifică și reîncearcă"
-            : confirmed
-              ? "Confirmă trimiterea"
-              : kind === "ADDED"
-                ? "Adaugă participanți"
-                : "Trimite"}
-      </button>
-      {confirmed && !busy && !uncertain && (
-        <button type="button" className="secondary" onClick={() => setConfirmed(false)}>
-          Înapoi
+      <div className="communication-send-actions">
+        {kind !== "ADDED" && (
+          <button
+            type="button"
+            className="secondary compact"
+            disabled={locked}
+            onClick={() => showMenu(!menu)}
+            aria-expanded={menu}
+            aria-label="Atașează fișiere"
+          >
+            📎 Atașează
+          </button>
+        )}
+        <button
+          className="primary"
+          type="button"
+          disabled={busy || !canSend}
+          onClick={() => void send()}
+        >
+          {busy
+            ? "Se trimite…"
+            : uncertain
+              ? "Verifică și reîncearcă"
+              : confirmed
+                ? kind === "ADDED"
+                  ? "Confirmă adăugarea"
+                  : "Confirmă trimiterea"
+                : kind === "ADDED"
+                  ? "Adaugă participanți"
+                  : "Trimite"}
         </button>
-      )}
+        {confirmed && !busy && !uncertain && (
+          <button type="button" className="secondary" onClick={() => setConfirmed(false)}>
+            Anulează
+          </button>
+        )}
+      </div>
     </section>
   );
 }
