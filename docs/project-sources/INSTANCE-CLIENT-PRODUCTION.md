@@ -1,5 +1,7 @@
 # Client Production v22 — 30 noiembrie 2026
 
+Pentru checkpointurile Client Production folosește [registrul central al destinațiilor de backup](../BACKUP-RESTORE.md#official-backup-locations).
+
 Schema instalată este LEGACY v22, ledger 1–22. API și Web rulează commitul `c124459427a4f4f148cac948caa062fd93e7811c`. Verificarea standard folosește datele existente.
 
 La 30 noiembrie 2026, ora 02:05:58 în București, PostgreSQL a confirmat ștergerea celor șapte înregistrări administrative aferente zonei `QA_V22_205629`, autorizată separat de Product Owner. Verificarea ulterioară prin citire a confirmat absența celor șapte ID-uri și păstrarea integrală a celor 11 evenimente de audit. Datele clienților și permisiunile au avut aceleași amprente înainte și după tranzacție. [Istoricul operațiunii](../PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026)

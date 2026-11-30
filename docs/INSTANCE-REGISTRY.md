@@ -1,5 +1,7 @@
 # Instance registry
 
+The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
+
 ## Release A Web deployments
 
 Installed on 30 November 2026. Each Web candidate retains its instance's baseline and shares the accepted Release A patch. All three databases have LEGACY origin and consecutive ledger entries 1–22.
