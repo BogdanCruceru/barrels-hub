@@ -1,5 +1,9 @@
 # Automatic Web updates
 
+## Compact chat update on Development/Test · 1 December 2026
+
+In a controlled Chrome window on the hosted origin, the old worker controlled build `5d4de9ae-01c1-4837-a23a-66969e3d4250`. The candidate waited with synthetic text in the login form. Clearing the field allowed automatic reload on the same route and the controlling worker reported `6fad3992-f2e1-49e2-8404-b87e0d951283`. An existing authenticated Chrome profile separately loaded the protected conversation list on that build. [Release verification](PROJECT-CURRENT-STATE.md#compact-mobile-chat-on-1-december-2026)
+
 ## Release A installation and update observation
 
 The home page offers native installation when the browser provides an install event. Otherwise it gives instructions for the current platform. On iPhone, use Share and Add to Home Screen. On supported macOS Safari, use File and Add to Dock. Supported Chrome and Edge versions expose their own installation control or menu. The invitation is hidden in standalone mode. Installation uses the instance's manifest and branding.

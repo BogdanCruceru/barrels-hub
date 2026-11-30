@@ -2,7 +2,7 @@
 
 ## Release B on 30 November 2026
 
-Development/Test serves the PDF validation and notification navigation patch on LEGACY v23. The Product Owner completed 28/28 physical checks on the preceding Release B baseline. The Product Owner also confirmed the PDF and notification-navigation patch on Android (7/7) and iPhone (7/7). Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The compact layout awaits Android and iPhone acceptance. The Product Owner completed 28/28 physical checks on the preceding Release B baseline. The Product Owner also confirmed the PDF and notification-navigation patch on Android (7/7) and iPhone (7/7). Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
 ## Release A on 30 November 2026
 
