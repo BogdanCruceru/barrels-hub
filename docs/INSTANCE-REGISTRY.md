@@ -1,5 +1,17 @@
 # Instance registry
 
+## Release A Web deployments
+
+Installed on 30 November 2026. Each Web candidate retains its instance's baseline and shares the accepted Release A patch. All three databases have LEGACY origin and consecutive ledger entries 1–22.
+
+| Instance | Web branch and SHA | Web deployment | Existing API SHA and deployment |
+| --- | --- | --- | --- |
+| [Development/Test](https://barrelsweb-production.up.railway.app/) | `codex/mobile-ux-pwa` · `0678bd0990b4d041c753a7933d5aad99eb0081d7` | `1c5242c5-2c62-46f0-8990-262f0879e6e8` | `0930edb6e326443cc4f1fb0e26d32b3dfd4cd329` · `38454ef4-7a72-4fa5-8504-5d18a112c253` |
+| [Report & Track Commercial](https://report-track-web-production.up.railway.app/) | `codex/release-a-commercial-web` · `c378f1c325088aebbd4d8bf90d7ba2c95c9ad579` | `9b5d6da3-b79b-45bb-9595-6d8152bce55e` | `e0043f14c74fee52c0c69ddc0ec856c1b4447601` · `f4c41e32-d8b8-4627-9351-c9d0b3f2e411` |
+| [Client Production](https://hub.foodstation.ro/) | `codex/release-a-client-web` · `28688753ca37753cec33ba544311db09867b3d61` | `8cbe0415-b7fa-44b5-99c5-3c1b67453b27` | `c124459427a4f4f148cac948caa062fd93e7811c` · `ae4f0f8c-8e50-4f87-a71c-430840427aa8` |
+
+[Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Image recovery](RELEASE-ROLLBACK.md#release-a-web-rollback)
+
 ## Client Production on 30 November 2026
 
 Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web use `c124459427a4f4f148cac948caa062fd93e7811c`. The API runs in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery are enabled. The PWA identifies itself as `Barrels Hub`. Each service had one running replica at verification.

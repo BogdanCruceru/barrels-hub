@@ -1,5 +1,17 @@
 # Controlled release and rollback
 
+## Release A Web rollback
+
+Railway reported each predecessor available after the corresponding replacement. Use the complete prior Web image for the affected instance. The Commercial and Client predecessors use the same effective Web build/deploy settings as their replacements. Before any separately authorized rollback, recheck the target, image availability, environment configuration and pending changes.
+
+| Instance | Previous Web deployment | Previous Web SHA | Previous image digest |
+| --- | --- | --- | --- |
+| Development/Test | `e6d12d42-2093-40ea-8f5a-3581d0815f2b` | `e854184dc0ff35b646d9709d5935d4961cd4e00b` | `sha256:6f6336d929075bf6cb1155d40fdc7fcea2db6ea96369e3c9769be47389e9c90d` |
+| Commercial | `93cba257-d319-4a2d-b8cf-1697163da3a5` | `6e1999e24e91611fb7051b8e064646bc13bc393a` | `sha256:ca47a4c9b20f29721bdb24c3f9fd9228eafd6e465eea5abb9d9d4d9833066476` |
+| Client Production | `5b516b59-01cb-48a8-9130-822600035d08` | `c124459427a4f4f148cac948caa062fd93e7811c` | `sha256:9cd55751f47a39308ffce92fcabd7b45171bdb737e9ba72310879cc7bc1a74cd` |
+
+Keep the v22 API and database online. Allow the existing service worker to negotiate activation when all tabs are safe. Verify the restored shell, worker and hashed assets, current route and session where authorized, and API readiness. [Installed versions](INSTANCE-REGISTRY.md#release-a-web-deployments)
+
 ## Client Production protection after release
 
 Apply rule 14 before every Client check. Verify code and endpoint side effects, including audit writes during photo URL issuance, authentication renewal, notification delivery and read receipts. Use the existing authenticated read path only if its effects meet the authorized scope. Validate protected photographs in the independent isolated restore when the live UI would create an audit record. Use target-specific read-only checks and disclose any unverified end-user or device behavior. After a confirmed v22 COMMIT use the v22-compatible reader and Web. [Permanent rules](../AGENTS.md#simplicity-first--proportionate-risk) · [Client checkpoint](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026)

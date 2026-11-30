@@ -170,3 +170,10 @@ Client Production remains at its accepted LEGACY v21 Web/API baseline `dc4be4ae6
 Verify the real target, database profile, TLS certificate, migrator and v22-compatible rollback image. The protected Development/Test execution command is scoped to that instance. Configure and prove drain 60 / overlap 0 for the Client API. Require a current, complete PostgreSQL and Storage checkpoint with verified independent recovery, including the client's originals and thumbnails. The Development/Test concessions apply only there. [Promotion and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/RELEASE-ROLLBACK.md)
 
 Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).
+
+
+## Release A — Mobile UX & PWA · 30 November 2026
+
+Barrels Hub now serves Web `28688753ca37753cec33ba544311db09867b3d61`, deployment `8cbe0415-b7fa-44b5-99c5-3c1b67453b27`. API remains `c124459427a4f4f148cac948caa062fd93e7811c` on `ae4f0f8c-8e50-4f87-a71c-430840427aa8`. LEGACY v22 and ledger 1–22 were confirmed. All 59 Web probes returned HTTP 200. The served Inbox calendar and installation control passed in an isolated browser replay with synthetic data. Client verification made no operational writes. Physical Release A acceptance is pending. Prior recoverable Web deployment `5b516b59-01cb-48a8-9130-822600035d08`.
+
+[Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)

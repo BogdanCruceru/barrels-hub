@@ -1,5 +1,13 @@
 # Automatic Web updates
 
+## Release A installation and update observation
+
+The home page offers native installation when the browser provides an install event. Otherwise it gives instructions for the current platform. On iPhone, use Share and Add to Home Screen. On supported macOS Safari, use File and Add to Dock. Supported Chrome and Edge versions expose their own installation control or menu. The invitation is hidden in standalone mode. Installation uses the instance's manifest and branding.
+
+In Development/Test, the signed-in Chrome profile transitioned from hosted build `206224a6-662a-45ea-bcb9-3fbe8969af64` to `90f627ea-82a7-4bbd-afa0-b925e71ae3d7`. The update notice appeared, navigation and session were preserved, and the new install control was available. The Product Owner accepted Release A on physical Android and iPhone, 8/8.
+
+Commercial served build `4176cd2c-1a8f-4bee-af09-0d4a650e8229` and Client served `b5d2fae1-b607-49a9-9aeb-46f0debcdda3`. Each shell, JavaScript bundle and service worker carried the same instance build ID. The anonymous test windows on these two targets did not record an in-place tab transition during observation. Their device acceptance is pending. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa)
+
 ## Development/Test installation
 
 On 26 November 2026 the isolated GitHub branch `codex/pwa-safe-auto-update` and the Development/Test Web image were verified at `e854184dc0ff35b646d9709d5935d4961cd4e00b`. Railway project `talented-wisdom`, Web service `424378c4-f2a9-48b1-a95c-620871339aa8`. Deployment `e6d12d42-2093-40ea-8f5a-3581d0815f2b` reached SUCCESS at 16:42:21 Bucharest after 39.671 seconds. The image digest is `sha256:6f6336d929075bf6cb1155d40fdc7fcea2db6ea96369e3c9769be47389e9c90d`.
@@ -8,7 +16,7 @@ The HTML, JavaScript asset `/assets/index-Cx1tOd2O.js` and worker all returned H
 
 Railway reported that the prior Web deployment `654bbb72-38bf-4a16-8e22-ab08243e06da` could be rolled back after replacement. Its digest is `sha256:61cb21dc6e1fb38ad0280bf9029b94eb627f6dcf183245c6bce9b402895f20c5`. Use its full Web image for a material regression and check both the served shell and the worker after safe client reopening. This release made no API, PostgreSQL or Storage changes.
 
-The Product Owner accepted all twelve v22 functional checks, including HEIC, background Push and photo correction. For this Web release the Product Owner also confirmed six checks on each installed physical PWA (Android 6/6, iPhone 6/6). On both phones the old update prompt disappeared, the session stayed signed in, Inbox opened, the app resumed from the background, Push arrived and tapping it opened the correct destination. Physical acceptance is complete at 12/12. Automatic handoff between two hosted builds using the new protocol remains to be observed at the next real Web release. The local two-build handoff passed.
+The Product Owner accepted all twelve v22 functional checks, including HEIC, background Push and photo correction. For this Web release the Product Owner also confirmed six checks on each installed physical PWA (Android 6/6, iPhone 6/6). On both phones the old update prompt disappeared, the session stayed signed in, Inbox opened, the app resumed from the background, Push arrived and tapping it opened the correct destination. Physical acceptance is complete at 12/12. The hosted handoff observed on 30 November is recorded above. The local two-build handoff passed.
 
 ## Scope and previous behavior
 
@@ -31,7 +39,7 @@ Editors and unfinished operations defer navigation. A transport failure on a wri
 - **Slice 0 → installed v22.** Both builds use the historical update UI. Worker activation can leave the previous JavaScript running until the application is opened again.
 - **Installed v22 → first automatic build.** Allow the old windows to finish their work. Old JavaScript cannot attest that all windows are safe. After all legacy windows naturally close, the browser can activate the prepared worker. On a subsequent opening the new page verifies its identity. An already running legacy window may require a final close and reopen after saving. No cache clearing or logout is part of the procedure.
 - **Two automatic builds.** Once all windows can participate and become safe, they switch without a button. A suspended window can defer completion until the browser resumes it.
-- **Future promotion.** After separate approval, verify the exact Web SHA and image, prior Web image, target and deployment triggers. Install only Web in Development/Test. On physical Android and iPhone keep an existing session, edit a synthetic draft, suspend and resume, complete the draft, and verify one notice, the same route/session, and authorized Push delivery and navigation with the app in the background.
+- **Initial Development/Test promotion plan (26 November).** After separate approval, verify the exact Web SHA and image, prior Web image, target and deployment triggers. Install only Web in Development/Test. On physical Android and iPhone keep an existing session, edit a synthetic draft, suspend and resume, complete the draft, and verify one notice, the same route/session, and authorized Push delivery and navigation with the app in the background.
 - **Web rollback.** Restore the prior complete Web image. For the first release that is Web `8267ea4d7d505472776fb83e1d50564a22656ed8`. Let legacy activation complete after safe closure of open clients. For two participating builds the normal handoff also supports returning to an earlier image. Keep the existing v22 API, database, photos and Push settings.
 
 ## Local reproduction
