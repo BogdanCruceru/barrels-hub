@@ -80,6 +80,16 @@ Deschide [Web local](http://127.0.0.1:59112). Conturile sintetice sunt `lab-staf
 
 ## Dovezi locale de acceptare tehnică
 
+### Profiluri vizuale pentru acceptarea Release B
+
+Web-ul laboratorului pornește implicit cu `barrel-hub`, profilul folosit în Development/Test. Selectorul existent `VITE_BRAND_PROFILE` se aplică la construirea imaginii Web. Pentru proba Report & Track, setează-l la `report-track` în procesul de build. Cu mediul Compose al laboratorului încărcat, `docker compose -f tools/release-b-lab/compose.yaml up -d --build --no-deps web` schimbă numai Web-ul. La încheierea comparației, elimină selectorul din proces și repetă comanda pentru a lăsa laboratorul în Barrel Hub.
+
+Fiecare test vizual Release B se repetă pe ambele profiluri, pe mobil și desktop, cu aceleași date și dimensiuni. Verifică profilul activ în atributul HTML `data-brand` și în manifestul PWA. Pe traseul Acasă → Sugestii și informări → Informări, compară lizibilitatea titlului, descrierii, metadatelor și necititelor, precum și înălțimea cardului și a rândurilor.
+
+În comparația locală din 30 noiembrie 2026, Chrome a afișat aceleași date sintetice pe imaginile Web ale celor două profiluri. Titlul cardului Informări și titlul primului rând au avut un contrast de 1,15:1 în Barrel Hub și 1,07:1 în Report & Track. La 390 × 844 px, cardul a avut 140 px în ambele profiluri, iar rândul 140 px în Barrel Hub și 143 px în Report & Track. La 1280 × 800 px, ambele elemente au avut 230 px în ambele profiluri. Aceste observații sunt deschise pentru centralizarea UX după acceptarea manuală.
+
+### Probe funcționale și operaționale
+
 | Suprafață | Probe executate |
 | --- | --- |
 | PostgreSQL 17 | Migrare din LEGACY v22 populat și separat din CLEAN v22 populat, conservarea datelor și ledgerului, profile CLEAN standalone și managed, verificarea catalogului v23 și pornirea în modul verify |

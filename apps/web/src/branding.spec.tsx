@@ -97,7 +97,8 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     const page = render(HomePage);
     expect(page.querySelector("h1")?.textContent).toBe("Ce ai nevoie să faci?");
     expect(page.textContent).toContain("BUN VENIT");
-    expect([...page.querySelectorAll(".action-card")].map(a => a.getAttribute("href"))).toEqual(["/new?kind=PROBLEM_REPORT", "/new?kind=APPROVAL_REQUEST", "/new?kind=SUGGESTION"]);
+    expect([...page.querySelectorAll(".action-card")].map(a => a.getAttribute("href"))).toEqual(["/new?kind=PROBLEM_REPORT", "/new?kind=APPROVAL_REQUEST", "/suggestions"]);
+    expect(page.querySelector('a[href="/suggestions"] strong')?.textContent).toBe("Sugestii și informări");
   });
   it("brands task push and icons while preserving Request workflow text and grouping", async () => {
     state.profile = id;

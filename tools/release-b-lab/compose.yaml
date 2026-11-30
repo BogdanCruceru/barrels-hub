@@ -63,7 +63,9 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile.web
-      args: {VITE_API_URL: /api/v1, VITE_BRAND_PROFILE: report-track}
+      args:
+        VITE_API_URL: /api/v1
+        VITE_BRAND_PROFILE: ${VITE_BRAND_PROFILE-barrel-hub}
     environment: {API_PROXY_UPSTREAM: "source-store:3000"}
     ports: ["127.0.0.1:59112:8080"]
 volumes:
