@@ -74,8 +74,8 @@ it("opens only the clicked conversation and keeps a draft until navigation is sa
     expect(view.container.querySelector("output")?.textContent).toBe("/");
     await view.rerender(render(true, false));
     expect(() => assertPwaUpdateSafe()).not.toThrow();
-    await dispatchClick(view.container.querySelector("aside button")!);
     expect(view.container.querySelector("output")?.textContent).toBe("/communications/" + target);
+    expect(view.container.querySelector("aside")).toBeNull();
   } finally {
     await view.unmount();
     vi.clearAllMocks();

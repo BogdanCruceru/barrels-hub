@@ -377,6 +377,7 @@ export function AdminUsersPage(): React.JSX.Element {
     <form
       autoComplete="off"
       className="admin-user-form"
+      data-navigation-draft={dirty}
       onSubmit={(event) => void save(event)}
       aria-busy={pending || (editorCurrent && loadState === "loading")}
     >

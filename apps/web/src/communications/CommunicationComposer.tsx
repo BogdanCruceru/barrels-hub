@@ -85,6 +85,7 @@ export function CommunicationComposer({
     sending = useRef(false);
   const [activeFile, setActiveFile] = useState<string>(),
     [failedFile, setFailedFile] = useState<string>();
+  const [rejectedFile, setRejectedFile] = useState<{ id: string; reason: string }>();
   const attempted = useRef(new Set<string>());
   const ready = useRef(new Set<string>()),
     draftExists = useRef(false);
@@ -136,11 +137,12 @@ export function CommunicationComposer({
       ready.current.delete(fileId);
     }
     setFiles((current) => current.filter((item) => item.id !== fileId));
+    if (rejectedFile?.id === fileId) setRejectedFile(undefined);
     setError("");
   }
   const messageReady = kind === "ADDED" || !!body.trim() || files.length > 0;
   const canSend =
-    messageReady &&
+    !rejectedFile && messageReady &&
     (kind !== "FIRST" || !!subject.trim()) &&
     (kind === "REPLY" || !!recipients?.total);
   const needsConfirm = kind === "ADDED" || !!recipients?.criteria.all;
@@ -155,6 +157,7 @@ export function CommunicationComposer({
     setError("");
     const marker = operation.current;
     let uploading: string | undefined;
+    let validatingPdf = false;
     try {
       if (uncertain) {
         const known = await communicationApi<{ committed: boolean }>(
@@ -200,12 +203,14 @@ export function CommunicationComposer({
             },
             key + ":put",
           );
+          validatingPdf = item.kind === "PDF";
           await communicationApi(
             token,
             "/" + id + "/media/" + item.id + "/finish",
             {},
             key + ":finish",
           );
+          validatingPdf = false;
         }
         pwaOperations.confirm(key + ":put");
         pwaOperations.confirm(key + ":finish");
@@ -230,7 +235,11 @@ export function CommunicationComposer({
       await communicationApi(token, "/" + id + "/messages", pending.current, receipt);
       finish();
     } catch (e) {
-      if (uploading) setFailedFile(uploading);
+      if (uploading && validatingPdf && e instanceof ApiError && e.status === 422) {
+        setRejectedFile({ id: uploading, reason: e.message });
+        setFailedFile(undefined);
+        setConfirmed(false);
+      } else if (uploading) setFailedFile(uploading);
       if (
         pending.current &&
         e instanceof ApiError &&
@@ -280,6 +289,7 @@ export function CommunicationComposer({
     <section
       className={"communication-composer mode-" + kind.toLowerCase()}
       data-pwa-draft={dirty}
+      data-navigation-draft={Boolean(subject || body || files.length || busy || uncertain || confirmed)}
       data-pwa-clean-communication={!dirty}
       aria-busy={busy}
     >
@@ -354,6 +364,8 @@ export function CommunicationComposer({
                             ? "Pregătit pentru trimitere"
                             : activeFile === f.id
                               ? "Se încarcă…"
+                              : rejectedFile?.id === f.id
+                                ? rejectedFile.reason + " Elimină fișierul sau înlocuiește-l cu alt document."
                               : failedFile === f.id
                                 ? "Încărcare eșuată · reîncearcă trimiterea"
                                 : "Selectat pe dispozitiv"

@@ -197,7 +197,7 @@ async function request<T>(
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
   const { pwaReceipt, ...http } = options;
-  const trackedMethod=path==="/communications/preview" ? "GET" : http.method ?? "GET";
+  const trackedMethod=path==="/communications/preview" || path==="/push/subscriptions/status" ? "GET" : http.method ?? "GET";
   return pwaOperations.run(trackedMethod, () => performRequest(path, http, baseUrl, mayRenew, decode), pwaReceipt);
 }
 

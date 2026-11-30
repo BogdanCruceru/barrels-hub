@@ -397,6 +397,7 @@ export function AppShell(): React.JSX.Element {
         {manager ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>
       <main className="content">
+        <div id="notification-navigation-status" />
         {currentCounters && counterErrors.length > 0 ? (
           <p className="muted" role="status">
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.

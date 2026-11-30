@@ -2,15 +2,26 @@
 export class PwaOperationTracker {
   active = 0;
   // Acknowledged windows hold this fence through controller handoff and navigation.
-  held = false;
+  private hold = false;
+  activeWrites = 0;
+  readonly navigationChanges = new EventTarget();
+  get held() { return this.hold; }
+  set held(value: boolean) {
+    this.hold = value;
+    this.navigationChanges.dispatchEvent(new Event("change"));
+  }
   private unknownWrite = false;
   private readonly uncertainReceipts = new Set<string>();
   onIdle?: () => void;
   get uncertainWrite() { return this.unknownWrite || this.uncertainReceipts.size > 0; }
-  confirm(receipt: string) { this.uncertainReceipts.delete(receipt); }
+  confirm(receipt: string) {
+    if (this.uncertainReceipts.delete(receipt)) this.navigationChanges.dispatchEvent(new Event("change"));
+  }
   async run<T>(method: string, operation: () => Promise<T>, receipt?: string): Promise<T> {
     if (this.held) throw new PwaUpdateBlocked("Actualizare în curs.");
     this.active++;
+    const write = !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+    if (write) this.activeWrites++;
     try {
       const value = await operation();
       if (receipt) this.confirm(receipt);
@@ -18,13 +29,17 @@ export class PwaOperationTracker {
     }
     catch (error) {
       const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
-      if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+      if (write &&
           !(typeof status === "number" && [400, 401, 403, 404, 405, 422].includes(status))) {
         if (receipt) this.uncertainReceipts.add(receipt);
         else this.unknownWrite = true;
       }
       throw error;
     } finally {
+      if (write) {
+        this.activeWrites--;
+        this.navigationChanges.dispatchEvent(new Event("change"));
+      }
       if (--this.active === 0) this.onIdle?.();
     }
   }

@@ -115,7 +115,9 @@ export function RecipientSelector({
   }
   const options = (rows: DirectoryPerson[]) => rows.map((p) => ({ value: p.id, label: p.name }));
   return (
-    <fieldset className="communication-recipients">
+    <fieldset className="communication-recipients" data-navigation-draft={Boolean(
+      criteria.all || criteria.people.length || criteria.roles.length || criteria.locations.length || criteria.divisions.length
+    )}>
       <legend>
         Destinatari <span aria-label="obligatoriu">*</span>
       </legend>
