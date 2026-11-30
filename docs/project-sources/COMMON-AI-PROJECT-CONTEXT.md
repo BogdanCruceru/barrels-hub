@@ -269,4 +269,4 @@ All three instances run Release A on LEGACY v22. The shared Web patch keeps date
 
 ## Release B in Development/Test on 30 November 2026
 
-Development/Test serves Release B at `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23. The Product Owner confirmed Android 14/14 and iPhone 14/14 on the preceding baseline. Its PDF and notification-navigation corrections are installed and await focused phone checks. Internal communications are enabled and voice remains deferred. [Acceptance record](../PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+Development/Test serves Release B at `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23. The Product Owner confirmed Android 14/14 and iPhone 14/14 on the preceding baseline. The Product Owner confirmed the installed PDF and notification-navigation corrections on Android (7/7) and iPhone (7/7). Internal communications are enabled and voice remains deferred. [Acceptance record](../PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)

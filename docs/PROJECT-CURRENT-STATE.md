@@ -16,7 +16,7 @@ The approved source had 20 passing PDF tests and 78 passing Web tests. API and W
 
 After installation, direct and proxied readiness returned HTTP 200 on LEGACY v23 with consecutive ledger entries 1–23 and TLS verify-full. An existing private PDF matched its database SHA-256 through a 60-second signed download with private/no-store caching. Unsigned access returned HTTP 403. The PWA shell and worker advertised the same new build. The reopened Chrome PWA displayed authenticated Home, and Web access logs confirmed successful session renewal and a protected notification-summary response. Six protected endpoints rejected anonymous requests. One complete Push worker scan was observed with an empty queue. The API build reused the verified runtime stage containing qpdf 12.3.2-r0. Neither new deployment logged a runtime error during verification. The Web root passed all 71 probes. Proxied readiness passed 70/71, with one HTTP 503 at 22:53:05 Bucharest, between successful probes 11.903 seconds apart. [Installed versions and rollback](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
 
-Focused physical checks remain open on Android and iPhone. Send the previously rejected PDF to the designated test recipient and verify its authorized download and external opening. Click a notification from Home to open the exact conversation. Repeat while a real draft is present, preserve the draft, then save or discard it and verify navigation to the intended conversation.
+The Product Owner confirmed the installed PDF and notification-navigation patch on Android (7/7) and iPhone (7/7). The compact chat layout is a subsequent local Web candidate awaiting its own device acceptance.
 
 ## Release A mobile UX and PWA
 
