@@ -2,7 +2,7 @@
 
 ## Commercial Release B v23 on 1 December 2026
 
-Commercial serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The independent Google Drive checkpoint restored 64 datasets and four private objects. Historical data matched after COMMIT. Photos and Push remain enabled and the API build installs qpdf for PDFs. Physical acceptance of Release A and Release B remains open for Android and iPhone. [Commercial release and physical checklist](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+Commercial serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The independent Google Drive checkpoint restored 64 datasets and four private objects. Historical data matched after COMMIT. Photos and Push remain enabled and the API build installs qpdf for PDFs. The Product Owner confirmed **36/36 PASS** on Android and iPhone across Release A, Informări and Compact Chat & PWA. **Commercial Release B v23 is accepted and closed.** [Commercial acceptance and recovery](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
 
 ## Release B in Development/Test
 
@@ -37,7 +37,7 @@ On 30 November 2026, Release A reached Development/Test, Report & Track Commerci
 | Instance | Technical verification | Device acceptance |
 | --- | --- | --- |
 | Development/Test | 517 distinct Web tests, 20/20 responsive cases and both branded builds passed. In an authenticated hosted manager session, Create and Inbox at 320 px showed seven date columns, hours, minutes and OK. Cancel preserved the confirmed value. An existing Chrome window updated automatically and retained its session. All 33 Web probes returned HTTP 200. | Product Owner confirmed 8/8 on Android and iPhone. |
-| Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Physical Release A acceptance pending. |
+| Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Product Owner confirmed 5/5 on Android and 5/5 on iPhone during the [v23 close-out](COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification). |
 | Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | Physical Release A acceptance pending. |
 
 Each promotion applied the same seven-file Web diff, Git patch ID `44c6c069f7265559c456e0382d989b6288960011`. Typecheck and production build passed for each target. Chrome ran Create at 360 px and Inbox at 320 px on both local candidates. After each deployment, a separate check of the actual served assets exercised the 320 px Inbox calendar and the installation control on loopback with synthetic data. No application login or operational writes were used for these checks on the two destination instances. Anonymous observation windows saw the served build change. Neither recorded its original tab switching builds during the observation interval. [PWA verification](PWA-AUTOMATIC-UPDATES.md#release-a-installation-and-update-observation)
@@ -76,7 +76,7 @@ At 00:40 Bucharest time, Client Production returned to v21. During the second ma
 
 ## Commercial v22 installation on 29 November 2026
 
-The 29 November installation verified LEGACY v22 with photographs and Push delivery enabled at the time. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices remain open. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026)
+The 29 November installation verified LEGACY v22 with photographs and Push delivery enabled at the time. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices were still open at that checkpoint. The Product Owner later confirmed the full Commercial device checklist on v23. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026) · [v23 acceptance](COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification)
 
 ## Commercial v22 attempt closed on 29 November 2026
 

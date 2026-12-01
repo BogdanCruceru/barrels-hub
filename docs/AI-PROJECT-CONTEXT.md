@@ -4,11 +4,11 @@
 
 Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The Product Owner accepted Android and iPhone for the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform), and Compact Mobile Chat (9/9 per platform). Development/Test Release B closed at **60/60 PASS**. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
-Report & Track Commercial installed Release B on 1 December on LEGACY v23. The independent pre-migration archive restored all 64 database datasets and four private objects. API and Web verification passed. Commercial physical acceptance remains open. Its maintenance policy applies while the instance has no active customers or users. [Commercial release](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+Report & Track Commercial installed Release B on 1 December on LEGACY v23. The independent pre-migration archive restored all 64 database datasets and four private objects. API and Web verification passed. The Product Owner closed Commercial physical acceptance at **36/36 PASS** across Release A, Informări and Compact Chat & PWA. Its maintenance policy applies while the instance has no active customers or users. [Commercial acceptance](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
 
 ## Release A on 30 November 2026
 
-All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
+All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial later passed 5/5 on each platform during v23 acceptance. Client Production has technical verification and physical acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
 
 ## Client Production on 30 November 2026
 

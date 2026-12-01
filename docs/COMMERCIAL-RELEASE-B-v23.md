@@ -23,7 +23,7 @@ The Product Owner authorized publishing the exact candidate to `codex/commercial
 
 Local checks passed for the API and Report & Track Web builds and typechecks, 110 focused Web tests, 59 API tests on isolated PostgreSQL 17.6 and 20 PDF cases on Linux with qpdf 12.3.2. A separate 30-test API run covered the final target binding and startup guard. Earlier runs exposed a Node 26 Web Storage test-environment mismatch and a PostgreSQL fixture version requirement. The successful runs used the accepted fixture and compatible test environment.
 
-Before the migration commits, recovery can return to the verified v22 images after a fresh schema readback. After COMMIT, keep API B on v23. `COMMUNICATIONS_READ_ONLY=true` stops communication writes and communication Push dispatch while retaining access to previously published messages and files for participants. Web A can serve the operational paths with API B. A hosted restore requires separate exact-target authorization. [Release B rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
+Before the migration commits, recovery can return to the verified v22 images after a fresh schema readback. After COMMIT, keep API B on v23. `COMMUNICATIONS_READ_ONLY=true` stops communication writes and communication Push dispatch while retaining access to previously published messages and files for participants. Web A can serve the operational paths with API B. A hosted restore requires separate exact-target authorization. [Commercial rollback](RELEASE-ROLLBACK.md#commercial-after-the-v23-commit)
 
 ## Protected checkpoint and migration
 
@@ -52,15 +52,26 @@ After recovery PASS, the guarded transaction applied the additive v23 migration.
 
 Both deployments reported SUCCESS on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The API confirmed liveness and readiness, including `communications-v23` and writes enabled, at 01:28:36.472. The Release A Web still served at that point and returned HTTP 200 on proxied readiness. This established the observed compatible Web rollback path. The Web B release confirmed Report & Track branding, HTTP 200 for its JS and CSS and matching shell/worker build `e3d99894-ec79-4636-b635-e97a81d1e803` at 01:29:30.015.
 
-The API build installed qpdf 12.3.2-r0. The installed API verified LEGACY v23 without a startup migration. Direct readback confirmed TLS `verify-full`, 23 ledger entries, RLS on the four new tables, one private bucket and its four existing objects. A Push claim scan advanced from two to three observed calls over 34 seconds, with an empty delivery queue. Six anonymous calls returned 401. The sampled deploy logs reported zero runtime errors. Participant access, signed-file response cache controls, PDF validation and draft safety passed the focused local checks. The hosted probe used public health paths and anonymous rejections. Authenticated device flows, physical camera/gallery, PDF opening and Push delivery remain on the device checklist.
+The API build installed qpdf 12.3.2-r0. The installed API verified LEGACY v23 without a startup migration. Direct readback confirmed TLS `verify-full`, 23 ledger entries, RLS on the four new tables, one private bucket and its four existing objects. A Push claim scan advanced from two to three observed calls over 34 seconds, with an empty delivery queue. Six anonymous calls returned 401. The sampled deploy logs reported zero runtime errors. Participant access, signed-file response cache controls, PDF validation and draft safety passed the focused local checks. The hosted probe used public health paths and anonymous rejections. The device checklist covered authenticated flows, physical camera and gallery, PDF opening and Push delivery.
 
 The first failed API readiness sample was 01:09:18.529 and the first recovered sample on both paths was 01:28:23.640. Observed operational downtime was **19 min 05 s**, sampled every eight seconds. The Web root returned HTTP 200 on all 156 samples. Online preparation took approximately 50 min against 30–40 min estimated, including the wait for GitHub publication authorization. Protected shutdown and recovery took approximately 17 min against 20–25 min estimated. Migration and the two deployments took approximately 4 min against 10–15 min estimated. The first capture helper, custody process and lab bucket explain the recoverable interruptions in the protected stage.
 
 Supabase showed **0.369 of 5 GB uncached egress** after the release, compared with **0.012 of 5 GB** before it, for the same billing cycle. The dashboard reports up to an hour of lag. Release-specific billed egress and attribution to Storage or Shared Pooler remain unverified. No quota was exceeded. The two encrypted copies were retained and the isolated recovery resources were removed after verification.
 
-**Commercial Release B v23 is ready for physical acceptance.**
-
 ## Physical acceptance after technical verification
+
+On 1 December 2026 the Product Owner confirmed acceptance of the installed Commercial API and Web at `785d3c958e4508307bda2c51384b5c5c7fee1361`, with LEGACY v23 and ledger 1–23.
+
+| Scope | Android | iPhone |
+| --- | --- | --- |
+| Release A | 5/5 PASS | 5/5 PASS |
+| Release B — Informări | 8/8 PASS | 8/8 PASS |
+| Compact Chat & PWA | 5/5 PASS | 5/5 PASS |
+| **Commercial total** | **18/18 PASS** | **18/18 PASS** |
+
+**COMMERCIAL RELEASE B v23 — ACCEPTED & CLOSED.** Commercial passed **36/36**. Development/Test passed **60/60** in its own acceptance. [Development/Test record](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Mandatory checks for the next Client Production release](RELEASE-ROLLBACK.md#mandatory-checks-for-the-next-client-production-release)
+
+### Device checklist
 
 Use the installed Report & Track PWA on Android and iPhone. Confirm the baseline and brand before recording results.
 

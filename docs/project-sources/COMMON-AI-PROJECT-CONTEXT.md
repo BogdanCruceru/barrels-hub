@@ -262,7 +262,7 @@ Use the dated Commercial operator decision in COMMON-RELEASE-RECOVERY.md and INS
 
 ## Release A — Mobile UX & PWA · 30 November 2026
 
-All three instances run Release A on LEGACY v22. The shared Web patch keeps date and time together on mobile and provides native installation or platform instructions. Development/Test has technical and physical Android/iPhone acceptance (8/8). Commercial and Client have technical verification with their existing branding. Physical acceptance remains pending there. Release B — Internal Communication & Voice Messages remains unimplemented.
+At this checkpoint all three instances ran Release A on LEGACY v22. The shared Web patch keeps date and time together on mobile and provides native installation or platform instructions. Development/Test had technical and physical Android/iPhone acceptance (8/8). Commercial and Client had technical verification with their existing branding. Their device acceptance and Release B were still pending at this checkpoint.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
 
@@ -270,3 +270,7 @@ All three instances run Release A on LEGACY v22. The shared Web patch keeps date
 ## Release B in Development/Test on 30 November 2026
 
 Development/Test serves compact chat Web `6ae21fb154db5c7036dc28fcc461cc0152683ed1` with API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23. The Product Owner confirmed the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform) and Compact Mobile Chat (9/9 per platform) on Android and iPhone. The cumulative physical acceptance was **60/60 PASS**. Internal communications are enabled and voice remains deferred. [Acceptance record](../PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+
+## Commercial Release B v23 close-out on 1 December 2026
+
+The Product Owner accepted **36/36** Commercial checks on Android and iPhone. Both services used `785d3c958e4508307bda2c51384b5c5c7fee1361` on LEGACY v23, ledger 1–23. Commercial Release B is closed. [Commercial record](../COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification)

@@ -16,6 +16,8 @@ Client Production este un mediu operațional protejat. După release se verific�
 
 Fiecare excepție necesită aprobarea distinctă, explicită și prealabilă a Product Owner, separat de autorizarea release-ului. Dacă au fost create accidental date QA, executorul oprește imediat scrierile, raportează exact înregistrările și efectele și solicită autorizarea remedierii. Înregistrările și auditul se păstrează. Nu se șterge nimic automat.
 
+Aplică la următorul release Client Production cele opt verificări obligatorii consemnate după Commercial v23. [Checklistul de pregătire, recovery și reconciliere](../RELEASE-ROLLBACK.md#mandatory-checks-for-the-next-client-production-release)
+
 ## Istoric documentar până la 29 noiembrie 2026
 
 # Commercial v22 photo activation — 29 November 2026
