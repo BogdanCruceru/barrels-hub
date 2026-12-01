@@ -1,22 +1,11 @@
 import { z } from "zod";
+export * from "./communications";
 
 export const workRequestKinds = ["PROBLEM_REPORT", "APPROVAL_REQUEST", "SUGGESTION"] as const;
 export type WorkRequestKind = (typeof workRequestKinds)[number];
 
-export const roleCodes = [
-  "EXECUTIVE_MANAGER",
-  "DIVISION_MANAGER",
-  "LOCATION_MANAGER",
-  "DEPARTMENT_MANAGER",
-  "STAFF",
-  "CASHIER",
-  "WAREHOUSE_STAFF",
-  "ACCOUNTING",
-  "TECHNICAL",
-  "MARKETING",
-  "EXTERNAL_PARTNER",
-] as const;
-export type RoleCode = (typeof roleCodes)[number];
+import {roleCodes,type RoleCode} from "./roles";
+export {roleCodes,type RoleCode};
 
 export const usernameSchema = z
   .string()
@@ -1403,7 +1392,8 @@ export interface RequestPushPayload {
   v: 1;
 }
 
-export type PushPayload = RequestPushPayload | TaskPushPayload;
+export interface CommunicationPushPayload {v:1; type:"COMMUNICATION_MESSAGE"; eventId:string; conversationId:string; url:string}
+export type PushPayload = RequestPushPayload | TaskPushPayload | CommunicationPushPayload;
 
 export interface PushSubscriptionResultDto {
   active: boolean;
@@ -1520,10 +1510,18 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   read: boolean;
 }
 export interface AttentionBadgeDto {
+  communicationUnread?:number;
+  communicationHiddenUnread?:boolean;
+  communicationSignal?: import("./communications").CommunicationSignal | null;
+  communicationCheckedAt?: string;
   signalCount: number;
 }
 
 export interface AttentionOverviewDto {
+  communicationUnread?:number;
+  communicationHiddenUnread?:boolean;
+  communicationSignal?: import("./communications").CommunicationSignal | null;
+  communicationCheckedAt?: string;
   tasks: TaskAttentionStateDto[];
   // Canonical actionable Tasks not already represented by an actionable notice/request.
   taskActions: TaskAttentionStateDto[];

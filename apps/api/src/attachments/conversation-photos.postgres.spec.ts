@@ -272,7 +272,7 @@ describe.skipIf(!source)("v22 private conversation photos using PostgreSQL and S
         await verifySchemaMigrationV22({query:tx.query.bind(tx),exec:async sql=>{await tx.query(sql);}},true);
       })).rejects.toThrow("v22 invariant");
     }
-    expect((await db.schemaState()).version).toBe(22);
+    expect((await db.schemaState()).version).toBe(23);
   });
 
   it("checks both cleanup queues once when idle and retains pending conversation staging during rollback",async()=>{

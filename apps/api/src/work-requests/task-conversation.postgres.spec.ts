@@ -128,7 +128,7 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
     const client = new Client({ connectionString: created.connectionString });
     await client.connect();
     try {
-      for (const version of [21, 22] as const) {
+      for (const version of [21, 22, 23] as const) {
         await migrateLegacyDevTestSchema({
           query: (sql, values) => client.query(sql, values ? [...values] : undefined),
           exec: async sql => { await client.query(sql); },

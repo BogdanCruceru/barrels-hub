@@ -13,7 +13,7 @@ export interface UpdateRequest {
 export function request(action: UpdateRequest["action"], fields: Partial<UpdateRequest> = {}): UpdateRequest {
   return { protocol, build: buildId, action, ...fields };
 }
-export function ask(target: {postMessage(message: unknown, transfer: Transferable[]): void}, message: UpdateRequest, timeout = 1800): Promise<unknown> {
+export function ask(target: {postMessage(message: unknown, transfer: Transferable[]): void}, message: UpdateRequest | {action:"barrels-open-notification";url:string}, timeout = 1800): Promise<unknown> {
   return new Promise(resolve => {
     const channel = new MessageChannel();
     const finish = (value: unknown) => {

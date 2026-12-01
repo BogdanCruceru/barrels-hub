@@ -77,3 +77,19 @@ describe("live handoff fence", () => {
     finally { localStorage.removeItem("barrels:photo-send:test"); }
   });
 });
+
+it("holds general drafts, pending upload, and a lost publication until the exact receipt is resolved",async()=>{
+  const key="barrels:communication:local:test:operation";
+  document.body.innerHTML='<section data-pwa-draft="true"><textarea></textarea></section>';
+  expect(()=>assertPwaUpdateSafe(document,true)).toThrow();
+  document.body.innerHTML='<section data-pwa-clean-communication="true"><textarea></textarea></section>';
+  expect(()=>assertPwaUpdateSafe(document,true)).not.toThrow();
+  let finish!:()=>void;
+  const put=pwaOperations.run("PUT",()=>new Promise<void>(resolve=>{finish=resolve;}),key+":put");
+  expect(()=>assertPwaUpdateSafe(document,true)).toThrow();finish();await put;
+  localStorage.setItem(key,"{}");
+  await expect(pwaOperations.run("POST",()=>Promise.reject(Error("lost")),key)).rejects.toThrow("lost");
+  expect(()=>assertPwaUpdateSafe(document,true)).toThrow();
+  pwaOperations.confirm(key);expect(()=>assertPwaUpdateSafe(document,true)).toThrow();
+  localStorage.removeItem(key);expect(()=>assertPwaUpdateSafe(document,true)).not.toThrow();
+});

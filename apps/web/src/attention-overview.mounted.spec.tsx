@@ -127,6 +127,17 @@ describe("integrated action classification and information read UX", () => {
     expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("nu pot fi verificate");
   });
 
+  it("places general conversations before operational information and keeps its unread total separate", async () => {
+    overview = { ...overview, communicationUnread: 2 };
+    mounted = await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox /></MemoryRouter>);
+    await flushReact();
+    const link = mounted.container.querySelector('a[href="/communications"]')!;
+    const heading = mounted.container.querySelector(".inbox-information-heading")!;
+    expect(link.textContent).toContain("2 conversații necitite");
+    expect(heading.textContent).toBe("Informări operaționale");
+    expect(link.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("shows the backend manager action even without a personal assignment or notice, and revalidates it", async () => {
     const waiting = { ...task, status: "ASSIGNED" as const };
     const state = {

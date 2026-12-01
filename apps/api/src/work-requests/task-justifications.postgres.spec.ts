@@ -28,7 +28,7 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
   beforeAll(async () => {
     await harness.ensureDisposableClusterRoles();
     created = await harness.createDatabase("bh103_manual_workflow");
-    db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
+    db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString, API_SCHEMA_POLICY: "apply" }));
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     service = new TaskJustificationsService(db, repo, scopes, new AuditService(db));

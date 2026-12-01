@@ -4,6 +4,7 @@ import { LoginBrand } from "./BrandIdentity";
 import { type FormEvent, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "./auth";
+import { prepareCommunicationAudio } from "./communications/communication-tone";
 
 export const emptyLoginCredentials: LoginInput = { pin: "", username: "" };
 
@@ -84,6 +85,8 @@ export function LoginPage(): React.JSX.Element {
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    // Use the login gesture before the asynchronous request and the transition to Home.
+    void prepareCommunicationAudio();
     setError("");
     setPending(true);
     try {

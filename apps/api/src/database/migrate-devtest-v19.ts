@@ -10,7 +10,9 @@ import { caSha256, expectedDatabaseOwner, assertApprovedProductionCa, assertLega
 import { verifyProductionV22Operator } from "./target-v22-migration";
 import { applySchemaMigrationV22 } from "./schema-v22";
 
-const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21, 22: applySchemaMigrationV22 };
+import { applySchemaMigrationV23 } from "./schema-v23";
+
+const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21, 22: applySchemaMigrationV22, 23: applySchemaMigrationV23 };
 
 export class DevTestMigrationError extends Error {
   constructor(readonly code: string) { super(code); }

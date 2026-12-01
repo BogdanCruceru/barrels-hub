@@ -127,6 +127,10 @@ export function parseRequestPushPayload(value: unknown): RequestPushPayload | nu
 }
 
 export function parsePushPayload(value: unknown): PushPayload | null {
+  if(isRecord(value) && Object.keys(value).sort().join(",")==="conversationId,eventId,type,url,v" && value.v===1 &&
+    value.type==="COMMUNICATION_MESSAGE" && typeof value.conversationId==="string" && uuidPattern.test(value.conversationId) &&
+    typeof value.eventId==="string" && uuidPattern.test(value.eventId) && value.url==="/communications/"+value.conversationId)
+    return {v:1,type:value.type,conversationId:value.conversationId,eventId:value.eventId,url:value.url};
   return parseTaskPushPayload(value) ?? parseRequestPushPayload(value);
 }
 
@@ -167,6 +171,7 @@ export function allowedPushNotificationTarget(value: unknown, origin: string): s
   } catch {
     return null;
   }
+  if(url.origin===origin && !url.search && !url.hash && url.pathname.startsWith("/communications/") && uuidPattern.test(url.pathname.slice(16))) return url.pathname;
   if (url.origin !== origin || url.pathname !== "/inbox" || url.hash) return null;
   const parameters = [...url.searchParams.entries()];
   if (parameters.length !== 1 || parameters[0]?.[0] !== "requestId") return null;
@@ -190,13 +195,13 @@ export function pushNotificationOptions(payload: PushPayload): NotificationOptio
         ? taskPushNotificationBodies[payload.type]
         : undefined;
   return {
-    body:
+    body: "conversationId" in payload ? "Mesaj nou" :
       "requestId" in payload
         ? requestPushNotificationBodies[payload.type]
         : taskBody,
     data: { url: payload.url },
     icon: brand.icons.regular192,
-    tag: `barrels-push-${payload.eventId}`,
+    tag: "conversationId" in payload ? `communication-${payload.conversationId}` : `barrels-push-${payload.eventId}`,
   };
 }
 

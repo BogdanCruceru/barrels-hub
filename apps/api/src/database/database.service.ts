@@ -1,6 +1,7 @@
 import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
 import { applySchemaMigrationV22 } from "./schema-v22";
+import { applySchemaMigrationV23 } from "./schema-v23";
 import { applySchemaMigrationV21 } from "./schema-v21";
 import { connectionTag, safeReleaseErrorCode, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
@@ -1205,6 +1206,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         }
         if (state.version < 21) await this.runSchemaMigrationV21();
         await this.runSchemaMigrationV22();
+        await this.runSchemaMigrationV23();
         return;
       }
       if (state.version < 20) {
@@ -1216,6 +1218,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       }
       if (state.version < 21) await this.runSchemaMigrationV21();
       await this.runSchemaMigrationV22();
+      await this.runSchemaMigrationV23();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1387,6 +1390,14 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
+  private async runSchemaMigrationV23(): Promise<void> {
+    if (this.pglite) return this.pgliteTransaction(db => applySchemaMigrationV23(db, false));
+    await this.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v23'))");
+      await applySchemaMigrationV23({query:tx.query.bind(tx), exec:async sql => {await tx.query(sql);}}, true);
+    });
+  }
+
   private async runSchemaMigrationV22(): Promise<void> {
     if (this.pglite) return this.pgliteTransaction(db => applySchemaMigrationV22(db, false));
     await this.transaction(async tx => {
@@ -1465,6 +1476,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await this.initializationPhase("after-v21");
         await applySchemaMigrationV22(db, this.persistentEngine() === "postgres");
         await this.initializationPhase("after-v22");
+        await applySchemaMigrationV23(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v23");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };

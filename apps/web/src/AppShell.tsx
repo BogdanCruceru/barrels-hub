@@ -1,3 +1,6 @@
+import { CommunicationAlerts } from "./communications/CommunicationAlerts";
+import { ChatIcon } from "./communications/ChatIcon";
+import { unreadConversations } from "./communications/presentation";
 import type {
   ManagerNotificationSummaryDto,
   TaskSummaryDto,
@@ -6,7 +9,10 @@ import type {
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
+import {
+  ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview,
+  subscribeReleaseCompatibility, supportsCommunications,
+} from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
 import type { ShellCounters } from "./attention-overview";
@@ -17,6 +23,32 @@ type CounterSlot = { inFlight: boolean; pending: boolean };
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
+  const chatDetail = /^\/communications\/(?!new\/?$)[^/]+\/?$/.test(location.pathname);
+  const shell = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = shell.current?.parentElement;
+    if (!chatDetail || !viewport || !element) return;
+    // Mobile keyboards can resize the visual viewport without resizing the page.
+    const resize = () => {
+      if (viewport.scale !== 1) return;
+      element.style.setProperty("--chat-height", viewport.height + "px");
+      element.style.setProperty("--chat-offset", viewport.offsetTop + "px");
+      element.toggleAttribute("data-chat-tight-keyboard", viewport.height < 320 &&
+        window.innerHeight - viewport.height > 120 &&
+        document.activeElement?.matches(".mode-reply textarea") === true);
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      element.style.removeProperty("--chat-height");
+      element.style.removeProperty("--chat-offset");
+      element.removeAttribute("data-chat-tight-keyboard");
+    };
+  }, [chatDetail]);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
@@ -131,6 +163,21 @@ export function AppShell(): React.JSX.Element {
       else { tasks(poll); notifications(poll); inbox(poll); }
     };
     refreshCounters.current = load;
+    const refreshCommunications = () => load("inbox");
+    let hasCommunications = supportsCommunications();
+    const unsubscribeRelease = subscribeReleaseCompatibility(() => {
+      const available = supportsCommunications();
+      if (available !== hasCommunications) {
+        hasCommunications = available;
+        refreshCommunications();
+      }
+    });
+    window.addEventListener("barrels:communications-changed", refreshCommunications);
+    const onBulkRead = (event: StorageEvent) => {
+      if (event.key === "barrels:communications-read-change")
+        window.dispatchEvent(new Event("barrels:communications-changed"));
+    };
+    window.addEventListener("storage", onBulkRead);
     load();
     // A blur/hidden -> focus/visible pair is one return to the application.
     const reset = (): void => {
@@ -183,6 +230,9 @@ export function AppShell(): React.JSX.Element {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      unsubscribeRelease();
+      window.removeEventListener("barrels:communications-changed", refreshCommunications);
+      window.removeEventListener("storage", onBulkRead);
       refreshCounters.current = null;
       for (const slot of Object.values(counterSlots.current)) slot.pending = false;
       window.clearInterval(timer);
@@ -235,10 +285,13 @@ export function AppShell(): React.JSX.Element {
   };
 
   return (
-    <div className="app-shell">
+    <div ref={shell} className={chatDetail ? "app-shell chat-detail" : "app-shell"}>
       <header className="topbar">
         <div className="topbar-brand">
-          {brand.logo.compact ? <img className="topbar-logo" src={brand.logo.src} alt={brand.logo.alt} /> : null}
+          {(brand.logo.compact || chatDetail) && (
+            <img className={brand.logo.compact ? "topbar-logo" : "topbar-logo chat-mobile-logo"}
+              src={brand.logo.src} alt={brand.logo.alt} />
+          )}
           <div>
             <p className="eyebrow">{brand.headerLabel}</p>
             <strong>{auth.principal?.displayName}</strong>
@@ -333,11 +386,16 @@ export function AppShell(): React.JSX.Element {
           {logoutError}
         </p>
       ) : null}
+      {auth.principal && (
+        <CommunicationAlerts key={auth.principal.userId} signal={result?.communicationSignal}
+          checkedAt={result?.communicationCheckedAt} />
+      )}
       <nav className="bottom-nav" aria-label="Navigație principală">
-        <NavLink to="/">Acasă</NavLink>
-        <NavLink to="/new">Creează</NavLink>
-        <NavLink to="/requests">Cereri</NavLink>
+        <NavLink to="/">{chatDetail && <ChatIcon name="home" />}Acasă</NavLink>
+        <NavLink to="/new">{chatDetail && <ChatIcon name="new" />}Creează</NavLink>
+        <NavLink to="/requests">{chatDetail && <ChatIcon name="requests" />}Cereri</NavLink>
         <NavLink to="/tasks">
+          {chatDetail && <ChatIcon name="tasks" />}
           Taskuri
           {currentCounters && taskSummary?.active ? (
             <span
@@ -352,19 +410,33 @@ export function AppShell(): React.JSX.Element {
             </span>
           ) : null}
         </NavLink>
-        <NavLink to="/inbox">
-          Inbox
-          {inboxSignalCount ? <span className="notification-badge" title="Taskuri sau cereri de urmărit" aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span> : null}
+        <NavLink to="/inbox" className={({ isActive }) => [isActive && "active", result?.communicationUnread && "has-communication-badge"].filter(Boolean).join(" ")}>
+          {chatDetail && <ChatIcon name="inbox" />}Inbox
+          <span className="inbox-tab-signals">
+            {inboxSignalCount ? (
+              <span className="notification-badge" title="Taskuri sau cereri de urmărit"
+                aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span>
+            ) : null}
+            {!!result?.communicationUnread && (
+              <span className="communication-nav-badge" title={unreadConversations(result.communicationUnread)}
+                aria-label={unreadConversations(result.communicationUnread)}>
+                <span aria-hidden="true">✉</span>{result.communicationUnread}
+              </span>
+            )}
+          </span>
         </NavLink>
-        {manager ? <NavLink to="/workload">Workload</NavLink> : null}
+        {manager ? <NavLink to="/workload">{chatDetail && <ChatIcon name="workload" />}Workload</NavLink> : null}
       </nav>
       <main className="content">
+        <div id="notification-navigation-status" />
         {currentCounters && counterErrors.length > 0 ? (
           <p className="muted" role="status">
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.
           </p>
         ) : null}
         <Outlet context={{
+          communicationUnread:result?.communicationUnread,
+          communicationHiddenUnread:result?.communicationHiddenUnread,
           taskSummary: currentCounters ? taskSummary : null,
           notificationSummary: currentCounters ? notificationSummary : null,
           singleActiveTaskId: currentCounters ? singleActiveTaskId : null,

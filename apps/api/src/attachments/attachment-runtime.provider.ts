@@ -21,6 +21,7 @@ export type AttachmentRuntime =
       cleanupService: AttachmentStagingCleanupService;
       enabled: true;
       processingService: AttachmentProcessingService;
+      imageProcessor?: ImageProcessorPort;
       storage: ObjectStoragePort;
     };
 
@@ -47,6 +48,7 @@ export async function createAttachmentRuntime(
   return {
     cleanupService: new AttachmentStagingCleanupService(repository, storage, config.conversationPhotosEnabled),
     enabled: true,
+    imageProcessor,
     processingService: new AttachmentProcessingService(repository, storage, imageProcessor, undefined, config.conversationPhotosEnabled),
     storage,
   };

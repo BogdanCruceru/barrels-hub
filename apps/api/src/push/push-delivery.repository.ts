@@ -123,6 +123,7 @@ function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
 }
 
 const guardedTaskPushEventTypes = [
+  "push.communication.message",
   "push.task.assignment_cycle",
   "push.task.unacknowledged_reminder",
   "push.task.justification_requested",
@@ -145,6 +146,21 @@ export class PushDeliveryRepository {
 
   async withGuardedTaskDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
     const expected = claim.event.expected;
+    if (expected.kind==="COMMUNICATION" && "conversationId" in claim.event) {
+      const {conversationId,recipientUserId}=claim.event;
+      return this.database.transaction(async tx=>{
+        await tx.query("SELECT id FROM communications WHERE id=$1 FOR SHARE",[conversationId]);
+        const allowed=await tx.query(`SELECT p.user_id FROM users u JOIN communication_participants p ON p.user_id=u.id
+          WHERE p.conversation_id=$1 AND u.id=$2 AND u.active AND NOT p.muted AND EXISTS(
+            SELECT FROM communication_messages m WHERE m.conversation_id=p.conversation_id AND m.author_id<>u.id
+            AND m.seq>greatest(p.last_read_seq,p.push_after_seq) AND m.seq>=$3 AND m.created_at<$4) FOR SHARE OF u,p`,
+          [conversationId,recipientUserId,expected.firstSeq,expected.until]);
+        if(!allowed.rows.length || process.env.COMMUNICATIONS_READ_ONLY==="true") return false;
+        const subscription=await tx.query("SELECT id FROM push_subscriptions WHERE id=$1 AND user_id=$2 AND active FOR UPDATE",[claim.subscriptionId,recipientUserId]);
+        if(!subscription.rows.length) return false;
+        await this.withLockedRepository(tx,work);return true;
+      });
+    }
     if ((expected.kind !== "ASSIGNMENT_CYCLE" && expected.kind !== "JUSTIFICATION_PENDING" &&
       expected.kind !== "TASK_NOTICE") || !("taskId" in claim.event)) return false;
     const taskId=claim.event.taskId;
@@ -181,6 +197,11 @@ export class PushDeliveryRepository {
       // Task changes, scope/access changes and subscription revocation serialize with the send.
       // Delivery receipt/subscription updates must use this same connection, not
       // wait behind our own subscription lock through another pool checkout.
+      await this.withLockedRepository(tx,work);
+      return true;
+    });
+  }
+  private async withLockedRepository(tx:DatabaseTransaction,work:(locked:PushDeliveryRepository)=>Promise<void>) {
       let pending=Promise.resolve();
       const serial:DatabaseTransaction={query:<Row extends QueryResultRow>(sql:string,values?:readonly unknown[])=>{
         const result=pending.then(()=>tx.query<Row>(sql,values));
@@ -193,8 +214,6 @@ export class PushDeliveryRepository {
         transaction: <T>(callback: (transaction: DatabaseTransaction) => Promise<T>) => callback(serial),
       } as unknown as DatabaseService);
       await work(locked);
-      return true;
-    });
   }
   private async lockPersonalTaskNotice(
     tx: DatabaseTransaction,
@@ -518,7 +537,7 @@ export class PushDeliveryRepository {
          AND event_type = ANY($1::text[])
        ORDER BY occurred_at, id
        LIMIT $2`,
-      [derivedPushEventTypes, limit],
+      [derivedPushEventTypes.filter(type=>type!=="push.communication.message"), limit],
     );
     return result.rows;
   }
@@ -577,6 +596,7 @@ export class PushDeliveryRepository {
            SELECT delivery.id
            FROM push_deliveries delivery
            WHERE delivery.available_at <= now()
+             AND (NOT $5::boolean OR NOT EXISTS (SELECT FROM outbox_events e WHERE e.id=delivery.outbox_event_id AND e.event_type='push.communication.message'))
              AND (
                delivery.status = 'PENDING'
                OR (
@@ -612,7 +632,7 @@ export class PushDeliveryRepository {
          FROM claimed
          JOIN outbox_events event ON event.id = claimed.outbox_event_id
          ORDER BY claimed.id`,
-        [batchSize, workerId, leaseSeconds, guardedTaskPushEventTypes],
+        [batchSize, workerId, leaseSeconds, guardedTaskPushEventTypes, process.env.COMMUNICATIONS_READ_ONLY === "true"],
       );
       return result.rows.map((row) => ({
         attemptCount: row.attempt_count,

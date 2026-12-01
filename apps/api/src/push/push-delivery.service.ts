@@ -365,6 +365,8 @@ export function derivePushPayload(
 function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
+    case "COMMUNICATION":
+      return Object.keys(value).sort().join(",")==="firstSeq,kind,until" && Number.isSafeInteger(value.firstSeq) && Number(value.firstSeq)>0 && typeof value.until==="string" && Number.isFinite(Date.parse(value.until));
     case "TASK_NOTICE":
       return Object.keys(value).sort().join(",") === "expiresAt,kind" &&
         Boolean(canonicalIso(value.expiresAt));
@@ -449,6 +451,10 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
     return null;
   }
 
+  if(value.expected.kind==="COMMUNICATION") {
+    return keys==="conversationId,expected,recipientUserId,sourceEventId,type,url,v" && value.type==="COMMUNICATION_MESSAGE" &&
+      typeof value.conversationId==="string" && uuidPattern.test(value.conversationId) && value.url==="/communications/"+value.conversationId ? value as unknown as DerivedPushEventPayload : null;
+  }
   if (keys === "expected,recipientUserId,requestId,sourceEventId,type,url,v") {
     if (
       !requestPushNotificationTypes.includes(value.type as RequestPushNotificationType) ||
@@ -514,6 +520,7 @@ function managerPrincipal(context: PushDeliveryContext) {
 }
 
 function publicPushPayload(event: DerivedPushEventPayload, eventId: string): PushPayload {
+  if ("conversationId" in event) return {eventId,type:event.type,url:event.url,v:1,conversationId:event.conversationId};
   if ("requestId" in event) {
     return {
       eventId,
@@ -581,6 +588,7 @@ export function revalidationFailure(
     return "SUBSCRIPTION_EXPIRED";
   }
 
+  if ("conversationId" in parsed) return null; // The transaction holding the participant lock checks unread and mute.
   const { expected } = parsed;
   if ("requestId" in parsed) {
     const principal = managerPrincipal(context);
@@ -940,7 +948,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
-    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING", "TASK_NOTICE"].includes(claim.event.expected.kind) && !guardLocked) {
+    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING", "TASK_NOTICE","COMMUNICATION"].includes(claim.event.expected.kind) && !guardLocked) {
       const allowed = await repository.withGuardedTaskDelivery(claim, locked => this.processClaim(claim, true, locked));
       if (!allowed) {
         await repository.cancelDelivery(claim.deliveryId, this.workerId,

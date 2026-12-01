@@ -134,7 +134,7 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
   beforeAll(async () => {
     created = await harness.createDatabase("bh103_attachv9_backend");
     database = new DatabaseService(
-      new ConfigService({ DATABASE_URL: created.connectionString, DATA_STORE: "postgres" }),
+      new ConfigService({ DATABASE_URL: created.connectionString, DATA_STORE: "postgres", API_SCHEMA_POLICY: "apply" }),
     );
     await database.onModuleInit();
     const ledger = await database.query<{ version: number }>(

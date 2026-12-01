@@ -17,12 +17,13 @@ export class TaskAttentionController {
     @Query("includeAcknowledgements") includeAcknowledgements?: string,
     @Query("includeTaskStarted") includeTaskStarted?: string,
     @Query("view") view?: string,
+    @Query("general") general?:string,
   ) {
     if (view === "badge" && includeConversation === "1" && includeAcknowledgements === "1" && includeTaskStarted === "1") {
-      return this.overviewService.badge(actor);
+      return this.overviewService.badge(actor,general==="1");
     }
     return this.overviewService.overview(
-      actor, includeConversation === "1", includeAcknowledgements === "1", includeTaskStarted === "1",
+      actor, includeConversation === "1", includeAcknowledgements === "1", includeTaskStarted === "1",general==="1",
     );
   }
   @Post("information-read")

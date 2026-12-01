@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { ThreadLeaveGuard } from "./communications/ThreadLeaveGuard";
 import { startPwaUpdates } from "./pwa-updates";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
@@ -13,17 +14,19 @@ if (!root) throw new Error("Elementul root nu există.");
 
 listenForAppInstallation();
 
+const router = createBrowserRouter([{ path: "*", Component: RoutedApp }]);
+
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <PwaUpdateNotice />
     <ReleaseSafetyNotice />
-    <BrowserRouter>
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </React.StrictMode>,
 );
+
+function RoutedApp() {
+  return <AuthProvider><ThreadLeaveGuard /><App /></AuthProvider>;
+}
 
 startReleaseChecks();
 

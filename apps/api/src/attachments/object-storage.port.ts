@@ -89,8 +89,9 @@ export class StorageConfigurationError extends ObjectStorageError {
 }
 
 export abstract class ObjectStoragePort {
+  deleteGeneralDraftObjects?(id:string):Promise<void>;
   deleteConversationDraftObjects?(attachmentId: string): Promise<void>;
-  abstract createSignedUpload(objectKey: string): Promise<SignedStorageUrl>;
+  abstract createSignedUpload(objectKey: string,sizeBytes?:number): Promise<SignedStorageUrl>;
   abstract head(objectKey: string): Promise<ObjectHead | null>;
   abstract read(objectKey: string, options: ObjectReadOptions): Promise<Uint8Array>;
   abstract writeNormalized(
