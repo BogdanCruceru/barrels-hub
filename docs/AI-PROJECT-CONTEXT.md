@@ -10,9 +10,9 @@ Report & Track Commercial installed Release B on 1 December on LEGACY v23. The i
 
 All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial later passed 5/5 on each platform during v23 acceptance. Client Production has technical verification and physical acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
 
-## Client Production on 30 November 2026
+## Client Production Release B on 1 December 2026
 
-The 30 November Client Production installation brought all three separate instances to v22 at that checkpoint. Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
+Client Production runs LEGACY v23, ledger 1–23. API and Web serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. The independent v22 checkpoint restored all 65 PostgreSQL datasets and 35 private objects. Apply rule 14 to all Client verification and record physical acceptance separately. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
 
 ## Commercial v22 on 29 November 2026
 

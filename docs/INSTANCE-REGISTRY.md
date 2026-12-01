@@ -2,6 +2,10 @@
 
 The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
 
+## Client Production Release B v23 on 1 December 2026
+
+The [Client Production Web](https://hub.foodstation.ro/) and API serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on LEGACY v23, ledger 1–23. API deployment `a6419a97-382d-43da-a4ce-a1b6629eb39b` and Web deployment `e210f16f-1382-49b2-8c06-2a5d342fdf12` are SUCCESS. The Barrels Hub PWA build is `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. TLS `verify-full`, photos, Push delivery and private Storage were verified. Physical acceptance is pending. [Release record and image digests](CLIENT-RELEASE-B-v23.md)
+
 ## Release B in Development/Test
 
 On 1 December 2026 the compact chat Web reached `6ae21fb154db5c7036dc28fcc461cc0152683ed1` in Railway deployment `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429`, build `6fad3992-f2e1-49e2-8404-b87e0d951283`. API continues to serve the following 30 November deployment on LEGACY v23. [Compact chat checks](PROJECT-CURRENT-STATE.md#compact-mobile-chat-on-1-december-2026)
@@ -26,7 +30,7 @@ Installed earlier on 30 November 2026. Each Web candidate retained its instance'
 
 ## Client Production on 30 November 2026
 
-Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web use `c124459427a4f4f148cac948caa062fd93e7811c`. The API runs in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery are enabled. The PWA identifies itself as `Barrels Hub`. Each service had one running replica at verification.
+At this checkpoint Client Production served `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web used `c124459427a4f4f148cac948caa062fd93e7811c`. The API ran in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery were enabled. The PWA identified itself as `Barrels Hub`. Each service had one running replica at verification.
 
 | Service | Railway deployment | Image digest |
 | --- | --- | --- |

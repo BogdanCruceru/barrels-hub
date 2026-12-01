@@ -1,5 +1,11 @@
 # Controlled release and rollback
 
+## Client Production after the v23 commit
+
+Keep the v23-compatible API and LEGACY v23 data in place. For a Web or PWA regression, confirm that Railway can restore the complete Release A Web deployment `8cbe0415-b7fa-44b5-99c5-3c1b67453b27` at `28688753ca37753cec33ba544311db09867b3d61`, digest `sha256:08db893d86ca59a6d33c7e6b1462a76141f4b74116b7b67383680e8bd65dcfd0`. Verify the effective configuration and API B readiness first. After rollback, verify the restored Web shell, manifest, worker and hashed assets, the deployed build and direct and proxied readiness. Apply rule 14 to authenticated and PWA checks. Reconcile any uncertain Railway response by exact deployment before another dispatch.
+
+For a material communication regression, use the v23-compatible API with the tested `COMMUNICATIONS_READ_ONLY=true` setting and normal schema verification. Verify the effective deployed setting and readiness, including the disabled communication writes signal. Preserve existing messages, attachments, Inbox state and the database and Storage metadata. A pre-COMMIT abort can return to the exact former v22 API only after a fresh read confirms that the guarded transaction ended and the v22 ledger and data remain intact. A full overwrite from the encrypted v22 checkpoint requires separate target-specific authorization and review of subsequent writes. [Client v23 release record](CLIENT-RELEASE-B-v23.md)
+
 ## Development/Test compact chat Web rollback
 
 Railway confirmed the previous Web deployment `e717d22b-646b-4a58-b0d1-06db35d1da35` supports rollback and image redeployment. Its image digest is `sha256:aa50c6974c91ef26d090affcb81fd05197bf8b00b31aef136037007fbf9756f7`. A separately authorized rollback restores that complete Web image, including the shell and worker, with the current API and data in place. The Web-only release introduced no persistence changes, so recovery used the retained Web image without a fresh PostgreSQL/Storage checkpoint. Verify the served build, worker handoff, protected session and proxied readiness after rollback.
@@ -57,7 +63,7 @@ Apply these checks before the next separately authorized Client Production relea
 5. **Timing.** Track online preparation separately from operational downtime. Measure downtime from the first observed loss of service through verified recovery.
 6. **Uncertain Railway response.** Reconcile the original request by target, service, replica and deployment ID. Establish its outcome from Railway state and logs before any separately authorized retry. Keep the original dispatch as the sole operation until its outcome is known.
 7. **Effective deployment configuration.** Compare the active deployment snapshot and start command with the service settings and proposed deployment. Resolve any overridden values before proceeding, including attachments, Push, schema mode and drain settings.
-8. **Controlled reassessment.** Set an authorized budget, checkpoints and decision times. At a decision point, reassess progress and the remaining recovery and reopening time. Continue a safely progressing operation within the effective authorized window. Any extension requires explicit authority and confirmation of the original live guard's deadline and lock set. Use the authorized recovery path if a required gate or effective deadline can no longer be met.
+8. **Controlled reassessment.** Record the estimated duration, the monitoring budget, decision checkpoints, the effective authorized window and the writer guard deadline. If the estimate or monitoring budget is exceeded, update the forecast and continue while the operation is progressing safely inside its effective technical limits. Reassess the time needed for recovery and reopening. Extending an effective limit requires explicit authority and confirmation that the original live guard retains its deadline and lock set. If a required gate or technical deadline can no longer be met, follow the authorized recovery path and reach a stable, protected service state.
 
 ## Transaction ownership for Commercial v22
 

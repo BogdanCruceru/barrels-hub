@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Client Production Release B v23 on 1 December 2026
+
+Client Production serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. The independent Google Drive checkpoint restored 65 PostgreSQL datasets and all 35 private objects. Historical data matched after COMMIT. Photos and Push delivery remain enabled. API readiness returned 200 on both routes and the PWA shell and worker matched. Physical acceptance on Android and iPhone is pending. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
+
 ## Commercial Release B v23 on 1 December 2026
 
 Commercial serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The independent Google Drive checkpoint restored 64 datasets and four private objects. Historical data matched after COMMIT. Photos and Push remain enabled and the API build installs qpdf for PDFs. The Product Owner confirmed **36/36 PASS** on Android and iPhone across Release A, Informări and Compact Chat & PWA. **Commercial Release B v23 is accepted and closed.** [Commercial acceptance and recovery](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
