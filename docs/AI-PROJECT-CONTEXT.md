@@ -1,20 +1,28 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Release B v23 accepted on 1 December 2026
+
+Development/Test, Commercial and Client Production completed their separate LEGACY v23 promotions and Product Owner device checks, with **118/118 PASS** across the release stages. The three independent v22 checkpoints restored 193 datasets and 67 private objects in total. Informări stay outside Rapoarte. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](INSTANCE-REGISTRY.md#release-b-v23-final-baseline)
+
+Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The Product Owner accepted Android and iPhone for the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform), and Compact Mobile Chat (9/9 per platform). Development/Test Release B closed at **60/60 PASS**. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
+
+Report & Track Commercial installed Release B on 1 December on LEGACY v23. The independent pre-migration archive restored all 64 database datasets and four private objects. API and Web verification passed. The Product Owner closed Commercial physical acceptance at **36/36 PASS** across Release A, Informări and Compact Chat & PWA. Its maintenance policy applies while the instance has no active customers or users. [Commercial acceptance](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+
 ## Release A on 30 November 2026
 
-All three Web instances run the responsive deadline picker and platform-specific PWA installation. All APIs continue on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial and Client have technical verification. Their physical Release A acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
+All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test passed 8/8 on Android and iPhone. Commercial later passed 5/5 on each platform during v23 acceptance. Client Production confirmed the calendar, deadline selection and PWA on both devices in its v23 acceptance. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
 
-## Client Production on 30 November 2026
+## Client Production Release B on 1 December 2026
 
-Development/Test, Commercial and Client Production now run v22 on their separate targets. Client Production runs LEGACY v22. API and Web serve `c124459427a4f4f148cac948caa062fd93e7811c`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. Apply rule 14 to all Client verification. [Release and recovery record](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-on-30-november-2026)
+Client Production runs LEGACY v23, ledger 1–23. API and Web serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. The independent v22 checkpoint restored all 65 PostgreSQL datasets and 35 private objects. Physical acceptance is 22/22. Automatic rollback handoff in an already-open PWA tab remains not observed. Apply rule 14 to all Client verification. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
 
 ## Commercial v22 on 29 November 2026
 
-Commercial runs LEGACY v22 with photographs and Push enabled. Development/Test and Commercial have the signed-photo-URL API fix. The independent Commercial checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [Current service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
+At the 29 November checkpoint, Commercial ran LEGACY v22 with photographs and Push enabled. The installed v22 source included the signed-photo-URL API fix. Its independent checkpoint restored all 64 PostgreSQL datasets and five private Storage objects, including the conversation thumbnail. [29 November service versions](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Private photo recovery](TASK-CONVERSATION-PHOTOS-V22.md#recuperarea-independentă-a-fotografiilor-commercial)
 
 ## Development/Test acceptance on 26 November 2026
 
-Development/Test runs LEGACY v22. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). At that date, Client Production and Commercial each retained their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
+Development/Test ran LEGACY v22 at the 26 November checkpoint. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). At that date, Client Production and Commercial each retained their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
 
 ## Application baseline on 20 November 2026
 

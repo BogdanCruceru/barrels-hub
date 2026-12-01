@@ -1,3 +1,11 @@
+# Release B v23 · Informări permissions · 1 December 2026
+
+An active colleague may select active recipients on the same instance. History, media, signed downloads and participant listing require active participation. Only the active creator may add people or see individual unread status. Members manage only their own read cursor, Mute and archive preferences. Executive role, work membership, management scope and reporting access grant no implicit Informări access. Delivery rechecks eligibility. Apply Client Production rule 14, including side effects of reads. [Repository permissions](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#informări-în-release-b) · [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Permisiuni și probe în Client Production — 30 noiembrie 2026
 
 ## Regula permanentă 14 — Client Production Protection
@@ -83,3 +91,8 @@ The Development/Test v22 timeline preserves existing endpoint-specific authority
 The original migrator rejected an existing LEGACY ACL on public.attachments. The fixed migrator recognizes only the exact eight direct, non-grantable service_role privileges from the verified owner and removes them in the migration transaction. Unexpected grants stop the operation. CLEAN retains its restrictive contract. RLS and backend authorization remain enforced. Before future maintenance, check the real target and its effective privileges under verified TLS. A successful read-only preflight does not authorize execution on another instance. [Incident and target boundary](https://github.com/BogdanCruceru/barrels-hub/blob/f4bcf5efcef2fb9b3cee216b54d500d7170da85d/docs/DEVTEST-CONSOLIDATED-V22.md)
 
 Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/BogdanCruceru/barrels-hub/commit/f4bcf5efcef2fb9b3cee216b54d500d7170da85d).
+
+
+## Release B in Development/Test on 30 November 2026
+
+On Development/Test v23 the backend checks conversation participation for messages and attachments. A creator alone may request named recipient unread status. The application measures unread messages from other people using the participant sequence cursor. Opening a photograph or downloading a PDF has no content acknowledgement meaning. Private drafts stay with their owner, and downloads require attached, published media.

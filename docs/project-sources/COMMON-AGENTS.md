@@ -1,3 +1,15 @@
+# Release B v23 · Permanent operating rules · 1 December 2026
+
+Development/Test permits technical downtime for an authorized release without a formal maintenance window. Commercial follows that approach while the Product Owner confirms no active users. Client Production requires maintenance and exact authority proportionate to active customer use and real risk. Apply the mandatory technical protections and keep rule 14 in force.
+
+Measure online preparation, actual downtime and recovery separately. Use estimates and monitoring budgets to reassess progress. Update the forecast and explain delays while safe authorized execution continues. Apply effective authority and system limits, writer-guard deadlines and required recovery gates. If a valid gate fails, recover the compatible service to a stable, protected state.
+
+Reuse valid target-bound evidence and working tools. Verify source-schema compatibility, Windows custody, the isolated database and private bucket, an independent Drive download, and the effective deployment configuration before stopping the API. Reconcile uncertain Railway dispatches before any retry. Diagnose PWA worker and lab behavior before repeating probes. [Canonical rules](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Commercial v22 close-out and permanent operating policy | 29 November 2026
 
 ## Simplicity first — proportionate risk

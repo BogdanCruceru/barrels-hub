@@ -1,3 +1,13 @@
+# Release B v23 · Accepted baseline · 1 December 2026
+
+All three instances have their own LEGACY v23 database and consecutive ledger 1–23. Development/Test serves API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` and Web `6ae21fb154db5c7036dc28fcc461cc0152683ed1` with 60/60 physical checks. Its stages were 14/14 original Release B, 7/7 PDF and notification patch, and 9/9 Compact Chat per platform. Commercial serves `785d3c958e4508307bda2c51384b5c5c7fee1361` on both services with 36/36. Client Production serves `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on both services with 22/22. The physical totals accumulate to **118/118**.
+
+Informări include private participant communication, photos and PDFs, scoped Inbox and Push, and Compact Mobile Chat. They stay outside Rapoarte. Voice is deferred. Client ordinary PWA update, session and reopening passed on both phones. An already-open tab's automatic rollback handoff remains NOT OBSERVED. Rule 14 protects operational Client data. [Release B acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#release-b-v23-final-baseline) · [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Client Production v22 — 30 November 2026
 
 All three isolated instances run v22. Client API and Web run c124459427a4f4f148cac948caa062fd93e7811c on LEGACY ledger 1–22, TLS verify-full, photos and Push ON, drain/overlap 60/0. The independent pre-migration restore recovered 65/65 PostgreSQL datasets and 33/33 private objects. Standard Client checks are read-only under rule 14. Separately authorized cleanup removed seven administrative rows, preserved eleven audit events and reconciled all 65 datasets. One session-verification error occurred at 01:19:33 Bucharest time; later authenticated operations succeeded and the cause is undetermined. Camera, gallery, opening a photo on a Client phone and physical Push receipt remain open. [Client release, timing and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026)
@@ -265,3 +275,8 @@ Use the dated Commercial operator decision in COMMON-RELEASE-RECOVERY.md and INS
 All three instances run Release A on LEGACY v22. The shared Web patch keeps date and time together on mobile and provides native installation or platform instructions. Development/Test has technical and physical Android/iPhone acceptance (8/8). Commercial and Client have technical verification with their existing branding. Physical acceptance remains pending there. Release B — Internal Communication & Voice Messages remains unimplemented.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Release B in Development/Test on 30 November 2026
+
+The v22 Release A record above describes the earlier state. Development/Test now serves Release B at 22050325523fdcecf4e295b5493e9734e5027c8e on LEGACY v23. Internal communications are enabled. Voice remains deferred. The Product Owner reserved sending a message with a PDF and testing notifications for physical Android and iPhone acceptance. Commercial and Client Production received no Release B changes.

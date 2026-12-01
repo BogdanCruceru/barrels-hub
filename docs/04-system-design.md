@@ -1,5 +1,9 @@
 # Arhitectura sistemului
 
+## Informări în Release B
+
+Modulul de comunicații generale are patru tabele LEGACY v23 cu RLS și folosește bucketul privat al fiecărei instanțe. Publicarea leagă atomic participanții, mesajul, fișierele și intențiile de notificare. Citirea și livrarea recalculează accesul participantului. Fotografiile și PDF-urile păstrează controalele de semnare și descărcare privată. Patch-ul PDF validează structura cu qpdf și păstrează octeții originali acceptați. Navigarea din notificări protejează ciorna și operațiunile din fereastra activă. Actualizarea PWA păstrează verificarea de siguranță între ferestre. Informările nu sunt incluse în Rapoarte. Mesajele vocale sunt amânate. [Implementare și limite](RELEASE-B-INFORMARI-v23.md)
+
 ## 1. Stil arhitectural
 
 Aplicația pornește ca monolit modular:

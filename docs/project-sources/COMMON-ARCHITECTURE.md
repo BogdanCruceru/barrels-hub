@@ -1,3 +1,11 @@
+# Release B v23 · Shared architecture · 1 December 2026
+
+Informări uses `communications`, `communication_participants`, `communication_messages` and `communication_media` under RLS on LEGACY v23. The API publishes messages, recipients, media links and notification intents atomically. Each deployment uses its own private bucket. The PDF patch inspects structure with bounded qpdf execution, keeps accepted original bytes and serves private downloads. Compact Chat preserves profile branding and navigation. Notification navigation protects local drafts and unresolved writes. PWA updates still coordinate a safe switch across windows. Informări stay outside Rapoarte. Voice is deferred. [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md) · [System design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#informări-în-release-b)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Client Production v22 — 30 November 2026
 
 The three v22 deployments remain isolated. Client kept its two functioning S3 keys. During its protected migration window, the verified provider Storage write paths were covered by PostgreSQL locks, native API drain, PUT expiry and reconciliation of transfers. Private objects were captured by conditional reads and validated individually, including the zero-byte marker. Existing keys and read-only backup tooling alone do not exclude other writers. [Client writer protection and recovery](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#client-writer-guard-and-checkpoint-custody)
@@ -97,3 +105,8 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 The shared deadline picker displays all seven date columns, hours, minutes and OK in one responsive popup. The home page offers native installation where available, platform guidance otherwise, and hides the invitation in standalone mode. The build-ID and multi-window update protocol, dirty-form and upload guards, session handling, Push and private signed-URL cache policy continue to apply. Hosted Chrome handoff with an existing authenticated session was verified on Development/Test.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Release B in Development/Test on 30 November 2026
+
+Development/Test now supports private internal conversations, recipient selection, unread counts, photographs and original PDF attachments on LEGACY v23. The server validates PDFs with qpdf and stores the original bytes. Authorized users download them through short-lived signed URLs. The Web application delegates opening documents to the device. Voice is deferred. Historical data, user sessions and the protected PWA update path were preserved during this promotion.

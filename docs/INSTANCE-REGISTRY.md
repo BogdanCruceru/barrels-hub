@@ -1,8 +1,36 @@
 # Instance registry
 
+The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
+
+## Release B v23 final baseline
+
+All three independently deployed instances run LEGACY v23, ledger 1–23, and have Product Owner acceptance.
+
+| Instance | API SHA and deployment | Web SHA and deployment | Brand and physical acceptance |
+| --- | --- | --- | --- |
+| Development/Test | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` · `fbe6244f-9cad-4f43-b777-bb4d0cefab35` | `6ae21fb154db5c7036dc28fcc461cc0152683ed1` · `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429` | Barrel Hub · 60/60 PASS |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `a15679d2-c4a3-4fca-baf6-cd055125ca48` | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` | Report & Track · 36/36 PASS |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `a6419a97-382d-43da-a4ce-a1b6629eb39b` | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `e210f16f-1382-49b2-8c06-2a5d342fdf12` | Barrels Hub · 22/22 PASS |
+
+The release evidence records normal schema verify, TLS `verify-full`, native API drain of 60 seconds with zero overlap, private Storage, photos and Push delivery. Confirm the effective deployment snapshot during future promotion or rollback. [Technical evidence and acceptance](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances)
+
+## Client Production Release B v23 on 1 December 2026
+
+The [Client Production Web](https://hub.foodstation.ro/) and API serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on LEGACY v23, ledger 1–23. API deployment `a6419a97-382d-43da-a4ce-a1b6629eb39b` and Web deployment `e210f16f-1382-49b2-8c06-2a5d342fdf12` are SUCCESS. The Barrels Hub PWA build is `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. TLS `verify-full`, photos, Push delivery and private Storage were verified. Physical acceptance passed 22/22. [Release record and image digests](CLIENT-RELEASE-B-v23.md)
+
+## Release B in Development/Test
+
+On 1 December 2026 the compact chat Web reached `6ae21fb154db5c7036dc28fcc461cc0152683ed1` in Railway deployment `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429`, build `6fad3992-f2e1-49e2-8404-b87e0d951283`. API continues to serve the following 30 November deployment on LEGACY v23. [Compact chat checks](PROJECT-CURRENT-STATE.md#compact-mobile-chat-on-1-december-2026)
+
+The Product Owner accepted Compact Mobile Chat on Android 9/9 and iPhone 9/9. Across the original release (14/14 per platform), the PDF and notification patch (7/7 per platform) and Compact Mobile Chat, Development/Test physical acceptance closed at **60/60 PASS**.
+
+On 30 November 2026 the Development/Test API and Web reached `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on LEGACY v23, ledger 1–23. The API deployment is `fbe6244f-9cad-4f43-b777-bb4d0cefab35` and the Web deployment is `e717d22b-646b-4a58-b0d1-06db35d1da35`. Each served one running replica. Web uses the Barrel Hub brand profile. [Verification](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest) · [Rollback](RELEASE-ROLLBACK.md#developmenttest-after-the-v23-commit)
+
+The original v23 installation served `22050325523fdcecf4e295b5493e9734e5027c8e` on API `d83350a3-b12e-4d68-8bc5-fc153efad484` and Web `6e020044-d370-46f4-a208-0a5d6c90ca8c`. The Product Owner confirmed Android 14/14 and iPhone 14/14 on that baseline.
+
 ## Release A Web deployments
 
-Installed on 30 November 2026. Each Web candidate retains its instance's baseline and shares the accepted Release A patch. All three databases have LEGACY origin and consecutive ledger entries 1–22.
+Installed earlier on 30 November 2026. Each Web candidate retained its instance's baseline and shared the accepted Release A patch. At that time all three databases had LEGACY origin and consecutive ledger entries 1–22.
 
 | Instance | Web branch and SHA | Web deployment | Existing API SHA and deployment |
 | --- | --- | --- | --- |
@@ -14,7 +42,7 @@ Installed on 30 November 2026. Each Web candidate retains its instance's baselin
 
 ## Client Production on 30 November 2026
 
-Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web use `c124459427a4f4f148cac948caa062fd93e7811c`. The API runs in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery are enabled. The PWA identifies itself as `Barrels Hub`. Each service had one running replica at verification.
+At this checkpoint Client Production served `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API and Web used `c124459427a4f4f148cac948caa062fd93e7811c`. The API ran in normal/verify mode with TLS `verify-full`, drain 60 s and overlap 0 s. Both photo features, Push and delivery were enabled. The PWA identified itself as `Barrels Hub`. Each service had one running replica at verification.
 
 | Service | Railway deployment | Image digest |
 | --- | --- | --- |
@@ -24,6 +52,16 @@ Client Production serves `hub.foodstation.ro` on LEGACY v22, ledger 1–22. API 
 ### Earlier v21 recovery, 00:40
 
 At 00:40 Bucharest time, API and Web again served `dc4be4ae60378a02df18c39b08c6df72701ac74f`. The transition API deployment was `a43caa5a-6baa-4beb-a2b3-a677b5f9d634` and the Web deployment was `d0a2f2ff-dff6-4f5c-ac43-f92105a30dab`. The API used normal/verify, TLS `verify-full`, native drain 60 s and overlap 0 s. Push was on. Direct and same-origin readiness both returned HTTP 200. The independent database reconciliation found ledger entries 1–21 and verified the end of the guarded transaction. [Release record](PROJECT-CURRENT-STATE.md#client-production-release-attempt-on-30-november-2026)
+
+## Commercial maintenance policy on 1 December 2026
+
+The Product Owner confirmed that Report & Track Commercial has no active customers or users and is currently unused. While that condition holds, an authorized Commercial release can take the necessary technical downtime without a formal maintenance window, user notice, maintenance page, or additional downtime approval. Reconfirm the condition for future releases.
+
+The deployment still requires native API drain, continuous writer exclusion, expiration of outstanding signed uploads when applicable, a consistent PostgreSQL and private Storage checkpoint, independent Google Drive download, verified isolated restoration, controlled migration, rollback readiness and post-deployment checks. This policy applies only to Report & Track Commercial.
+
+## Commercial Release B v23 on 1 December 2026
+
+The [Report & Track Commercial Web](https://report-track-web-production.up.railway.app/) and its API serve `785d3c958e4508307bda2c51384b5c5c7fee1361` on LEGACY v23, ledger 1–23. API deployment `a15679d2-c4a3-4fca-baf6-cd055125ca48` and Web deployment `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` are SUCCESS. The PWA build is `e3d99894-ec79-4636-b635-e97a81d1e803`. TLS `verify-full`, Push, photographs and private Storage were verified. qpdf 12.3.2-r0 supports the PDF validator. Native drain remains 60 seconds with zero overlap. The Product Owner confirmed **36/36 PASS** on Android and iPhone. **Accepted and closed.** [Physical acceptance and recovery](COMMERCIAL-RELEASE-B-v23.md)
 
 ## Commercial v22 installation on 29 November 2026
 

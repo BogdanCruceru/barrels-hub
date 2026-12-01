@@ -1,5 +1,7 @@
 # Commercial v22 release on 29 November 2026
 
+Use the Commercial entry in the [official backup locations](BACKUP-RESTORE.md#official-backup-locations) for future checkpoints.
+
 ## Single-executor installation
 
 In a separate protected window on 29 November, local Codex installed the approved Commercial candidate. The independent archive `131e3d1f33d9f56a2d7bf70dac49f5ab043a7c8f96478f40a8aa75c84c0f09ee` matched all 64 datasets, 614 logical columns, four sequences, 1,176 effective privilege checks and the empty Storage inventory under the new guard. Two previously dropped Auth columns explained the only physical numbering differences.

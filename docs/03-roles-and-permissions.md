@@ -1,5 +1,9 @@
 # Roluri și permisiuni
 
+## Informări în Release B
+
+Orice coleg activ poate selecta destinatari activi din aceeași instanță. API-ul verifică participarea activă pentru istoric, listă, fișiere și emiterea URL-urilor semnate. Numai creatorul activ poate adăuga participanți sau vedea starea individuală a citirii. Fiecare participant își actualizează propriile preferințe și progres. Rolul Executive, Membership, Management Scope și accesul la Rapoarte nu acordă acces implicit la conversație. Producerea și livrarea notificărilor verifică eligibilitatea destinatarului. Se păstrează regula 14 pentru Client Production, inclusiv verificarea efectelor secundare ale citirilor. [Modelul și autorizarea Informărilor](RELEASE-B-INFORMARI-v23.md#date-și-autorizare)
+
 ## Verificarea permisiunilor în Client Production
 
 Regula 14 limitează verificarea standard la citirea configurației, accesului autorizat și datelor existente. Nu crea identități, apartenențe, arii manageriale sau înregistrări operaționale pentru testare. Orice excepție necesită aprobarea distinctă, explicită și prealabilă a Product Owner. [Reguli permanente](../AGENTS.md#simplicity-first--proportionate-risk)

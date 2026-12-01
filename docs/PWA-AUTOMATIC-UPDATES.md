@@ -1,12 +1,20 @@
 # Automatic Web updates
 
+## Client Production Release B v23 physical acceptance
+
+The Product Owner confirmed update, session continuity and normal reopen on Android and iPhone. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Preserve drafts and active operations during any separately authorized rollback. Check the restored full Web image, worker, assets and session once reopening is safe. [Client evidence](CLIENT-RELEASE-B-v23.md#physical-acceptance)
+
+## Compact chat update on Development/Test · 1 December 2026
+
+In a controlled Chrome window on the hosted origin, the old worker controlled build `5d4de9ae-01c1-4837-a23a-66969e3d4250`. The candidate waited with synthetic text in the login form. Clearing the field allowed automatic reload on the same route and the controlling worker reported `6fad3992-f2e1-49e2-8404-b87e0d951283`. An existing authenticated Chrome profile separately loaded the protected conversation list on that build. [Release verification](PROJECT-CURRENT-STATE.md#compact-mobile-chat-on-1-december-2026)
+
 ## Release A installation and update observation
 
 The home page offers native installation when the browser provides an install event. Otherwise it gives instructions for the current platform. On iPhone, use Share and Add to Home Screen. On supported macOS Safari, use File and Add to Dock. Supported Chrome and Edge versions expose their own installation control or menu. The invitation is hidden in standalone mode. Installation uses the instance's manifest and branding.
 
 In Development/Test, the signed-in Chrome profile transitioned from hosted build `206224a6-662a-45ea-bcb9-3fbe8969af64` to `90f627ea-82a7-4bbd-afa0-b925e71ae3d7`. The update notice appeared, navigation and session were preserved, and the new install control was available. The Product Owner accepted Release A on physical Android and iPhone, 8/8.
 
-Commercial served build `4176cd2c-1a8f-4bee-af09-0d4a650e8229` and Client served `b5d2fae1-b607-49a9-9aeb-46f0debcdda3`. Each shell, JavaScript bundle and service worker carried the same instance build ID. The anonymous test windows on these two targets did not record an in-place tab transition during observation. Their device acceptance is pending. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa)
+Commercial served build `4176cd2c-1a8f-4bee-af09-0d4a650e8229` and Client served `b5d2fae1-b607-49a9-9aeb-46f0debcdda3`. Each shell, JavaScript bundle and service worker carried the same instance build ID. The anonymous test windows on these two targets did not record an in-place tab transition during observation. Device acceptance was recorded during each instance's later v23 close-out. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa)
 
 ## Development/Test installation
 

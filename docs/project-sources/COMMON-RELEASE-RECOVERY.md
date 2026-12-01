@@ -1,3 +1,15 @@
+# Release B v23 · Release and recovery · 1 December 2026
+
+Each protected LEGACY v22 checkpoint was encrypted, downloaded independently from its official Drive folder, and restored into isolated PostgreSQL and private Storage. Restored counts were 64 datasets and 28 objects for Development/Test, 64 and 4 for Commercial, and 65 and 35 for Client Production. Client synthetic preflight separately checked 32 datasets and two objects. The actual Client archive covers the 12:53:44 Bucharest cutoff. [Verified recovery points](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#release-b-v23-recovery-points)
+
+Before stopping an authorized API, verify the existing capture helper against the source schema, Windows custody, lab database and private bucket, Drive access and the effective deployment configuration. Apply drain, writer exclusion and signed PUT expiry where relevant. Reconcile unclear Railway responses without duplicate dispatch. Track online work and downtime separately. Reassess elapsed estimates without weakening guard or recovery deadlines. Diagnose PWA probes before retrying.
+
+After COMMIT, keep the compatible v23 API and data. For eligible regressions, use the verified Web predecessor or the v23 API with `COMMUNICATIONS_READ_ONLY=true`. A hosted data restore requires separate exact-target authorization. [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Client Production v22 — 30 November 2026
 
 Client checkpoint 03 is the v21 pre-migration cutoff at 01:05:03 Bucharest time. The independent AES-256 archive (SHA-256 01f631e3f594033e03142cd2ef5c3e79c5b37eca05daddc8b1b586f86231d5be) recovered 65/65 datasets and 33/33 private objects, including 32 photos and a zero-byte marker with the SHA-256 of the empty payload. A restore of this archive reproduces that cutoff. A current v22 checkpoint would require its own coordinated capture and independent restore. The seven-row QA recovery copy covers only that inventory.
@@ -302,3 +314,8 @@ For the Commercial v22 installation with photos disabled, the 31 October entry d
 Release A changed only Web. The rollback target is the previous complete image of the affected service. The verified previous Web deployments are `e6d12d42-2093-40ea-8f5a-3581d0815f2b` for Development/Test, `93cba257-d319-4a2d-b8cf-1697163da3a5` for Commercial and `5b516b59-01cb-48a8-9130-822600035d08` for Client. Recheck the target's image digest and configuration before an authorized rollback. Preserve the running v22 API and the database and allow the existing service-worker protocol to complete its safe handoff.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Backup operations on 30 November 2026
+
+The official per-instance Google Drive backup folder names and verified Windows paths are maintained in the project source BACKUP-RESTORE.md (repository path docs/BACKUP-RESTORE.md). Use the entry for this instance. Private links and credentials belong in protected operator configuration. The same reference describes the interactive Windows password form and independent archive verification.

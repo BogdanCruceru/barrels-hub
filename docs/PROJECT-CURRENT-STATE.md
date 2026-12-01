@@ -1,5 +1,52 @@
 # Barrel Hub operational state
 
+## Release B v23 across all three instances
+
+On 1 December 2026 the Product Owner closed physical acceptance across all three instances. Each remains on LEGACY v23 with consecutive ledger entries 1–23. The 118 checks are cumulative across devices and release stages. The recovery counts below are from each instance's independent pre-v23 restore.
+
+| Instance | Android | iPhone | Physical total | PostgreSQL datasets | Private objects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development/Test | 30/30 | 30/30 | 60/60 PASS | 64/64 | 28/28 |
+| Commercial | 18/18 | 18/18 | 36/36 PASS | 64/64 | 4/4 |
+| Client Production | 11/11 | 11/11 | 22/22 PASS | 65/65 | 35/35 |
+| **Total** | **59/59** | **59/59** | **118/118 PASS** | **193/193** | **67/67** |
+
+Informări, the PDF security patch, notification navigation guard and Compact Mobile Chat are installed. Informări stay outside Rapoarte. Voice is deferred. Client Production passed PWA update, session continuity and normal reopen on both devices. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Rule 14 governs further Client verification. [Installed deployments](INSTANCE-REGISTRY.md#release-b-v23-final-baseline) · [Feature and evidence record](RELEASE-B-INFORMARI-v23.md) · [Recovery points](BACKUP-RESTORE.md#release-b-v23-recovery-points)
+
+## Client Production Release B v23 on 1 December 2026
+
+Client Production serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. The independent Google Drive checkpoint restored 65 PostgreSQL datasets and all 35 private objects. Historical data matched after COMMIT. Photos and Push delivery remain enabled. API readiness returned 200 on both routes and the PWA shell and worker matched. The Product Owner accepted Android 11/11 and iPhone 11/11. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
+
+## Commercial Release B v23 on 1 December 2026
+
+Commercial serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `785d3c958e4508307bda2c51384b5c5c7fee1361`. The independent Google Drive checkpoint restored 64 datasets and four private objects. Historical data matched after COMMIT. Photos and Push remain enabled and the API build installs qpdf for PDFs. The Product Owner confirmed **36/36 PASS** on Android and iPhone across Release A, Informări and Compact Chat & PWA. **Commercial Release B v23 is accepted and closed.** [Commercial acceptance and recovery](COMMERCIAL-RELEASE-B-v23.md) · [Maintenance policy](INSTANCE-REGISTRY.md#commercial-maintenance-policy-on-1-december-2026)
+
+## Release B in Development/Test
+
+On 30 November 2026 Development/Test moved from LEGACY v22 to v23. The independent database readback found one v23 ledger entry, versions 1–23 in order, and matching fingerprints for all 64 historical datasets. [Installed deployments](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
+
+The v22 checkpoint was taken at 19:24:42 UTC. Its encrypted archive contained the PostgreSQL dump and 28 private Storage objects. The independent Drive download matched the protected local copy at 5,480,785 bytes and SHA-256 `d527575e30f6e51ec3ef08688f94833ccbe85f4f17ab170c710b8dfe8ad2e29d`. Isolated restoration matched 64 datasets, four sequences, 31 roles, 25 memberships, 80 foreign keys and all 28 object hashes. The release retained continuous writer exclusion from checkpoint through transaction commit. [Backup registry and recovery procedure](BACKUP-RESTORE.md)
+
+API readiness passed directly and through Web. The installed PWA worker matched the new shell build, and the existing Chrome session opened Tasks, Requests, Inbox, Suggestions and Communications. A historical photograph matched its stored hash through a 60-second signed URL, with private/no-store caching and HTTP 403 for unsigned access. The hosted API build installed qpdf 12.3.2-r0. The Push worker completed an observed scan. Voice remains deferred.
+
+The Product Owner completed physical acceptance on the installed Release B baseline, Android 14/14 and iPhone 14/14. Coverage included PWA update and session continuity, foreground sound and visual alerts, background and locked-screen Push, exact conversation navigation, photographs and PDFs, automatic reading and recipient status, bulk read, mute and operational Task notifications.
+
+Development/Test installed the PDF validation and notification navigation patch `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` on API and Web. The preceding validator returned HTTP 422 for a structurally valid 894,850-byte PDF with nine backward outline links. An offline comparison reproduced that result for the original and a synthetic outline. The patch accepted both. A notification click on Home could also trigger the application-update guard during a read or because of another window's recovery receipt. Route navigation now checks local draft and write state. Local Chrome tests covered both brands in two windows at 390 and 1280 pixels. Informări are excluded from Reports and exports.
+
+The approved source had 20 passing PDF tests and 78 passing Web tests. API and Web typechecks and builds passed. Update Manager's existing compatibility policies cover other categories. The approved pinned Railway procedure installed the API first, with native 60-second drain and zero configured overlap. The outgoing replica reported COMPLETE, pending 0 and unresolved 0, and exited. The same v23 database, object keys, authorization and signing configuration served both Web versions. Recovery for this code-only patch uses the preceding v23 images with data in place. The earlier independent v22 checkpoint retains its original cutoff.
+
+After installation, direct and proxied readiness returned HTTP 200 on LEGACY v23 with consecutive ledger entries 1–23 and TLS verify-full. An existing private PDF matched its database SHA-256 through a 60-second signed download with private/no-store caching. Unsigned access returned HTTP 403. The PWA shell and worker advertised the same new build. The reopened Chrome PWA displayed authenticated Home, and Web access logs confirmed successful session renewal and a protected notification-summary response. Six protected endpoints rejected anonymous requests. One complete Push worker scan was observed with an empty queue. The API build reused the verified runtime stage containing qpdf 12.3.2-r0. Neither new deployment logged a runtime error during verification. The Web root passed all 71 probes. Proxied readiness passed 70/71, with one HTTP 503 at 22:53:05 Bucharest, between successful probes 11.903 seconds apart. [Installed versions and rollback](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
+
+The Product Owner confirmed the installed PDF and notification-navigation patch on Android (7/7) and iPhone (7/7).
+
+### Compact Mobile Chat on 1 December 2026
+
+Development/Test Web serves `6ae21fb154db5c7036dc28fcc461cc0152683ed1` with Barrel Hub branding. API retained its deployment, image and running replica at `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`. The read-only PostgreSQL check confirmed LEGACY v23, ledger 1–23 and TLS verify-full. The exact candidate changes Web, its test and documentation. Update Manager's DevTest Web behavior policy covers passive CSS and basic request creation with matching evidence. The authorized Railway procedure deployed only the Web service from its dedicated Git reference. [Deployment and predecessor](INSTANCE-REGISTRY.md#release-b-in-developmenttest)
+
+The shell and worker agreed on the new build, and the manifest identified the standalone Barrel Hub app. Chrome retained its authenticated session and loaded the protected conversation list. The new deployment logged HTTP 200 on session refresh and the protected list endpoint. In a separate controlled Chrome window, an unsubmitted login field delayed activation and clearing the field allowed one automatic handoff on the same route. A check of the hosted bundle with synthetic conversation data at 320, 390 and 1280 CSS px confirmed the full subject wraps in the list and is the accessible name of the detail heading. The mobile heading shows up to seven words, the desktop heading shows the full subject, and a notification during editing preserves the reply. All 57 samples of the Web root and proxied readiness returned HTTP 200 during the 9 min 23 s deployment window. The final regression run passed 322 tests. Two calendar cases had timed out at five seconds in the initial run and passed with the per-test limit at 15 seconds. Typecheck and production builds for both brands passed.
+
+The Product Owner confirmed Compact Mobile Chat on the installed Development/Test Web, Android 9/9 and iPhone 9/9. This covered the compact headers and navigation, expanded message space, Camera/Gallery/PDF menu, composer with the keyboard open, rotation with the keyboard open, navigation recovery when the keyboard closes, draft protection and long subjects. The cumulative acceptance was **60/60 PASS** across the original release, the PDF and notification patch, and Compact Mobile Chat. **Development/Test Release B is accepted and closed.**
+
 ## Release A mobile UX and PWA
 
 On 30 November 2026, Release A reached Development/Test, Report & Track Commercial and Client Production in that order. All three Web deployments succeeded on their separately approved SHAs. The existing APIs remained online on LEGACY v22. The distribution made no database, Storage, credentials, permissions or infrastructure changes. [Installed versions](INSTANCE-REGISTRY.md#release-a-web-deployments) · [Rollback images](RELEASE-ROLLBACK.md#release-a-web-rollback)
@@ -7,8 +54,8 @@ On 30 November 2026, Release A reached Development/Test, Report & Track Commerci
 | Instance | Technical verification | Device acceptance |
 | --- | --- | --- |
 | Development/Test | 517 distinct Web tests, 20/20 responsive cases and both branded builds passed. In an authenticated hosted manager session, Create and Inbox at 320 px showed seven date columns, hours, minutes and OK. Cancel preserved the confirmed value. An existing Chrome window updated automatically and retained its session. All 33 Web probes returned HTTP 200. | Product Owner confirmed 8/8 on Android and iPhone. |
-| Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Physical Release A acceptance pending. |
-| Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | Physical Release A acceptance pending. |
+| Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Product Owner confirmed 5/5 on Android and 5/5 on iPhone during the [v23 close-out](COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification). |
+| Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | The calendar, deadline picker, PWA and navigation passed on both platforms during the [v23 close-out](CLIENT-RELEASE-B-v23.md#physical-acceptance). |
 
 Each promotion applied the same seven-file Web diff, Git patch ID `44c6c069f7265559c456e0382d989b6288960011`. Typecheck and production build passed for each target. Chrome ran Create at 360 px and Inbox at 320 px on both local candidates. After each deployment, a separate check of the actual served assets exercised the 320 px Inbox calendar and the installation control on loopback with synthetic data. No application login or operational writes were used for these checks on the two destination instances. Anonymous observation windows saw the served build change. Neither recorded its original tab switching builds during the observation interval. [PWA verification](PWA-AUTOMATIC-UPDATES.md#release-a-installation-and-update-observation)
 
@@ -46,7 +93,7 @@ At 00:40 Bucharest time, Client Production returned to v21. During the second ma
 
 ## Commercial v22 installation on 29 November 2026
 
-Commercial is online on LEGACY v22 with photographs and Push delivery enabled. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices remain open. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026)
+The 29 November installation verified LEGACY v22 with photographs and Push delivery enabled at the time. The hosted QA report, task conversation and task resolution each produced a private photo. The final encrypted checkpoint recovered all 64 database datasets and five Storage objects from an independent download. Two temporary QA accounts were deactivated after testing. Physical camera, gallery and Push delivery checks on Commercial iPhone and Android devices were still open at that checkpoint. The Product Owner later confirmed the full Commercial device checklist on v23. [Installed releases](INSTANCE-REGISTRY.md#commercial-v22-installation-on-29-november-2026) · [Functional tests and recovery](TASK-CONVERSATION-PHOTOS-V22.md#probe-foto-în-commercial-pe-29-noiembrie-2026) · [v23 acceptance](COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification)
 
 ## Commercial v22 attempt closed on 29 November 2026
 

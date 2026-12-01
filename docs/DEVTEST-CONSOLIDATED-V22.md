@@ -1,5 +1,7 @@
 # Release consolidat v22 în Development/Test
 
+Pentru checkpointurile Development/Test folosește [registrul central al destinațiilor de backup](BACKUP-RESTORE.md#official-backup-locations).
+
 ## Închiderea release-ului din 26 noiembrie 2026
 
 Product Owner a acceptat v22 funcțional 12/12 și PWA 12/12 pe dispozitive fizice. API-ul final rulează în normal/verify. Patchul ulterior PWA a schimbat numai Web. [Baseline final](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) · [Rezultate și limite](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026)
