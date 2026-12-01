@@ -1,6 +1,6 @@
 # Client Production Release B v23
 
-Client Production is ready for authorized physical acceptance. Railway installed the exact candidate `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` from `codex/client-release-b-v23-20261201` for both services on 1 December 2026.
+Client Production Release B v23 is **accepted and closed**. Railway installed the exact candidate `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` from `codex/client-release-b-v23-20261201` for both services on 1 December 2026.
 
 | Service | Deployment | Image digest |
 | --- | --- | --- |
@@ -31,7 +31,25 @@ The first failed API readiness sample was 12:42:10.079. The first HTTP 200 sampl
 
 ## Physical acceptance
 
-The Product Owner conducts and records acceptance separately on Android and iPhone. Use existing accounts, authorized records and legitimate operational activity. Task edits, sends, uploads, bulk read, mute, archive, signing and notification delivery can have side effects. Observe these during legitimate use within its authorized scope or leave the corresponding checks pending. [Client Production verification limits](RELEASE-ROLLBACK.md#client-production-protection-after-release)
+The Product Owner confirmed **Android 11/11 PASS** and **iPhone 11/11 PASS** on 1 December 2026. Each platform passed the same checks.
+
+| Check | Android | iPhone |
+| --- | --- | --- |
+| PWA update and session continuity | PASS | PASS |
+| Branding and mobile navigation | PASS | PASS |
+| Release A calendar and deadline selection | PASS | PASS |
+| Access to Tasks and existing photographs | PASS | PASS |
+| Access to Sugestii și informări | PASS | PASS |
+| Display of an authorized conversation | PASS | PASS |
+| Compact headers and bottom navigation | PASS | PASS |
+| Composer and attachment menu | PASS | PASS |
+| Keyboard and phone rotation | PASS | PASS |
+| Draft protection | PASS | PASS |
+| Normal PWA reopen | PASS | PASS |
+
+These results cover the actions listed. New live sends, uploads, notification delivery, or other write-based QA require their own applicable authority. Use existing accounts, authorized records and legitimate operational activity under rule 14. [Client Production verification limits](RELEASE-ROLLBACK.md#client-production-protection-after-release)
+
+### Device checklist used for preparation
 
 | Area | Check on each device |
 | --- | --- |
@@ -40,4 +58,4 @@ The Product Owner conducts and records acceptance separately on Android and iPho
 | Compact Chat | Check the compact header, expanded message area, long subject, keyboard, rotation and return to navigation. Verify draft preservation when a safe opportunity arises. |
 | PWA | Verify Barrels Hub branding, installation or reopening, loaded build and session continuity. Observe whether an already-open tab accepts a new available worker once it can switch safely. Preserve any open draft and let active operations finish before a reload. |
 
-Automatic takeover of an already-open Client PWA tab was not observed in the isolated preflight. The evidence points to a lab limitation, with the exact cause unresolved. The Product Owner accepted that residual for deployment. Record device results when observed.
+Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. The preflight evidence pointed to a lab limitation, with the exact cause unresolved. The Product Owner accepted that residual for deployment. The ordinary PWA update and reopen passed physically on both phones.

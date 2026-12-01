@@ -2,9 +2,21 @@
 
 The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
 
+## Release B v23 final baseline
+
+All three independently deployed instances run LEGACY v23, ledger 1–23, and have Product Owner acceptance.
+
+| Instance | API SHA and deployment | Web SHA and deployment | Brand and physical acceptance |
+| --- | --- | --- | --- |
+| Development/Test | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` · `fbe6244f-9cad-4f43-b777-bb4d0cefab35` | `6ae21fb154db5c7036dc28fcc461cc0152683ed1` · `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429` | Barrel Hub · 60/60 PASS |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `a15679d2-c4a3-4fca-baf6-cd055125ca48` | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` | Report & Track · 36/36 PASS |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `a6419a97-382d-43da-a4ce-a1b6629eb39b` | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `e210f16f-1382-49b2-8c06-2a5d342fdf12` | Barrels Hub · 22/22 PASS |
+
+The release evidence records normal schema verify, TLS `verify-full`, native API drain of 60 seconds with zero overlap, private Storage, photos and Push delivery. Confirm the effective deployment snapshot during future promotion or rollback. [Technical evidence and acceptance](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances)
+
 ## Client Production Release B v23 on 1 December 2026
 
-The [Client Production Web](https://hub.foodstation.ro/) and API serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on LEGACY v23, ledger 1–23. API deployment `a6419a97-382d-43da-a4ce-a1b6629eb39b` and Web deployment `e210f16f-1382-49b2-8c06-2a5d342fdf12` are SUCCESS. The Barrels Hub PWA build is `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. TLS `verify-full`, photos, Push delivery and private Storage were verified. Physical acceptance is pending. [Release record and image digests](CLIENT-RELEASE-B-v23.md)
+The [Client Production Web](https://hub.foodstation.ro/) and API serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on LEGACY v23, ledger 1–23. API deployment `a6419a97-382d-43da-a4ce-a1b6629eb39b` and Web deployment `e210f16f-1382-49b2-8c06-2a5d342fdf12` are SUCCESS. The Barrels Hub PWA build is `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. TLS `verify-full`, photos, Push delivery and private Storage were verified. Physical acceptance passed 22/22. [Release record and image digests](CLIENT-RELEASE-B-v23.md)
 
 ## Release B in Development/Test
 

@@ -1,3 +1,11 @@
+# Release B v23 · Informări permissions · 1 December 2026
+
+An active colleague may select active recipients on the same instance. History, media, signed downloads and participant listing require active participation. Only the active creator may add people or see individual unread status. Members manage only their own read cursor, Mute and archive preferences. Executive role, work membership, management scope and reporting access grant no implicit Informări access. Delivery rechecks eligibility. Apply Client Production rule 14, including side effects of reads. [Repository permissions](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#informări-în-release-b) · [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Permisiuni și probe în Client Production — 30 noiembrie 2026
 
 ## Regula permanentă 14 — Client Production Protection

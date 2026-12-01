@@ -1,6 +1,8 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## Release B on 30 November 2026
+## Release B v23 accepted on 1 December 2026
+
+Development/Test, Commercial and Client Production completed their separate LEGACY v23 promotions and Product Owner device checks, with **118/118 PASS** across the release stages. The three independent v22 checkpoints restored 193 datasets and 67 private objects in total. Informări stay outside Rapoarte. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](INSTANCE-REGISTRY.md#release-b-v23-final-baseline)
 
 Development/Test serves the compact chat Web release of 1 December with the 30 November PDF and notification-navigation API on LEGACY v23. The Product Owner accepted Android and iPhone for the original release (14/14 per platform), the PDF and notification-navigation patch (7/7 per platform), and Compact Mobile Chat (9/9 per platform). Development/Test Release B closed at **60/60 PASS**. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-in-developmenttest)
 
@@ -8,11 +10,11 @@ Report & Track Commercial installed Release B on 1 December on LEGACY v23. The i
 
 ## Release A on 30 November 2026
 
-All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test has Product Owner acceptance on Android and iPhone (8/8). Commercial later passed 5/5 on each platform during v23 acceptance. Client Production has technical verification and physical acceptance remains open. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
+All three Web instances received the responsive deadline picker and platform-specific PWA installation. At the Release A cutoff all APIs were on LEGACY v22. Development/Test passed 8/8 on Android and iPhone. Commercial later passed 5/5 on each platform during v23 acceptance. Client Production confirmed the calendar, deadline selection and PWA on both devices in its v23 acceptance. [Release A verification](PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Instance registry](INSTANCE-REGISTRY.md#release-a-web-deployments)
 
 ## Client Production Release B on 1 December 2026
 
-Client Production runs LEGACY v23, ledger 1–23. API and Web serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. The independent v22 checkpoint restored all 65 PostgreSQL datasets and 35 private objects. Apply rule 14 to all Client verification and record physical acceptance separately. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
+Client Production runs LEGACY v23, ledger 1–23. API and Web serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. Push and photographs are enabled, with TLS `verify-full` and API drain/overlap 60/0. The independent v22 checkpoint restored all 65 PostgreSQL datasets and 35 private objects. Physical acceptance is 22/22. Automatic rollback handoff in an already-open PWA tab remains not observed. Apply rule 14 to all Client verification. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
 
 ## Commercial v22 on 29 November 2026
 

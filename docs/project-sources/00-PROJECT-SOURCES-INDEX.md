@@ -1,3 +1,35 @@
+# Barrel Hub Instructor · Release B v23 · 1 December 2026
+
+The three instances closed physical acceptance at **118/118 PASS**. Development/Test 60/60, Commercial 36/36 and Client Production 22/22. All three are on LEGACY v23, ledger 1–23. Automatic rollback handoff in an already-open Client PWA tab remains NOT OBSERVED. Informări stay outside Rapoarte. Voice is deferred. [Release B acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#release-b-v23-final-baseline)
+
+## Active source inventory for this revision
+
+| Project Source | Scope |
+| --- | --- |
+| 00-PROJECT-SOURCES-INDEX.md | This inventory and dated source history |
+| COMMON-AGENTS.md | Operating authority, maintenance, progress and Client Production protection |
+| COMMON-AI-PROJECT-CONTEXT.md | Current operational orientation and baseline links |
+| COMMON-ARCHITECTURE.md | Informări, v23 data model, PDF, notifications and PWA |
+| COMMON-PERMISSIONS.md | Participant authorization, creator-only views and Client rule 14 |
+| COMMON-RELEASE-RECOVERY.md | Preflight, per-instance recovery, deadlines and compatible rollback |
+| BACKUP-RESTORE.md | Separate official destinations, recovery points, sizes and checksums |
+| INSTANCE-DEVTEST.md | Installed Development/Test, phased acceptance and recovery |
+| INSTANCE-COMMERCIAL.md | Installed Commercial, physical acceptance, maintenance and recovery |
+| INSTANCE-CLIENT-PRODUCTION.md | Installed Client Production, physical acceptance, recovery and residual limits |
+| HISTORY-AND-MIGRATION-2026-10-27.md | Historical migration record |
+| CURRENT-STATE-2026-10-27.md | Historical state snapshot |
+| WORK-INBOX-FINAL-DEVTEST-RELEASE-2026-10-27.txt | Historical Work handover |
+| WORK-TASK-ATTENTION-INBOX-DEVTEST-RELEASE-2026-10-26.txt | Historical Work handover |
+| WORK-PUSH-JUSTIFICATION-DEVTEST-RELEASE-2026-10-26.txt | Historical Work handover |
+| WORK-MOBILE-NAV-DEVTEST-RELEASE-2026-10-23.txt | Historical Work handover |
+| WORK-UX2-DEVTEST-RELEASE-2026-10-23.txt | Historical Work handover |
+
+GitHub is the canonical documentation. Verify current infrastructure and obtain target-specific authority before operations. Device acceptance, automated checks and recovery receipts each have their own scope. [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md) · [Verified recovery points](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#release-b-v23-recovery-points) · [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Client Production v22 — 30 November 2026
 
 Development/Test, Commercial and Client Production now run v22. Client release PASS and separately authorized QA cleanup PASS. INSTANCE-CLIENT-PRODUCTION.md records the installed services and acceptance. COMMON-AGENTS.md and COMMON-PERMISSIONS.md contain rule 14. COMMON-RELEASE-RECOVERY.md distinguishes the v21 migration cutoff from a current v22 checkpoint. The remaining backlog covers physical checks on Client and Commercial, and Universal PWA Installation & Safari Support. [Release record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026) · [Backlog](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/06-mvp-backlog.md)

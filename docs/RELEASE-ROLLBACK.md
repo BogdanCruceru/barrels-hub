@@ -1,5 +1,23 @@
 # Controlled release and rollback
 
+## Maintenance by instance
+
+| Instance | Maintenance decision |
+| --- | --- |
+| Development/Test | Technical downtime may proceed within the authorized operation without a formal maintenance window. |
+| Commercial | While the Product Owner confirms there are no active users, an authorized release may take necessary technical downtime without a formal window, notice or maintenance page. Reconfirm current usage before applying this policy. |
+| Client Production | Agree maintenance and exact authority based on customer activity and the operation's real risk. Apply rule 14 to operational verification. |
+
+Keep the applicable native drain, concurrent writer exclusion, signed-upload expiry, consistent PostgreSQL and private Storage checkpoint, independent encrypted copy, isolated restore, controlled migration and rollback checks. Use estimates and monitoring budgets for progress and reassessment. Apply actual technical deadlines, authorized limits and system gates. If a valid gate fails, recover the compatible service to a stable, protected state.
+
+## Lessons from Release B v23
+
+- **Development/Test.** Validate the existing Windows custody form from the interactive session, then reuse it. Distinguish access to a historical Drive archive from independent restore of the fresh checkpoint. Reuse matching tests and observed PWA evidence for the exact build and scenario. Diagnose a missed worker handoff before repeating the probe.
+- **Commercial.** Verify that the capture tool accepts the source schema before stopping the API. Initialize the isolated PostgreSQL target and private bucket completely. Verify the browser can open the private Drive folder and independently download the encrypted file. Check effective startup and flags in the deployment snapshot. Complete those checks online. The release record preserves the capture-helper rejection, interrupted custody process and missing bucket that motivated these checks.
+- **Client Production.** Keep synthetic rehearsal separate from real PostgreSQL and Storage recovery. Measure online preparation separately from the service outage. Reconcile an uncertain Railway response with the existing service, replica and deployment before considering any retry. Forecast the time remaining to required recovery, COMMIT and reopening deadlines. Preserve the full writer guard through the transition and retain the compatible v23 API after COMMIT.
+
+Reuse compatible recovery tools and evidence under matching source, target and conditions. Review any tooling improvements separately. [Release B recovery points](BACKUP-RESTORE.md#release-b-v23-recovery-points) · [Client evidence](CLIENT-RELEASE-B-v23.md) · [Commercial evidence](COMMERCIAL-RELEASE-B-v23.md)
+
 ## Client Production after the v23 commit
 
 Keep the v23-compatible API and LEGACY v23 data in place. For a Web or PWA regression, confirm that Railway can restore the complete Release A Web deployment `8cbe0415-b7fa-44b5-99c5-3c1b67453b27` at `28688753ca37753cec33ba544311db09867b3d61`, digest `sha256:08db893d86ca59a6d33c7e6b1462a76141f4b74116b7b67383680e8bd65dcfd0`. Verify the effective configuration and API B readiness first. After rollback, verify the restored Web shell, manifest, worker and hashed assets, the deployed build and direct and proxied readiness. Apply rule 14 to authenticated and PWA checks. Reconcile any uncertain Railway response by exact deployment before another dispatch.
@@ -34,7 +52,7 @@ Keep the v22 API and database online. Allow the existing service worker to negot
 
 ## Client Production protection after release
 
-Apply rule 14 before every Client check. Verify code and endpoint side effects, including audit writes during photo URL issuance, authentication renewal, notification delivery and read receipts. Use the existing authenticated read path only if its effects meet the authorized scope. Validate protected photographs in the independent isolated restore when the live UI would create an audit record. Use target-specific read-only checks and disclose any unverified end-user or device behavior. After a confirmed v22 COMMIT use the v22-compatible reader and Web. [Permanent rules](../AGENTS.md#simplicity-first--proportionate-risk) · [Client checkpoint](PROJECT-CURRENT-STATE.md#client-production-v22-on-30-november-2026)
+Apply rule 14 before every Client check. Verify code and endpoint side effects, including audit writes during photo URL issuance, authentication renewal, notification delivery and read receipts. Use the existing authenticated read path only if its effects meet the authorized scope. Validate protected photographs in the independent isolated restore when the live UI would create an audit record. Use target-specific read-only checks and disclose any unverified end-user or device behavior. Match the rollback API and Web to the verified committed schema. [Permanent rules](../AGENTS.md#simplicity-first--proportionate-risk) · [Client v23 rollback](#client-production-after-the-v23-commit)
 
 ## Client writer guard and checkpoint custody
 
@@ -56,7 +74,7 @@ Before entering maintenance, verify that the custodian can see the local input w
 
 Apply these checks before the next separately authorized Client Production release. Rule 14, target-specific recovery and the protected Client maintenance procedure continue to apply. [Commercial v23 evidence](COMMERCIAL-RELEASE-B-v23.md#protected-checkpoint-and-migration)
 
-1. **Backup tool.** Before stopping the API, verify that the exact capture and restore tooling accepts the LEGACY v22 source and ledger 1–22. Rehearse on an isolated v22 fixture, including the checkpoint helper's schema and ledger checks.
+1. **Backup tool.** Before stopping the API, verify that the exact capture and restore tooling accepts the actual source schema and consecutive ledger. Rehearse on an isolated fixture of that version, including the checkpoint helper's schema and ledger checks. For Release B this source was LEGACY v22, ledger 1–22.
 2. **Windows password custody.** Before downtime, confirm that the custodian can see and use the masked form in the interactive Windows session. Verify that the custody process can stay available for sealing and opening the independently downloaded archive.
 3. **Restore laboratory.** Before maintenance, initialize the isolated database and private Storage bucket. Verify their identity, isolation and readiness, including the bucket's private access, from the executor's actual session.
 4. **Independent Google Drive access.** Before stopping the service, verify the authenticated Client folder, the encrypted download confirmation and the separate local download destination. During recovery, download the fresh checkpoint from Drive and verify its size and SHA-256 before restoring it.

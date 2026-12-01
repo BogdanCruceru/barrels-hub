@@ -1,5 +1,9 @@
 # Backlog MVP
 
+## Situație după acceptarea Release B v23 — 1 decembrie 2026
+
+Informările, patch-ul PDF, protecția navigării din notificări și Compact Mobile Chat sunt instalate și acceptate pe cele trei instanțe. Informările nu sunt incluse în Rapoarte. Mesajele vocale sunt amânate. Handoff-ul automat de rollback PWA într-o filă Client deja deschisă rămâne neobservat. Verificările Client cu efecte secundare rămân sub regula 14. Lista v22 de mai jos păstrează starea de la acel checkpoint. [Starea actuală](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances)
+
 ## Backlog după instalarea v22 pe toate cele trei instanțe — 30 noiembrie 2026
 
 1. Activarea fotografiilor Commercial a trecut probele tehnice. Rămân verificările fizice pe iPhone și Android pentru cameră, galerie, formate reale, afișare și recepția Push.

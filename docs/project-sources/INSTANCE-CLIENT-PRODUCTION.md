@@ -1,6 +1,14 @@
-# Client Production v22 — 30 noiembrie 2026
+# Client Production · Release B v23 · 1 December 2026
 
-Pentru checkpointurile Client Production folosește [registrul central al destinațiilor de backup](../BACKUP-RESTORE.md#official-backup-locations).
+Both services serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. API `a6419a97-382d-43da-a4ce-a1b6629eb39b`, Web `e210f16f-1382-49b2-8c06-2a5d342fdf12`, Barrels Hub PWA build `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. LEGACY v23, ledger 1–23, TLS verify-full, photos and Push delivery, private Storage. Android 11/11 and iPhone 11/11 passed. PWA update, session continuity and normal reopen passed. Automatic rollback handoff in an already-open PWA tab remains NOT OBSERVED. Apply rule 14 and limit claims to the reported actions.
+
+The real pre-v23 checkpoint independently restored 65 datasets and all 35 private objects at the 12:53:44 Bucharest cutoff. The archive is 20,430,177 bytes, SHA-256 `9ccf28cc9a83d288ce60e35cfdfb2927a52ef3aa8acdfb0934b46a0c6a260858`. API downtime was 18 min 49 s. Web returned HTTP 200 on 313 of 314 samples, with one sample reporting no HTTP status. Effective recovery and writer guard deadlines still govern. [Client Production release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/CLIENT-RELEASE-B-v23.md) · [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
+# Client Production v22 — 30 noiembrie 2026
 
 Schema instalată este LEGACY v22, ledger 1–22. API și Web rulează commitul `c124459427a4f4f148cac948caa062fd93e7811c`. Verificarea standard folosește datele existente.
 
@@ -15,8 +23,6 @@ Client Production este un mediu operațional protejat. După release se verific�
 În Client Production sunt interzise conturile QA, locațiile, diviziile, apartenențele și ariile de management fictive, taskurile, sesizările, aprobările, conversațiile, comentariile, fotografiile, atașamentele, notificările Inbox și Push de test și orice alte date fictive. Sunt interzise modificarea datelor reale pentru testare, experimentele tehnice și automatizările care produc scrieri operaționale. Testele cu scrieri se execută în Development/Test, în Commercial fără clienți activi sau într-un laborator izolat.
 
 Fiecare excepție necesită aprobarea distinctă, explicită și prealabilă a Product Owner, separat de autorizarea release-ului. Dacă au fost create accidental date QA, executorul oprește imediat scrierile, raportează exact înregistrările și efectele și solicită autorizarea remedierii. Înregistrările și auditul se păstrează. Nu se șterge nimic automat.
-
-Aplică la următorul release Client Production cele opt verificări obligatorii consemnate după Commercial v23. [Checklistul de pregătire, recovery și reconciliere](../RELEASE-ROLLBACK.md#mandatory-checks-for-the-next-client-production-release)
 
 ## Istoric documentar până la 29 noiembrie 2026
 
@@ -181,3 +187,8 @@ Canonical merge [f4bcf5efcef2fb9b3cee216b54d500d7170da85d](https://github.com/Bo
 Barrels Hub now serves Web `28688753ca37753cec33ba544311db09867b3d61`, deployment `8cbe0415-b7fa-44b5-99c5-3c1b67453b27`. API remains `c124459427a4f4f148cac948caa062fd93e7811c` on `ae4f0f8c-8e50-4f87-a71c-430840427aa8`. LEGACY v22 and ledger 1–22 were confirmed. All 59 Web probes returned HTTP 200. The served Inbox calendar and installation control passed in an isolated browser replay with synthetic data. Client verification made no operational writes. Physical Release A acceptance is pending. Prior recoverable Web deployment `5b516b59-01cb-48a8-9130-822600035d08`.
 
 [Installed SHAs and Railway deployments](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/INSTANCE-REGISTRY.md#release-a-web-deployments) · [Technical and device verification](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/PROJECT-CURRENT-STATE.md#release-a-mobile-ux-and-pwa) · [Prior images](https://github.com/BogdanCruceru/barrels-hub/blob/dd96d77c50714b7419a2a8f5f4b9a0ab9763c651/docs/RELEASE-ROLLBACK.md#release-a-web-rollback)
+
+
+## Backup operations on 30 November 2026
+
+The official per-instance Google Drive backup folder names and verified Windows paths are maintained in the project source BACKUP-RESTORE.md (repository path docs/BACKUP-RESTORE.md). Use the entry for this instance. Private links and credentials belong in protected operator configuration.

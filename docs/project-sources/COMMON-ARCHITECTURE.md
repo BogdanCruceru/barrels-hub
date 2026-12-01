@@ -1,3 +1,11 @@
+# Release B v23 · Shared architecture · 1 December 2026
+
+Informări uses `communications`, `communication_participants`, `communication_messages` and `communication_media` under RLS on LEGACY v23. The API publishes messages, recipients, media links and notification intents atomically. Each deployment uses its own private bucket. The PDF patch inspects structure with bounded qpdf execution, keeps accepted original bytes and serves private downloads. Compact Chat preserves profile branding and navigation. Notification navigation protects local drafts and unresolved writes. PWA updates still coordinate a safe switch across windows. Informări stay outside Rapoarte. Voice is deferred. [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md) · [System design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#informări-în-release-b)
+
+## Earlier Project Source preserved in full
+
+The dated records below retain their original scope. Use the release revision above for the accepted v23 baseline.
+
 # Client Production v22 — 30 November 2026
 
 The three v22 deployments remain isolated. Client kept its two functioning S3 keys. During its protected migration window, the verified provider Storage write paths were covered by PostgreSQL locks, native API drain, PUT expiry and reconciliation of transfers. Private objects were captured by conditional reads and validated individually, including the zero-byte marker. Existing keys and read-only backup tooling alone do not exclude other writers. [Client writer protection and recovery](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#client-writer-guard-and-checkpoint-custody)

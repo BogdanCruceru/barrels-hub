@@ -1,5 +1,7 @@
 # Report & Track Commercial · Release B v23
 
+Commercial physical acceptance closed at **36/36 PASS**. Its verified pre-v23 checkpoint restored 64 PostgreSQL datasets and four private objects. The [cross-instance record](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) combines the three separate acceptance and recovery results.
+
 ## Preflight on 1 December 2026
 
 Commercial's Release A baseline was LEGACY v22 with consecutive ledger entries 1–22. Direct API liveness and readiness, proxied readiness and the branded Web page returned HTTP 200.

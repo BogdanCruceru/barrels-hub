@@ -1,8 +1,21 @@
 # Barrel Hub operational state
 
+## Release B v23 across all three instances
+
+On 1 December 2026 the Product Owner closed physical acceptance across all three instances. Each remains on LEGACY v23 with consecutive ledger entries 1–23. The 118 checks are cumulative across devices and release stages. The recovery counts below are from each instance's independent pre-v23 restore.
+
+| Instance | Android | iPhone | Physical total | PostgreSQL datasets | Private objects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development/Test | 30/30 | 30/30 | 60/60 PASS | 64/64 | 28/28 |
+| Commercial | 18/18 | 18/18 | 36/36 PASS | 64/64 | 4/4 |
+| Client Production | 11/11 | 11/11 | 22/22 PASS | 65/65 | 35/35 |
+| **Total** | **59/59** | **59/59** | **118/118 PASS** | **193/193** | **67/67** |
+
+Informări, the PDF security patch, notification navigation guard and Compact Mobile Chat are installed. Informări stay outside Rapoarte. Voice is deferred. Client Production passed PWA update, session continuity and normal reopen on both devices. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Rule 14 governs further Client verification. [Installed deployments](INSTANCE-REGISTRY.md#release-b-v23-final-baseline) · [Feature and evidence record](RELEASE-B-INFORMARI-v23.md) · [Recovery points](BACKUP-RESTORE.md#release-b-v23-recovery-points)
+
 ## Client Production Release B v23 on 1 December 2026
 
-Client Production serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. The independent Google Drive checkpoint restored 65 PostgreSQL datasets and all 35 private objects. Historical data matched after COMMIT. Photos and Push delivery remain enabled. API readiness returned 200 on both routes and the PWA shell and worker matched. Physical acceptance on Android and iPhone is pending. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
+Client Production serves Release B on LEGACY v23, ledger 1–23. Both Railway deployments passed on `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. The independent Google Drive checkpoint restored 65 PostgreSQL datasets and all 35 private objects. Historical data matched after COMMIT. Photos and Push delivery remain enabled. API readiness returned 200 on both routes and the PWA shell and worker matched. The Product Owner accepted Android 11/11 and iPhone 11/11. [Release and recovery record](CLIENT-RELEASE-B-v23.md) · [Installed deployments](INSTANCE-REGISTRY.md#client-production-release-b-v23-on-1-december-2026)
 
 ## Commercial Release B v23 on 1 December 2026
 
@@ -42,7 +55,7 @@ On 30 November 2026, Release A reached Development/Test, Report & Track Commerci
 | --- | --- | --- |
 | Development/Test | 517 distinct Web tests, 20/20 responsive cases and both branded builds passed. In an authenticated hosted manager session, Create and Inbox at 320 px showed seven date columns, hours, minutes and OK. Cancel preserved the confirmed value. An existing Chrome window updated automatically and retained its session. All 33 Web probes returned HTTP 200. | Product Owner confirmed 8/8 on Android and iPhone. |
 | Commercial | 127 focused tests passed. The approved promotion preserved the transparent Report & Track header logo. JS, CSS, manifest, worker and API live/ready returned 200. All 65 Web probes returned 200. | Product Owner confirmed 5/5 on Android and 5/5 on iPhone during the [v23 close-out](COMMERCIAL-RELEASE-B-v23.md#physical-acceptance-after-technical-verification). |
-| Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | Physical Release A acceptance pending. |
+| Client Production | 123 focused tests passed. The approved promotion preserved the Client shell. JS, CSS, manifest, worker and API live/ready returned 200. All 59 Web probes returned 200. Standard checks followed rule 14. | The calendar, deadline picker, PWA and navigation passed on both platforms during the [v23 close-out](CLIENT-RELEASE-B-v23.md#physical-acceptance). |
 
 Each promotion applied the same seven-file Web diff, Git patch ID `44c6c069f7265559c456e0382d989b6288960011`. Typecheck and production build passed for each target. Chrome ran Create at 360 px and Inbox at 320 px on both local candidates. After each deployment, a separate check of the actual served assets exercised the 320 px Inbox calendar and the installation control on loopback with synthetic data. No application login or operational writes were used for these checks on the two destination instances. Anonymous observation windows saw the served build change. Neither recorded its original tab switching builds during the observation interval. [PWA verification](PWA-AUTOMATIC-UPDATES.md#release-a-installation-and-update-observation)
 
