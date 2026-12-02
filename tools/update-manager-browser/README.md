@@ -2,7 +2,7 @@
 
 ## Phase 3 synthetic catalog
 
-The [Phase 3.1 review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) covers the read-only CSS scenarios. The [Phase 3.2–3.3 laboratory guide](../../docs/RELEASE-RECOVERY-PHASE3.2-3.3.md) covers static presentation, simulated installation, reconciliation and verified rollback of a synthetic Web artifact. The existing operational launcher uses its separate execution path.
+The [Phase 3.1 review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) covers the read-only CSS scenarios. The [Phase 3.2–3.3 laboratory guide](../../docs/RELEASE-RECOVERY-PHASE3.2-3.3.md) covers static presentation, simulated installation, reconciliation and verified rollback of a synthetic Web artifact. The existing operational launcher uses its separate execution path. [Phase 3.4C](../../docs/RELEASE-RECOVERY-PHASE3.4C.md) connects Development/Test passive CSS catalog offers to the existing Web verification flow. Catalog execution remains disabled outside the sealed simulator.
 
 The [Phase 3.4A readiness guide](../../docs/RELEASE-RECOVERY-PHASE3.4A.md) covers the fixed GitHub catalog reader, existing SQLite schema with an isolated laboratory journal, restart tests, the real Report & Track Web build probe, and Desktop candidate packaging.
 

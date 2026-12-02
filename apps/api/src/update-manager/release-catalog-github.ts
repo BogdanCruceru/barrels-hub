@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { assessGitHubResponses, readGitHubApiJson } from "./github-candidate";
+import { assessGitHubResponses, readGitHubApiJson, withLocalGitHubReader } from "./github-candidate";
 import { catalogLocation, type SyntheticCatalogSources } from "./release-catalog";
 import { obj, sha, text } from "./validator";
 
@@ -58,7 +58,13 @@ export function createGitHubCatalogReader(readJson: ReadJson, now = Date.now): S
   };
 }
 
-/** For a future explicitly authorized read-only caller. No ambient credentials are loaded. */
+/** The operational dashboard invokes this read-only adapter for its fixed catalog. */
+export const readLocalGitHubCatalog: SyntheticCatalogSources["readCatalog"] = async location => {
+  try { return await withLocalGitHubReader(get => createGitHubCatalogReader(get)(location)); }
+  catch { return null; }
+};
+
+/** An explicitly supplied credential is used only for the fixed catalog. */
 export function gitHubCatalogReader(token: string): SyntheticCatalogSources["readCatalog"] {
   return createGitHubCatalogReader((path, limit) => readGitHubApiJson(path, token, limit));
 }

@@ -207,6 +207,11 @@ export function readGitHubApiJson(path: string, token: string, maxBytes = 131072
     req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); req.end();
   });
 }
+/** Reuse the local GitHub reader without passing its credential to callers. */
+export async function withLocalGitHubReader<T>(read: (get: (path: string, limit?: number) => Promise<unknown>) => Promise<T>): Promise<T> {
+  const token = await credential();
+  return read((path, limit) => readGitHubApiJson(path, token, limit));
+}
 const api = readGitHubApiJson;
 
 async function apiRequestForSource(apiSha: string, candidate: string, token: string, valid: () => boolean): Promise<unknown> {

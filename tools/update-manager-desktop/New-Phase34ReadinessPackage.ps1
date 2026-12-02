@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)][string]$PackagePath
+    [Parameter(Mandatory = $true)][string]$PackagePath,
+    [switch]$OperationalCandidate
 )
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -28,6 +29,11 @@ $files = @(
     'tools/update-manager-desktop/Verify-Package.ps1',
     'docs/RELEASE-RECOVERY-PHASE3.4A.md'
 )
+$guide = 'docs/RELEASE-RECOVERY-PHASE3.4A.md'
+if ($OperationalCandidate) {
+    $guide = 'docs/RELEASE-RECOVERY-PHASE3.4C.md'
+    $files += @('tools/update-manager-browser/launcher.cjs', 'tools/update-manager-browser/launcher-graphical.cjs', $guide)
+}
 New-Item -ItemType Directory -Path $root | Out-Null
 foreach ($file in $files) {
     $target = Join-Path $root $file
@@ -48,11 +54,13 @@ New-Item -ItemType Directory -Path (Join-Path $checker 'lib') | Out-Null
 foreach ($file in @('package.json', 'LICENSE.txt', 'ThirdPartyNoticeText.txt', 'lib/typescript.js')) {
     Copy-Item -LiteralPath (Join-Path $typescript $file) -Destination (Join-Path $checker $file)
 }
-node (Join-Path $PSScriptRoot 'copy-preview-runtime.cjs') $api (Split-Path $checker -Parent)
+$runtimeArgs = @($api, (Split-Path $checker -Parent))
+if ($OperationalCandidate) { $runtimeArgs += '--graphical' }
+node (Join-Path $PSScriptRoot 'copy-preview-runtime.cjs') @runtimeArgs
 if ($LASTEXITCODE -ne 0) { throw 'Candidate runtime dependencies incomplete' }
 
 $archive = Join-Path $root 'candidate-source.zip'
-git -C $repository archive --format=zip --output=$archive $commit apps/api packages/contracts tools/update-manager-browser tools/update-manager-desktop docs/RELEASE-RECOVERY-PHASE3.4A.md package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
+git -C $repository archive --format=zip --output=$archive $commit apps/api packages/contracts tools/update-manager-browser tools/update-manager-desktop $guide package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
 if ($LASTEXITCODE -ne 0) { throw 'Candidate Git archive failed' }
 
 $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -64,7 +72,7 @@ $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object Ful
 $metadata = [ordered]@{
     schema = 1
     commit = $commit
-    mode = 'CANDIDATE_PREVIEW_ONLY'
+    mode = if ($OperationalCandidate) { 'CANDIDATE_OPERATIONAL_CATALOG_READ_ONLY' } else { 'CANDIDATE_PREVIEW_ONLY' }
     authorizedToDeploy = $false
     nodeVersion = $nodeVersion
     files = $inventory

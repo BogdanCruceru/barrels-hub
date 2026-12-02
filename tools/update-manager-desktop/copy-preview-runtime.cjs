@@ -18,7 +18,7 @@ function resolvePackage(name, from) {
   }
 }
 
-function copyRuntime(source, target) {
+function copyRuntime(source, target, graphical) {
   const top = { directory: target, installed: new Map(), parent: null };
   const expand = [];
   function install(name, from, level) {
@@ -38,7 +38,9 @@ function copyRuntime(source, target) {
   }
 
   // The shared dashboard eagerly loads its Commercial controller even in preview.
-  for (const name of ["pg", "@nestjs/config", "@nestjs/common", "reflect-metadata", "rxjs"]) install(name, source, top);
+  const packages = ["pg", "@nestjs/config", "@nestjs/common", "reflect-metadata", "rxjs"];
+  if (graphical) packages.push("playwright-core");
+  for (const name of packages) install(name, source, top);
   for (const { dir, child } of expand) {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     for (const dep of Object.keys(manifest.dependencies ?? {})) install(dep, dir, child);
@@ -49,5 +51,7 @@ function copyRuntime(source, target) {
   console.log("Pinned Desktop runtime packages: " + expand.length);
 }
 
-if (process.argv.length !== 4) throw Error("DESKTOP_RUNTIME_ARGUMENTS_INVALID");
-copyRuntime(path.resolve(process.argv[2]), path.resolve(process.argv[3]));
+const [, , source, target, mode] = process.argv;
+if (!source || !target || process.argv.length > 5 || mode !== undefined && mode !== "--graphical")
+  throw Error("DESKTOP_RUNTIME_ARGUMENTS_INVALID");
+copyRuntime(path.resolve(source), path.resolve(target), mode === "--graphical");

@@ -17,6 +17,8 @@ import { requestClientIphoneApplicationSession, revokePersistentClientApplicatio
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createLocalStatusServer } from "./local-status-server";
+import { createOperationalReleaseCatalog } from "./operational-release-catalog";
+import { readLocalGitHubCatalog } from "./release-catalog-github";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
 import { createBrowserOAuth, createPersistentBrowserOAuth } from "./browser-oauth";
@@ -93,7 +95,8 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
     credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
     recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
   const desktopPin = pin?.strong && apiRuntime && options?.apiExecutionEnabled ? { ...pin, nativeApiDesktop: true as const } : pin;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
+    createOperationalReleaseCatalog(readLocalGitHubCatalog));
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
   const server = createBrowserDashboard(passphrase, html, pin, options);

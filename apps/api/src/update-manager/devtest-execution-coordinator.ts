@@ -64,7 +64,7 @@ export function reconcileDevtestResults(api: Awaited<ReturnType<typeof exerciseE
   return { disposition, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
 
-type WebOnlyInput = Input & { expectedApiSha: unknown; expectedWebSha: unknown };
+type WebOnlyInput = Input & { expectedApiSha: unknown; expectedWebSha: unknown; catalogDigest?: string };
 const fullSha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 type ReconciliationBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
 type ReconciliationSnapshot = { targetId: string; candidateSha: string; apiSha: string; apiId: string; webSha: string; webId: string; providerId: string | null; providerDisposition: string; corroboratedWebBaseline: { sha: string; id: string } | null; smokeValid: boolean; authenticatedSmokeValid: boolean; stable: boolean; validUntil: number; observedAt: string };
@@ -189,7 +189,7 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
     // Re-observation times can change; the approved operation and recovery snapshot cannot.
     // Each provider proof is independently checked for freshness above on every call.
     const bound = { action: shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY", repository: "BogdanCruceru/barrels-hub", targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: input.candidateSha, expectedApiSha: input.expectedApiSha, expectedWebSha: input.expectedWebSha, selection, githubRef: gh!.ref, apiDeploymentId: rail!.services.api.id, webDeploymentId: rail!.services.web.id, recoveryDigest: recovery.evidenceDigest, storageExclusion: acceptedStorageExclusion ? { scope: "DEVTEST_17_DISPOSABLE_OBJECTS" } : null };
-    evidenceHash = createHash("sha256").update(JSON.stringify(bound)).digest("hex");
+    evidenceHash = createHash("sha256").update(JSON.stringify(input.catalogDigest === undefined ? bound : { ...bound, catalogDigest: input.catalogDigest })).digest("hex");
   }
   const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
   // The approved identity can outlive one observation only because every call
@@ -303,6 +303,7 @@ export async function exerciseDevtestWebOnly(input: WebOnlyInput, journal: Devte
 /** Disabled by default; a separate, session-bound capability is consumed exactly once. */
 export async function executeDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh, credentials: () => Promise<string>, confirmation?: unknown, options?: { enabled: boolean; fake?: unknown; clientIphone?: true;commercialIphone?:true }) {
   if (!options?.enabled) return blockedWeb("REAL_EXECUTOR_DISABLED");
+  if (input.catalogDigest !== undefined && (!isExactShaHttpTestDouble(options.fake) || !journal?.isCatalogLaboratory())) return blockedWeb("CATALOG_EXECUTION_DISABLED");
   if (options.fake !== undefined && !isExactShaHttpTestDouble(options.fake)) return blockedWeb("TRANSPORT_DISABLED");
   // Client live opt-in is separate and limited to the approved iPhone pair.
   // Fresh trusted policy proof is still mandatory before the durable fence.

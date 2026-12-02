@@ -359,6 +359,7 @@ export class DevtestApprovalStore {
     const baseline = row && { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
     return baseline && validBaseline(baseline) ? baseline : null;
   }
+  isCatalogLaboratory() { return this.laboratory; }
   readCatalogLaboratoryState() {
     if (!this.laboratory) throw Error("LAB_JOURNAL_REQUIRED");
     const row = this.db.prepare("SELECT attempts.id, attempts.created_at, web_dispatches.dispatch_at, web_dispatches.provider_deployment_id FROM attempts LEFT JOIN web_dispatches ON attempts.id=web_dispatches.attempt_id ORDER BY attempts.rowid DESC LIMIT 1").get();

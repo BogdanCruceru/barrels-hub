@@ -63,7 +63,7 @@ const isFreshTarget = (value: TargetObservation | null, now: number): value is T
   Number.isSafeInteger(value.expiresAt) && value.observedAt <= now && now < value.expiresAt &&
   value.expiresAt - value.observedAt <= 30_000;
 
-function webManifest(manifest: ReleaseManifest): boolean {
+export function webManifest(manifest: ReleaseManifest): boolean {
   const { baseline, candidate, rollback, serviceRefs } = manifest;
   return manifest.updateClass === "WEB_ONLY" && manifest.compatibilityProfile === "WEB_REVIEW_V1" &&
     manifest.recoveryProfile === "WEB_IMAGE_V1" && manifest.affectedServices.length === 1 &&
@@ -122,7 +122,7 @@ function syntheticCompatibility(manifest: ReleaseManifest, proof: CandidateObser
     compatibility.authenticity === "DECLARED" && compatibility.declaredOutcome === "PASS";
 }
 
-function parseCatalog(blob: CatalogBlob | null) {
+export function parseCatalog(blob: CatalogBlob | null) {
   if (!blob || blob.repository !== repository || blob.ref !== catalogLocation.ref || blob.path !== catalogLocation.path || !text(blob.revision, sha) ||
     typeof blob.contents !== "string" || Buffer.byteLength(blob.contents, "utf8") > 1024 * 1024) return null;
   let input: unknown;

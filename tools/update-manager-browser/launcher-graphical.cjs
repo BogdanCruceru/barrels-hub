@@ -66,5 +66,14 @@ function showStartupError() {
   spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: 'ignore' });
 }
 
-if (require.main === module) runGraphical().catch(() => { showStartupError(); process.exitCode = 1; });
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (!args.length || args.length === 1 && args[0] === '--candidate-bundle') {
+    const packaged = args.length === 1;
+    const candidateEntry = path.join(root, 'apps/api/dist/update-manager/browser-dashboard.js');
+    runGraphical(packaged ? { buildDashboard: () => candidateEntry } : {}).catch(() => {
+      showStartupError(); process.exitCode = 1;
+    });
+  } else process.exitCode = 1;
+}
 module.exports = { runGraphical };
