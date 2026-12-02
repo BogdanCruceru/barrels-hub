@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
+import { catalogTarget, validOfferId, type CatalogBindings, type SyntheticReleaseCatalog } from "./release-catalog";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
@@ -51,7 +52,8 @@ export type DevtestMigrationHooks = {
 export type LiveOptions = { apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions, catalogPreview?: SyntheticReleaseCatalog) {
+  if (catalogPreview && (oauth || pin || writeCredentialProvider || liveOptions)) throw Error("SYNTHETIC_CATALOG_ONLY");
   if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   const lifetime = pin?.strong === true && pin.nativeApiDesktop === true && liveOptions?.apiRuntime
@@ -65,7 +67,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   const readApiOperations = liveOptions?.apiPendingReader??readDefaultApiPendingOperations;
   const apiController = liveOptions?.apiRuntime ? new ApiReleaseController({runtime:liveOptions.apiRuntime,
     store:()=>store??=storeFactory(),read:readApiOperations}) : undefined;
-  const dashboardHtml=apiController?html.replace('<html','<html data-api-release-supported="true"'):html;
+  const dashboardHtml = catalogPreview ? html.replace('<html', '<html data-release-catalog-preview="true"') :
+    apiController ? html.replace('<html', '<html data-api-release-supported="true"') : html;
+  const catalogSelection = new WeakMap<Session, { version: string; bindings: CatalogBindings | null }>();
   // A project credential is requested only for an explicit live review.
   // Live configuration is target-bound and still needs a separate,
   // short-lived operator confirmation and all coordinator gates.
@@ -210,10 +214,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
     if (req.url === "/") {
-      if (!(site === "none" || (pin && site === "same-origin")) || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
-      if (pin && session && Date.now() >= session.expires) invalidate();
+      if (!(site === "none" || ((pin || catalogPreview) && site === "same-origin")) || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
+      if ((pin || catalogPreview) && session && Date.now() >= session.expires) invalidate();
       const navigationCookie = /^um_session=([a-f0-9]{64})$/.exec(req.headers.cookie ?? "");
-      if (pin && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
+      if ((pin || catalogPreview) && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
       if (pin && (pinConsumed || Date.now() >= pin.expiresAt)) return send(res, 403, "PIN_EXPIRED");
       if (pin && lockedUntil && Date.now() >= lockedUntil) { failures = 0; lockedUntil = 0; }
       if (failures >= 5) return send(res, 403, "LOGIN_RATE_LIMITED");
@@ -235,6 +239,38 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+
+    if (catalogPreview) {
+      // The preview uses the same local session. Only these read-only routes are reachable.
+      const owner = session;
+      const valid = () => session === owner && Date.now() < owner.expires;
+      const json = (body: unknown) => send(res, 200, JSON.stringify(body), "application/json; charset=utf-8");
+      if (req.method !== "GET") return send(res, 405, "SYNTHETIC_CATALOG_READ_ONLY");
+      if (req.url === "/release-candidate-refs/" + catalogTarget) {
+        const view: { version: string; bindings: CatalogBindings | null } = {
+          version: '"' + randomBytes(16).toString("hex") + '"', bindings: null,
+        };
+        catalogSelection.set(owner, view);
+        const listing = await catalogPreview.list();
+        if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+        if (catalogSelection.get(owner) !== view) return send(res, 409, "CATALOG_CHANGED");
+        view.bindings = listing.bindings;
+        return json({ ...listing.body, selectionVersion: view.version });
+      }
+      const offerId = /^\/release-catalog-offer\/([^/]+)$/.exec(req.url ?? "")?.[1];
+      if (validOfferId(offerId)) {
+        const view = catalogSelection.get(owner);
+        if (!view?.bindings || req.headers["if-match"] !== view.version) return send(res, 412, "CATALOG_CHANGED");
+        const selection = await catalogPreview.select(offerId, view.bindings.get(offerId));
+        if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+        if (catalogSelection.get(owner) !== view) return send(res, 412, "CATALOG_CHANGED");
+        return json(selection);
+      }
+      if (req.url === "/devtest-pending") {
+        try { return json(catalogPreview.pending()); } catch { return send(res, 503, "OBSERVATION_UNAVAILABLE"); }
+      }
+      return send(res, 404, "SYNTHETIC_CATALOG_ONLY");
+    }
     const operationProgress = /^\/operation-progress\/(web|api)\?id=([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(req.url??'');
     if(operationProgress&&req.method==='GET'){
       const [,role,id]=operationProgress,owner=session;

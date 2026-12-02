@@ -1,5 +1,9 @@
 # Browser dashboard candidate
 
+## Phase 3.1 synthetic catalog
+
+The [local catalog review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) shows how to open the existing selector with two simulated Development/Test Web-only offers. This preview has no installation action.
+
 ## Native automatic Desktop delivered — 2026-11-17
 
 The native Desktop delivery is recorded in [the installation history](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md). See the [Commercial handoff](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed) for the later retirement and dispatch-only continuation. For Desktop rollback, use the preceding launcher with the current journal and credentials.

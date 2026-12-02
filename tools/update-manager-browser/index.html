@@ -50,6 +50,7 @@
 </details>
 <script>
 (() => {
+  if (document.documentElement.dataset.releaseCatalogPreview === 'true') return;
   const targets = [['development-test','Development/Test'],['client-production','Client Production'],['commercial','Commercial']];
   const area = document.getElementById('instances');
   const text = (parent, tag, value) => { const e=document.createElement(tag); e.textContent=value; parent.appendChild(e); return e; };
@@ -392,6 +393,108 @@
   const read = async (path, signal) => {
     try { const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal}); return response.ok ? await response.json() : null; } catch { return null; }
   };
+
+  if (document.documentElement.dataset.releaseCatalogPreview === 'true') {
+    const targetId = 'development-test';
+    const labels = {
+      READY:'Dovezi sintetice verificate pentru ofertă.',
+      MANIFEST_INVALID:'Manifestul lipsește sau este nevalid.',
+      WRONG_TARGET:'Oferta aparține altei instanțe.',
+      PROFILE_UNSUPPORTED:'Profilul nu este disponibil în catalog.',
+      BASELINE_INCOMPATIBLE:'Versiunile active diferă de baseline.',
+      EVIDENCE_MISSING:'Lipsesc dovezile de compatibilitate.',
+      EVIDENCE_INSUFFICIENT_OR_EXPIRED:'Dovezile sunt insuficiente sau au expirat.',
+      ACTIVE_UNCONFIRMED:'Versiunea este activă, dar instalarea nu este confirmată.',
+      OPERATION_UNRESOLVED:'Există o operațiune anterioară nerezolvată.',
+      OBSERVATION_UNAVAILABLE:'Starea simulată nu poate fi confirmată.',
+      CATALOG_CHANGED:'Catalogul s-a schimbat. Reîncarcă pagina și selectează din nou oferta.',
+      NOT_IN_CATALOG:'Oferta nu mai este disponibilă.',
+    };
+    const catalogReply = value => value?.simulated === true && value.authorizedToDeploy === false &&
+      value.liveEligibility === 'NOT_EVALUATED' && value.execution === 'NOT_EXECUTED';
+    const offerId = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{1,63}$/.test(value);
+    let offers = [], selectionVersion, selectionGeneration = 0;
+    $('operator-connection').textContent = 'Catalog sintetic · instalare dezactivată';
+    $('advanced').hidden = oneClick.hidden = true;
+    oneClick.before(verify);
+    verify.classList.add('primary');
+    verify.textContent = 'Verifică oferta';
+    for (const option of [...target.options]) if (option.value !== targetId) option.remove();
+    target.value = targetId;
+    target.disabled = true;
+    updates.replaceChildren();
+    add(updates,'option','Alege o ofertă').value = '';
+    empty.textContent = 'Se încarcă ofertele din catalog…';
+    const show = message => {
+      oneResult.replaceChildren();
+      add(oneResult,'p',message);
+      oneResult.hidden = false;
+    };
+    const selectedOffer = () => offers.find(item => item.id === updates.value && item.reason === 'READY');
+    async function readOffer(id) {
+      try {
+        const response = await fetch('/release-catalog-offer/' + encodeURIComponent(id), {
+          credentials:'same-origin', cache:'no-store', headers:{ 'If-Match':selectionVersion },
+        });
+        if (response.status === 412) return { changed:true };
+        return response.ok ? await response.json() : null;
+      } catch { return null; }
+    }
+    updates.addEventListener('change', () => {
+      selectionGeneration++;
+      oneResult.hidden = true;
+      verify.disabled = !selectedOffer();
+    });
+    verify.addEventListener('click', async () => {
+      const offer = selectedOffer();
+      if (!offer || verify.disabled) return;
+      const request = ++selectionGeneration;
+      verify.disabled = true;
+      const selection = await readOffer(offer.id);
+      if (request !== selectionGeneration) return;
+      if (selection?.changed === true) return show(labels.CATALOG_CHANGED);
+      if (!catalogReply(selection) || selection.id !== offer.id || !Object.hasOwn(labels, selection.reason)) {
+        show('Oferta nu poate fi verificată. Reîncarcă pagina pentru o citire nouă.');
+        return;
+      }
+      if (selection.reason !== 'READY') return show(labels[selection.reason]);
+      if (!sha(selection.sha) || !/^[a-f0-9]{64}$/.test(selection.manifestDigest)) return show('Dovezile ofertei sunt incomplete.');
+      show(labels.READY);
+      add(oneResult,'p','SHA Web ' + selection.sha).className = 'sha';
+      add(oneResult,'p','Digest manifest ' + selection.manifestDigest).className = 'sha';
+      verify.disabled = false;
+    });
+    void read('/release-candidate-refs/' + targetId).then(data => {
+      if (!catalogReply(data) || data.status !== 'AVAILABLE' || data.instanceId !== targetId || !Array.isArray(data.offers) ||
+        typeof data.selectionVersion !== 'string' || !/^"[a-f0-9]{32}"$/.test(data.selectionVersion)) {
+        empty.textContent = 'Catalogul sintetic nu este disponibil.';
+        return;
+      }
+      selectionVersion = data.selectionVersion;
+      offers = data.offers.filter(item => item && offerId(item.id) && typeof item.title === 'string');
+      const visible = offers.filter(item => item.reason !== 'INSTALLED');
+      for (const item of visible) {
+        const option = add(updates,'option',item.reason === 'READY' ? item.title : item.title + ' — ' + (labels[item.reason] || 'Ofertă indisponibilă.'));
+        option.value = item.id;
+        option.disabled = item.reason !== 'READY';
+      }
+      updates.disabled = !visible.length;
+      empty.textContent = visible.length ? 'Selectează o ofertă pentru verificare locală.' :
+        offers.length ? 'Ofertele din catalog sunt deja instalate în simulare.' : 'Catalogul nu conține oferte.';
+    });
+    void read('/devtest-pending').then(data => {
+      if (!catalogReply(data) || !['AVAILABLE','NO_JOURNAL'].includes(data.status) || !Array.isArray(data.operations)) {
+        add(oneRecovery,'p','Starea operațiunilor anterioare nu poate fi confirmată.');
+      } else if (data.operations.some(item => item && (item.targetId || targetId) === targetId &&
+        ['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state))) {
+        add(oneRecovery,'p','Development/Test: o actualizare anterioară necesită reconciliere.');
+      } else if (data.operations.some(item => item && (item.targetId || targetId) === targetId && item.state === 'PREPARED_NOT_EXECUTED')) {
+        add(oneRecovery,'p','Development/Test: există o operațiune pregătită anterior.');
+      }
+      oneRecovery.hidden = !oneRecovery.childElementCount;
+    });
+    return;
+  }
   const credentialPrefix = () => target.value==='commercial'?'/commercial-project-credential/':target.value === 'client-production' ? '/client-project-credential/' : '/devtest-project-credential/';
   const appSessionPrefix = () => target.value==='commercial'?'/commercial-app-session/':target.value === 'client-production' ? '/client-app-session/' : '/devtest-app-session/';
   $('devtest-session-revoke').addEventListener('click',async()=>{
