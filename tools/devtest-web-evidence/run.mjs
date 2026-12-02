@@ -5,6 +5,15 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
 const pilotRef = 'refs/heads/codex/devtest-css-pilot';
+const isolatedPhases = [
+  'docker-preflight', 'trusted-toolchain', 'temporary-postgres-image', 'postgres-isolation',
+  'web-vitest-build', 'api-postgres-tests', 'real-api-fixture', 'real-browser-probe',
+];
+
+export function isolatedFailurePhase(error) {
+  const phase = /^ISOLATED_CHECK_FAILED:([a-z-]+):/.exec(error?.message)?.[1];
+  return isolatedPhases.includes(phase) ? phase : 'unclassified';
+}
 
 export function approvedCandidateRef(policy, env) {
   const ref = env.EXPECTED_CANDIDATE_REF ?? policy.candidateRef;
@@ -66,10 +75,10 @@ export async function main() {
     const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     mkdirSync('evidence', { recursive: true });
     writeFileSync('evidence/report.json', JSON.stringify({ payload, digest }) + '\n', { flag: 'wx' });
-  } catch {
+  } catch (error) {
     // Never relay untrusted container stdout/stderr, which could contain source,
     // fixture credentials, terminal control sequences or Actions commands.
-    console.error('ISOLATED_COMPATIBILITY_FAILED — no success report produced');
+    console.error('ISOLATED_COMPATIBILITY_FAILED:' + isolatedFailurePhase(error));
     process.exitCode = 1;
   }
 }

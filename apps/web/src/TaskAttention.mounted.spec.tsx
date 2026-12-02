@@ -7,6 +7,7 @@ import type {
   TaskDto,
 } from "@barrels/contracts";
 import { TaskAttention } from "./TaskAttention";
+import { RequestsPage } from "./RequestsPage";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -19,9 +20,15 @@ import {
 const api = vi.hoisted(() => ({
   listManagerialWorkload: vi.fn(),
   listTaskAssignmentNotifications: vi.fn(),
+  listInbox: vi.fn(),
+  listManagerNotifications: vi.fn(),
+  listJustificationNotifications: vi.fn(),
+  getAttentionOverview: vi.fn(),
 }));
-vi.mock("./api", () => api);
-vi.mock("./auth", () => ({ useAuth: () => ({ token: "synthetic" }) }));
+vi.mock("./api", async importOriginal => ({ ...(await importOriginal<typeof import("./api")>()), ...api }));
+vi.mock("./auth", () => ({
+  useAuth: () => ({ token: "synthetic", principal: { userId: "actor", roles: ["STAFF"], locationIds: ["location"] } }),
+}));
 const task: TaskDto = {
   id: "task",
   code: "BT-SYNTHETIC",
@@ -59,6 +66,10 @@ beforeEach(() => {
   reset = enableReactActEnvironment();
   api.listManagerialWorkload.mockResolvedValue([item]);
   api.listTaskAssignmentNotifications.mockResolvedValue([notice]);
+  api.listInbox.mockResolvedValue([]);
+  api.listManagerNotifications.mockResolvedValue([]);
+  api.listJustificationNotifications.mockResolvedValue([]);
+  api.getAttentionOverview.mockResolvedValue({ tasks: [], taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0 });
   window.matchMedia = vi
     .fn()
     .mockImplementation(() => ({
@@ -89,7 +100,7 @@ function page(workload = true, token = "synthetic") {
   return (
     <MemoryRouter>
       <Routes>
-        <Route path="/" element={<TaskAttention token={token} workload={workload} />} />
+        <Route path="/" element={workload ? <TaskAttention token={token} /> : <RequestsPage inbox />} />
         <Route path="/tasks" element={<Destination />} />
       </Routes>
     </MemoryRouter>
@@ -179,13 +190,13 @@ describe("authorized attention views", () => {
   it("rechecks current authorization before following a notification", async () => {
     await render(false);
     api.listTaskAssignmentNotifications.mockResolvedValue([]);
-    await dispatchClick(mounted!.container.querySelector("button")!);
+    await dispatchClick([...mounted!.container.querySelectorAll("button")].find(item => item.textContent === "Deschide taskul")!);
     expect(mounted!.container.textContent).not.toContain("/tasks?taskId=");
     expect(mounted!.container.querySelectorAll("article")).toHaveLength(0);
   });
   it("navigates authorized events to the canonical Task", async () => {
     await render(false);
-    await dispatchClick(mounted!.container.querySelector("button")!);
+    await dispatchClick([...mounted!.container.querySelectorAll("button")].find(item => item.textContent === "Deschide taskul")!);
     expect(mounted!.container.textContent).toBe("/tasks?taskId=task");
   });
 });

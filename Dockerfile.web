@@ -1,0 +1,31 @@
+FROM node:22-alpine AS build
+
+WORKDIR /app
+
+RUN corepack enable
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
+
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+
+ARG VITE_API_URL
+ARG VITE_BRAND_PROFILE=barrel-hub
+ENV VITE_BRAND_PROFILE=$VITE_BRAND_PROFILE
+ARG VITE_AUTH_RENEWABLE_SESSIONS_MODE
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_AUTH_RENEWABLE_SESSIONS_MODE=$VITE_AUTH_RENEWABLE_SESSIONS_MODE
+
+RUN pnpm --filter @barrels/contracts build && pnpm --filter @barrels/web build
+
+FROM caddy:2.10-alpine
+
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/apps/web/dist /usr/share/caddy
+
+ENTRYPOINT ["caddy"]
+CMD ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
