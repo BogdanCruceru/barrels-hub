@@ -4,11 +4,12 @@ import { id, obj, sha, shape, text, validBranch, version } from "./validator";
 export const repository = "BogdanCruceru/barrels-hub";
 export const classes = ["DOCUMENTATION_ONLY", "WEB_ONLY", "API_ONLY", "API_AND_WEB", "PROTECTED_MIGRATION_OR_DATA_CHANGE", "UNKNOWN"] as const;
 export type ReleaseClass = typeof classes[number];
+export type ReleaseMode = "HISTORICAL_REPLAY" | "CURRENT_RELEASE_PREPARATION";
 export const services = ["API", "WEB"] as const;
 export type Service = typeof services[number];
 export const compatibilityProfiles = ["DOCS_REVIEW_V1", "WEB_REVIEW_V1", "API_REVIEW_V1", "API_WEB_REVIEW_V1", "PROTECTED_REVIEW_V1", "UNSPECIFIED"] as const;
 export const recoveryProfiles = ["NONE", "WEB_IMAGE_V1", "CODE_ROLLBACK_V1", "PROTECTED_CHECKPOINT_V1", "UNSPECIFIED"] as const;
-export const effects = ["CONFIGURATION", "AUTHENTICATION", "AUTHORIZATION", "WORKERS", "STORAGE", "PWA", "API_CONTRACT", "DATA_CHANGE"] as const;
+export const effects = ["CONFIGURATION", "AUTHENTICATION", "AUTHORIZATION", "WORKERS", "STORAGE", "PWA", "API_CONTRACT", "DATA_CHANGE", "UPDATER_EXECUTION", "BUILD_INPUTS", "DEPENDENCIES", "ROUTING"] as const;
 export type Effect = typeof effects[number];
 export const coverage = ["DOCS_REVIEW", "WEB_BUILD", "API_BUILD", "API_CONTRACT", "SCHEMA_COMPATIBILITY", "MIGRATION_REHEARSAL", ...effects] as const;
 export type Coverage = typeof coverage[number];
@@ -29,6 +30,7 @@ export type ReleaseManifest = {
   description: string;
   repository: typeof repository;
   ref: string;
+  serviceRefs?: Partial<Record<Service, string>>;
   sourceSha: string;
   targetId: string;
   baseline: Revision;
@@ -60,18 +62,26 @@ export function choiceList<T extends string>(value: unknown, values: readonly T[
 export function equalMembers<T>(first: readonly T[], second: readonly T[]): boolean {
   return first.length === second.length && first.every(item => second.includes(item));
 }
+export function isSchema(value: unknown): value is Schema {
+  return shape(value, ["origin", "version"]) && isChoice(value.origin, ["LEGACY", "CLEAN_BASELINE"]) &&
+    version(value.version) && value.version > 0;
+}
+function isSourceRef(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("refs/heads/") &&
+    validBranch(value.slice("refs/heads/".length));
+}
 export function isRevision(value: unknown): value is Revision {
   return shape(value, ["apiSha", "webSha", "schema"]) && text(value.apiSha, sha) &&
-    text(value.webSha, sha) && shape(value.schema, ["origin", "version"]) &&
-    isChoice(value.schema.origin, ["LEGACY", "CLEAN_BASELINE"]) &&
-    version(value.schema.version) && value.schema.version > 0;
+    text(value.webSha, sha) && isSchema(value.schema);
 }
 export function isReleaseManifest(value: unknown): value is ReleaseManifest {
-  return shape(value, manifestKeys) && value.version === 2 && text(value.releaseId, id) &&
+  const keys = obj(value) && Object.hasOwn(value, "serviceRefs") ? [...manifestKeys, "serviceRefs"] : manifestKeys;
+  return shape(value, keys) && value.version === 2 && text(value.releaseId, id) &&
     text(value.title, prose) && value.title.length <= 100 &&
     text(value.description, prose) && value.description.length <= 500 &&
-    value.repository === repository && typeof value.ref === "string" &&
-    value.ref.startsWith("refs/heads/") && validBranch(value.ref.slice("refs/heads/".length)) &&
+    value.repository === repository && isSourceRef(value.ref) &&
+    (!Object.hasOwn(value, "serviceRefs") || obj(value.serviceRefs) &&
+      Object.entries(value.serviceRefs).every(([service, ref]) => isChoice(service, services) && isSourceRef(ref))) &&
     text(value.sourceSha, sha) && text(value.targetId, id) &&
     isRevision(value.baseline) && isRevision(value.candidate) && choiceList(value.affectedServices, services) &&
     (value.migration === null || (shape(value.migration, ["versions"]) && Array.isArray(value.migration.versions) &&

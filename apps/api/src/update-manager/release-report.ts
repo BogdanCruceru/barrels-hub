@@ -20,9 +20,10 @@ export function renderReleaseReport(report: ReleaseReport): string {
   const lines = [
     "# Raport de release offline",
     "",
-    "Execuție BLOCKED · authorizedToDeploy false",
+    "Mod " + code(report.mode) + " · verificări " + code(report.status) + " · rezultat " + code(report.result),
+    "Execuție " + code(report.execution) + " · authorizedToDeploy false · eligibilitate live NOT_EVALUATED",
     "",
-    "PASS la verificarea locală atestă numai consistența datelor primite. Rezultatele consemnate provin din recipise cu proveniență declarată.",
+    "Raportul separă integritatea, proveniența și rezultatul istoric. Dovezile declarate rămân neconfirmate.",
     "Verificarea autentificată curentă și execuția au statutul NOT_EXECUTED în acest flux.",
   ];
   if (!report.release) {
@@ -49,10 +50,16 @@ export function renderReleaseReport(report: ReleaseReport): string {
         revision.schema.origin + " v" + revision.schema.version + " |" :
       "| " + label + " | — | — | — |");
   }
+  if (release.comparedServices.length) {
+    lines.push("", "| Comparație Git | Baseline SHA | SHA candidat | Căi |", "| --- | --- | --- | ---: |");
+    for (const pair of release.comparedServices) {
+      lines.push("| " + pair.service + " | " + code(pair.baseSha) + " | " + code(pair.candidateSha) + " | " + pair.paths + " |");
+    }
+  }
   lines.push(
     "", "## Dovezi consemnate", "",
-    "| Etapă | Validare locală | Rezultat consemnat | Durată sau detaliu | Recipisă |",
-    "| --- | --- | --- | --- | --- |",
+    "| Etapă | Validare | Proveniență | Rezultat istoric verificat | Durată sau detaliu | Recipisă |",
+    "| --- | --- | --- | --- | --- | --- |",
   );
   for (const stage of report.evidence ?? []) {
     const details = stage.details;
@@ -67,9 +74,9 @@ export function renderReleaseReport(report: ReleaseReport): string {
       summary = summary === "—" ? inventory : inventory + " · " + summary;
     }
     const result = stage.recordedOutcome ?? "—";
-    lines.push("| " + labels[stage.stage] + " | " + stage.status + " | " + result + " | " + summary + " | " +
+    lines.push("| " + labels[stage.stage] + " | " + stage.status + " | " + stage.authenticity + " | " + result + " | " + summary + " | " +
       (stage.receiptId ? code(stage.receiptId) : "—") + " |");
-    if (stage.status === "BLOCKED") lines.push("| ↳ | | | " + stage.message + " | |");
+    if (stage.status === "BLOCKED") lines.push("| ↳ | | | | " + stage.message + " | |");
   }
   lines.push(
     "", "## Verificări", "",

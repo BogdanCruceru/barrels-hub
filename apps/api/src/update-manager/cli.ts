@@ -1,7 +1,9 @@
 import { Readable } from "node:stream";
 import { TextDecoder } from "node:util";
 import { evaluate, obj } from "./validator";
-import { evaluateRelease } from "./release-evidence";
+import { blockedRelease, evaluateRelease, type ReleaseReport } from "./release-evidence";
+import type { ReleaseGitEvidence } from "./release-git-evidence";
+import { isReleaseManifest, type ReleaseManifest, type ReleaseMode } from "./release-manifest";
 import { renderReleaseReport } from "./release-report";
 
 const MAX_BYTES = 1024 * 1024;
@@ -49,29 +51,46 @@ function readBounded(input: Readable): Promise<ReadResult> {
     onReadable();
   });
 }
+type GitCollector = (manifest: ReleaseManifest, mode: ReleaseMode) => ReleaseGitEvidence;
+const releaseFlags = new Set(["--v2", "--markdown", "--historical-replay"]);
+function releaseOutput(report: ReleaseReport, markdown: boolean): Result {
+  const codes = { CHECKS_PASSED: 0, CHECKS_UNMET: 1, INPUT_INVALID: 2, INTERNAL_ERROR: 3 } as const;
+  return { code: codes[report.result], output: markdown ? renderReleaseReport(report) : JSON.stringify(report, null, 2) };
+}
+
 /** No file paths are accepted. The stream's producer is outside our trust boundary. */
-export async function runCli(args: string[], input: Readable): Promise<Result> {
-  const markdown = args.length === 1 && args[0] === "--markdown";
-  if (args.length !== 0 && !markdown) return error("usage");
+export async function runCli(args: string[], input: Readable, collect?: GitCollector): Promise<Result> {
+  const requestedV2 = args.some(arg => releaseFlags.has(arg));
+  const markdown = args.includes("--markdown");
+  const mode: ReleaseMode = args.includes("--historical-replay") ? "HISTORICAL_REPLAY" : "CURRENT_RELEASE_PREPARATION";
+  let v2 = requestedV2;
+  const fail = (reason: string, internal = false): Result => v2 ?
+    releaseOutput(blockedRelease([reason], mode, internal ? "INTERNAL_ERROR" : "INPUT_INVALID"), markdown) : error(reason);
+  if (new Set(args).size !== args.length || args.some(arg => !releaseFlags.has(arg))) return fail("usage");
   const read = await readBounded(input);
-  if ("reason" in read) return error(read.reason);
-  if (read.length === 0) return error("empty_input");
+  if ("reason" in read) return fail(read.reason, read.reason === "input_read_failed");
+  if (read.length === 0) return fail("empty_input");
   let payload: unknown;
   try {
     payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read.buffer.subarray(0, read.length)));
-  } catch { return error("invalid_json"); }
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload) ||
-      Object.keys(payload).length !== 3 || !["registry", "manifest", "evidence"].every(key => Object.hasOwn(payload, key))) return error("invalid_envelope");
+  } catch { return fail("invalid_json"); }
+  const manifestVersion = obj(payload) && obj(payload.manifest) ? payload.manifest.version : undefined;
+  if (manifestVersion === 1 && args.length === 1 && markdown) return error("usage");
+  v2 = requestedV2 || manifestVersion === 2;
+  if (!obj(payload) || Object.keys(payload).length !== 3 ||
+      !["registry", "manifest", "evidence"].every(key => Object.hasOwn(payload, key))) return fail("invalid_envelope");
   try {
-    const data = payload as Record<string, unknown>;
-    if (obj(data.manifest) && data.manifest.version === 2) {
-      const report = evaluateRelease(data.registry, data.manifest, data.evidence);
-      return { code: report.errors ? 2 : 1, output: markdown ? renderReleaseReport(report) : JSON.stringify(report, null, 2) };
+    if (v2) {
+      // Lazy loading keeps the legacy v1 path free of Git and filesystem imports.
+      const git = isReleaseManifest(payload.manifest) ?
+        (collect ?? (require("./release-git-evidence") as typeof import("./release-git-evidence")).collectReleaseGit)(payload.manifest, mode) :
+        undefined;
+      const report = evaluateRelease(payload.registry, payload.manifest, payload.evidence, new Date(), { mode, git });
+      return releaseOutput(report, markdown);
     }
-    if (markdown) return error("usage");
-    const report = evaluate(data.registry, data.manifest, data.evidence);
+    const report = evaluate(payload.registry, payload.manifest, payload.evidence);
     return { code: report.errors ? 2 : report.status === "READY" ? 0 : 1, output: JSON.stringify(report, null, 2) };
-  } catch { return error("internal_error"); }
+  } catch { return fail("internal_error", true); }
 }
 if (require.main === module) {
   void runCli(process.argv.slice(2), process.stdin).then(result => {

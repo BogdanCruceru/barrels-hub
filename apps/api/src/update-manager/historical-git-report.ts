@@ -1,7 +1,7 @@
 /** Local tree comparison. Input SHA values are declarations, never live provider evidence. */
-import { spawnSync } from "node:child_process";
+import { createOfflineGitRun } from "./offline-git";
 import { existsSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { TextDecoder } from "node:util";
 import { isFullGitSha } from "./github-railway-comparison";
 import { classifyHistoricalPath, type Category } from "./historical-change-path";
@@ -42,9 +42,7 @@ export function compareHistoricalGit(fromInput: unknown, toInput: unknown, repos
   const from = isFullGitSha(fromInput) ? fromInput : null;
   const to = isFullGitSha(toInput) ? toInput : null;
   if (!from || !to) return empty(from, to, "INVALID_SHA");
-  const executable = process.platform === "win32" ? join(process.env.ProgramFiles || "C:\\Program Files", "Git", "cmd", "git.exe") : "git";
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, TEMP: process.env.TEMP, TMP: process.env.TMP, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" };
-  const run = (...args: string[]) => spawnSync(executable, ["--no-lazy-fetch", "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", ...args], { cwd: repository, env, shell: false, windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024, encoding: "buffer" });
+  const run = createOfflineGitRun(repository);
   const text = (v: Uint8Array | null) => new TextDecoder("utf-8", { fatal: true }).decode(v ?? new Uint8Array());
   try {
     for (const id of [from, to]) { const object = run("cat-file", "-t", id); if (object.status !== 0 || text(object.stdout).trim() !== "commit") return empty(from, to, "COMMIT_UNAVAILABLE"); }

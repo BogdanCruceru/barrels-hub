@@ -3,18 +3,32 @@ import compact from "./fixtures/release-phase1/compact-chat-devtest.json";
 import commercial from "./fixtures/release-phase1/release-b-commercial.json";
 import { classifyRelease, type Comparison } from "./release-classification";
 import { evaluateRelease } from "./release-evidence";
-import { releaseDigest } from "./release-manifest";
+import { collectReleaseGit, type ReleaseGitEvidence } from "./release-git-evidence";
+import { releaseDigest, type ReleaseManifest, type ReleaseMode } from "./release-manifest";
+import {
+  approvedReleaseTarget, deploymentConsistency, isRecovery, migrationConsistency, recoveryConsistency,
+  type Deployment, type Infrastructure, type Migration, type Recovery,
+} from "./release-operational-evidence";
 
 const now = new Date("2026-12-02T11:30:00.000Z");
 const api = "a".repeat(40);
 const web = "b".repeat(40);
-type FixtureEvidence = typeof compact.evidence;
-type Receipt = Omit<FixtureEvidence["receipts"][number], "expiresAt"> & { expiresAt: string | null };
-type Fixture = Omit<typeof compact, "evidence"> & {
-  evidence: Omit<FixtureEvidence, "receipts"> & { receipts: Receipt[] };
-};
-const clone = (): Fixture => structuredClone(compact);
+const hash = "c".repeat(64);
+const current = "CURRENT_RELEASE_PREPARATION";
+const history = "HISTORICAL_REPLAY";
 
+type Receipt = {
+  id: string; kind: string; manifestDigest: string; sourceSha: string; targetId: string; observedAt: string;
+  expiresAt: string | null; provenance: { kind: string; commitSha: string; path: string | null; sha256: string };
+  outcome: string; data: unknown; digest: string;
+};
+type Fixture = {
+  registry: typeof compact.registry;
+  manifest: ReleaseManifest;
+  evidence: { version: number; binding: typeof compact.evidence.binding; receipts: Receipt[] };
+};
+const fixture = (source: typeof compact | typeof commercial = compact): Fixture =>
+  structuredClone(source) as unknown as Fixture;
 function receipt(input: Fixture, kind: string): Receipt {
   const match = input.evidence.receipts.find(row => row.kind === kind);
   if (!match) throw Error("Missing test receipt " + kind);
@@ -29,73 +43,206 @@ function reseal(input: Fixture) {
   const { repository, ref, sourceSha, targetId, baseline, candidate } = input.manifest;
   input.evidence.binding = { manifestDigest, repository, ref, sourceSha, targetId, baseline, candidate };
   for (const item of input.evidence.receipts) {
-    item.manifestDigest = manifestDigest;
+    Object.assign(item, { manifestDigest, sourceSha, targetId });
     resign(item);
   }
 }
-function report(input: Fixture = clone()) {
-  return evaluateRelease(input.registry, input.manifest, input.evidence, now);
-}
-function comparison(paths: string[], status: Comparison["changes"][number]["status"] = "M"): Comparison[] {
-  return [{ baseSha: api, candidateSha: web, changes: paths.map(path => ({ path, status })) }];
+function recordChanges(input: Fixture, comparisons: Comparison[]) {
+  const changes = receipt(input, "changes");
+  changes.data = { comparisons, reviewedEffects: [] };
+  changes.provenance.sha256 = releaseDigest(changes.data);
+  resign(changes);
 }
 
-describe("historical offline replays", () => {
+const cachedGit = new Map<string, ReleaseGitEvidence>();
+function report(input = fixture(), mode: ReleaseMode = current) {
+  const key = mode + ":" + releaseDigest(input.manifest);
+  let git = cachedGit.get(key);
+  if (!git) {
+    git = collectReleaseGit(input.manifest, mode);
+    cachedGit.set(key, git);
+  }
+  return evaluateRelease(input.registry, input.manifest, input.evidence, now, { mode, git });
+}
+type Report = ReturnType<typeof report>;
+const check = (report: Report, id: string) => report.checks.find(item => item.id === id)?.status;
+const stage = (report: Report, kind: string) => report.evidence?.find(item => item.stage === kind);
+function assertOffline(result: Report) {
+  expect(result).toMatchObject({ authorizedToDeploy: false, execution: "NOT_EXECUTED", liveEligibility: "NOT_EVALUATED" });
+}
+
+describe("historical fixtures and independently anchored evidence", () => {
   it.each([
     [compact, "WEB_ONLY", "NOT_EXECUTED", { passed: 18, total: 18 }],
     [commercial, "PROTECTED_MIGRATION_OR_DATA_CHANGE", "PASS", { passed: 26, total: 26 }],
-  ] as const)("validates the recorded case %# without live authority", (input, scope, migration, acceptance) => {
-    const result = evaluateRelease(input.registry, input.manifest, input.evidence, now);
+  ] as const)("replays the original operation without live authority", (input, scope, migration, acceptance) => {
+    const result = report(fixture(input), history);
     expect(result.errors).toBeUndefined();
     expect(result.release?.classification.updateClass).toBe(scope);
-    expect(result.checks).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "target", status: "PASS" }),
-      expect.objectContaining({ id: "classification", status: "PASS" }),
-      expect.objectContaining({ id: "schema", status: "PASS" }),
-      expect.objectContaining({ id: "deployment_receipt", status: "PASS" }),
-      expect.objectContaining({ id: "provider_authenticity", status: "NOT_EXECUTED" }),
-      expect.objectContaining({ id: "execution_authorization", status: "BLOCKED" }),
-    ]));
-    expect(result.evidence?.find(row => row.stage === "migration")?.recordedOutcome).toBe(migration);
-    expect(result.evidence?.find(row => row.stage === "physicalAcceptance")?.details).toEqual(acceptance);
-    expect(result.status).toBe("BLOCKED");
-    expect(result.execution).toBe("NOT_EXECUTED");
-    expect(result.authorizedToDeploy).toBe(false);
+    expect(check(result, "classification")).toBe("PASS");
+    expect(check(result, "source_inventory")).toBe("PASS");
+    expect(check(result, "execution_authorization")).toBe("BLOCKED");
+    expect(stage(result, "migration")?.recordedOutcome).toBe(migration);
+    expect(stage(result, "physicalAcceptance")).toMatchObject({ authenticity: "VERIFIED_HISTORICAL", details: acceptance });
+    expect(result.result).toBe("CHECKS_UNMET");
+    assertOffline(result);
   });
 
-  it("keeps historical coverage gaps even when the recorded outcome is PASS", () => {
-    const result = evaluateRelease(commercial.registry, commercial.manifest, commercial.evidence, now);
-    expect(result.checks.find(row => row.id === "compatibility_coverage")?.status).toBe("BLOCKED");
-    expect(result.checks.find(row => row.id === "post_check_coverage")?.status).toBe("BLOCKED");
-    expect(result.evidence?.find(row => row.stage === "compatibility")?.recordedOutcome).toBe("PASS");
-    expect(result.evidence?.find(row => row.stage === "authorization")?.recordedOutcome).toBeNull();
-    expect(result.evidence?.find(row => row.stage === "recovery")?.details).toMatchObject({
-      databaseDatasets: 64, privateObjects: 4,
+  it("keeps historical documentation distinct from per-item recovery and exact deployment verification", () => {
+    const result = report(fixture(commercial), history);
+    expect(check(result, "recovery_coverage")).toBe("UNKNOWN");
+    expect(check(result, "migration_consistency")).toBe("UNKNOWN");
+    expect(check(result, "deployment_receipt")).toBe("UNKNOWN");
+    expect(check(result, "compatibility_coverage")).toBe("BLOCKED");
+    expect(check(result, "post_check_coverage")).toBe("BLOCKED");
+    expect(stage(result, "recovery")).toMatchObject({
+      authenticity: "VERIFIED_HISTORICAL", recordedOutcome: "PASS",
+      details: { databaseDatasets: 64, privateObjects: 4 },
     });
+  });
+
+  it("does not substitute the archived diff digest for availability of the independent Git trees", () => {
+    const input = fixture();
+    const archived = collectReleaseGit(input.manifest, history);
+    const result = evaluateRelease(input.registry, input.manifest, input.evidence, now, {
+      mode: history, git: { ...archived, status: "UNKNOWN", reason: "INCOMPLETE_TREE_OBJECTS", comparisons: [] },
+    });
+    expect(check(result, "source_inventory")).toBe("UNKNOWN");
+    expect(check(result, "classification")).toBe("UNKNOWN");
+    expect(stage(result, "changes")).toMatchObject({ status: "UNKNOWN", recordedOutcome: null, authenticity: "DECLARED" });
+    expect(stage(result, "physicalAcceptance")?.authenticity).toBe("VERIFIED_HISTORICAL");
+  });
+
+  it("does not certify current preparation even for an original historical receipt", () => {
+    const result = report();
+    expect(stage(result, "physicalAcceptance")).toMatchObject({ authenticity: "DECLARED", recordedOutcome: null, status: "UNKNOWN" });
+    expect(check(result, "provider_authenticity")).toBe("NOT_EXECUTED");
+    expect(check(result, "compatibility_coverage")).toBe("BLOCKED");
+    assertOffline(result);
+  });
+
+  it("rejects Development/Test acceptance transplanted to Commercial with recalculated hashes", () => {
+    const origin = fixture();
+    const target = fixture(commercial);
+    const original = receipt(origin, "physicalAcceptance");
+    const destination = receipt(target, "physicalAcceptance");
+    Object.assign(destination, { data: original.data, provenance: original.provenance });
+    resign(destination);
+    expect(stage(report(target, history), "physicalAcceptance")).toMatchObject({
+      status: "BLOCKED", authenticity: "UNVERIFIED", recordedOutcome: null,
+    });
+
+    origin.manifest.targetId = "commercial";
+    origin.registry = structuredClone(target.registry);
+    reseal(origin);
+    expect(stage(report(origin, history), "physicalAcceptance")).toMatchObject({
+      status: "UNKNOWN", authenticity: "DECLARED", recordedOutcome: null,
+    });
+  });
+
+  it("applies current freshness to the evidence type after changing the declared category", () => {
+    const input = fixture();
+    const compat = receipt(input, "compatibility");
+    compat.observedAt = "2026-11-25T10:00:00.000Z";
+    compat.expiresAt = "2026-11-26T10:00:00.000Z";
+    compat.provenance.kind = "LOCAL_ARTIFACT";
+    resign(compat);
+    expect(stage(report(input), "compatibility")).toMatchObject({ status: "BLOCKED", message: "Receipt has expired." });
+    expect(stage(report(input, history), "compatibility")).toMatchObject({ status: "BLOCKED", recordedOutcome: null });
+    compat.provenance.kind = "DOCUMENTED_HISTORY";
+    compat.expiresAt = null;
+    resign(compat);
+    expect(stage(report(input), "compatibility")).toMatchObject({
+      status: "BLOCKED", message: "Freshness required for this evidence window.", recordedOutcome: null,
+    });
+    compat.observedAt = "2026-12-02T11:29:00.000Z";
+    compat.expiresAt = "2026-12-02T11:35:00.000Z";
+    resign(compat);
+    expect(stage(report(input), "compatibility")).toMatchObject({ status: "UNKNOWN", authenticity: "DECLARED" });
+    compat.outcome = "UNKNOWN";
+    expect(stage(report(input), "compatibility")).toMatchObject({ status: "BLOCKED", message: "Receipt digest differs." });
   });
 });
 
-describe("offline identity, policy and integrity", () => {
-  it("accepts a complete manifest with independent evidence missing", () => {
-    const result = evaluateRelease(compact.registry, compact.manifest, null, now);
-    expect(result.errors).toBeUndefined();
-    expect(result.release?.classification.updateClass).toBe("UNKNOWN");
-    expect(result.evidence?.every(row => row.status === "UNKNOWN" && row.recordedOutcome === null)).toBe(true);
-    expect(result.execution).toBe("NOT_EXECUTED");
-    expect(result.authorizedToDeploy).toBe(false);
+describe("independent local inventory and binding", () => {
+  it("blocks a 1/105 Commercial Web inventory after all input hashes are recalculated", () => {
+    const input = fixture(commercial);
+    const changes = receipt(input, "changes").data as { comparisons: Comparison[] };
+    const webPair = changes.comparisons.find(pair => pair.baseSha === input.manifest.baseline.webSha)!;
+    expect(webPair.changes).toHaveLength(105);
+    const sourceFile = webPair.changes.find(change => change.path === "apps/web/src/styles.css")!;
+    input.manifest.affectedServices = ["WEB"];
+    input.manifest.candidate.apiSha = input.manifest.baseline.apiSha;
+    input.manifest.candidate.schema = input.manifest.baseline.schema;
+    input.manifest.migration = null;
+    input.manifest.updateClass = "WEB_ONLY";
+    input.manifest.compatibilityProfile = "WEB_REVIEW_V1";
+    input.manifest.recoveryProfile = "WEB_IMAGE_V1";
+    recordChanges(input, [{ ...webPair, changes: [sourceFile] }]);
+    reseal(input);
+    const result = report(input);
+    expect(result.release?.comparedServices).toMatchObject([{ service: "WEB", paths: 105 }]);
+    expect(result.release?.classification.updateClass).toBe("PROTECTED_MIGRATION_OR_DATA_CHANGE");
+    expect(stage(result, "changes")?.status).toBe("BLOCKED");
+    expect(check(result, "classification")).toBe("BLOCKED");
   });
 
-  it("validates the reusable v2 shape and rejects executable fields without echo", () => {
-    const { title: omitted, ...incomplete } = compact.manifest;
-    expect(evaluateRelease(compact.registry, incomplete, null, now).errors).toContain("manifest_invalid");
-    const result = evaluateRelease(compact.registry, {
-      ...compact.manifest, command: "untrusted-example",
-    }, null, now);
-    expect(result.errors).toContain("manifest_invalid");
-    expect(JSON.stringify(result)).not.toContain("untrusted-example");
-    expect(evaluateRelease(compact.registry, {
-      ...compact.manifest, rollback: { ...compact.manifest.rollback, url: "https://example.invalid" },
-    }, null, now).errors).toContain("manifest_invalid");
+  it("blocks an incorrect declaration even with an independently complete inventory", () => {
+    const input = fixture(commercial);
+    input.manifest.updateClass = "WEB_ONLY";
+    reseal(input);
+    const result = report(input);
+    expect(stage(result, "changes")?.status).toBe("PASS");
+    expect(result.release?.comparedServices).toMatchObject([{ service: "API", paths: 110 }, { service: "WEB", paths: 105 }]);
+    expect(check(result, "classification")).toBe("BLOCKED");
+  });
+
+  it("leaves classification UNKNOWN when only stdin claims are available", () => {
+    const input = fixture();
+    const result = evaluateRelease(input.registry, input.manifest, input.evidence, now);
+    expect(result.release?.classification.updateClass).toBe("UNKNOWN");
+    expect(check(result, "source_inventory")).toBe("UNKNOWN");
+    expect(stage(result, "changes")?.status).toBe("UNKNOWN");
+    assertOffline(result);
+  });
+
+  it("blocks the Commercial Supabase project on Development/Test despite matching Railway IDs", () => {
+    const input = fixture();
+    input.registry.instances[0]!.supabaseProjectId = commercial.registry.instances[0]!.supabaseProjectId;
+    expect(check(report(input), "target")).toBe("BLOCKED");
+    expect(stage(report(input), "physicalAcceptance")?.recordedOutcome).toBeNull();
+  });
+
+  it("rejects a fresh infrastructure claim pointing to the wrong PostgreSQL or Storage project", () => {
+    const input = fixture();
+    const infrastructure = receipt(input, "infrastructure");
+    const wrongProject = commercial.registry.instances[0]!.supabaseProjectId;
+    infrastructure.data = {
+      ...infrastructure.data as Infrastructure,
+      stagedChanges: false,
+      configurationDigest: hash,
+      dataLocation: { postgresProjectId: wrongProject, storageProjectId: wrongProject, postgresTls: "verify-full", storageVisibility: "PRIVATE" },
+    };
+    infrastructure.observedAt = "2026-12-02T11:29:00.000Z";
+    infrastructure.expiresAt = "2026-12-02T11:35:00.000Z";
+    resign(infrastructure);
+    const result = report(input);
+    expect(check(result, "target")).toBe("PASS");
+    expect(check(result, "infrastructure_observation")).toBe("BLOCKED");
+    expect(stage(result, "infrastructure")?.authenticity).toBe("DECLARED");
+  });
+
+  it("blocks a synthetic API SHA and leaves a syntactically valid unconfirmed ref UNKNOWN", () => {
+    const input = fixture(commercial);
+    input.manifest.candidate.apiSha = api;
+    reseal(input);
+    expect(check(report(input), "source_inventory")).toBe("BLOCKED");
+    input.manifest.candidate.apiSha = input.manifest.candidate.webSha;
+    input.manifest.ref = "refs/heads/codex/no-observed-ref-phase-1-1";
+    reseal(input);
+    const result = report(input);
+    expect(check(result, "source_inventory")).toBe("UNKNOWN");
+    expect(result.release?.classification.updateClass).toBe("UNKNOWN");
   });
 
   it.each([
@@ -104,102 +251,167 @@ describe("offline identity, policy and integrity", () => {
     ["target", (input: Fixture) => { input.evidence.binding.targetId = "client-production"; }],
     ["schema", (input: Fixture) => { input.evidence.binding.baseline.schema.version = 22; }],
   ] as const)("blocks a different %s in the evidence bundle", (_, mutate) => {
-    const input = clone();
+    const input = fixture();
     mutate(input);
     const result = report(input);
-    expect(result.checks.find(row => row.id === "evidence_binding")?.status).toBe("BLOCKED");
-    expect(result.evidence?.find(row => row.stage === "deployment")?.recordedOutcome).toBeNull();
+    expect(check(result, "evidence_binding")).toBe("BLOCKED");
+    expect(stage(result, "deployment")?.recordedOutcome).toBeNull();
   });
 
-  it("checks source and SHA binding on each receipt even if it is rehashed", () => {
-    const input = clone();
-    const wrong = receipt(input, "compatibility");
-    wrong.sourceSha = api;
-    resign(wrong);
-    expect(report(input).evidence?.find(row => row.stage === wrong.kind)?.status).toBe("BLOCKED");
-  });
-
-  it("rejects a rehashed comparison against a different baseline", () => {
-    const input = clone();
-    const changes = receipt(input, "changes");
-    const diff = changes.data?.comparisons?.[0];
-    if (!diff) throw Error("Missing comparison");
-    diff.baseSha = api;
-    changes.provenance.sha256 = releaseDigest(changes.data);
-    resign(changes);
-    const result = report(input);
-    expect(result.evidence?.find(row => row.stage === "changes")?.status).toBe("BLOCKED");
-    expect(result.release?.classification.updateClass).toBe("UNKNOWN");
-  });
-
-  it("checks approved registry IDs independently of the manifest bundle", () => {
-    const input = clone();
-    input.registry.instances[0]!.apiServiceId = "33333333-3333-4333-8333-333333333333";
-    expect(report(input).checks.find(row => row.id === "target")?.status).toBe("BLOCKED");
-  });
-
-  it("blocks incompatible schema and incompatible post-commit rollback", () => {
-    const input = clone();
-    input.manifest.candidate.schema.version = 24;
-    reseal(input);
-    const result = report(input);
-    expect(result.checks.find(row => row.id === "schema")?.status).toBe("BLOCKED");
-    expect(result.checks.find(row => row.id === "rollback_schema")?.status).toBe("BLOCKED");
-  });
-
-  it("blocks an unapproved profile and independently detects a wrong declared class", () => {
-    const input = clone();
-    input.manifest.compatibilityProfile = "UNAPPROVED";
-    expect(report(input).errors).toContain("manifest_invalid");
-    input.manifest.compatibilityProfile = "API_REVIEW_V1";
-    input.manifest.updateClass = "API_ONLY";
-    reseal(input);
-    const result = report(input);
-    expect(result.release?.classification.updateClass).toBe("WEB_ONLY");
-    expect(result.checks.find(row => row.id === "classification")?.status).toBe("BLOCKED");
-    expect(result.checks.find(row => row.id === "compatibility_profile")?.status).toBe("BLOCKED");
-  });
-
-  it("separates expiry, absent freshness and receipt byte integrity", () => {
-    const input = clone();
-    const compat = receipt(input, "compatibility");
-    compat.provenance.kind = "LOCAL_ARTIFACT";
-    compat.observedAt = "2026-11-29T11:00:00.000Z";
-    compat.expiresAt = "2026-11-30T11:00:00.000Z";
-    resign(compat);
-    const verify = () => report(input).evidence?.find(row => row.stage === "compatibility");
-    expect(verify()).toMatchObject({ status: "BLOCKED", message: "Receipt has expired." });
-    compat.expiresAt = null;
-    resign(compat);
-    expect(verify()).toMatchObject({ status: "BLOCKED", message: "Freshness required for this evidence window." });
-    compat.outcome = "UNKNOWN";
-    expect(verify()).toMatchObject({ status: "BLOCKED", message: "Receipt digest differs." });
-  });
-
-  it("canonicalizes object keys but preserves ordered arrays", () => {
-    expect(releaseDigest({ a: true, b: [1, 2] })).toBe(releaseDigest({ b: [1, 2], a: true }));
-    expect(releaseDigest({ b: [1, 2] })).not.toBe(releaseDigest({ b: [2, 1] }));
+  it("rejects arbitrary executable fields and a missing manifest field without echo", () => {
+    const input = fixture();
+    const { title: omitted, ...missing } = input.manifest;
+    expect(evaluateRelease(input.registry, missing, null, now).errors).toContain("manifest_invalid");
+    const result = evaluateRelease(input.registry, { ...input.manifest, command: "untrusted-example" }, null, now);
+    expect(result.errors).toContain("manifest_invalid");
+    expect(JSON.stringify(result)).not.toContain("untrusted-example");
   });
 });
 
-describe("classification from the exact diff inventory and reviewed effects", () => {
-  it.each([
-    [["docs/README.md"], "DOCUMENTATION_ONLY"],
-    [["apps/web/src/styles.css", "docs/README.md"], "WEB_ONLY"],
-    [["apps/api/src/service.ts"], "API_ONLY"],
-    [["packages/contracts/src/types.ts"], "API_AND_WEB"],
-    [["apps/api/src/database/schema-v24.ts"], "PROTECTED_MIGRATION_OR_DATA_CHANGE"],
-    [["apps/web/src/main.tsx", "config/outside.json"], "UNKNOWN"],
-    [["docs/custom-script.sh"], "UNKNOWN"],
-  ])("classifies %j conservatively", (paths, scope) => {
-    expect(classifyRelease(comparison(paths), []).updateClass).toBe(scope);
+describe("recovery, migration and deployment consistency", () => {
+  const target = approvedReleaseTarget("commercial")!;
+  function recoveryWithEmptyStorage(): Recovery {
+    const base = { datasets: [{ id: "public.tasks", sha256: hash }], objects: [] };
+    return {
+      durationMs: null, archiveSha256: hash, databaseDatasets: 1, privateObjects: 0,
+      inventory: {
+        checkpoint: { ...base, id: "checkpoint-one", scope: "POSTGRES_AND_PRIVATE_STORAGE", archiveSha256: hash, supabaseProjectId: target.supabaseProjectId },
+        independentCopy: { id: "copy-one", checkpointId: "checkpoint-one", archiveSha256: hash },
+        restore: { ...structuredClone(base), outcome: "PASS", isolated: true, checkpointId: "checkpoint-one", copyId: "copy-one", archiveSha256: hash },
+      },
+    };
+  }
+
+  it("blocks rewritten historical recovery counts and rejects a partial restore with 1 dataset and 0 objects", () => {
+    const input = fixture(commercial);
+    const saved = receipt(input, "recovery");
+    saved.data = { ...saved.data as Recovery, databaseDatasets: 1, privateObjects: 0 };
+    resign(saved);
+    expect(check(report(input, history), "recovery_coverage")).toBe("BLOCKED");
+
+    const recovery = recoveryWithEmptyStorage();
+    recovery.inventory!.checkpoint.datasets.push({ id: "public.roles", sha256: hash });
+    recovery.inventory!.checkpoint.objects.push({ id: "private/file", sha256: hash, bytes: 42 });
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
+    recovery.databaseDatasets = 2;
+    recovery.privateObjects = 1;
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
   });
 
-  it("records effects on stable schema and protects reviewed data changes", () => {
-    const stable = classifyRelease(comparison(["apps/web/src/pwa-handoff.ts", "apps/web/src/LoginPage.tsx"]), []);
-    expect(stable).toMatchObject({ updateClass: "WEB_ONLY", effects: ["AUTHENTICATION", "PWA"] });
-    expect(classifyRelease(comparison(["apps/api/src/logic.ts"]), ["DATA_CHANGE"]).updateClass)
-      .toBe("PROTECTED_MIGRATION_OR_DATA_CHANGE");
-    expect(classifyRelease(comparison(["docs/README.md"], "T"), []).updateClass).toBe("UNKNOWN");
+  it("accepts empty Storage parity only with an exact checkpoint and independent restored copy", () => {
+    const recovery = recoveryWithEmptyStorage();
+    expect(isRecovery(recovery)).toBe(true);
+    expect(recoveryConsistency(recovery, target)).toBe("PASS");
+    const supplied = fixture(commercial);
+    receipt(supplied, "recovery").data = recovery;
+    resign(receipt(supplied, "recovery"));
+    expect(check(report(supplied), "recovery_coverage")).toBe("UNKNOWN");
+    recovery.inventory!.restore.copyId = "different-copy";
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
+    expect(recoveryConsistency({ ...recovery, inventory: undefined }, target)).toBe("UNKNOWN");
+  });
+
+  it("requires per-item restore identity, inventory hashes and successful isolation outcome", () => {
+    const recovery = recoveryWithEmptyStorage();
+    const { checkpoint, restore } = recovery.inventory!;
+    checkpoint.objects.push({ id: "private/document", sha256: hash, bytes: 42 });
+    restore.objects.push({ ...checkpoint.objects[0]! });
+    recovery.privateObjects = 1;
+    expect(recoveryConsistency(recovery, target)).toBe("PASS");
+    restore.objects[0]!.sha256 = "d".repeat(64);
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
+    restore.objects[0]!.sha256 = hash;
+    restore.objects[0]!.bytes = 41;
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
+    restore.objects[0]!.bytes = 42;
+    restore.outcome = "PARTIAL";
+    expect(recoveryConsistency(recovery, target)).toBe("BLOCKED");
+  });
+
+  it("rejects API/Web deployment ID inversion in the original replay and in structured observations", () => {
+    const input = fixture(commercial);
+    const observed = receipt(input, "deployment");
+    const output = observed.data as Deployment;
+    const baseline = receipt(input, "infrastructure").data as Infrastructure;
+    const originalIds = [output.apiDeploymentId, output.webDeploymentId] as const;
+    [output.apiDeploymentId, output.webDeploymentId] = [originalIds[1], originalIds[0]];
+    resign(observed);
+    expect(check(report(input, history), "deployment_receipt")).toBe("BLOCKED");
+
+    baseline.configurationDigest = hash;
+    output.services = {
+      API: {
+        targetId: target.id, serviceId: target.apiServiceId, deploymentId: originalIds[0],
+        baselineDeploymentId: baseline.apiDeploymentId, candidateSha: input.manifest.candidate.apiSha,
+        baselineSha: input.manifest.baseline.apiSha, configurationDigest: hash, baselineObservationDigest: hash,
+      },
+      WEB: {
+        targetId: target.id, serviceId: target.webServiceId, deploymentId: originalIds[1],
+        baselineDeploymentId: baseline.webDeploymentId, candidateSha: input.manifest.candidate.webSha,
+        baselineSha: input.manifest.baseline.webSha, configurationDigest: hash, baselineObservationDigest: hash,
+      },
+    };
+    output.schemaObservation = { schema: input.manifest.candidate.schema, ledger: Array.from({ length: 23 }, (_, i) => i + 1) };
+    expect(deploymentConsistency(output, baseline, hash, input.manifest)).toBe("BLOCKED");
+    [output.apiDeploymentId, output.webDeploymentId] = originalIds;
+    expect(deploymentConsistency(output, baseline, hash, input.manifest)).toBe("PASS");
+    output.services.API.configurationDigest = "d".repeat(64);
+    expect(deploymentConsistency(output, baseline, hash, input.manifest)).toBe("BLOCKED");
+  });
+
+  it("rejects a NOT_EXECUTED migration with a deployment on the schema target", () => {
+    const input = fixture(commercial);
+    const migration = receipt(input, "migration");
+    migration.outcome = "NOT_EXECUTED";
+    migration.data = null;
+    resign(migration);
+    const result = report(input);
+    expect(check(result, "migration_consistency")).toBe("BLOCKED");
+    expect(check(result, "deployment_receipt")).toBe("BLOCKED");
+    expect(check(result, "post_check_coverage")).toBe("BLOCKED");
+  });
+
+  it("requires a consecutive target ledger and chronologically consistent receipts", () => {
+    const input = fixture(commercial);
+    const schemaObservation = { schema: input.manifest.candidate.schema, ledger: Array.from({ length: 23 }, (_, i) => i + 1) };
+    const migration: Migration = { durationMs: null, committedAt: "2026-12-01T10:01:00.000Z", schemaObservation };
+    const deployed = receipt(input, "deployment").data as Deployment;
+    deployed.schemaObservation = structuredClone(schemaObservation);
+    deployed.startedAt = "2026-12-01T10:02:00.000Z";
+    const evaluate = () => migrationConsistency(input.manifest,
+      { outcome: "PASS", data: migration, observedAt: "2026-12-01T10:01:30.000Z" },
+      { outcome: "PASS", data: deployed, observedAt: "2026-12-01T10:03:00.000Z" },
+      "2026-12-01T10:00:00.000Z");
+    expect(evaluate()).toBe("PASS");
+    deployed.startedAt = "2026-12-01T10:00:59.000Z";
+    expect(evaluate()).toBe("BLOCKED");
+    deployed.startedAt = "2026-12-01T10:02:00.000Z";
+    migration.schemaObservation!.ledger[22] = 22;
+    expect(evaluate()).toBe("BLOCKED");
+  });
+
+  it("blocks empty post-release plans and evidence for inferred requirements", () => {
+    const input = fixture();
+    input.manifest.postChecks = [];
+    receipt(input, "verification").data = { checks: [] };
+    reseal(input);
+    const result = report(input);
+    expect(check(result, "post_check_plan")).toBe("BLOCKED");
+    expect(check(result, "post_check_coverage")).toBe("BLOCKED");
+  });
+});
+
+describe("known source effects", () => {
+  const infer = (paths: string[]) => classifyRelease([{ baseSha: api, candidateSha: web, changes: paths.map(path => ({ path, status: "M" })) }], []);
+  it("includes the Update Manager executor alongside Web and omits only true auxiliary files", () => {
+    expect(infer(["apps/web/src/main.tsx", "apps/api/src/update-manager/api-execution-coordinator.ts"]))
+      .toMatchObject({ updateClass: "API_AND_WEB", effects: ["UPDATER_EXECUTION"] });
+    expect(infer(["apps/web/src/main.tsx", "apps/api/src/update-manager/fixtures/case.json", "apps/api/src/update-manager/cli.spec.ts"]))
+      .toMatchObject({ updateClass: "WEB_ONLY", effects: [] });
+  });
+
+  it("recognizes shared contracts, build inputs, dependencies, configuration and routing", () => {
+    const outcome = infer(["packages/contracts/src/types.ts", "Dockerfile.api", "pnpm-lock.yaml", "Caddyfile"]);
+    expect(outcome).toMatchObject({ updateClass: "API_AND_WEB", effects: ["API_CONTRACT", "BUILD_INPUTS", "CONFIGURATION", "DEPENDENCIES", "ROUTING"] });
   });
 });
