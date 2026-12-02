@@ -4,6 +4,7 @@ import { inflateRawSync } from 'node:zlib';
 import {
   DEVTEST_CSS_FIXTURE_EVIDENCE_FILES, DEVTEST_CSS_FIXTURE_EVIDENCE_TREES, DEVTEST_CSS_PILOT_EVIDENCE_FILES,
   DEVTEST_EVIDENCE_FILES, DEVTEST_EVIDENCE_TREES,
+  DEVTEST_V23_CSS_EVIDENCE_FILES, DEVTEST_V23_CSS_EVIDENCE_TREES, DEVTEST_V23_LEGACY_EVIDENCE_FILES,
 } from './github-evidence-pins';
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 import { readGitHubApiJson as get } from './github-candidate';
@@ -15,6 +16,11 @@ const CANDIDATE_REF = 'refs/heads/codex/approval-no-self-20261030';
 function evidencePins(ref: string, workflowDigest: unknown) {
   const legacy = ref === CANDIDATE_REF;
   if (!legacy && ref !== devtestCssCatalogRef) return null;
+  if (workflowDigest === DEVTEST_V23_LEGACY_EVIDENCE_FILES[WORKFLOW]) {
+    return legacy
+      ? { files: DEVTEST_V23_LEGACY_EVIDENCE_FILES, trees: DEVTEST_EVIDENCE_TREES }
+      : { files: DEVTEST_V23_CSS_EVIDENCE_FILES, trees: DEVTEST_V23_CSS_EVIDENCE_TREES };
+  }
   if (workflowDigest === DEVTEST_CSS_FIXTURE_EVIDENCE_FILES[WORKFLOW]) {
     return {
       files: DEVTEST_CSS_FIXTURE_EVIDENCE_FILES,

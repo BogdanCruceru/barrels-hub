@@ -15,12 +15,16 @@ case "$1" in
     # Candidate test files are not the approved test definition.
     while IFS= read -r -d '' file; do cp "$file" "apps/web/src/${file#/input/apps/web/src/}"; done < <(find /input/apps/web/src -type f \( -name '*.spec.ts' -o -name '*.spec.tsx' -o -name '*.test.ts' -o -name '*.test.tsx' \) -print0)
     cd apps/web
-    node node_modules/vitest/vitest.mjs run src/TasksPage.task-access.http.mounted.spec.tsx src/RequestsPage.request-access.http.mounted.spec.tsx src/auth.mounted.spec.tsx src/CreateRequestPage.mounted.spec.tsx --passWithNoTests=false --reporter=json --outputFile=/tmp/web-tests.json >/tmp/web-test-output 2>&1 || { node /trusted/check-vitest.mjs /tmp/web-tests.json /tmp/web-test-output; exit 1; }
+    node node_modules/vitest/vitest.mjs run src/TasksPage.task-access.http.mounted.spec.tsx src/RequestsPage.request-access.http.mounted.spec.tsx src/auth.mounted.spec.tsx src/CreateRequestPage.mounted.spec.tsx \
+      src/pwa.spec.ts src/pwa.mounted.spec.tsx src/pwa-update-safety.spec.ts src/pwa-handoff.verifier.spec.ts \
+      src/JustificationInbox.mounted.spec.tsx src/TaskAttention.mounted.spec.tsx \
+      --passWithNoTests=false --reporter=json --outputFile=/tmp/web-tests.json >/tmp/web-test-output 2>&1 || { node /trusted/check-vitest.mjs /tmp/web-tests.json /tmp/web-test-output; exit 1; }
     node /trusted/check-vitest.mjs /tmp/web-tests.json
     node node_modules/typescript/bin/tsc -b --pretty false
     node node_modules/vite/bin/vite.js build
     ;;
   api)
+    cp /trusted/first-administrator.integration.spec.ts apps/api/src/auth/first-administrator.integration.spec.ts
     cd apps/api
     node node_modules/vitest/vitest.mjs run src/work-requests/linked-approvals.contract.spec.ts --passWithNoTests=false --reporter=json --outputFile=/tmp/api-tests.json >/tmp/api-test-output 2>&1 || { node /trusted/check-vitest.mjs /tmp/api-tests.json /tmp/api-test-output; exit 1; }
     node /trusted/check-vitest.mjs /tmp/api-tests.json

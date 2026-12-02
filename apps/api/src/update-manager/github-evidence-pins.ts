@@ -37,3 +37,22 @@ export const DEVTEST_CSS_FIXTURE_EVIDENCE_TREES = Object.freeze({
   ...DEVTEST_EVIDENCE_TREES,
   'apps/web': '524183ad7817ee2e815eec3933a496b32573c4f3',
 });
+
+export const DEVTEST_V23_LEGACY_EVIDENCE_FILES: Readonly<Record<string, string>> = Object.freeze({
+  ...DEVTEST_CSS_PILOT_EVIDENCE_FILES,
+  ".github/workflows/devtest-web-compatibility.yml": "89deb640670daff9d92c15ed414d4c9bfc6b41326aa5d9479c8e0d3ddfbf38a9",
+});
+
+export const DEVTEST_V23_CSS_EVIDENCE_FILES: Readonly<Record<string, string>> = Object.freeze({
+  ...DEVTEST_V23_LEGACY_EVIDENCE_FILES,
+  "Caddyfile": "b5dea5b0bd46284c6fd5eff3015eb78c67004012b088eaf0c4df2f663a9d10f0",
+  "Dockerfile.web": "d87c64d95f553557bd3a654281d4471d4c8f742e992ac83072c010249d0f7068",
+  "tools/devtest-web-evidence/first-administrator.integration.spec.ts": "3a4f1fb81aeb1243d6df24e85b2e13492416b00d815bd0fc10a258287f1b00bc",
+  "tools/devtest-web-evidence/run.mjs": "3392cf7bf85f12a56951b230b880b020ac9008448cd46b36ff966cb7fcbd307b",
+  "tools/devtest-web-evidence/sandbox.sh": "ba0becaa85bbe20019b55ac2a05e8ba2e33fcbe43c55f6cb726f0b8a58b6cbd8",
+});
+
+export const DEVTEST_V23_CSS_EVIDENCE_TREES = Object.freeze({
+  'apps/web': 'd254197437cdd7aa1b5b18c63e25edb6e278f9d5',
+  'packages/contracts': 'b06c90545a68c2286a0927a478636867ab0e3bcc',
+});

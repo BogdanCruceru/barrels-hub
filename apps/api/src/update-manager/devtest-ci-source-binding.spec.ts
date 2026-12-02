@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEVTEST_CSS_FIXTURE_EVIDENCE_FILES, DEVTEST_CSS_FIXTURE_EVIDENCE_TREES, DEVTEST_EVIDENCE_TREES } from './github-evidence-pins';
+import {
+  DEVTEST_EVIDENCE_TREES, DEVTEST_V23_CSS_EVIDENCE_FILES, DEVTEST_V23_CSS_EVIDENCE_TREES, DEVTEST_V23_LEGACY_EVIDENCE_FILES,
+} from './github-evidence-pins';
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 
 const root = resolve('../..');
@@ -11,7 +13,11 @@ const read = (path: string) => readFileSync(resolve(root, path), 'utf8').replace
 const policy = JSON.parse(read('tools/devtest-web-evidence/policy.json'));
 let assertSourceBinding: (p: any, r: any, e: any) => void;
 let approvedCandidateRef: (p: any, e: any) => string;
-beforeAll(async () => { ({ assertSourceBinding, approvedCandidateRef } = await import(pathToFileURL(resolve(root, 'tools/devtest-web-evidence/run.mjs')).href)); });
+let isolatedFailurePhase: (error: unknown) => string;
+beforeAll(async () => {
+  ({ assertSourceBinding, approvedCandidateRef, isolatedFailurePhase } =
+    await import(pathToFileURL(resolve(root, 'tools/devtest-web-evidence/run.mjs')).href));
+});
 const fixture = () => {
   const revisions = { webSha: 'a'.repeat(40), apiSha: 'b'.repeat(40), verifierSha: 'c'.repeat(40), workflowSha: 'd'.repeat(40), candidateRefSha: 'a'.repeat(40) };
   const env = { EXPECTED_WEB_SHA: revisions.webSha, EXPECTED_API_SHA: revisions.apiSha, EXPECTED_VERIFIER_SHA: revisions.verifierSha, GITHUB_SHA: revisions.workflowSha, GITHUB_WORKFLOW_SHA: revisions.workflowSha, GITHUB_REPOSITORY: policy.repository, GITHUB_REPOSITORY_ID: String(policy.repositoryId), GITHUB_REF: `refs/heads/${policy.ciBranch}`, GITHUB_WORKFLOW_REF: `${policy.repository}/${policy.workflow}@refs/heads/${policy.ciBranch}`, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' };
@@ -43,10 +49,20 @@ describe('dedicated CI source and candidate identity before isolated execution',
   it('keeps workflow pins, producer pins and the reader approval synchronized', () => {
     const workflow = read(policy.workflow);
     const files = JSON.parse(workflow.match(/const files = (\{[^\n]+\});/)![1]!);
-    expect(files).toEqual(Object.fromEntries(Object.entries(DEVTEST_CSS_FIXTURE_EVIDENCE_FILES).filter(([p]) => p !== policy.workflow)));
-    for (const [path, expected] of Object.entries(DEVTEST_CSS_FIXTURE_EVIDENCE_FILES)) expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
-    expect(workflow).toContain(`? '${DEVTEST_CSS_FIXTURE_EVIDENCE_TREES['apps/web']}'`);
-    expect(workflow).toContain(`: '${DEVTEST_EVIDENCE_TREES['apps/web']}'`);
+    const overrides = JSON.parse(workflow.match(/const v23Files = (\{[\s\S]+?\});/)![1]!);
+    const withoutWorkflow = (pins: Readonly<Record<string, string>>) =>
+      Object.fromEntries(Object.entries(pins).filter(([p]) => p !== policy.workflow));
+    expect(files).toEqual(withoutWorkflow(DEVTEST_V23_LEGACY_EVIDENCE_FILES));
+    expect({ ...files, ...overrides }).toEqual(withoutWorkflow(DEVTEST_V23_CSS_EVIDENCE_FILES));
+    for (const [path, expected] of Object.entries(DEVTEST_V23_CSS_EVIDENCE_FILES)) {
+      expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
+    }
+    for (const [path, tree] of Object.entries(DEVTEST_V23_CSS_EVIDENCE_TREES)) {
+      expect(workflow).toContain(`'${path}':'${tree}'`);
+    }
+    for (const [path, tree] of Object.entries(DEVTEST_EVIDENCE_TREES)) {
+      expect(workflow).toContain(`'${path}':'${tree}'`);
+    }
     expect(workflow).toContain("(!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f')");
     expect(workflow.match(/env\.APPROVED_VERIFIER_SHA/g)).toHaveLength(3);
     expect(workflow).toContain(`github.ref == 'refs/heads/${policy.ciBranch}'`);
@@ -62,5 +78,10 @@ describe('dedicated CI source and candidate identity before isolated execution',
     expect(workflow.match(/persist-credentials: false/g)).toHaveLength(4);
     expect(workflow).toContain('EXPECTED_WEB_SHA: ${{ inputs.candidate_sha }}');
     expect(read('tools/devtest-web-evidence/run.mjs')).toContain('readFileSync(join(workflow, policy.workflow))');
+  });
+  it('only reports an allowlisted failure stage even when error details contain private text', () => {
+    expect(isolatedFailurePhase(Error('ISOLATED_CHECK_FAILED:web-vitest-build:synthetic private detail\nother output'))).toBe('web-vitest-build');
+    expect(isolatedFailurePhase(Error('ISOLATED_CHECK_FAILED:foreign-stage:synthetic private detail'))).toBe('unclassified');
+    expect(isolatedFailurePhase(Error('synthetic private detail'))).toBe('unclassified');
   });
 });
