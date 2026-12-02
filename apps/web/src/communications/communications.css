@@ -143,7 +143,7 @@
   color: var(--comm-ink);
   background: var(--comm-surface);
   border: 1px solid var(--comm-border);
-  border-inline-start: 4px solid var(--comm-accent);
+  border-inline-start: 6px solid var(--comm-accent);
   border-radius: 12px;
 }
 .inbox-communications span {
