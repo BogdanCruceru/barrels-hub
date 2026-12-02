@@ -267,7 +267,8 @@ export function evaluateRelease(
       !bindingMatches ? "Evidence bundle binding differs." : receiptBindingError(receipt, manifest, manifestDigest);
     if (!integrityError) claims.set(stage, receipt);
     const expectedHistorical = history ? git?.historicalReceipts.get(stage) : undefined;
-    const matchesArchive = !!expectedHistorical && expectedHistorical === receipt.digest;
+    const laboratoryRecovery = receipt.kind === "recovery" && receipt.data?.environment === "LABORATORY";
+    const matchesArchive = !laboratoryRecovery && !!expectedHistorical && expectedHistorical === receipt.digest;
     const matchesInventory = receipt.kind === "changes" && receipt.outcome === "PASS" && receipt.data !== null &&
       independent && matchesComparisons(receipt.data.comparisons, observed);
     const error = integrityError ?? freshnessError(receipt, mode, now.getTime()) ??
@@ -285,7 +286,8 @@ export function evaluateRelease(
       receiptDigest: receipt.digest,
       message: error ?? (authenticity === "VERIFIED_HISTORICAL" ? "Pinned historical projection and document verified." :
         authenticity === "VERIFIED_GIT_INVENTORY" ? "Path inventory verified. Review claims remain separate." :
-          "Transport integrity only. Independent provenance has not been established."),
+          laboratoryRecovery ? "Synthetic laboratory recovery only. Real recovery remains unverified." :
+            "Transport integrity only. Independent provenance has not been established."),
       details: authenticity === "VERIFIED_HISTORICAL" ? receiptDetails(receipt) : undefined,
     };
   });

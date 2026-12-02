@@ -32,7 +32,8 @@ export function duration(value: unknown): boolean {
 
 type Inventory = { datasets: { id: string; sha256: string }[]; objects: { id: string; sha256: string; bytes: number }[] };
 type RecoveryInventory = {
-  checkpoint: Inventory & { id: string; archiveSha256: string; supabaseProjectId: string; scope: "POSTGRES_AND_PRIVATE_STORAGE" };
+  checkpoint: Inventory & { id: string; archiveSha256: string; scope: "POSTGRES_AND_PRIVATE_STORAGE" } &
+    ({ supabaseProjectId: string } | { targetProfileId: string });
   independentCopy: { id: string; checkpointId: string; archiveSha256: string };
   restore: Inventory & { checkpointId: string; copyId: string; archiveSha256: string; isolated: boolean; outcome: "PASS" | "PARTIAL" | "FAILED" };
 };
@@ -41,6 +42,7 @@ export type Recovery = Timed & {
   databaseDatasets: number;
   privateObjects: number;
   inventory?: RecoveryInventory;
+  environment?: "LABORATORY";
 };
 
 const inventoryId = /^[a-zA-Z0-9_.:/-]{1,250}$/;
@@ -58,13 +60,16 @@ export function isRecovery(value: unknown): value is Recovery {
   const baseKeys = ["durationMs", "archiveSha256", "databaseDatasets", "privateObjects"];
   if (shape(value, baseKeys)) return duration(value.durationMs) && text(value.archiveSha256, digestPattern) &&
     whole(value.databaseDatasets, 1, 100_000) && whole(value.privateObjects, 0, Number.MAX_SAFE_INTEGER);
-  if (!shape(value, [...baseKeys, "inventory"]) ||
+  const laboratory = shape(value, [...baseKeys, "inventory", "environment"]) && value.environment === "LABORATORY";
+  if ((!laboratory && !shape(value, [...baseKeys, "inventory"])) ||
       !isRecovery({ durationMs: value.durationMs, archiveSha256: value.archiveSha256, databaseDatasets: value.databaseDatasets, privateObjects: value.privateObjects })) return false;
   const bundle = value.inventory;
   if (!shape(bundle, ["checkpoint", "independentCopy", "restore"])) return false;
   const { checkpoint, independentCopy, restore } = bundle;
-  return shape(checkpoint, ["id", "archiveSha256", "supabaseProjectId", "scope", "datasets", "objects"]) &&
-    text(checkpoint.id, checkpointId) && text(checkpoint.archiveSha256, digestPattern) && text(checkpoint.supabaseProjectId, project) &&
+  const locationKey = laboratory ? "targetProfileId" : "supabaseProjectId";
+  return shape(checkpoint, ["id", "archiveSha256", locationKey, "scope", "datasets", "objects"]) &&
+    text(checkpoint.id, checkpointId) && text(checkpoint.archiveSha256, digestPattern) &&
+    text(checkpoint[locationKey], laboratory ? id : project) &&
     checkpoint.scope === "POSTGRES_AND_PRIVATE_STORAGE" && inventory(checkpoint) &&
     shape(independentCopy, ["id", "checkpointId", "archiveSha256"]) && text(independentCopy.id, checkpointId) &&
     text(independentCopy.checkpointId, checkpointId) && text(independentCopy.archiveSha256, digestPattern) &&
@@ -80,13 +85,17 @@ export function recoveryConsistency(recovery: Recovery | null, target: Target | 
     const expected = new Map(left.map(item => [item.id, releaseDigest(item)]));
     return left.length === right.length && right.every(item => expected.get(item.id) === releaseDigest(item));
   };
-  return checkpoint.supabaseProjectId === target.supabaseProjectId &&
+  const isLaboratory = recovery.environment === "LABORATORY";
+  const locationMatches = isLaboratory ? "targetProfileId" in checkpoint && checkpoint.targetProfileId === target.id :
+    "supabaseProjectId" in checkpoint && checkpoint.supabaseProjectId === target.supabaseProjectId;
+  const complete = locationMatches &&
     checkpoint.id === independentCopy.checkpointId && checkpoint.id === restore.checkpointId &&
     independentCopy.id === restore.copyId && checkpoint.archiveSha256 === recovery.archiveSha256 &&
     independentCopy.archiveSha256 === checkpoint.archiveSha256 && restore.archiveSha256 === independentCopy.archiveSha256 &&
     restore.outcome === "PASS" && restore.isolated &&
     checkpoint.datasets.length === recovery.databaseDatasets && checkpoint.objects.length === recovery.privateObjects &&
-    same(checkpoint.datasets, restore.datasets) && same(checkpoint.objects, restore.objects) ? "PASS" : "BLOCKED";
+    same(checkpoint.datasets, restore.datasets) && same(checkpoint.objects, restore.objects);
+  return !complete ? "BLOCKED" : isLaboratory ? "UNKNOWN" : "PASS";
 }
 
 type DeploymentIds = { apiDeploymentId: string; webDeploymentId: string };

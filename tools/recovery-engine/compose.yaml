@@ -1,0 +1,82 @@
+name: barrelhub-recovery-phase2-lab
+services:
+  source-db: &database
+    image: postgres:17.6
+    pull_policy: never
+    container_name: bh-recovery-p2-source-db
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: source-db }
+    environment:
+      POSTGRES_PASSWORD: ${RECOVERY_SOURCE_PG:?synthetic local secret required}
+      POSTGRES_INITDB_ARGS: --no-locale --encoding=UTF8
+    command: [postgres, -c, bh_recovery.isolated=on, -c, cron.launch_active_jobs=off]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres]
+      interval: 2s
+      timeout: 2s
+      retries: 25
+    networks: [isolated]
+    volumes: [source-db:/var/lib/postgresql/data]
+  restore-db:
+    <<: *database
+    container_name: bh-recovery-p2-restore-db
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: restore-db }
+    environment:
+      POSTGRES_PASSWORD: ${RECOVERY_RESTORE_PG:?synthetic local secret required}
+      POSTGRES_INITDB_ARGS: --no-locale --encoding=UTF8
+    volumes: [restore-db:/var/lib/postgresql/data]
+  source-store: &storage
+    image: minio/minio:latest
+    pull_policy: never
+    container_name: bh-recovery-p2-source-store
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: source-store }
+    environment:
+      MINIO_ROOT_USER: ${RECOVERY_SOURCE_S3_ID:?synthetic local identity required}
+      MINIO_ROOT_PASSWORD: ${RECOVERY_SOURCE_S3_KEY:?synthetic local secret required}
+      MINIO_BROWSER: "off"
+    command: [server, /data, --address, ":9000", --console-address, "127.0.0.1:9001"]
+    networks: [isolated]
+    volumes: [source-store:/data]
+  restore-store:
+    <<: *storage
+    container_name: bh-recovery-p2-restore-store
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: restore-store }
+    environment:
+      MINIO_ROOT_USER: ${RECOVERY_RESTORE_S3_ID:?synthetic local identity required}
+      MINIO_ROOT_PASSWORD: ${RECOVERY_RESTORE_S3_KEY:?synthetic local secret required}
+      MINIO_BROWSER: "off"
+    volumes: [restore-store:/data]
+  codec:
+    image: ${RECOVERY_CODEC_IMAGE:?cached codec base required}
+    pull_policy: never
+    container_name: bh-recovery-p2-codec
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: codec }
+    network_mode: none
+    entrypoint: [sleep, infinity]
+    healthcheck: {disable: true}
+    read_only: true
+    volumes:
+      - type: bind
+        source: ${RECOVERY_LAB_ROOT:?local recovery root required}
+        target: /recovery-lab
+  worker:
+    image: ${RECOVERY_WORKER_IMAGE:?cached worker base required}
+    pull_policy: never
+    container_name: bh-recovery-p2-worker
+    labels: { bh.recovery.lab: phase2-v1, bh.recovery.side: worker }
+    networks: [isolated]
+    entrypoint: [sleep, infinity]
+    healthcheck: {disable: true}
+    read_only: true
+    volumes:
+      - type: bind
+        source: ${RECOVERY_ENGINE_CODE:?local recovery code required}
+        target: /recovery
+        read_only: true
+networks:
+  isolated:
+    internal: true
+volumes:
+  source-db: {}
+  restore-db: {}
+  source-store: {}
+  restore-store: {}
