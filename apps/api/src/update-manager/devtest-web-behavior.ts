@@ -67,6 +67,18 @@ export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candida
   return Object.freeze({ policyVersion: "DEVTEST_WEB_BEHAVIOR_V1", status: verified ? "VERIFIED" as const : "BLOCKED" as const, reason, evidenceReason: proof?.source === 'GITHUB_ACTIONS' && typeof proof.reason === 'string' && /^[A-Z0-9_]+$/.test(proof.reason) ? proof.reason : null, categories: object(classification) && ["BEHAVIOR", "SENSITIVE", "UNSUPPORTED", "UNKNOWN"].includes(classification.status) && Array.isArray(classification.categories) ? Object.freeze(classification.categories.filter(c => ["CSS", "REACT_UI", "WEB_LOGIC"].includes(c))) : Object.freeze([]), candidateSha: sha(candidate) ? candidate : null, apiSha: sha(api.sha) ? api.sha : null, apiDeploymentId: uuid(api.id) ? api.id : null, compatibilityEvidence: verified ? "AUTHENTICATED_GITHUB_ACTIONS" as const : "AUTHENTICATED_GITHUB_ACTIONS_REQUIRED" as const, reportDigest: verified ? proof.reportDigest : null, recovery: verified ? formVerified ? "REQUEST_FORM_EXISTING_API_WEB_ROLLBACK" as const : "CSS_ONLY_WEB_ROLLBACK_POLICY" as const : "WEB_ROLLBACK_PENDING_COMPATIBILITY_AND_DATA_EFFECT_EVIDENCE" as const, authorizedToDeploy: false as const });
 }
 
+/** One bounded passive declaration in an existing legacy stylesheet. */
+export function isDevtestCatalogAccentDelta(baseline: string, candidate: string): boolean {
+  const block = /^\.inbox-communications \{\r?\n(?: {2}[^\r\n{}]+\r?\n)*? {2}border-inline-start: [1-8]px solid var\(--comm-accent\);\r?\n(?: {2}[^\r\n{}]+\r?\n)*?\}$/gm;
+  const declaration = /^ {2}border-inline-start: [1-8]px solid var\(--comm-accent\);$/m;
+  const [before, ...earlierDuplicates] = baseline.matchAll(block);
+  const [after, ...laterDuplicates] = candidate.matchAll(block);
+  if (!before || !after || earlierDuplicates.length || laterDuplicates.length) return false;
+  const original = before[0].match(declaration)?.[0], replacement = after[0].match(declaration)?.[0];
+  return !!original && !!replacement && original !== replacement && isPassiveCandidateCss(replacement) &&
+    before[0].replace(original, replacement) === after[0] && baseline.replace(before[0], after[0]) === candidate;
+}
+
 /** Complete candidate CSS blobs, not patches. Reject ambiguous encodings,
  * resource loads, executable legacy CSS and all escapes/comments (which can
  * disguise tokens). This class cannot add JavaScript or API/data writes. */

@@ -1,6 +1,8 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { CLIENT_IPHONE } from "./client-iphone-policy";
-import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, devtestCssCatalogSelection } from "./approved-read-only-targets";
+import { devtestCatalogPilotDeadline } from "./devtest-catalog-pilot";
+import { matchesCatalogPassiveCss, type OperationalCatalogOffer } from "./operational-release-catalog";
 import { createHash } from "node:crypto";
 import { createDevtestExecutionBoundary } from "./devtest-execution-boundary";
 import { createDevtestRecoveryPlan, isTrustedDevtestRecovery, createWebOnlyRecoveryPlan, isTrustedWebOnlyRecovery } from "./devtest-recovery-plan";
@@ -64,7 +66,7 @@ export function reconcileDevtestResults(api: Awaited<ReturnType<typeof exerciseE
   return { disposition, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
 
-type WebOnlyInput = Input & { expectedApiSha: unknown; expectedWebSha: unknown; catalogDigest?: string };
+type WebOnlyInput = Input & { expectedApiSha: unknown; expectedWebSha: unknown; catalogDigest?: string; catalogOffer?: OperationalCatalogOffer };
 const fullSha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 type ReconciliationBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
 type ReconciliationSnapshot = { targetId: string; candidateSha: string; apiSha: string; apiId: string; webSha: string; webId: string; providerId: string | null; providerDisposition: string; corroboratedWebBaseline: { sha: string; id: string } | null; smokeValid: boolean; authenticatedSmokeValid: boolean; stable: boolean; validUntil: number; observedAt: string };
@@ -120,6 +122,8 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   const railStart = Date.parse(rail?.observedAt), railEnd = Date.parse(rail?.expiresAt), uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   const api = rail?.services?.api, web = rail?.services?.web;
   const railwayValid = !!(input.sessionConnected === true && Number.isSafeInteger(input.sessionExpiresAt) && input.sessionExpiresAt! > current && rail && isTrustedBrowserObservation(rail, target.id) && rail.provenance === "VERIFIED" && rail.source === "RAILWAY_OAUTH" && rail.authorizedToDeploy === false && rail.instanceId === target.id && rail.projectId === target.projectId && rail.environmentId === target.environmentId && api?.serviceId === target.apiServiceId && web?.serviceId === target.webServiceId && uuid.test(api?.id ?? "") && uuid.test(web?.id ?? "") && api.id !== web.id && fullSha(api?.sha) && fullSha(web?.sha) && api.state === "SUCCESS" && web.state === "SUCCESS" && Number.isFinite(railStart) && Number.isFinite(railEnd) && railStart <= current && railEnd > current && railEnd > railStart && railEnd - railStart <= 30000 && railEnd <= input.sessionExpiresAt!);
+  if (selection === devtestCssCatalogSelection && (!input.shared || !input.catalogOffer || input.catalogDigest !== input.catalogOffer.digest))
+    stops.add("CATALOG_PILOT_AUTHORIZATION_REQUIRED");
   if (!githubValid) stops.add("GITHUB_EVIDENCE_REQUIRED");
   if (!railwayValid) stops.add("RAILWAY_EVIDENCE_REQUIRED");
   if (!fullSha(input.candidateSha) || input.projectId !== target.projectId || input.environmentId !== target.environmentId || input.apiServiceId !== target.apiServiceId || input.webServiceId !== target.webServiceId) stops.add("INVALID_TARGET_OR_SHA");
@@ -300,10 +304,26 @@ export async function exerciseDevtestWebOnly(input: WebOnlyInput, journal: Devte
   return runDevtestWebOnly(input, journal, refresh, request => exerciseExactShaHttp(request, async () => "synthetic-test-only", fake), true);
 }
 
+function catalogDispatchAuthorized(input: WebOnlyInput, grant: object | null | undefined, railwayProof: unknown, recovery: unknown) {
+  const offer = input.catalogOffer;
+  const context = recovery as { diff?: unknown } | undefined;
+  const rail = railwayProof as { services?: { api?: { id?: unknown }; web?: { id?: unknown } } } | undefined;
+  return !!(input.shared && offer && input.catalogDigest === offer.digest &&
+    input.candidateSha === offer.manifest.candidate.webSha && input.expectedApiSha === offer.manifest.baseline.apiSha &&
+    input.expectedWebSha === offer.manifest.baseline.webSha && matchesCatalogPassiveCss(offer, context?.diff) &&
+    devtestCatalogPilotDeadline(grant, input.targetId, input.selection, offer, rail?.services?.api?.id, rail?.services?.web?.id));
+}
+
 /** Disabled by default; a separate, session-bound capability is consumed exactly once. */
-export async function executeDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh, credentials: () => Promise<string>, confirmation?: unknown, options?: { enabled: boolean; fake?: unknown; clientIphone?: true;commercialIphone?:true }) {
+export async function executeDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh, credentials: () => Promise<string>, confirmation?: unknown, options?: { enabled: boolean; fake?: unknown; catalogPilot?: object | null; clientIphone?: true;commercialIphone?:true }) {
   if (!options?.enabled) return blockedWeb("REAL_EXECUTOR_DISABLED");
-  if (input.catalogDigest !== undefined && (!isExactShaHttpTestDouble(options.fake) || !journal?.isCatalogLaboratory())) return blockedWeb("CATALOG_EXECUTION_DISABLED");
+  const catalog = input.selection === devtestCssCatalogSelection || input.catalogDigest !== undefined || input.catalogOffer !== undefined;
+  if (catalog) {
+    if (options.fake === undefined) {
+      if (!journal || journal.isCatalogLaboratory() || !catalogDispatchAuthorized(input, options.catalogPilot, input.railwayProof, input.recoveryContext))
+        return blockedWeb("CATALOG_EXECUTION_DISABLED");
+    } else if (!isExactShaHttpTestDouble(options.fake) || !journal?.isCatalogLaboratory()) return blockedWeb("CATALOG_EXECUTION_DISABLED");
+  }
   if (options.fake !== undefined && !isExactShaHttpTestDouble(options.fake)) return blockedWeb("TRANSPORT_DISABLED");
   // Client live opt-in is separate and limited to the approved iPhone pair.
   // Fresh trusted policy proof is still mandatory before the durable fence.
@@ -319,7 +339,12 @@ export async function executeDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   // The browser injects only a sealed fake. A future server-side integration must
   // separately opt in, supply scoped credentials, and satisfy the same one-shot
   // confirmation, fresh evidence and durable journal fence before this path.
-  return runDevtestWebOnly(input, journal, refresh, (request, revalidate) => input.shared ? fake ? exerciseWebOnlyExactSha({ ...request, targetId: input.targetId }, fake, revalidate) : dispatchWebOnlyExactSha({ ...request, targetId: input.targetId }, credentials, revalidate) : dispatchDevtestWebExactSha(request, credentials, revalidate, fake as Parameters<typeof dispatchDevtestWebExactSha>[3]), !!fake, live);
+  const refreshAuthorized = catalog && fake === undefined ? async () => {
+    const latest = await refresh();
+    if (!catalogDispatchAuthorized(input, options.catalogPilot, latest.railwayProof, latest.recoveryContext)) throw Error("CATALOG_EXECUTION_DISABLED");
+    return latest;
+  } : refresh;
+  return runDevtestWebOnly(input, journal, refreshAuthorized, (request, revalidate) => input.shared ? fake ? exerciseWebOnlyExactSha({ ...request, targetId: input.targetId }, fake, revalidate) : dispatchWebOnlyExactSha({ ...request, targetId: input.targetId }, credentials, revalidate) : dispatchDevtestWebExactSha(request, credentials, revalidate, fake as Parameters<typeof dispatchDevtestWebExactSha>[3]), !!fake, live);
 }
 
 /** Reconciliation reports observations only; it never clears an intent or retries. */

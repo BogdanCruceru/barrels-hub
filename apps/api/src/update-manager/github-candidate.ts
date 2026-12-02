@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { request } from "node:https";
-import { APPROVED_GITHUB_SOURCE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { APPROVED_GITHUB_SOURCE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, devtestCssCatalogRef } from "./approved-read-only-targets";
 import { COMMERCIAL_IPHONE, matchesCommercialIphoneDiff } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
-import { classifyDevtestWebBehavior, isPassiveCandidateCss } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, isDevtestCatalogAccentDelta, isPassiveCandidateCss } from "./devtest-web-behavior";
 import { collectGitHubCompatibility } from "./github-compatibility-evidence";
 import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
 import { matchesClientIphoneDiff } from './client-iphone-policy';
@@ -17,6 +17,18 @@ const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" 
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
 const COMPARE_PAGE_SIZE = 100, MAX_DEVTEST_COMPARE_COMMITS = 1000;
+const pilotAccentPath = "apps/web/src/communications/communications.css";
+
+function verifiedCssBlob(value: unknown, expected: unknown) {
+  if (!obj(value) || !sha(expected) || value.sha !== expected || value.encoding !== "base64" ||
+    typeof value.content !== "string" || typeof value.size !== "number" || !Number.isSafeInteger(value.size) ||
+    value.size < 1 || value.size > 256000 || value.content.length > 360000) return null;
+  const encoded = value.content.replace(/\r?\n/g, "");
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.length !== value.size || bytes.toString("base64") !== encoded ||
+    createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex") !== expected) return null;
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
 // These are the reviewed build-input blobs, not release-candidate SHAs.
 const REVIEWED_WEB_INPUTS = Object.freeze({ dockerfile: "e2da41984f56ab70af4a30a8580260886068c0c4", caddy: "880806f58fe509b159e844b4fdf3d91ae1f693ac", legacyConfig: "55de7d3e510a3587f5b3f92838cdcffda0153c0b" });
 type Evidence = { status: "VERIFIED_SOURCE" | "NOT_PUBLISHED" | "UNKNOWN" | "CONFIGURATION_REQUIRED"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string | null; sha: string | null; observedAt: string | null; expiresAt: string | null; instanceId: string };
@@ -309,14 +321,26 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
     const webBehavior = target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null;
     let passiveCss: 'VERIFIED' | 'UNKNOWN' = 'UNKNOWN';
     if (webBehavior?.status === 'BEHAVIOR' && webBehavior.categories.includes('CSS') && obj(compare) && Array.isArray(compare.files)) {
-      const css = await Promise.all(compare.files.filter((f: any) => f.filename.endsWith('.css')).map(async (f: any) => {
+      const cssFiles = compare.files.filter((f: any) => f.filename.endsWith('.css'));
+      const css = await Promise.all(cssFiles.map(async (f: any) => {
         if (!sha(f.sha) || !valid()) return false;
         const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
-        return blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 && isPassiveCandidateCss(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')));
+        if (blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 &&
+          isPassiveCandidateCss(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')))) return true;
+        if (ref !== devtestCssCatalogRef || status !== "WEB_FILES_ONLY" || webBehavior.categories.join() !== "CSS" ||
+          reviewedCiFiles !== 0 || cssFiles.length !== 1 || f.filename !== pilotAccentPath || f.status !== "modified" ||
+          f.additions !== 1 || f.deletions !== 1 || !valid()) return false;
+        // The narrow legacy rule uses authenticated complete bytes on both sides.
+        const next = verifiedCssBlob(blob, f.sha);
+        if (next === null) return false;
+        const prior = await api(`${REPO_PATH}/contents/${pilotAccentPath}?ref=${base}`, token!, 512000);
+        if (!valid() || prior?.type !== "file" || prior.path !== pilotAccentPath) return false;
+        const previous = verifiedCssBlob(prior, prior.sha);
+        return previous !== null && isDevtestCatalogAccentDelta(previous, next);
       }));
       if (css.length && css.every(Boolean)) passiveCss = 'VERIFIED';
     }
-    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid) : null;
+    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, ref === devtestCssCatalogRef ? ref : undefined) : null;
     const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();

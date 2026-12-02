@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
-    [switch]$OperationalCandidate
+    [switch]$OperationalCandidate,
+    [switch]$PilotCandidate
 )
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -30,8 +31,9 @@ $files = @(
     'docs/RELEASE-RECOVERY-PHASE3.4A.md'
 )
 $guide = 'docs/RELEASE-RECOVERY-PHASE3.4A.md'
+if ($PilotCandidate) { $OperationalCandidate = $true }
 if ($OperationalCandidate) {
-    $guide = 'docs/RELEASE-RECOVERY-PHASE3.4C.md'
+    $guide = if ($PilotCandidate) { 'docs/RELEASE-RECOVERY-PHASE3.4D.md' } else { 'docs/RELEASE-RECOVERY-PHASE3.4C.md' }
     $files += @('tools/update-manager-browser/launcher.cjs', 'tools/update-manager-browser/launcher-graphical.cjs', $guide)
 }
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -60,7 +62,10 @@ node (Join-Path $PSScriptRoot 'copy-preview-runtime.cjs') @runtimeArgs
 if ($LASTEXITCODE -ne 0) { throw 'Candidate runtime dependencies incomplete' }
 
 $archive = Join-Path $root 'candidate-source.zip'
-git -C $repository archive --format=zip --output=$archive $commit apps/api packages/contracts tools/update-manager-browser tools/update-manager-desktop $guide package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
+$sources = @('apps/api','packages/contracts','tools/update-manager-browser','tools/update-manager-desktop',
+    $guide,'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json')
+if ($PilotCandidate) { $sources += @('.github/workflows/devtest-web-compatibility.yml','tools/devtest-web-evidence') }
+git -C $repository archive --format=zip --output=$archive $commit @sources
 if ($LASTEXITCODE -ne 0) { throw 'Candidate Git archive failed' }
 
 $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -72,7 +77,8 @@ $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object Ful
 $metadata = [ordered]@{
     schema = 1
     commit = $commit
-    mode = if ($OperationalCandidate) { 'CANDIDATE_OPERATIONAL_CATALOG_READ_ONLY' } else { 'CANDIDATE_PREVIEW_ONLY' }
+    mode = if ($PilotCandidate) { 'CANDIDATE_CSS_PILOT_DISABLED_BY_DEFAULT' }
+        elseif ($OperationalCandidate) { 'CANDIDATE_OPERATIONAL_CATALOG_READ_ONLY' } else { 'CANDIDATE_PREVIEW_ONLY' }
     authorizedToDeploy = $false
     nodeVersion = $nodeVersion
     files = $inventory

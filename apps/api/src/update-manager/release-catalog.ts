@@ -63,12 +63,12 @@ const isFreshTarget = (value: TargetObservation | null, now: number): value is T
   Number.isSafeInteger(value.expiresAt) && value.observedAt <= now && now < value.expiresAt &&
   value.expiresAt - value.observedAt <= 30_000;
 
-export function webManifest(manifest: ReleaseManifest): boolean {
+export function webManifest(manifest: ReleaseManifest, ref = candidateRef): boolean {
   const { baseline, candidate, rollback, serviceRefs } = manifest;
   return manifest.updateClass === "WEB_ONLY" && manifest.compatibilityProfile === "WEB_REVIEW_V1" &&
     manifest.recoveryProfile === "WEB_IMAGE_V1" && manifest.affectedServices.length === 1 &&
-    manifest.affectedServices[0] === "WEB" && manifest.migration === null && manifest.ref === candidateRef &&
-    (!serviceRefs || (!serviceRefs.API && (!serviceRefs.WEB || serviceRefs.WEB === candidateRef))) &&
+    manifest.affectedServices[0] === "WEB" && manifest.migration === null && manifest.ref === ref &&
+    (!serviceRefs || (!serviceRefs.API && (!serviceRefs.WEB || serviceRefs.WEB === ref))) &&
     baseline.apiSha === candidate.apiSha && baseline.webSha !== candidate.webSha && manifest.sourceSha === candidate.webSha &&
     releaseDigest(baseline.schema) === releaseDigest(candidate.schema) && releaseDigest(rollback) === releaseDigest(baseline);
 }

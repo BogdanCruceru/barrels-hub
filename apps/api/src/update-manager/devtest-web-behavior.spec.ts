@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence, isPassiveCandidateCss } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence, isDevtestCatalogAccentDelta, isPassiveCandidateCss } from "./devtest-web-behavior";
 const candidate = "a".repeat(40), api = { id: "11111111-1111-4111-8111-111111111111", sha: "b".repeat(40) };
 const file = (filename = "apps/web/src/Feature.tsx", line = "return <form onSubmit={save}><button>Save</button></form>") => ({ filename, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+" + line });
 const diff = () => ({ candidateSha: candidate, apiSourceSha: api.sha, apiSourceDeploymentId: api.id, apiSourceParity: "MATCH", reviewedBuildInputs: "MATCH", webBehavior: classifyDevtestWebBehavior([file()]) });
@@ -13,6 +13,17 @@ describe("DevTest behavior risk policy, without an invented test producer", () =
   it('allows only unambiguous passive CSS text in complete blobs', () => {
     expect(isPassiveCandidateCss('body { color: navy; padding: 1rem; }')).toBe(true);
     for (const value of ['', '/* hidden */ body {}', 'x { background: url(x); }', '@import "x";', 'x { background: image-set("external"); }', 'x { background: paint(worklet); }', 'x { behavior: x; }', 'x { c: expression(x); }', 'x { c: u\\72l(x); }', 'x { content: "é"; }', '<script>']) expect(isPassiveCandidateCss(value)).toBe(false);
+  });
+  it("allows only the bounded accent width delta in a verified legacy CSS blob", () => {
+    const before = "/* legacy */\n.inbox-communications {\n  gap: 4px;\n  border-inline-start: 4px solid var(--comm-accent);\n}\n";
+    const after = before.replace("4px solid", "6px solid");
+    expect(isPassiveCandidateCss(after)).toBe(false);
+    expect(isDevtestCatalogAccentDelta(before, after)).toBe(true);
+    for (const other of [before, after.replace("gap: 4px", "gap: 5px"), after.replace("6px solid", "99px solid"),
+      after + "x { background: url(unsafe); }", after.replace(".inbox-communications", ".other"), "\ufeff" + after]) {
+      expect(isDevtestCatalogAccentDelta(before, other)).toBe(false);
+    }
+    expect(isDevtestCatalogAccentDelta(before + before, after + before)).toBe(false);
   });
   it.each(["apps/web/src/Feature.tsx", "apps/web/src/feature.css", "apps/web/src/feature.ts"])("classifies %s for compatibility testing without approving it", path => {
     expect(classifyDevtestWebBehavior([file(path)])).toMatchObject({ status: "BEHAVIOR", reason: "COMPATIBILITY_TESTS_REQUIRED", authorizedToDeploy: false });

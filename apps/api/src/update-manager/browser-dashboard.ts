@@ -19,6 +19,7 @@ import { resolve } from "node:path";
 import { createLocalStatusServer } from "./local-status-server";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { readLocalGitHubCatalog } from "./release-catalog-github";
+import { readDevtestCatalogPilot } from "./devtest-catalog-pilot";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
 import { createBrowserOAuth, createPersistentBrowserOAuth } from "./browser-oauth";
@@ -95,7 +96,7 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
     credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
     recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
   const desktopPin = pin?.strong && apiRuntime && options?.apiExecutionEnabled ? { ...pin, nativeApiDesktop: true as const } : pin;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, catalogPilot: live ? readDevtestCatalogPilot(process.env.UPDATE_MANAGER_DEVTEST_CSS_PILOT) : null, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
     createOperationalReleaseCatalog(readLocalGitHubCatalog));
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {

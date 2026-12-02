@@ -1,15 +1,20 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), candidate: 'a'.repeat(40), api: 'b'.repeat(40), ci: 'c'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, mode: '', lists: 0, calls: [] as { url: string; authorization: unknown }[] }));
+const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), candidate: 'a'.repeat(40), pilot: false, payload: null as any, api: 'b'.repeat(40), ci: 'c'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, mode: '', lists: 0, calls: [] as { url: string; authorization: unknown }[] }));
 vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 vi.mock('./github-evidence-pins', async () => {
   const { createHash } = await import('node:crypto');
   const digest = createHash('sha256').update('reviewed bytes').digest('hex');
-  return { DEVTEST_EVIDENCE_FILES: Object.fromEntries(['.github/workflows/devtest-web-compatibility.yml', ...Array.from({ length: 10 }, (_, i) => `tools/devtest-web-evidence/${i}`)].map(p => [p, digest])), DEVTEST_EVIDENCE_TREES: { 'apps/web': 'f'.repeat(40) } };
+  const paths = ['.github/workflows/devtest-web-compatibility.yml', ...Array.from({ length: 10 }, (_, i) => `tools/devtest-web-evidence/${i}`)];
+  const pilotDigest = createHash('sha256').update('reviewed pilot bytes').digest('hex');
+  return { DEVTEST_EVIDENCE_FILES: Object.fromEntries(paths.map(p => [p, digest])),
+    DEVTEST_CSS_PILOT_EVIDENCE_FILES: Object.fromEntries(paths.map(p => [p, pilotDigest])),
+    DEVTEST_EVIDENCE_TREES: { 'apps/web': 'f'.repeat(40) } };
 });
 import { collectGitHubCompatibility, isTrustedGitHubCompatibility } from './github-compatibility-evidence';
+import { devtestCssCatalogRef } from './approved-read-only-targets';
 function zip(report: any) {
   const data = Buffer.from(JSON.stringify(report)), name = Buffer.from('report.json'); let crc = 0xffffffff;
   for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (0xedb88320 & -(crc & 1)); } crc = (crc ^ 0xffffffff) >>> 0;
@@ -20,16 +25,17 @@ function zip(report: any) {
   return Buffer.concat([l, name, data, c, name, e]);
 }
 beforeEach(() => {
-  fixture.noRun = false; fixture.corrupt = false; fixture.wrongPin = false; fixture.mode = ''; fixture.lists = 0; fixture.calls = []; fixture.get.mockReset(); fixture.request.mockReset();
+  fixture.pilot = false; fixture.noRun = false; fixture.corrupt = false; fixture.wrongPin = false; fixture.mode = ''; fixture.lists = 0; fixture.calls = []; fixture.get.mockReset(); fixture.request.mockReset();
   const now = Date.now(), at = (ms: number) => new Date(now + ms).toISOString();
   const p = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: fixture.candidate, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: fixture.api, verifierSha: 'd'.repeat(40), workflowSha: fixture.ci, workflowPath: '.github/workflows/devtest-web-compatibility.yml', workflowSha256: createHash('sha256').update('reviewed bytes').digest('hex'), runId: 1, runAttempt: 1, generatedAt: at(-30000), coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
+  fixture.payload = p;
   fixture.bytes = zip({ payload: p, digest: createHash('sha256').update(JSON.stringify(p)).digest('hex') });
   const run = { id: 1, workflow_id: 2, path: p.workflowPath, repository: { id: 1332089315, full_name: p.repository }, head_repository: { id: 1332089315, full_name: p.repository }, head_sha: fixture.ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${fixture.candidate}`, event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: at(-120000) };
   fixture.get.mockImplementation(async (path: string) => {
     if (path.includes('/contents/')) {
       // Application candidates need not contain the CI workflow or producer.
       if (path.endsWith(`?ref=${fixture.candidate}`)) throw Error('CANDIDATE_HAS_NO_WORKFLOW');
-      return { type: 'file', encoding: 'base64', content: Buffer.from(fixture.wrongPin ? 'unapproved' : 'reviewed bytes').toString('base64') };
+      return { type: 'file', encoding: 'base64', content: Buffer.from(fixture.wrongPin ? 'unapproved' : fixture.pilot ? 'reviewed pilot bytes' : 'reviewed bytes').toString('base64') };
     }
     if (path.includes('/git/commits/')) return { sha: p.verifierSha, tree: { sha: 'e'.repeat(40) } };
     if (path.includes('/git/trees/')) return { sha: 'e'.repeat(40), truncated: false, tree: [{ path: 'apps/web', type: 'tree', mode: '040000', sha: 'f'.repeat(40) }] };
@@ -62,6 +68,18 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     const paths = fixture.get.mock.calls.map(c => String(c[0]));
     expect(paths).toContain(`/repos/BogdanCruceru/barrels-hub/contents/.github/workflows/devtest-web-compatibility.yml?ref=${fixture.ci}`);
     expect(paths.filter(p => p.includes('/runs?')).every(p => p.includes('branch=codex%2Fdevtest-web-compatibility-ci&event=workflow_dispatch') && !p.includes('head_sha='))).toBe(true);
+  });
+  it('authenticates the pinned pilot producer without accepting its proof for the legacy ref', async () => {
+    fixture.pilot = true;
+    const payload = fixture.payload;
+    payload.candidateRef = devtestCssCatalogRef;
+    payload.workflowSha256 = createHash('sha256').update('reviewed pilot bytes').digest('hex');
+    fixture.bytes = zip({ payload, digest: createHash('sha256').update(JSON.stringify(payload)).digest('hex') });
+    const read = (ref?: string) => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true, ref);
+    expect((await read(devtestCssCatalogRef)).status).toBe('VERIFIED');
+    expect((await read()).status).toBe('BLOCKED');
+    fixture.wrongPin = true;
+    expect((await read(devtestCssCatalogRef)).reason).toBe('VERIFIER_VERSION_UNAPPROVED');
   });
   it.each(['noRun', 'corrupt', 'wrongPin'] as const)('blocks %s without authority or fallback to a previous run', async mode => { fixture[mode] = true; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('BLOCKED'); });
   it('makes no request for an expired session', async () => { expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => false)).reason).toBe('EVIDENCE_SESSION_EXPIRED'); expect(fixture.get).not.toHaveBeenCalled(); });

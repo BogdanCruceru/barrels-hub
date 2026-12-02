@@ -21,3 +21,9 @@ export const DEVTEST_EVIDENCE_FILES: Readonly<Record<string, string>> = Object.f
   "tsconfig.base.json": "3b5146e1d274286bf73985426e41886257d25ee04d7d811ecd3dea3a11d1aa0c",
   "apps/api/package.json": "bdbca898f5ed8f8926c87175160f7e4460b0bbf6c7830fbd9fca7d87b457e47b"
 });
+
+export const DEVTEST_CSS_PILOT_EVIDENCE_FILES: Readonly<Record<string, string>> = Object.freeze({
+  ...DEVTEST_EVIDENCE_FILES,
+  ".github/workflows/devtest-web-compatibility.yml": "33d789f25bf97799836693654f3eb3a8cf8465eb03a107e2b408e5130f69ecd2",
+  "tools/devtest-web-evidence/run.mjs": "f92d1d3c8c105b215594a3a351992a4348aecea145e75e39a71f9feda2bfc607",
+});

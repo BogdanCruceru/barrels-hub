@@ -39,7 +39,10 @@ export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Re
   "client-production": Object.freeze({ "client-web-ios-2bdd6989": "refs/heads/candidate/client-web-ios-2bdd6989" }),
   commercial: Object.freeze({ [COMMERCIAL_IPHONE.selection]: COMMERCIAL_IPHONE.ref }),
 });
+export const devtestCssCatalogSelection = "devtest-css-catalog-pilot";
+export const devtestCssCatalogRef = "refs/heads/codex/devtest-css-pilot";
 export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {
+  if (instanceId === "development-test" && selection === devtestCssCatalogSelection) return devtestCssCatalogRef;
   if (instanceId === COMMERCIAL_API_BEGIN.targetId && selection === COMMERCIAL_API_BEGIN.id) return COMMERCIAL_API_BEGIN.ref;
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return null;
   if (selection === "source") return APPROVED_GITHUB_SOURCE_REFS[instanceId] ?? null;

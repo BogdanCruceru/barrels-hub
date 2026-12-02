@@ -3,13 +3,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
+import { DEVTEST_CSS_PILOT_EVIDENCE_FILES } from './github-evidence-pins';
+import { devtestCssCatalogRef } from './approved-read-only-targets';
 
 const root = resolve('../..');
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8').replace(/\r\n/g, '\n');
 const policy = JSON.parse(read('tools/devtest-web-evidence/policy.json'));
 let assertSourceBinding: (p: any, r: any, e: any) => void;
-beforeAll(async () => { ({ assertSourceBinding } = await import(pathToFileURL(resolve(root, 'tools/devtest-web-evidence/run.mjs')).href)); });
+let approvedCandidateRef: (p: any, e: any) => string;
+beforeAll(async () => { ({ assertSourceBinding, approvedCandidateRef } = await import(pathToFileURL(resolve(root, 'tools/devtest-web-evidence/run.mjs')).href)); });
 const fixture = () => {
   const revisions = { webSha: 'a'.repeat(40), apiSha: 'b'.repeat(40), verifierSha: 'c'.repeat(40), workflowSha: 'd'.repeat(40), candidateRefSha: 'a'.repeat(40) };
   const env = { EXPECTED_WEB_SHA: revisions.webSha, EXPECTED_API_SHA: revisions.apiSha, EXPECTED_VERIFIER_SHA: revisions.verifierSha, GITHUB_SHA: revisions.workflowSha, GITHUB_WORKFLOW_SHA: revisions.workflowSha, GITHUB_REPOSITORY: policy.repository, GITHUB_REPOSITORY_ID: String(policy.repositoryId), GITHUB_REF: `refs/heads/${policy.ciBranch}`, GITHUB_WORKFLOW_REF: `${policy.repository}/${policy.workflow}@refs/heads/${policy.ciBranch}`, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' };
@@ -41,10 +43,14 @@ describe('dedicated CI source and candidate identity before isolated execution',
   it('keeps workflow pins, producer pins and the reader approval synchronized', () => {
     const workflow = read(policy.workflow);
     const files = JSON.parse(workflow.match(/const files = (\{[^\n]+\});/)![1]!);
-    expect(files).toEqual(Object.fromEntries(Object.entries(DEVTEST_EVIDENCE_FILES).filter(([p]) => p !== policy.workflow)));
-    for (const [path, expected] of Object.entries(DEVTEST_EVIDENCE_FILES)) expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
+    expect(files).toEqual(Object.fromEntries(Object.entries(DEVTEST_CSS_PILOT_EVIDENCE_FILES).filter(([p]) => p !== policy.workflow)));
+    for (const [path, expected] of Object.entries(DEVTEST_CSS_PILOT_EVIDENCE_FILES)) expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
     expect(workflow).toContain(`github.ref == 'refs/heads/${policy.ciBranch}'`);
-    expect(workflow).toContain(`ref: ${policy.candidateRef}`);
+    expect(workflow.match(/refs\/heads\/codex\/devtest-css-pilot/g)).toHaveLength(2);
+    expect(workflow.match(/refs\/heads\/codex\/approval-no-self-20261030/g)).toHaveLength(2);
+    expect(approvedCandidateRef(policy, {})).toBe(policy.candidateRef);
+    expect(approvedCandidateRef(policy, { EXPECTED_CANDIDATE_REF: devtestCssCatalogRef })).toBe(devtestCssCatalogRef);
+    expect(() => approvedCandidateRef(policy, { EXPECTED_CANDIDATE_REF: 'refs/heads/main' })).toThrow('UNAPPROVED_SOURCE');
     expect(workflow).toContain("run-name: 'DevTest Web compatibility: ${{ inputs.candidate_sha }}'");
     expect(workflow).not.toMatch(/^\s+(push|pull_request|pull_request_target|schedule):/m);
     expect(workflow).not.toContain('${{ secrets.');

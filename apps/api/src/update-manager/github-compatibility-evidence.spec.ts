@@ -1,4 +1,5 @@
-import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
+import { DEVTEST_EVIDENCE_FILES, DEVTEST_CSS_PILOT_EVIDENCE_FILES } from './github-evidence-pins';
+import { devtestCssCatalogRef } from './approved-read-only-targets';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import { describe, it, expect } from 'vitest';
@@ -24,6 +25,15 @@ function archive(value: unknown, filename = 'report.json', compressed = false) {
 }
 describe('authenticated Actions evidence shape and archive boundary', () => {
   it('validates an exact binding without turning caller JSON into a capability', () => { const x = fixture(); expect(x.assess()).toBeNull(); expect(isTrustedGitHubCompatibility(x.report)).toBe(false); });
+  it("binds the pilot ref to its reviewed producer, independently of the legacy ref", () => {
+    const x = fixture();
+    x.payload.candidateRef = devtestCssCatalogRef; x.rehash();
+    const assess = () => validateCompatibilityReport(x.report, x.run, x.jobs, x.artifact, web, api, time, devtestCssCatalogRef);
+    expect(assess()).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH');
+    x.payload.workflowSha256 = DEVTEST_CSS_PILOT_EVIDENCE_FILES[x.run.path]; x.rehash();
+    expect(assess()).toBeNull();
+    expect(x.assess()).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH');
+  });
   it.each([
     (x: any) => { x.run.head_sha = api; }, (x: any) => { x.run.head_repository.id++; },
     (x: any) => { x.run.head_branch = 'codex/approval-no-self-20261030'; },

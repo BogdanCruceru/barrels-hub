@@ -1,3 +1,4 @@
+import { devtestCssCatalogRef } from "./approved-read-only-targets";
 import { isTrustedWebOnlyDiff } from "./github-candidate";
 import { isTrustedGitHubCompatibility } from "./github-compatibility-evidence";
 import { catalogLocation, catalogTarget, parseCatalog, webManifest, type SyntheticCatalogSources } from "./release-catalog";
@@ -8,7 +9,7 @@ export type OperationalCatalogOffer = Readonly<{ revision: string; digest: strin
 export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["readCatalog"]) {
   const snapshot = async () => parseCatalog(await read(catalogLocation));
   const eligible = (manifest: ReleaseManifest | null): manifest is ReleaseManifest =>
-    !!manifest && manifest.targetId === catalogTarget && webManifest(manifest) &&
+    !!manifest && manifest.targetId === catalogTarget && webManifest(manifest, devtestCssCatalogRef) &&
     /^github-actions-[1-9][0-9]{0,15}$/.test(manifest.evidenceRefs.compatibility ?? "");
 
   return {

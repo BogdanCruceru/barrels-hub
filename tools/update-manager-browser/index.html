@@ -707,7 +707,7 @@
   });
   updates.addEventListener('change',async()=>{
     if(localEnded)return;
-    if(target.value==='development-test'){reset();selected=null;devtestInvalidation=fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).then(r=>r.ok,()=>false);empty.textContent=/^catalog-[a-f0-9]{32}$/.test(updates.value)?'Verifică oferta și compatibilitatea. Instalarea reală din catalog este dezactivată.':updates.value?'Apasă „Verifică și instalează”. Vei confirma separat instalarea.':'Alege o actualizare pentru a continua.';return;}
+    if(target.value==='development-test'){reset();selected=null;devtestInvalidation=fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).then(r=>r.ok,()=>false);empty.textContent=/^catalog-[a-f0-9]{32}$/.test(updates.value)?'Verifică oferta și compatibilitatea. Instalarea cere aprobare valabilă și confirmarea ta.':updates.value?'Apasă „Verifică și instalează”. Vei confirma separat instalarea.':'Alege o actualizare pentru a continua.';return;}
     reset();const n=generation;selected=configuration?.candidates.find(item=>item.selection===updates.value) || null;syncPending=!!selected;setButton();
     if(apiChoice()){syncPending=false;setButton();empty.textContent='Actualizarea API Commercial este automatizată. Verificările, jurnalul și confirmarea ta sunt obligatorii.';result.textContent=empty.textContent;await loadApiRecovery();return;}
 
