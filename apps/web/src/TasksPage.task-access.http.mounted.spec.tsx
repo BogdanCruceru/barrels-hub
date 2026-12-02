@@ -55,6 +55,7 @@ beforeEach(() => {
     if (path === "/health/ready") return json({status:"ready",protocols:{reassignment:"reassign-v19-uuid-v1",reconciliation:"reassignment-terminal-v1"}});
     if (path === '/attention-overview') return json({ tasks: [], taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0 });
     if (path === "/requests/task-filter-options") return json({ locations: [], divisions: [] });
+    if (path === `/requests/tasks/${task.id}/conversation` && (init?.method ?? "GET") === "GET") return json({}, 404);
     if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
     if (path === historyPath) return json([{ action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt }]);
@@ -127,7 +128,9 @@ describe("Task read / purpose authority boundary through real HTTP client", () =
     expect(page.container.textContent).not.toContain(correctionInstruction);
     expect(page.container.textContent).not.toContain(approval.title);
     expect(page.container.querySelector(".task-approvals")).toBeNull();
-    expect(page.container.textContent).toContain("Nu există taskuri vizibile.");
+    expect(page.container.querySelector(".tasks-page > [role='alert']")?.textContent).toContain("nu mai ai acces");
+    expect(page.container.querySelector(".task-back-button")?.textContent).toBe("Înapoi la listă");
+    expect(page.container.textContent).not.toContain("Nu există taskuri vizibile.");
     expect(count(approvalsPath)).toBe(1);
   });
 
