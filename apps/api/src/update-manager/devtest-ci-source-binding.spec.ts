@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEVTEST_CSS_PILOT_EVIDENCE_FILES } from './github-evidence-pins';
+import { DEVTEST_CSS_FIXTURE_EVIDENCE_FILES, DEVTEST_CSS_FIXTURE_EVIDENCE_TREES, DEVTEST_EVIDENCE_TREES } from './github-evidence-pins';
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 
 const root = resolve('../..');
@@ -43,8 +43,12 @@ describe('dedicated CI source and candidate identity before isolated execution',
   it('keeps workflow pins, producer pins and the reader approval synchronized', () => {
     const workflow = read(policy.workflow);
     const files = JSON.parse(workflow.match(/const files = (\{[^\n]+\});/)![1]!);
-    expect(files).toEqual(Object.fromEntries(Object.entries(DEVTEST_CSS_PILOT_EVIDENCE_FILES).filter(([p]) => p !== policy.workflow)));
-    for (const [path, expected] of Object.entries(DEVTEST_CSS_PILOT_EVIDENCE_FILES)) expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
+    expect(files).toEqual(Object.fromEntries(Object.entries(DEVTEST_CSS_FIXTURE_EVIDENCE_FILES).filter(([p]) => p !== policy.workflow)));
+    for (const [path, expected] of Object.entries(DEVTEST_CSS_FIXTURE_EVIDENCE_FILES)) expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
+    expect(workflow).toContain(`? '${DEVTEST_CSS_FIXTURE_EVIDENCE_TREES['apps/web']}'`);
+    expect(workflow).toContain(`: '${DEVTEST_EVIDENCE_TREES['apps/web']}'`);
+    expect(workflow).toContain("(!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f')");
+    expect(workflow.match(/env\.APPROVED_VERIFIER_SHA/g)).toHaveLength(3);
     expect(workflow).toContain(`github.ref == 'refs/heads/${policy.ciBranch}'`);
     expect(workflow.match(/refs\/heads\/codex\/devtest-css-pilot/g)).toHaveLength(2);
     expect(workflow.match(/refs\/heads\/codex\/approval-no-self-20261030/g)).toHaveLength(2);

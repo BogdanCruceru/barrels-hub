@@ -23,17 +23,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch'
+    env:
+      APPROVED_VERIFIER_SHA: ${{ inputs.css_pilot && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
     steps:
       - name: Check nonsecret approved revisions
         env:
           API_SHA: ${{ vars.DEVTEST_API_SHA }}
-          VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          VERIFIER_SHA: ${{ env.APPROVED_VERIFIER_SHA }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           [[ "$API_SHA" =~ ^[a-f0-9]{40}$ && "$VERIFIER_SHA" =~ ^[a-f0-9]{40}$ && "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          ref: ${{ env.APPROVED_VERIFIER_SHA }}
           path: verifier
           persist-credentials: false
           submodules: false
@@ -60,6 +62,8 @@ jobs:
           submodules: false
           lfs: false
       - name: Validate verifier bundle
+        env:
+          CSS_PILOT: ${{ inputs.css_pilot }}
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -69,7 +73,10 @@ jobs:
           for (const [path, expected] of Object.entries(files)) {
             if (createHash('sha256').update(readFileSync('verifier/' + path)).digest('hex') !== expected) throw Error('UNAPPROVED_VERIFIER_BUNDLE');
           }
-          for (const [path, expected] of Object.entries({'apps/web':'bb296bfe1dfa378cc159c477e62e9c2c25b7f607','packages/contracts':'e17b1f3fd2605566119122c0a3aed7a1260973b5'})) {
+          const webTree = process.env.CSS_PILOT === 'true'
+            ? '524183ad7817ee2e815eec3933a496b32573c4f3'
+            : 'bb296bfe1dfa378cc159c477e62e9c2c25b7f607';
+          for (const [path, expected] of Object.entries({'apps/web':webTree,'packages/contracts':'e17b1f3fd2605566119122c0a3aed7a1260973b5'})) {
             if (execFileSync('git', ['-C','verifier','rev-parse','HEAD:' + path], {encoding:'utf8'}).trim() !== expected) throw Error('UNAPPROVED_VERIFIER_TREE');
           }
           NODE
@@ -78,7 +85,7 @@ jobs:
           EXPECTED_WEB_SHA: ${{ inputs.candidate_sha }}
           EXPECTED_CANDIDATE_REF: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
           EXPECTED_API_SHA: ${{ vars.DEVTEST_API_SHA }}
-          EXPECTED_VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          EXPECTED_VERIFIER_SHA: ${{ env.APPROVED_VERIFIER_SHA }}
         run: node verifier/tools/devtest-web-evidence/run.mjs
       - name: Publish trusted report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

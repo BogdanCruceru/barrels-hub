@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { request } from 'node:https';
 import { inflateRawSync } from 'node:zlib';
-import { DEVTEST_EVIDENCE_FILES, DEVTEST_EVIDENCE_TREES, DEVTEST_CSS_PILOT_EVIDENCE_FILES } from './github-evidence-pins';
+import {
+  DEVTEST_CSS_FIXTURE_EVIDENCE_FILES, DEVTEST_CSS_FIXTURE_EVIDENCE_TREES, DEVTEST_CSS_PILOT_EVIDENCE_FILES,
+  DEVTEST_EVIDENCE_FILES, DEVTEST_EVIDENCE_TREES,
+} from './github-evidence-pins';
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 import { readGitHubApiJson as get } from './github-candidate';
 
@@ -9,10 +12,19 @@ const REPO = 'BogdanCruceru/barrels-hub', ID = 1332089315, ROOT = `/repos/${REPO
 const WORKFLOW = '.github/workflows/devtest-web-compatibility.yml', BRANCH = 'codex/devtest-web-compatibility-ci';
 const CANDIDATE_REF = 'refs/heads/codex/approval-no-self-20261030';
 
-function evidenceFiles(ref: string, workflowDigest: unknown) {
-  if ((ref === devtestCssCatalogRef || ref === CANDIDATE_REF) && workflowDigest === DEVTEST_CSS_PILOT_EVIDENCE_FILES[WORKFLOW])
-    return DEVTEST_CSS_PILOT_EVIDENCE_FILES;
-  if (ref === CANDIDATE_REF && workflowDigest === DEVTEST_EVIDENCE_FILES[WORKFLOW]) return DEVTEST_EVIDENCE_FILES;
+function evidencePins(ref: string, workflowDigest: unknown) {
+  const legacy = ref === CANDIDATE_REF;
+  if (!legacy && ref !== devtestCssCatalogRef) return null;
+  if (workflowDigest === DEVTEST_CSS_FIXTURE_EVIDENCE_FILES[WORKFLOW]) {
+    return {
+      files: DEVTEST_CSS_FIXTURE_EVIDENCE_FILES,
+      trees: legacy ? DEVTEST_EVIDENCE_TREES : DEVTEST_CSS_FIXTURE_EVIDENCE_TREES,
+    };
+  }
+  if (workflowDigest === DEVTEST_CSS_PILOT_EVIDENCE_FILES[WORKFLOW])
+    return { files: DEVTEST_CSS_PILOT_EVIDENCE_FILES, trees: DEVTEST_EVIDENCE_TREES };
+  if (legacy && workflowDigest === DEVTEST_EVIDENCE_FILES[WORKFLOW])
+    return { files: DEVTEST_EVIDENCE_FILES, trees: DEVTEST_EVIDENCE_TREES };
   return null;
 }
 const runTitle = (candidate: string) => `DevTest Web compatibility: ${candidate}`;
@@ -47,7 +59,7 @@ export function validateCompatibilityReport(report: any, run: any, jobs: any, ar
   if (!Array.isArray(steps) || !['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].every(name => steps.filter((s: any) => s.name === name && s.status === 'completed' && s.conclusion === 'success').length === 1)) return 'REQUIRED_STEPS_INCOMPLETE';
   if (!object(artifact) || !integer(artifact.id) || artifact.name !== 'devtest-web-compatibility-v1' || artifact.expired !== false || artifact.workflow_run?.id !== run.id || artifact.workflow_run?.repository_id !== ID || artifact.workflow_run?.head_repository_id !== ID || artifact.workflow_run?.head_sha !== run.head_sha || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) || !integer(artifact.size_in_bytes) || artifact.size_in_bytes > 262144 || Date.parse(artifact.expires_at) <= now) return 'ARTIFACT_UNVERIFIED';
   const p = report?.payload;
-  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateRef,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V3' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.candidateRef !== ref || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowSha !== run.head_sha || p.workflowPath !== WORKFLOW || !evidenceFiles(ref, p.workflowSha256) || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
+  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateRef,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V3' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.candidateRef !== ref || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowSha !== run.head_sha || p.workflowPath !== WORKFLOW || !evidencePins(ref, p.workflowSha256) || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
   const generated = Date.parse(p.generatedAt), completed = Date.parse(jobs.jobs[0].completed_at), started = Date.parse(run.run_started_at);
   if (![generated, completed, started, now].every(Number.isFinite) || generated < started || generated > completed || generated > now || now - generated > 72 * 3600000 || completed > now) return 'EVIDENCE_EXPIRED_OR_INVALID_TIME';
   if (!Array.isArray(p.coverage) || p.coverage.length !== 2 || p.coverage[0] !== 'CSS_ONLY' || p.coverage[1] !== 'REQUEST_CREATION_BASIC_V1' || !Array.isArray(p.tests) || p.tests.length !== TESTS.length || !TESTS.every(id => p.tests.filter((t: any) => object(t) && t.id === id && Object.keys(t).sort().join(',') === 'failed,id,passed,skipped' && integer(t.passed) && t.failed === 0 && t.skipped === 0).length === 1)) return 'REQUIRED_TEST_COVERAGE_MISSING';
@@ -117,13 +129,13 @@ export async function collectGitHubCompatibility(candidate: string, apiSha: stri
     if (reason) return result('BLOCKED', reason);
     // All executable verifier inputs (including manifests/lock) are pinned to
     // reviewed bytes. A changed repo variable cannot replace the trusted code.
-    const files = evidenceFiles(ref, report.payload.workflowSha256);
-    if (!files || Object.keys(files).length < 10) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
+    const pins = evidencePins(ref, report.payload.workflowSha256);
+    if (!pins || Object.keys(pins.files).length < 10) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
     const verifierCommit = await get(`${ROOT}/git/commits/${report.payload.verifierSha}`, token);
     if (verifierCommit.sha !== report.payload.verifierSha || !sha(verifierCommit.tree?.sha)) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
     const tree = await get(`${ROOT}/git/trees/${verifierCommit.tree.sha}?recursive=1`, token, 2 * 1024 * 1024);
-    if (tree.sha !== verifierCommit.tree.sha || tree.truncated !== false || !Array.isArray(tree.tree) || !Object.entries(DEVTEST_EVIDENCE_TREES).every(([path, expected]) => tree.tree.filter((entry: any) => entry.path === path && entry.type === 'tree' && entry.mode === '040000' && entry.sha === expected).length === 1)) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
-    const verifiedFiles = await Promise.all(Object.entries(files).map(async ([path, expected]) => {
+    if (tree.sha !== verifierCommit.tree.sha || tree.truncated !== false || !Array.isArray(tree.tree) || !Object.entries(pins.trees).every(([path, expected]) => tree.tree.filter((entry: any) => entry.path === path && entry.type === 'tree' && entry.mode === '040000' && entry.sha === expected).length === 1)) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
+    const verifiedFiles = await Promise.all(Object.entries(pins.files).map(async ([path, expected]) => {
       if (!valid()) return result('BLOCKED', 'EVIDENCE_SESSION_EXPIRED');
       const revision = path === WORKFLOW ? run.head_sha : report.payload.verifierSha;
       const file = await get(`${ROOT}/contents/${path}?ref=${revision}`, token, 2 * 1024 * 1024);

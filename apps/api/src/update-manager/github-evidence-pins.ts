@@ -27,3 +27,13 @@ export const DEVTEST_CSS_PILOT_EVIDENCE_FILES: Readonly<Record<string, string>> 
   ".github/workflows/devtest-web-compatibility.yml": "33d789f25bf97799836693654f3eb3a8cf8465eb03a107e2b408e5130f69ecd2",
   "tools/devtest-web-evidence/run.mjs": "f92d1d3c8c105b215594a3a351992a4348aecea145e75e39a71f9feda2bfc607",
 });
+
+export const DEVTEST_CSS_FIXTURE_EVIDENCE_FILES: Readonly<Record<string, string>> = Object.freeze({
+  ...DEVTEST_CSS_PILOT_EVIDENCE_FILES,
+  ".github/workflows/devtest-web-compatibility.yml": "521650d8cbd63766c00eefdfff1cc9cfff3e926a07d4bdc1f527199ad8cf923b",
+});
+
+export const DEVTEST_CSS_FIXTURE_EVIDENCE_TREES = Object.freeze({
+  ...DEVTEST_EVIDENCE_TREES,
+  'apps/web': '524183ad7817ee2e815eec3933a496b32573c4f3',
+});
