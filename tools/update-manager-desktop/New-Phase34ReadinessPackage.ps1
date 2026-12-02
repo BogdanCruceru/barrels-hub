@@ -1,0 +1,69 @@
+param(
+    [Parameter(Mandatory = $true)][string]$PackagePath
+)
+$ErrorActionPreference = 'Stop'
+$repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+$root = [IO.Path]::GetFullPath($PackagePath)
+$zip = "$root.zip"
+if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $zip) -or
+    -not (Test-Path -LiteralPath (Split-Path $root -Parent) -PathType Container)) {
+    throw 'Select a new package directory with an existing parent'
+}
+$commit = git -C $repository rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Candidate commit unavailable' }
+if (git -C $repository status --porcelain=v1 --untracked-files=normal) { throw 'Candidate checkout must be clean' }
+
+$api = Join-Path $repository 'apps/api'
+$typescript = Join-Path $api 'node_modules/typescript'
+$compiler = Join-Path $typescript 'bin/tsc'
+$build = Join-Path (Split-Path $root -Parent) ("desktop-compile-" + [Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $build) { throw 'Compiler output already exists' }
+node $compiler -p (Join-Path $api 'tsconfig.build.json') --outDir $build --incremental false
+if ($LASTEXITCODE -ne 0) { throw 'Candidate compilation failed' }
+
+$nodeVersion = node -p process.versions.node
+$files = @(
+    'tools/update-manager-browser/catalog-preview.cjs',
+    'tools/update-manager-browser/index.html',
+    'tools/update-manager-desktop/Verify-Package.ps1',
+    'docs/RELEASE-RECOVERY-PHASE3.4A.md'
+)
+New-Item -ItemType Directory -Path $root | Out-Null
+foreach ($file in $files) {
+    $target = Join-Path $root $file
+    New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repository $file) -Destination $target
+}
+$dist = Join-Path $root 'apps/api/dist/update-manager'
+New-Item -ItemType Directory -Path $dist | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $build 'update-manager') -Filter '*.js' -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $dist
+}
+$checker = Join-Path $root 'apps/api/node_modules/typescript'
+New-Item -ItemType Directory -Path (Join-Path $checker 'lib') | Out-Null
+foreach ($file in @('package.json', 'LICENSE.txt', 'ThirdPartyNoticeText.txt', 'lib/typescript.js')) {
+    Copy-Item -LiteralPath (Join-Path $typescript $file) -Destination (Join-Path $checker $file)
+}
+
+$archive = Join-Path $root 'candidate-source.zip'
+git -C $repository archive --format=zip --output=$archive $commit apps/api packages/contracts tools/update-manager-browser tools/update-manager-desktop docs/RELEASE-RECOVERY-PHASE3.4A.md package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
+if ($LASTEXITCODE -ne 0) { throw 'Candidate Git archive failed' }
+
+$inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+    [ordered]@{
+        path = [IO.Path]::GetRelativePath($root, $_.FullName)
+        sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+})
+$metadata = [ordered]@{
+    schema = 1
+    commit = $commit
+    mode = 'CANDIDATE_PREVIEW_ONLY'
+    authorizedToDeploy = $false
+    nodeVersion = $nodeVersion
+    files = $inventory
+}
+$metadata | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'manifest.json') -Encoding utf8
+& (Join-Path $PSScriptRoot 'Verify-Package.ps1') -PackagePath $root
+Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -CompressionLevel Optimal
+Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Select-Object Path, Hash

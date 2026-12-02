@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DevtestApprovalStore } from "./devtest-approval-store";
 import { approvedReleaseTarget } from "./release-operational-evidence";
 import { catalogSimulationBoundary, catalogTarget, type CatalogReview, type SyntheticCatalogSources } from "./release-catalog";
 import { releaseDigest, type Revision } from "./release-manifest";
@@ -9,18 +10,29 @@ export type LabArtifact = {
   revision: Revision; markup: string; css: string; filesDigest: string;
 };
 type Active = { artifact: LabArtifact; deploymentId: string };
-type LabState = "RECONCILIATION_REQUIRED" | "VERIFIED_SUCCESS" | "RECONCILED_FAILURE" | "ROLLED_BACK";
-type Operation = {
-  id: string; offerId: string; manifestDigest: string; createdAt: string; state: LabState;
-  before: Active; expectedDeploymentId: string; receipt: "SUCCESS" | "FAILED" | "UNKNOWN"; sending: boolean;
+export type CatalogLabOptions = {
+  journalPath?: string;
+  // Simulated provider state is supplied separately from journal history on restart.
+  activeCandidateDeploymentId?: string;
+  onFakeDispatch?: (observation: { activeCandidateDeploymentId: string | null }) => void;
 };
 
 const target = approvedReleaseTarget(catalogTarget)!;
+const baselineId = "fa000000-0000-4000-8000-000000000001";
+const apiId = "fa000000-0000-4000-8000-000000000002";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-export function createSyntheticWebLab(scenario: LabScenario, previous: LabArtifact, next: LabArtifact, now = Date.now) {
-  const baseline: Active = { artifact: structuredClone(previous), deploymentId: randomUUID() };
+export function createSyntheticWebLab(scenario: LabScenario, previous: LabArtifact, next: LabArtifact,
+  identity: { offerId: string; manifestDigest: string }, options: CatalogLabOptions = {}, now = Date.now) {
+  const recoveredId = options.activeCandidateDeploymentId;
+  if (recoveredId && (!uuid.test(recoveredId) || recoveredId === baselineId || recoveredId === apiId)) throw Error("LAB_OBSERVATION_INVALID");
+  const journal = DevtestApprovalStore.openCatalogLaboratory(options.journalPath);
+  const baseline: Active = { artifact: structuredClone(previous), deploymentId: baselineId };
   const candidate = structuredClone(next);
-  let active = baseline, current: Operation | null = null, dispatches = 0, rollbacks = 0;
+  let active: Active = recoveredId ? { artifact: candidate, deploymentId: recoveredId } : baseline;
+  let sending = false, rolledBack = false, rollbacks = 0;
+  const baselineBinding = { apiSha: previous.revision.apiSha, apiDeploymentId: apiId,
+    webSha: previous.revision.webSha, webDeploymentId: baselineId };
 
   const observe = () => ({
     deploymentId: active.deploymentId, revision: active.artifact.revision,
@@ -34,40 +46,58 @@ export function createSyntheticWebLab(scenario: LabScenario, previous: LabArtifa
       evidence.assetsDigest === releaseDigest([artifact.markup, artifact.css]) &&
       evidence.apiSha === artifact.revision.apiSha && releaseDigest(evidence.schema) === releaseDigest(artifact.revision.schema);
   };
+  const operation = () => {
+    const row = journal.readCatalogLaboratoryState();
+    if (row.id && (!row.intent || row.intent.action !== "EXECUTE_WEB_ONLY" ||
+      row.intent.projectId !== target.projectId || row.intent.environmentId !== target.environmentId ||
+      row.intent.webServiceId !== target.webServiceId || row.intent.apiServiceId !== target.apiServiceId ||
+      row.intent.sha !== candidate.revision.webSha || row.intent.evidenceHash !== identity.manifestDigest ||
+      releaseDigest(row.baseline) !== releaseDigest(baselineBinding))) throw Error("LAB_JOURNAL_BINDING_INVALID");
+    return row;
+  };
+  try { operation(); } catch (error) { journal.close(); throw error; }
+  const pending = (state: unknown) => ["PREPARED_NOT_EXECUTED", "DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(String(state));
   const readTarget: SyntheticCatalogSources["readTarget"] = () => {
     const seen = observe(), seenAt = now();
     return { targetId: catalogTarget, revision: structuredClone(seen.revision), webDeploymentId: seen.deploymentId,
       webState: "SUCCESS", apiState: "SUCCESS", observedAt: seenAt, expiresAt: seenAt + 30_000 };
   };
-  const readJournal: SyntheticCatalogSources["readJournal"] = () => ({
-    status: "AVAILABLE", authorizedToDeploy: false,
-    operations: current?.state === "RECONCILIATION_REQUIRED" ? [{
-      id: current.id, targetId: catalogTarget, sha: candidate.revision.webSha, state: current.state,
-      createdAt: current.createdAt, approvalExpiresAt: current.createdAt,
-    }] : [],
-    confirmed: current?.state === "VERIFIED_SUCCESS" ? [{
-      targetId: catalogTarget, scope: "WEB_ONLY", sha: candidate.revision.webSha, deploymentId: current.expectedDeploymentId,
-    }] : [],
-    unresolvedApiTargets: [], unresolvedWebTargets: current?.state === "RECONCILIATION_REQUIRED" ? [catalogTarget] : [],
-  });
+  const readJournal: SyntheticCatalogSources["readJournal"] = () => {
+    const current = operation(), state = current.intent?.state;
+    const isPending = !!current.id && pending(state);
+    return {
+      status: "AVAILABLE", authorizedToDeploy: false,
+      operations: isPending ? [{
+        id: current.id!, targetId: catalogTarget, sha: candidate.revision.webSha, state: String(state),
+        createdAt: current.createdAt!, approvalExpiresAt: String(current.intent?.expiresAt),
+      }] : [],
+      confirmed: state === "VERIFIED_SUCCESS" && current.providerDeploymentId ? [{
+        targetId: catalogTarget, scope: "WEB_ONLY", sha: candidate.revision.webSha, deploymentId: current.providerDeploymentId,
+      }] : [],
+      unresolvedApiTargets: [], unresolvedWebTargets: isPending ? [catalogTarget] : [],
+    };
+  };
 
   function status() {
-    const evidence = observe(), operation = current;
+    const evidence = observe(), current = operation(), state = current.intent?.state;
+    const displayState = !state ? null : pending(state) ? "RECONCILIATION_REQUIRED" :
+      state === "VERIFIED_SUCCESS" && !matches(candidate, current.providerDeploymentId ?? "") ?
+        rolledBack ? "ROLLED_BACK" : "ACTIVE_WEB_CHANGED" : String(state);
     return {
       ...catalogSimulationBoundary, scope: "WEB_ONLY" as const, targetId: catalogTarget,
       retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const,
-      operation: operation ? { id: operation.id, offerId: operation.offerId, manifestDigest: operation.manifestDigest,
-        state: operation.state, sending: operation.sending, candidateSha: candidate.revision.webSha,
-        baselineSha: operation.before.artifact.revision.webSha } : null,
+      operation: current.id ? { id: current.id, ...identity, state: displayState, sending,
+        candidateSha: candidate.revision.webSha, baselineSha: baselineBinding.webSha } : null,
       observed: { webSha: evidence.revision.webSha, deploymentId: evidence.deploymentId, apiSha: evidence.apiSha,
         schema: structuredClone(evidence.schema), assetsDigest: evidence.assetsDigest, readiness: evidence.readiness },
-      dispatches, rollbacks,
+      dispatches: current.dispatches, rollbacks,
     };
   }
 
   function canInstall(review: CatalogReview) {
     const { manifest, baselineDeploymentId, filesDigest } = review;
-    return current?.state !== "RECONCILIATION_REQUIRED" && manifest.targetId === catalogTarget &&
+    return !sending && !pending(operation().intent?.state) && manifest.targetId === catalogTarget &&
+      manifest.releaseId === identity.offerId && releaseDigest(manifest) === identity.manifestDigest &&
       manifest.updateClass === "WEB_ONLY" && manifest.affectedServices.length === 1 && manifest.affectedServices[0] === "WEB" &&
       manifest.migration === null && filesDigest === candidate.filesDigest &&
       releaseDigest(manifest.baseline) === releaseDigest(baseline.artifact.revision) &&
@@ -76,61 +106,68 @@ export function createSyntheticWebLab(scenario: LabScenario, previous: LabArtifa
   }
 
   async function install(review: CatalogReview, isCurrent: () => boolean) {
-    if (!isCurrent() || !canInstall(review)) return false;
+    if (!isCurrent() || !canInstall(review) || !isCurrent()) return false;
     const { manifest, baselineDeploymentId } = review;
-    const prior = current, expectedDeploymentId = randomUUID();
-    const operation: Operation = {
-      id: randomUUID(), offerId: manifest.releaseId, manifestDigest: releaseDigest(manifest),
-      createdAt: new Date(now()).toISOString(), state: "RECONCILIATION_REQUIRED", before: active,
-      expectedDeploymentId, receipt: "UNKNOWN", sending: true,
-    };
-    current = operation;
-    const fake = createExactShaHttpTestDouble(scenario === "timeout-applied" || scenario === "ambiguous" ? { kind: "timeout" } :
-      { kind: "response", status: scenario === "failed" ? 503 : 200,
-        body: JSON.stringify({ data: { serviceInstanceDeployV2: expectedDeploymentId } }) });
+    const start = now(), expiry = start + 120_000;
+    const expectedDeploymentId = randomUUID();
+    let intentId: string | undefined;
+    sending = true;
     try {
-      await exerciseWebOnlyExactSha({
+      const prepared = journal.recordWebOnlyOperation(catalogTarget, manifest.candidate.webSha, expiry, identity.manifestDigest, baselineBinding, start);
+      intentId = prepared.intentId;
+      journal.claimWebOnlyIntent(catalogTarget, intentId, prepared.approvalId, manifest.candidate.webSha, identity.manifestDigest, expiry, now());
+
+      const fake = createExactShaHttpTestDouble(scenario === "timeout-applied" || scenario === "ambiguous" ? { kind: "timeout" } :
+        { kind: "response", status: scenario === "failed" ? 503 : 200,
+          body: JSON.stringify({ data: { serviceInstanceDeployV2: expectedDeploymentId } }) });
+      const reply = await exerciseWebOnlyExactSha({
         targetId: catalogTarget, projectId: target.projectId, environmentId: target.environmentId,
         serviceId: target.webServiceId, sha: manifest.candidate.webSha,
-      }, fake, async () => isCurrent() && current === operation && matches(baseline.artifact, baselineDeploymentId));
+      }, fake, async () => isCurrent() && now() < expiry && matches(baseline.artifact, baselineDeploymentId));
       if (fake.calls().length !== 1) {
-        current = prior;
+        journal.markWebOnlyUncertain(catalogTarget, intentId);
         return false;
       }
-      dispatches++;
-      if (scenario === "failed") operation.receipt = "FAILED";
-      if (scenario === "success" || scenario === "timeout-applied") {
-        operation.receipt = "SUCCESS";
-        active = { artifact: candidate, deploymentId: expectedDeploymentId };
-      }
+      rolledBack = false;
+      const applied = scenario === "success" || scenario === "timeout-applied";
+      if (applied) active = { artifact: candidate, deploymentId: expectedDeploymentId };
+      options.onFakeDispatch?.({ activeCandidateDeploymentId: applied ? expectedDeploymentId : null });
+
+      // The laboratory has a separate fixture for correlated provider evidence.
+      // An uncorrelated timeout leaves the existing dispatch row without a provider ID.
+      const linked = reply.deploymentId ?? (scenario === "timeout-applied" || scenario === "failed" ? expectedDeploymentId : null);
+      if (linked) journal.recordWebOnlyReceipt(catalogTarget, intentId, prepared.approvalId, manifest.candidate.webSha, identity.manifestDigest, linked);
+      if (!reply.deploymentId) journal.markWebOnlyUncertain(catalogTarget, intentId);
       return true;
-    } finally { operation.sending = false; }
+    } catch {
+      if (intentId) { try { journal.markWebOnlyUncertain(catalogTarget, intentId); } catch { /* The existing fence still blocks replay. */ } }
+      return false;
+    } finally { sending = false; }
   }
 
   function reconcile(id: string) {
-    const operation = current;
-    if (!operation || operation.id !== id || operation.sending) return false;
-    if (operation.state === "RECONCILIATION_REQUIRED") {
-      if (operation.receipt === "SUCCESS" && matches(candidate, operation.expectedDeploymentId)) operation.state = "VERIFIED_SUCCESS";
-      else if (operation.receipt === "FAILED" && matches(operation.before.artifact, operation.before.deploymentId))
-        operation.state = "RECONCILED_FAILURE";
-    }
-    return true;
+    const current = operation(), state = current.intent?.state, linked = current.providerDeploymentId;
+    if (current.id !== id || sending || !current.dispatchAt) return false;
+    if (!pending(state)) return true;
+    const outcome = linked && matches(candidate, linked) ? "VERIFIED_SUCCESS" :
+      linked && scenario === "failed" && matches(baseline.artifact, baselineId) ? "RECONCILED_FAILURE" : "OBSERVED_UNCERTAIN";
+    const observedAt = new Date(now()).toISOString();
+    const evidenceHash = releaseDigest([id, linked, outcome, observedAt, observe()]);
+    try {
+      journal.recordCatalogLaboratoryObservation({ intentId: id, targetId: catalogTarget, candidateSha: candidate.revision.webSha,
+        baseline: baselineBinding, providerId: linked, outcome, observedAt, evidenceHash }, now());
+      return true;
+    } catch { return outcome === "OBSERVED_UNCERTAIN" && operation().intent?.state === "RECONCILIATION_REQUIRED"; }
   }
 
   function rollback(id: string) {
-    const operation = current;
-    if (!operation || operation.id !== id || operation.state !== "VERIFIED_SUCCESS" ||
-      !matches(candidate, operation.expectedDeploymentId)) return false;
-    active = operation.before;
+    const current = operation();
+    if (current.id !== id || current.intent?.state !== "VERIFIED_SUCCESS" ||
+      !current.providerDeploymentId || !matches(candidate, current.providerDeploymentId)) return false;
+    active = baseline;
     rollbacks++;
-    if (matches(operation.before.artifact, operation.before.deploymentId)) {
-      operation.state = "ROLLED_BACK";
-      return true;
-    }
-    operation.state = "RECONCILIATION_REQUIRED";
-    operation.receipt = "UNKNOWN";
-    return false;
+    rolledBack = matches(baseline.artifact, baselineId);
+    return rolledBack;
   }
 
   function web() {
@@ -138,7 +175,7 @@ export function createSyntheticWebLab(scenario: LabScenario, previous: LabArtifa
     return { ...status().observed, markup, css };
   }
 
-  return { readTarget, readJournal, status, canInstall, install, reconcile, rollback, web };
+  return { readTarget, readJournal, status, canInstall, install, reconcile, rollback, web, close: () => journal.close() };
 }
 
 export type SyntheticWebLab = ReturnType<typeof createSyntheticWebLab>;

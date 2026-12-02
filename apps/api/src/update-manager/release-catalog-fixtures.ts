@@ -1,7 +1,8 @@
 import { approvedGitHubRef } from "./approved-read-only-targets";
 import { readStaticPresentation } from "./catalog-static-presentation";
 import { catalogFilesDigest, catalogLocation, catalogTarget, createSyntheticReleaseCatalog, type SyntheticCatalogSources } from "./release-catalog";
-import { createSyntheticWebLab, type LabScenario } from "./release-catalog-lab";
+import { createGitHubCatalogReader, gitBlobSha } from "./release-catalog-github";
+import { createSyntheticWebLab, type CatalogLabOptions, type LabScenario } from "./release-catalog-lab";
 import { releaseDigest, repository, type ReleaseManifest } from "./release-manifest";
 
 export const catalogScenarios = ["first", "second", "installed", "uncertain", "presentation",
@@ -31,7 +32,7 @@ const oldDeployment = "10000000-0000-4000-8000-000000000001";
 const newDeployment = "10000000-0000-4000-8000-000000000002";
 const targetRef = approvedGitHubRef(catalogTarget)!;
 
-export function makeCatalogFixture(scenario: CatalogScenario, generatedAt = Date.now()) {
+export function makeCatalogFixture(scenario: CatalogScenario, generatedAt = Date.now(), options?: CatalogLabOptions) {
   const labScenario = labScenarios[scenario];
   const item = versions[labScenario ? "presentation" : scenario === "second" ? "second" : "first"];
   const baseline = { apiSha: "1".repeat(40), webSha: "2".repeat(40), schema: { ...schema } };
@@ -56,11 +57,12 @@ export function makeCatalogFixture(scenario: CatalogScenario, generatedAt = Date
     outcome: "PASS", data: { profile: manifest.compatibilityProfile, coverage: ["WEB_BUILD", "API_CONTRACT"] },
   };
   const evidence = { version: 1, binding, receipts: [{ ...receipt, digest: releaseDigest(receipt) }] };
-  const css = modify("apps/web/src/styles.css", item.before, item.after);
+  const css = modify(labScenario ? "apps/web/src/components/presentation/overview-card.css" : "apps/web/src/styles.css", item.before, item.after);
   const tsx = modify(componentPath, previousComponent, candidateComponent);
   const files: { filename: string; contents: string; baselineContents?: string }[] = [{ filename: css.filename, contents: item.after }];
   const diff = [css];
   if (labScenario) {
+    files[0]!.baselineContents = item.before;
     diff.push(tsx);
     files.push({ filename: tsx.filename, contents: candidateComponent, baselineContents: previousComponent });
   }
@@ -82,10 +84,27 @@ export function makeCatalogFixture(scenario: CatalogScenario, generatedAt = Date
   }, {
     revision: manifest.candidate, markup: readStaticPresentation(componentPath, candidateComponent)!.html, css: item.after,
     filesDigest: catalogFilesDigest(files),
-  }) : undefined;
+  }, { offerId: manifest.releaseId, manifestDigest }, options) : undefined;
+  const repoPath = "/repos/" + catalogLocation.repository;
+  const [releases, web, entry] = catalogLocation.path.split("/");
+  const [rootTree, releasesTree, webTree] = ["d".repeat(40), "e".repeat(40), "f".repeat(40)] as const;
+  const tree = (sha: string, path: string, object: string, file = false) => ({
+    sha, truncated: false, tree: [{ path, mode: file ? "100644" : "040000", type: file ? "blob" : "tree", sha: object }],
+  });
   const sources: SyntheticCatalogSources = {
-    readCatalog: async location => location.repository === blob.repository && location.ref === blob.ref && location.path === blob.path ?
-      structuredClone(blob) : null,
+    readCatalog: createGitHubCatalogReader(async path => {
+      if (path === repoPath) return { id: 1332089315, full_name: blob.repository, private: true };
+      if (path === repoPath + "/git/ref/" + catalogLocation.ref.slice("refs/".length))
+        return { ref: blob.ref, object: { type: "commit", sha: blob.revision } };
+      if (path === repoPath + "/git/commits/" + blob.revision && blob.path === catalogLocation.path)
+        return { sha: blob.revision, tree: { sha: rootTree } };
+      if (path === repoPath + "/git/trees/" + rootTree) return tree(rootTree, releases!, releasesTree);
+      if (path === repoPath + "/git/trees/" + releasesTree) return tree(releasesTree, web!, webTree);
+      const bytes = Buffer.from(blob.contents), sha = gitBlobSha(bytes);
+      if (path === repoPath + "/git/trees/" + webTree) return tree(webTree, entry!, sha, true);
+      if (path === repoPath + "/git/blobs/" + sha) return { encoding: "base64", size: bytes.length, sha, content: bytes.toString("base64") };
+      throw Error("SYNTHETIC_GITHUB_PATH_DENIED");
+    }),
     readCandidate: async (ref, commit) => ref === targetRef && commit === item.sha ? structuredClone(candidateProof) : null,
     readTarget: lab?.readTarget ?? (() => {
       const now = Date.now();
@@ -101,7 +120,7 @@ export function makeCatalogFixture(scenario: CatalogScenario, generatedAt = Date
   return { blob, manifest, candidateProof, sources, lab };
 }
 
-export function previewCatalog(scenario: CatalogScenario) {
-  const { sources, lab } = makeCatalogFixture(scenario);
+export function previewCatalog(scenario: CatalogScenario, options?: CatalogLabOptions) {
+  const { sources, lab } = makeCatalogFixture(scenario, Date.now(), options);
   return { ...createSyntheticReleaseCatalog(sources), lab };
 }

@@ -1,5 +1,7 @@
 # Release & Recovery Optimization · Phase 3.2–3.3
 
+Phase 3.4A păstrează aceste dovezi istorice și extinde verificarea cu SQLite temporar, restart complet și build Web real. [Pregătirea operațională Phase 3.4A](RELEASE-RECOVERY-PHASE3.4A.md)
+
 Laborator local pentru integrarea catalogului dinamic cu selectorul existent. Ținta simulată este Development/Test, serviciul Web. Cele patru scenarii Phase 3.1 își păstrează comportamentul de citire. Modul Desktop, executorul operațional și politicile live de eligibilitate folosesc traseul existent.
 
 ## Profilul UX de prezentare

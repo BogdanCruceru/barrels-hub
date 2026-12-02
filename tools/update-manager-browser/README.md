@@ -4,6 +4,8 @@
 
 The [Phase 3.1 review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) covers the read-only CSS scenarios. The [Phase 3.2–3.3 laboratory guide](../../docs/RELEASE-RECOVERY-PHASE3.2-3.3.md) covers static presentation, simulated installation, reconciliation and verified rollback of a synthetic Web artifact. The existing operational launcher uses its separate execution path.
 
+The [Phase 3.4A readiness guide](../../docs/RELEASE-RECOVERY-PHASE3.4A.md) covers the fixed GitHub catalog reader, existing SQLite schema with an isolated laboratory journal, restart tests, the real Report & Track Web build probe, and Desktop candidate packaging.
+
 ## Native automatic Desktop delivered — 2026-11-17
 
 The native Desktop delivery is recorded in [the installation history](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md). See the [Commercial handoff](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed) for the later retirement and dispatch-only continuation. For Desktop rollback, use the preceding launcher with the current journal and credentials.

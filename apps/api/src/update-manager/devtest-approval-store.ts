@@ -3,8 +3,9 @@ import { ApiReleaseJournal, hasValidApiJournal, isCompletedApiOperation, isSuper
 import { API_ACTION } from './api-release-profile';
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, lstatSync, existsSync, accessSync, constants } from "node:fs";
-import { join, parse } from "node:path";
+import { mkdirSync, lstatSync, existsSync, accessSync, constants, realpathSync } from "node:fs";
+import { basename, dirname, join, parse, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { consumeDevtestReconciliationReview } from "./devtest-execution-coordinator";
 
@@ -21,12 +22,32 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
 type WebBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
+type WebReconciliation = Omit<NonNullable<ReturnType<typeof consumeDevtestReconciliationReview>>, "isCurrent">;
+const catalogLaboratoryMode = Symbol("catalog-laboratory");
+const catalogLaboratoryApplicationId = 0x42484c42;
 const validBaseline = (b: WebBaseline) => !!b && shaPattern.test(b.apiSha) && shaPattern.test(b.webSha) && uuidPattern.test(b.apiDeploymentId) && uuidPattern.test(b.webDeploymentId) && b.apiDeploymentId !== b.webDeploymentId;
 
 /** Local operator declarations only: never supplies release authority. */
 export class DevtestApprovalStore {
   private db: DatabaseSync;
   private version: 1 | 2 | 3 | 4 | 5 = 1;
+  private readonly laboratory: boolean;
+  static openCatalogLaboratory(path = ":memory:") {
+    if (path !== ":memory:") {
+      const directory = dirname(path);
+      if (resolve(path) !== path || basename(path) !== "catalog-lab.sqlite" ||
+        !/^barrels-catalog-lab-[A-Za-z0-9]+$/.test(basename(directory)) ||
+        realpathSync(dirname(directory)) !== realpathSync(tmpdir()) ||
+        !lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink()) throw Error("LAB_JOURNAL_PATH_INVALID");
+      try {
+        const info = lstatSync(path);
+        if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw Error("LAB_JOURNAL_PATH_INVALID");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    return new DevtestApprovalStore(path, { newVersion: 5, laboratory: catalogLaboratoryMode });
+  }
   apiOnly() { return new ApiReleaseJournal(this.db, this.version, (exceptId) => this.assertNoPendingWeb('commercial',exceptId)); }
   /** Any unresolved DevTest Web-affecting intent blocks another candidate or scope. */
   private assertNoPendingDevtestWeb() {
@@ -34,18 +55,22 @@ export class DevtestApprovalStore {
     const pending = this.db.prepare(query).get(target.projectId, target.environmentId, target.webServiceId);
     if (pending) throw Error("INTENT_BLOCKED");
   }
-  constructor(path: string, options?: { newVersion?: 4 | 5 }) {
-    const existed = existsSync(path);
+  constructor(path: string, options?: { newVersion?: 4 | 5; laboratory?: typeof catalogLaboratoryMode }) {
+    this.laboratory = options?.laboratory === catalogLaboratoryMode;
+    const existed = path !== ":memory:" && existsSync(path);
     this.db = new DatabaseSync(path, { timeout: 0 });
     try {
       // Inspect existing mode without converting an existing journal in place.
-      if (this.db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw Error("STORE_MODE_INVALID");
+      if (this.db.prepare("PRAGMA journal_mode").get()?.journal_mode !== (this.laboratory && path === ":memory:" ? "memory" : "delete")) throw Error("STORE_MODE_INVALID");
+      const applicationId = this.db.prepare("PRAGMA application_id").get()?.application_id;
+      if (applicationId !== (this.laboratory && existed ? catalogLaboratoryApplicationId : 0)) throw Error("STORE_SCOPE_INVALID");
       this.db.exec("PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;");
       const check = this.db.prepare("PRAGMA quick_check").all();
       if (check.length !== 1 || check[0]?.quick_check !== "ok") throw Error("STORE_CORRUPT");
       const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
       // A new file may use v5; existing journals are never migrated implicitly.
       if (!existed && version === 0) {
+        if (this.laboratory) this.db.exec(`PRAGMA application_id=${catalogLaboratoryApplicationId};`);
         const states = options?.newVersion === 5 ? "'PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED','VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'" : "'PREPARED_NOT_EXECUTED','RECONCILIATION_REQUIRED','RECONCILED_SUCCESS','RECONCILED_FAILURE'";
         const outcomes = options?.newVersion === 5 ? "'OBSERVED_UNCERTAIN','VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'" : "'OBSERVED_UNCERTAIN','RECONCILED_SUCCESS','RECONCILED_FAILURE'";
         this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE approvals (id TEXT PRIMARY KEY, repository TEXT NOT NULL, sha TEXT NOT NULL, project_id TEXT NOT NULL, environment_id TEXT NOT NULL, api_service_id TEXT NOT NULL, web_service_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, evidence_hash TEXT NOT NULL); CREATE TABLE attempts (id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, scope_key TEXT NOT NULL UNIQUE, state TEXT NOT NULL CHECK(state IN (${states})), created_at TEXT NOT NULL, FOREIGN KEY(approval_id) REFERENCES approvals(id)); CREATE TABLE web_dispatches (attempt_id TEXT NOT NULL PRIMARY KEY, dispatch_at TEXT NOT NULL, provider_deployment_id TEXT, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_baselines (attempt_id TEXT NOT NULL PRIMARY KEY, api_sha TEXT NOT NULL, api_deployment_id TEXT NOT NULL, web_sha TEXT NOT NULL, web_deployment_id TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_reconciliation_events (id TEXT NOT NULL PRIMARY KEY, attempt_id TEXT NOT NULL, observed_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN (${outcomes})), provider_deployment_id TEXT, evidence_hash TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id), UNIQUE(attempt_id,evidence_hash)); PRAGMA user_version=${options?.newVersion === 5 ? 5 : 4}; COMMIT;`);
@@ -253,8 +278,18 @@ export class DevtestApprovalStore {
   }
   /** Only a fresh in-process review capability can close a shared operation. */
   recordWebOnlyReconciliation(capability: unknown, now = Date.now()) {
+    return this.appendWebOnlyReconciliation(consumeDevtestReconciliationReview(capability), now);
+  }
+
+  /** Simulation can append only to the independently marked laboratory journal. */
+  recordCatalogLaboratoryObservation(review: WebReconciliation, now = Date.now()) {
+    if (!this.laboratory || review.targetId !== "development-test") throw Error("LAB_JOURNAL_REQUIRED");
+    return this.appendWebOnlyReconciliation(review, now);
+  }
+
+  private appendWebOnlyReconciliation(review: WebReconciliation | null, now: number) {
     if (this.version !== 5 || !Number.isSafeInteger(now)) throw Error("JOURNAL_UPGRADE_REQUIRED");
-    const review = consumeDevtestReconciliationReview(capability), fixed = approvedWebOnlyTarget(review?.targetId);
+    const fixed = approvedWebOnlyTarget(review?.targetId);
     if (!fixed || !review || !uuidPattern.test(review.intentId) || !shaPattern.test(review.candidateSha) || !validBaseline(review.baseline) || !/^[a-f0-9]{64}$/.test(review.evidenceHash) || !["OBSERVED_UNCERTAIN", "VERIFIED_SUCCESS", "RECONCILED_FAILURE"].includes(review.outcome) || review.providerId !== null && !uuidPattern.test(review.providerId)) throw Error("RECONCILIATION_BLOCKED");
     const observed = Date.parse(review.observedAt);
     if (!Number.isFinite(observed) || new Date(observed).toISOString() !== review.observedAt || observed > now || now - observed > 30000) throw Error("RECONCILIATION_BLOCKED");
@@ -324,6 +359,18 @@ export class DevtestApprovalStore {
     const baseline = row && { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
     return baseline && validBaseline(baseline) ? baseline : null;
   }
+  readCatalogLaboratoryState() {
+    if (!this.laboratory) throw Error("LAB_JOURNAL_REQUIRED");
+    const row = this.db.prepare("SELECT attempts.id, attempts.created_at, web_dispatches.dispatch_at, web_dispatches.provider_deployment_id FROM attempts LEFT JOIN web_dispatches ON attempts.id=web_dispatches.attempt_id ORDER BY attempts.rowid DESC LIMIT 1").get();
+    const id = typeof row?.id === "string" ? row.id : null;
+    return {
+      id, intent: id ? this.inspectIntent(id) : null, baseline: id ? this.inspectWebBaseline(id) : null,
+      dispatchAt: typeof row?.dispatch_at === "string" ? row.dispatch_at : null,
+      createdAt: typeof row?.created_at === "string" ? row.created_at : null,
+      providerDeploymentId: typeof row?.provider_deployment_id === "string" ? row.provider_deployment_id : null,
+      dispatches: Number(this.db.prepare("SELECT COUNT(*) AS count FROM web_dispatches").get()?.count),
+    };
+  }
   close() { this.db.close(); }
 }
 
@@ -365,6 +412,7 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
     if (!stat.isFile() || stat.isSymbolicLink()) return result("UNKNOWN");
     accessSync(file, constants.R_OK);
     db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
+    if (db.prepare("PRAGMA application_id").get()?.application_id !== 0) return result("UNKNOWN");
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
     if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) || db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("UNKNOWN");
     if (version === 2 || version === 3 || version === 4 || version === 5) {
