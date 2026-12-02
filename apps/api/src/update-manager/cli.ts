@@ -6,7 +6,7 @@ import type { ReleaseGitEvidence } from "./release-git-evidence";
 import { isReleaseManifest, type ReleaseManifest, type ReleaseMode } from "./release-manifest";
 import { renderReleaseReport } from "./release-report";
 
-const MAX_BYTES = 1024 * 1024;
+export const MAX_BYTES = 1024 * 1024;
 type Result = { code: number; output: string };
 function error(reason: string): Result {
   return { code: 2, output: JSON.stringify({ status: "BLOCKED", reason, authorizedToDeploy: false }) };

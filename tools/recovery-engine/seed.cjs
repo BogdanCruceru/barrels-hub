@@ -129,8 +129,7 @@ async function createFixture(lab, version) {
     await bucket.createPrivate();
     for (const { item, bytes } of objects) await bucket.put(item, bytes);
     await bucket.verifyPrivateBucket();
-    await control.query("CREATE TABLE IF NOT EXISTS public.recovery_lab_guard(version integer PRIMARY KEY, epoch uuid NOT NULL, active boolean NOT NULL, last_possible_put timestamptz NOT NULL)");
-    await control.query("INSERT INTO public.recovery_lab_guard VALUES ($1,$2,true,clock_timestamp()-interval '30 minutes')",
+    await control.query("INSERT INTO public.recovery_lab_guard(version,epoch,active,last_possible_put) VALUES ($1,$2,true,clock_timestamp()-interval '30 minutes')",
       [version, randomUUID()]);
     return { schema: "LEGACY", version, objects: objects.length, synthetic: true };
   } finally { await control.end(); }

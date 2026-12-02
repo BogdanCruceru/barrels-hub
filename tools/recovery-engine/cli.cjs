@@ -24,7 +24,7 @@ function readStdin(limit) {
 
 async function main([command, ...args]) {
   if (command === "prepare" && args.length === 0)
-    return report("PASS", [{ id: "prepare", status: "PASS", proof: R.prepare() }]);
+    return report("PASS", [{ id: "prepare", status: "PASS", proof: await R.prepare() }]);
   if (command === "seed" && args.length === 1 && ["22", "23"].includes(args[0]))
     return report("PASS", [{ id: "seed", status: "PASS", proof: await createFixture(R.open(), Number(args[0])) }]);
   if (command === "profile" && args.length === 1)
@@ -50,7 +50,7 @@ if (require.main === module) {
     report("BLOCKED", [{ id: "cli", status: "BLOCKED", code: errorCode(error) }])
   ).then(result => {
     process.stdout.write(JSON.stringify(result) + "\n");
-    process.exitCode = { PASS: 0, UNKNOWN: 2, BLOCKED: 1 }[result.status];
+    process.exitCode = result.evidenceImport?.status === "BLOCKED" ? 1 : { PASS: 0, UNKNOWN: 2, BLOCKED: 1 }[result.status];
   });
 }
 module.exports = { main };

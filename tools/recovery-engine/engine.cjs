@@ -4,10 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const R = require("./lab.cjs");
 const pg = require("./pg-storage.cjs");
+const { registerCapture, assertCapture } = require("./trust.cjs");
 const archive = require("./archive.cjs");
 const { schemaVerifiers, schemaSource } = require("./schema-verifiers.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
-const { canonical, check, digest, fileProof, publish, readyId, readJson, regular, safeDirectory, writeJson } = require("./local-files.cjs");
+const { canonical, check, digest, fileProof, publish, readyId, readJson, regular, safeDirectory, pinDirectory, writeJson } = require("./local-files.cjs");
 
 const stages = ["capture", "seal", "copy", "restore"];
 const interruptions = ["after-capture", "after-seal", "before-seal-receipt", "before-restore"];
@@ -19,6 +20,7 @@ class Uncertain extends Error {}
 function prepareOperation(input, lab) {
   check(input && Object.keys(input).every(key => allowedInputs.includes(key)), "LAB_OPERATION_FIELDS");
   const id = readyId(input.id);
+  check(!lab.historicalOperation(id), "LAB_HISTORICAL_CHECKPOINT_UNATTESTED");
   const profile = profileFor(input.profile);
   check([22, 23].includes(input.version), "LAB_SCHEMA_PROFILE");
   check(["protected", "periodic"].includes(input.purpose), "LAB_BACKUP_PURPOSE");
@@ -28,8 +30,11 @@ function prepareOperation(input, lab) {
   const operations = safeDirectory(path.join(R.root, "operations"), true);
   const directory = safeDirectory(path.join(operations, id), true);
   const descriptor = { format: 1, id, profile, origin: "LEGACY", version: input.version, purpose: input.purpose,
-    releaseDigest, laboratory: { networkId: lab.networkId, containers: lab.ids } };
-  return { ...descriptor, directory, operationDigest: digest(descriptor), descriptor };
+    releaseDigest, laboratory: lab.isolationDigest };
+  const pin = pinDirectory(directory);
+  const verifyDirectory = (targets = []) => { pin(); lab.privateFiles([directory, ...targets]); pin(); };
+  verifyDirectory();
+  return { ...descriptor, directory, operationDigest: digest(descriptor), descriptor, verifyDirectory };
 }
 
 function acquire(operation) {
@@ -39,11 +44,12 @@ function acquire(operation) {
     if (error.code === "EEXIST") throw new Uncertain("LAB_OPERATION_LOCKED_OR_INTERRUPTED");
     throw error;
   }
-  return () => fs.unlinkSync(lock);
+  return () => { operation.verifyDirectory([lock]); fs.unlinkSync(lock); };
 }
 function writtenOperation(operation) {
   const file = path.join(operation.directory, "operation.json");
   if (!fs.existsSync(file)) writeJson(file, operation.descriptor);
+  operation.verifyDirectory([file]);
   check(canonical(readJson(file)) === canonical(operation.descriptor), "LAB_OPERATION_IDENTITY_DRIFT");
 }
 function readReceipt(file, expected) {
@@ -60,6 +66,7 @@ async function stage(operation, name, previous, work, verify, recover = null, be
   const receiptFile = path.join(operation.directory, name + ".receipt.json");
   const intentFile = path.join(operation.directory, name + ".intent.json");
   const attempt = fs.existsSync(intentFile);
+  operation.verifyDirectory([intentFile, receiptFile].filter(file => fs.existsSync(file)));
   if (attempt) check(canonical(readJson(intentFile)) === canonical(expected), "LAB_STAGE_INTENT_DRIFT");
   if (fs.existsSync(receiptFile)) {
     check(attempt, "LAB_STAGE_INTENT_MISSING");
@@ -75,11 +82,13 @@ async function stage(operation, name, previous, work, verify, recover = null, be
     if (attempt && !recover) throw new Uncertain("LAB_STAGE_UNRECONCILED_" + name.toUpperCase());
     proof = await (attempt ? recover() : work());
   } catch (error) {
+    if (error?.message === "LAB_CHECKPOINT_PAYLOAD_BOUND" || error?.message === "LAB_SUBPROCESS_OUTPUT_BOUND") throw error;
     throw new Uncertain(errorCode(error));
   }
   beforeReceipt();
   const body = { ...expected, completedAt: new Date().toISOString(), durationMs: Date.now() - start, reconciled: attempt, proof };
   const receipt = { ...body, receiptDigest: digest(body) };
+  operation.verifyDirectory();
   writeJson(receiptFile, receipt);
   return receipt;
 }
@@ -87,13 +96,15 @@ async function stage(operation, name, previous, work, verify, recover = null, be
 function verifyPayload(operation, proof) {
   const directory = safeDirectory(path.join(operation.directory, "payload"));
   archive.safeNames(Object.keys(proof.members));
+  operation.verifyDirectory([directory, ...Object.keys(proof.members).map(name => path.join(directory, name))]);
   check(canonical(fs.readdirSync(directory).sort()) === canonical(Object.keys(proof.members).sort()),
     "LAB_CHECKPOINT_MEMBER_SET");
   let size = 0;
   for (const [member, expected] of Object.entries(proof.members)) {
     const bytes = regular(path.join(directory, member), archive.maxPayload);
     size += bytes.length;
-    check(size <= archive.maxPayload && canonical(fileProof(bytes)) === canonical(expected), "LAB_CHECKPOINT_MEMBER_HASH");
+    pg.ensurePayloadBound(size);
+    check(canonical(fileProof(bytes)) === canonical(expected), "LAB_CHECKPOINT_MEMBER_HASH");
   }
   validateCheckpoint(operation, proof, readJson(path.join(directory, "checkpoint.json"), archive.maxPayload));
   return proof;
@@ -111,18 +122,22 @@ function validateCheckpoint(operation, proof, manifest) {
   check(checkpoint && canonical(files) === canonical(manifest.files) &&
     canonical(Object.keys(files).sort()) === canonical(["database.dump", ...manifest.objects.map(item => item.file)].sort()),
     "LAB_CHECKPOINT_INVENTORY");
+  pg.verifyStoragePlan(manifest);
   return manifest;
 }
 
 async function createPayload(lab, operation, verifiers, preflight) {
   const directory = safeDirectory(path.join(operation.directory, "payload"), true);
+  operation.verifyDirectory([directory]);
+  const pin = pinDirectory(directory);
   check(fs.readdirSync(directory).length === 0, "LAB_CHECKPOINT_PAYLOAD_ALREADY_EXISTS");
   const members = Object.create(null);
   let length = 0;
   const save = (member, bytes) => {
     check(memberName.test(member) && !Object.hasOwn(members, member), "LAB_CHECKPOINT_MEMBER_NAME");
     length += bytes.length;
-    check(length <= archive.maxPayload, "LAB_CHECKPOINT_PAYLOAD_BOUND");
+    pg.ensurePayloadBound(length);
+    pin();
     publish(path.join(directory, member), bytes);
     members[member] = fileProof(bytes);
   };
@@ -133,15 +148,18 @@ async function createPayload(lab, operation, verifiers, preflight) {
     consistency: preflight.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW",
     ...capture, files: members };
   const bytes = Buffer.from(canonical(manifest) + "\n");
-  check(length + bytes.length <= archive.maxPayload, "LAB_CHECKPOINT_PAYLOAD_BOUND");
+  pg.ensurePayloadBound(length + bytes.length);
+  pin();
   publish(path.join(directory, "checkpoint.json"), bytes);
-  return { guard: preflight.guard, manifestDigest: digest(manifest), members: { ...members, "checkpoint.json": fileProof(bytes) } };
+  return { guard: preflight.guard, manifestDigest: digest(manifest), payloadBytes: length + bytes.length,
+    members: { ...members, "checkpoint.json": fileProof(bytes) } };
 }
 
 function errorCode(error) {
   if (error?.code === "ENOENT") return "LAB_ARTIFACT_MISSING";
   if (error?.code === "EEXIST") return "LAB_ARTIFACT_ALREADY_EXISTS";
   if (error?.code === "ENOSPC") return "LAB_LOCAL_CAPACITY";
+  if (error?.code === "ENOBUFS") return "LAB_SUBPROCESS_OUTPUT_BOUND";
   const code = error?.message;
   return typeof code === "string" && /^(?:LAB_[A-Z0-9_]+|PARITY_[a-zA-Z0-9_]+|PUSH_CUTOVER_MARKER|S3_[A-Z_]+|OBJECT_(?:HASH|LENGTH)|RESTORED_OBJECT_[A-Z_]+|APPLICATION_SCHEMA_OR_RLS|FOREIGN_KEY_ORPHANS)$/.test(code)
     ? code : "LAB_INTERNAL_ERROR";
@@ -176,10 +194,12 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     const captureFile = path.join(operation.directory, "capture.receipt.json");
     const sealFile = path.join(operation.directory, "seal.receipt.json");
     const copyReady = fs.existsSync(path.join(operation.directory, "copy.receipt.json"));
+    if (fs.existsSync(captureFile)) operation.verifyDirectory([captureFile]);
     const previousCapture = fs.existsSync(captureFile) ? readReceipt(captureFile, {
       stage: "capture", operationDigest: operation.operationDigest, previous: operation.operationDigest,
     }) : null;
     check(!copyReady || previousCapture && fs.existsSync(sealFile), "LAB_CHECKPOINT_RECEIPT_CHAIN_MISSING");
+    if (previousCapture) await assertCapture(lab, operation, previousCapture.proof.manifestDigest, previousCapture.proof);
     const preflight = await pg.preflight(lab, operation, verifiers, previousCapture?.proof.guard ?? null, copyReady);
     checks.push({ id: "preflight", status: "PASS", proof: preflight });
     const guarded = async work => {
@@ -199,7 +219,11 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
 
     activeStage = "capture";
     const captured = await stage(operation, "capture", operation.operationDigest,
-      () => guarded(async () => verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight))),
+      () => guarded(async () => {
+        const proof = verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight));
+        await registerCapture(lab, operation, proof);
+        return proof;
+      }),
       proof => copyReady ? proof : verifyPayload(operation, proof));
     if (!copyReady) {
       completed(captured, !!previousCapture);
@@ -221,6 +245,7 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     activeStage = "copy";
     let decrypted, checkpoint;
     const open = copy => {
+      operation.verifyDirectory([path.join(operation.directory, "independent", "restore.7z")]);
       decrypted = archive.openCopy(lab, operation, copy, captured.proof.members, password);
       checkpoint = validateCheckpoint(operation, captured.proof, JSON.parse(decrypted["checkpoint.json"].toString("utf8")));
       return copy;
@@ -245,15 +270,25 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     completed(restored, restoreReused);
 
     const facts = { checkpointDigest: captured.proof.manifestDigest, archiveSha256: sealed.proof.sha256,
-      consistency: checkpoint.consistency, independentCopy: copy.proof, restore: restored.proof };
-    if (evidenceManifest) facts.evidence = buildEvidence(operation, evidenceManifest, checkpoint, sealed, copy, restored);
+      consistency: checkpoint.consistency, independentCopy: copy.proof, restore: restored.proof,
+      footprint: { payloadBytes: captured.proof.payloadBytes, databaseDumpBytes: checkpoint.files["database.dump"].bytes,
+        databaseDataSqlBytes: checkpoint.databaseSqlBytes, storageObjectBytes: restored.proof.storageBytes,
+        checkpointJsonBytes: captured.proof.members["checkpoint.json"].bytes, hostPeakRssKiB: process.resourceUsage().maxRSS } };
+    if (evidenceManifest) {
+      const evidence = buildEvidence(operation, evidenceManifest, checkpoint, sealed, copy, restored);
+      facts.evidenceImport = savePhase1Input(operation, evidenceManifest, evidence);
+      if (facts.evidenceImport.status === "READY") facts.evidence = evidence;
+    }
     return report("PASS", checks, operation, facts);
   } catch (error) {
     const status = error instanceof Uncertain ? "UNKNOWN" : "BLOCKED";
-    return report(status, [...checks, { id: activeStage, status, code: errorCode(error) }], operation);
+    const code = errorCode(error);
+    const details = code === "LAB_WRITER_GUARD_INVALIDATED" ?
+      { protectedCheckpoint: { eligibility: "INVALIDATED", retention: "HISTORICAL_ARTIFACTS_RETAINED" } } : {};
+    return report(status, [...checks, { id: activeStage, status, code }], operation, details);
   } finally {
     password?.fill(0);
-    if (release) release();
+    if (release) { try { release(); } catch { /* Leave an unverifiable lock for manual reconciliation. */ } }
   }
 }
 
@@ -294,4 +329,37 @@ function buildEvidence(operation, manifest, checkpoint, sealed, copy, restored) 
   return { version: 1, binding, receipts: [{ ...payload, digest: releaseDigest(payload) }] };
 }
 
-module.exports = { run, report, errorCode };
+
+function phase1Input(manifest, evidence) {
+  const approved = releaseModule("release-operational-evidence").approvedReleaseTarget(manifest.targetId);
+  const classification = { "development-test": "DEVTEST", commercial: "COMMERCIAL", "client-production": "CLIENT_PRODUCTION" };
+  check(approved && manifest.ref.startsWith("refs/heads/"), "LAB_PHASE1_REGISTRY");
+  const registry = { version: 1, instances: [{
+    id: manifest.targetId, classification: classification[manifest.targetId],
+    railwayProjectId: approved.projectId, railwayEnvironmentId: approved.environmentId,
+    apiServiceId: approved.apiServiceId, webServiceId: approved.webServiceId, supabaseProjectId: approved.supabaseProjectId,
+    critical: manifest.targetId === "client-production", branch: manifest.ref.slice("refs/heads/".length),
+  }] };
+  check(releaseModule("validator").validateRegistry(registry).length === 0, "LAB_PHASE1_REGISTRY");
+  const encoded = Buffer.from(JSON.stringify({ registry, manifest, evidence }) + "\n", "utf8");
+  const limitBytes = releaseModule("cli").MAX_BYTES;
+  check(Number.isSafeInteger(limitBytes) && limitBytes > 0, "LAB_PHASE1_IMPORT_LIMIT_UNAVAILABLE");
+  const disposition = encoded.length > limitBytes ?
+    { status: "BLOCKED", code: "LAB_PHASE1_IMPORT_TOO_LARGE" } : { status: "READY" };
+  return { encoded, ...disposition, bytes: encoded.length, limitBytes };
+}
+
+function savePhase1Input(operation, manifest, evidence) {
+  const { encoded, ...result } = phase1Input(manifest, evidence);
+  const filename = "phase1-import.json";
+  const file = path.join(operation.directory, filename);
+  if (!fs.existsSync(file)) {
+    operation.verifyDirectory();
+    publish(file, encoded);
+  }
+  operation.verifyDirectory([file]);
+  check(regular(file, archive.maxPayload).equals(encoded), "LAB_PHASE1_EXPORT_ARTIFACT_DRIFT");
+  return { ...result, artifact: filename };
+}
+
+module.exports = { run, report, errorCode, phase1Input, savePhase1Input };

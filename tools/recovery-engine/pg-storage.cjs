@@ -2,10 +2,11 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { check, sha256, digest } = require("./local-files.cjs");
+const { check, canonical, sha256, digest, fileProof } = require("./local-files.cjs");
+const { checkGuard, assertCapture } = require("./trust.cjs");
 const C = require("./helpers/catalog.cjs");
 const { snapshot, compare } = require("./helpers/checkpoint.cjs");
-const { verifyArchivedPlan, verifyBytes } = require("./helpers/photo-storage.cjs");
+const { planStorage, verifyArchivedPlan, verifyBytes } = require("./helpers/photo-storage.cjs");
 const { parseDump, tableSignature } = require("./helpers/archive-tables.cjs");
 const { archiveRows } = require("./helpers/verify-rows.cjs");
 const { restoreDatabaseAccess } = require("./helpers/database-access.cjs");
@@ -22,17 +23,6 @@ async function detectSchema(client, expected, verifiers) {
   const origin = (await client.query("SELECT origin FROM public.schema_initialization ORDER BY origin LIMIT 2")).rows;
   const ledger = (await client.query("SELECT version FROM public.schema_migrations ORDER BY version LIMIT 24")).rows;
   return selectSchema(origin.map(row => row.origin), ledger.map(row => row.version), expected, verifiers);
-}
-
-async function checkGuard(lab, operation, prior = null) {
-  if (operation.purpose === "periodic") return null;
-  const control = await lab.connect("source", "postgres");
-  try {
-    const { rows: [proof] } = await control.query("SELECT epoch::text, active, last_possible_put, last_possible_put + interval '610 seconds' <= clock_timestamp() AS elapsed FROM public.recovery_lab_guard WHERE version=$1", [operation.version]);
-    check(proof?.active && proof.elapsed && (!prior || proof.epoch === prior.epoch &&
-      proof.last_possible_put.toISOString() === prior.lastPossiblePut), "LAB_WRITER_GUARD_OR_PUT_WINDOW_LOST");
-    return { epoch: proof.epoch, lastPossiblePut: proof.last_possible_put.toISOString(), simulation: true };
-  } finally { await control.end(); }
 }
 
 function validLockedRelations(relations) {
@@ -54,7 +44,7 @@ async function observe(lab, side, database, version, verifiers) {
 function parsedArchive(lab, databaseDump) {
   const data = lab.pgArchive(databaseDump, "data");
   const toc = lab.pgArchive(databaseDump, "list");
-  return parseDump(data, toc).t;
+  return { tables: parseDump(data, toc).t, sqlBytes: Buffer.byteLength(data) };
 }
 async function sourceCapacity(lab, operation, verifiers) {
   const database = lab.sourceDatabase(operation.version);
@@ -106,20 +96,23 @@ async function capture(lab, operation, verifiers, guard, save) {
     const before = await snapshot(session, operation.version, verifiers[operation.version]);
     const ticket = (await session.query("SELECT pg_export_snapshot() AS ticket")).rows[0].ticket;
     const dump = lab.pgExport(source, ticket);
-    const tables = parsedArchive(lab, dump);
+    const { tables, sqlBytes } = parsedArchive(lab, dump);
+    const plan = planStorage(before.storage);
+    check(canonical(plan) === canonical(before.objects), "LAB_POSTGRES_STORAGE_PLAN_MISMATCH");
+    ensurePayloadBound(dump.length + plan.reduce((sum, item) => sum + item.bytes, 0));
     check(tables.size === before.datasets.length &&
       before.datasets.every(row => tables.has(row.dataset) && tables.get(row.dataset).rows.length === row.rows),
     "LAB_ARCHIVE_DATASET_COVERAGE");
     const archivedTables = Object.fromEntries([...tables].map(([name, row]) => [name, tableSignature(row)]));
     await save("database.dump", dump);
-    const objects = await store.capture(before.objects, async (item, bytes) => {
+    const objects = await store.capture(plan, async (item, bytes) => {
       check(verifyBytes(item, bytes) === sha256(bytes), "LAB_CAPTURE_HASH");
       await save(item.file, bytes);
     });
-    verifyArchivedPlan(before.objects, objects);
+    verifyArchivedPlan(plan, objects);
     await store.verifyPrivateBucket();
     if (guard) await checkGuard(lab, operation, guard);
-    return { before, objects, archivedTables };
+    return { before, objects, archivedTables, databaseSqlBytes: sqlBytes };
   } finally {
     await session.query("ROLLBACK").catch(() => {});
     await session.end();
@@ -130,6 +123,29 @@ async function capture(lab, operation, verifiers, guard, save) {
   }
 }
 
+
+function ensurePayloadBound(bytes) {
+  check(Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= maxPayload, "LAB_CHECKPOINT_PAYLOAD_BOUND");
+}
+
+function verifyStoragePlan(manifest, postgres = manifest.before, extracted = null) {
+  const plan = planStorage(postgres.storage);
+  check(canonical(plan) === canonical(postgres.objects), "LAB_POSTGRES_STORAGE_PLAN_MISMATCH");
+  verifyArchivedPlan(plan, manifest.objects);
+  const files = Object.keys(manifest.files).sort();
+  check(canonical(files) === canonical(["database.dump", ...manifest.objects.map(item => item.file)].sort()),
+    "LAB_CHECKPOINT_INVENTORY");
+  for (const object of manifest.objects) {
+    check(canonical(manifest.files[object.file]) === canonical({ bytes: object.bytes, sha256: object.sha256 }),
+      "LAB_STORAGE_FILE_PROOF");
+    if (extracted) verifyBytes(object, extracted[object.file]);
+  }
+  if (extracted) {
+    check(Buffer.isBuffer(extracted["database.dump"]) &&
+      canonical(fileProof(extracted["database.dump"])) === canonical(manifest.files["database.dump"]), "LAB_DATABASE_FILE_PROOF");
+  }
+}
+
 async function restoreIdentity(lab, database) {
   const admin = await lab.connect("restore", "postgres");
   try { return (await admin.query("SELECT datname FROM pg_database WHERE datname=$1", [database])).rows.length === 1; }
@@ -137,6 +153,8 @@ async function restoreIdentity(lab, database) {
 }
 
 async function restore(lab, operation, manifest, extracted, verifiers) {
+  verifyStoragePlan(manifest, manifest.before, extracted);
+  await assertCapture(lab, operation, digest(manifest));
   const database = lab.restoreDatabase(operation.id);
   const store = lab.storage("restore", "lab-restore-" + operation.id);
   const admin = await lab.connect("restore", "postgres");
@@ -156,13 +174,19 @@ async function restore(lab, operation, manifest, extracted, verifiers) {
 async function verifyRestore(lab, operation, manifest, extracted, verifiers) {
   const database = lab.restoreDatabase(operation.id);
   check(await restoreIdentity(lab, database), "LAB_RESTORED_DATABASE_MISSING");
-  const parity = compare(manifest.before, await observe(lab, "restore", database, operation.version, verifiers));
-  const tableCount = archiveRows(parsedArchive(lab, extracted["database.dump"]), sql => lab.localSql(database, sql), manifest);
+  await assertCapture(lab, operation, digest(manifest));
+  verifyStoragePlan(manifest, manifest.before, extracted);
+  const observed = await observe(lab, "restore", database, operation.version, verifiers);
+  verifyStoragePlan(manifest, observed);
+  const parity = compare(manifest.before, observed);
+  const { tables } = parsedArchive(lab, extracted["database.dump"]);
+  const tableCount = archiveRows(tables, sql => lab.localSql(database, sql), manifest);
   check(tableCount === parity.datasets, "LAB_RESTORED_ARCHIVE_COUNT");
   const restored = await lab.storage("restore", "lab-restore-" + operation.id).readback(manifest.objects);
+  await assertCapture(lab, operation, digest(manifest));
   return { ...parity, storageBytes: restored.bytes, storageHashMatches: restored.sha256Verified, privateStorage: restored.private,
     inventorySha256: digest({ database: manifest.before.datasets, storage: manifest.objects }),
     driveIndependentDownload: "NOT_EXECUTED", isolation: "DOCKER_INTERNAL", synthetic: true };
 }
 
-module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, restore, verifyRestore };
+module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, restore, verifyRestore, verifyStoragePlan, ensurePayloadBound };

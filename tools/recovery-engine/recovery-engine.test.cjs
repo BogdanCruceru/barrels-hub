@@ -3,17 +3,19 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+const { Readable } = require("node:stream");
 const { test } = require("node:test");
 const labAdapter = require("./lab.cjs");
 const pg = require("./pg-storage.cjs");
 const archive = require("./archive.cjs");
 const { schemaVerifiers } = require("./schema-verifiers.cjs");
 const { compare } = require("./helpers/checkpoint.cjs");
-const { verifyBytes, verifyInventory } = require("./helpers/photo-storage.cjs");
+const { planStorage, verifyBytes, verifyInventory } = require("./helpers/photo-storage.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
-const { readJson, writeJson, publish, fileProof, regular, safeDirectory } = require("./local-files.cjs");
-const { run } = require("./engine.cjs");
+const { readJson, writeJson, publish, fileProof, regular, safeDirectory, privatePaths, pinDirectory, digest, canonical } = require("./local-files.cjs");
+const { run, phase1Input, savePhase1Input } = require("./engine.cjs");
 
 const verifiers = { 22() {}, 23() {} };
 const ledger = n => Array.from({ length: n }, (_, index) => index + 1);
@@ -95,6 +97,74 @@ test("requires exact object identity, bytes, permissions, sequences and relation
   assert.throws(() => compare({ sequences: [3] }, { sequences: [2] }), /PARITY_sequences/);
 });
 
+
+test("volume witness rejects alternate sources, drivers, shared mounts and identities", () => {
+  const role = "restore-db";
+  const name = "barrelhub-recovery-phase2-lab_restore-db";
+  const source = "/var/lib/docker/volumes/" + name + "/_data";
+  const users = ["bh-recovery-p2-restore-db"];
+  const mount = { Type: "volume", Name: name, Driver: "local", Source: source, Mode: "rw",
+    RW: true, Destination: labAdapter.roles[role].mount, Propagation: "" };
+  const labels = { "com.docker.compose.project": "barrelhub-recovery-phase2-lab", "com.docker.compose.volume": role };
+  const volume = { Name: name, Driver: "local", Scope: "local", Options: null, Mountpoint: source,
+    Labels: labels, CreatedAt: "2026-12-02T13:15:43Z" };
+  const inspect = (actualMount, actualVolume, actualUsers = users) =>
+    labAdapter.volumeIdentity(role, actualMount, actualVolume, actualUsers, "/var/lib/docker");
+  const witness = inspect(mount, volume);
+  assert.notDeepEqual(inspect(mount, { ...volume, CreatedAt: "2026-12-02T13:16:43Z" }), witness);
+  for (const drift of [
+    { ...volume, Options: { type: "none", o: "bind", device: "/synthetic/wrong" } },
+    { ...volume, Options: { type: "nfs" } },
+    { ...volume, Mountpoint: "/synthetic/wrong" },
+    { ...volume, Driver: "external" },
+    { ...volume, Labels: { ...labels, "com.docker.compose.volume": "source-db" } },
+  ]) assert.throws(() => inspect(mount, drift), /LAB_VOLUME_BOUNDARY/);
+  assert.throws(() => inspect({ ...mount, Source: "/synthetic/wrong" }, volume), /LAB_VOLUME_BOUNDARY/);
+
+  assert.throws(() => inspect(mount, volume, [...users, "second-synthetic-container"]), /LAB_VOLUME_BOUNDARY/);
+  const namespace = "1748 1736 8:80 " + source.replace("/var/lib/", "/data/") + " " + mount.Destination +
+    " rw,relatime master:29 - ext4 /dev/sdf rw";
+  const actual = labAdapter.kernelVolumeIdentity(namespace, mount.Destination, source, true);
+  assert.notDeepEqual(labAdapter.kernelVolumeIdentity(namespace.replace("1748", "1750"), mount.Destination, source, true), actual);
+  assert.throws(() => labAdapter.kernelVolumeIdentity(namespace.replace(actual.root, "/data/synthetic-wrong"), mount.Destination, source, true),
+    /LAB_KERNEL_VOLUME_BOUNDARY/);
+});
+
+test("PostgreSQL commands use a cleared environment, the checked container and explicit local socket", () => {
+  const id = "a".repeat(64), database = "recovery_r_local";
+  const args = labAdapter.pgInvocation(id, "pg_restore", database, ["--single-transaction"]);
+  assert.deepEqual(args.slice(0, 7), ["exec", "-i", "--user", "postgres", id, "/usr/bin/env", "-i"]);
+  assert.ok(args.includes("--host=/var/run/postgresql"));
+  assert.ok(args.includes("--port=5432"));
+  assert.ok(args.includes("--dbname=" + database));
+  assert.ok(args.includes("--no-password"));
+  assert.throws(() => labAdapter.pgInvocation("remote", "pg_restore", database), /LAB_PG_COMMAND/);
+});
+
+test("a local checkpoint without the separate PostgreSQL authority is rejected", async () => {
+  const { assertCapture } = require("./trust.cjs");
+  let closed = false;
+  const lab = { async connect() { return { async query() { return { rows: [] }; }, async end() { closed = true; } }; } };
+  const op = { id: "p21_missing_proof", operationDigest: "a".repeat(64), version: 23, purpose: "protected" };
+  await assert.rejects(assertCapture(lab, op, "b".repeat(64)), /LAB_CAPTURE_AUTHORITY_MISSING/);
+  assert.equal(closed, true);
+});
+
+test("synthetic capture limit counts actual bytes at 48 MiB", () => {
+  assert.doesNotThrow(() => pg.ensurePayloadBound(48 * 1024 * 1024));
+  assert.throws(() => pg.ensurePayloadBound(48 * 1024 * 1024 + 1), /LAB_CHECKPOINT_PAYLOAD_BOUND/);
+});
+
+const fixture = require("../../apps/api/src/update-manager/fixtures/release-phase1/release-b-commercial.json");
+function syntheticManifest() {
+  const manifest = structuredClone(fixture.manifest);
+  manifest.releaseId = "synthetic-commercial-v23";
+  manifest.baseline.schema.version = 23;
+  manifest.migration = null;
+  manifest.evidenceRefs = { recovery: "lab-v23-restore" };
+  return manifest;
+}
+
 function expectStatus(result, status, code) {
   assert.equal(result.status, status, JSON.stringify(result.checks));
   assert.equal(result.authorizedToDeploy, false);
@@ -109,22 +179,43 @@ const checkPath = id => path.join(opDir(id), "payload", "checkpoint.json");
 
 test("isolated PostgreSQL + Storage lab", {
   skip: process.env.RECOVERY_ENGINE_LAB_TESTS !== "1" && "set RECOVERY_ENGINE_LAB_TESTS=1 after prepare and seed",
-  timeout: 360_000,
+  timeout: 900_000,
 }, async t => {
   const salt = randomBytes(4).toString("hex");
   const laboratory = labAdapter.open();
   const activeVerifiers = schemaVerifiers(labAdapter.root);
   const credentials = confirmation();
   const old = { id: "p2_v22_" + salt, profile: "development-test", version: 22, purpose: "periodic" };
-  const history = require("../../apps/api/src/update-manager/fixtures/release-phase1/release-b-commercial.json");
-  const manifest = structuredClone(history.manifest);
-  manifest.releaseId = "synthetic-commercial-v23";
-  manifest.baseline.schema.version = 23;
-  manifest.migration = null;
-  manifest.evidenceRefs = { recovery: "lab-v23-restore" };
+  const manifest = syntheticManifest();
   const manifestDigest = releaseModule("release-manifest").releaseDigest(manifest);
   const current = { id: "p2_v23_" + salt, profile: "commercial", version: 23, purpose: "protected", releaseDigest: manifestDigest };
   let v22, v23, checkpoint;
+
+
+  await t.test("repels Windows junction ancestors, directory replacement and broad plaintext ACLs", () => {
+    const scratch = fs.mkdtempSync(path.join(labAdapter.root, "path-fault-"));
+    const target = safeDirectory(path.join(scratch, "real"), true);
+    safeDirectory(path.join(target, "inside"), true);
+    const redirect = path.join(scratch, "redirect");
+    fs.symlinkSync(target, redirect, process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => safeDirectory(path.join(redirect, "inside")), /LAB_DIRECTORY_BOUNDARY/);
+    if (process.platform === "win32")
+      assert.throws(() => privatePaths(labAdapter.root, [path.join(redirect, "inside")]), /LAB_WINDOWS_REPARSE_POINT/);
+    const pin = pinDirectory(target);
+    fs.renameSync(target, path.join(scratch, "relocated"));
+    safeDirectory(target, true);
+    assert.throws(pin, /LAB_DIRECTORY_IDENTITY_CHANGED/);
+    const excessive = privatePaths(path.join(scratch, "excessive"), [], true);
+    if (process.platform === "win32") {
+      const icacls = path.join(process.env.SystemRoot, "System32/icacls.exe");
+      const result = spawnSync(icacls, [excessive, "/grant", "*S-1-1-0:(OI)(CI)(RX)"], { windowsHide: true });
+      assert.equal(result.status, 0);
+      assert.throws(() => privatePaths(excessive), /LAB_WINDOWS_DACL/);
+    } else {
+      fs.chmodSync(excessive, 0o755);
+      assert.throws(() => privatePaths(excessive), /LAB_PRIVATE_PERMISSIONS/);
+    }
+  });
 
   await t.test("blocks hosted endpoints, invalid targets, missing buckets and an actual incomplete ledger", async () => {
     await assert.rejects(laboratory.connect("https://db.example", "postgres"), /LAB_DATABASE_BOUNDARY/);
@@ -162,7 +253,29 @@ test("isolated PostgreSQL + Storage lab", {
     assert.equal(v22.restore.datasets, 33);
     assert.equal(v22.restore.applicationTables, 24);
     assert.equal(v22.restore.objects, 0);
+
     assert.equal(v22.restore.privateStorage, true);
+    assert.ok(v22.footprint.payloadBytes > v22.footprint.databaseDumpBytes);
+    const database = laboratory.restoreDatabase(old.id);
+    const args = labAdapter.pgInvocation(laboratory.ids["restore-db"], "psql", database,
+      ["-XqAt", "-c", "SELECT current_database(), current_setting('bh_recovery.isolated')"]);
+    args.splice(2, 0, "--env", "PGHOST=/invalid-synthetic-socket", "--env", "PGPORT=1",
+      "--env", "PGDATABASE=wrong_synthetic_db", "--env", "PGSERVICE=absent", "--env", "PGOPTIONS=-c invalid_option=1");
+
+    assert.equal(labAdapter.docker(args).toString().trim(), database + "|on");
+    const poison = { PGOPTIONS: "-c invalid_option=1", PGHOST: "/wrong_local_socket", PGSSLNEGOTIATION: "direct",
+      PGREPLICATION: "true", PGCLIENT_ENCODING: "invalid" };
+    const previous = Object.fromEntries(Object.keys(poison).map(key => [key, process.env[key]]));
+    Object.assign(process.env, poison);
+    try {
+      const connected = await laboratory.connect("restore", database);
+      await connected.end();
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   await t.test("LEGACY v23 reconciles missing seal receipt, then resumes after seal and before restore", async () => {
@@ -209,6 +322,39 @@ test("isolated PostgreSQL + Storage lab", {
     } finally { await joined.end(); }
   });
 
+
+  await t.test("empty or rewritten inventories fail against the PostgreSQL plan and separate capture authority", async () => {
+    assert.ok(v23 && checkpoint);
+    const forged = structuredClone(checkpoint);
+    forged.objects = [];
+    forged.files = { "database.dump": forged.files["database.dump"] };
+    assert.throws(() => pg.verifyStoragePlan(forged), /ARCHIVED_OBJECT_COUNT/);
+
+    const marker = checkpoint.objects.find(item => item.kind === "placeholder");
+    const reduced = structuredClone(checkpoint);
+    reduced.before.storage.objects = reduced.before.storage.objects.filter(item => item.key !== marker.key);
+    // Rebuild internally consistent local declarations, retaining the original PostgreSQL authority.
+    reduced.before.objects = planStorage(reduced.before.storage);
+    const prior = new Map(checkpoint.objects.map(item => [item.key, item]));
+    reduced.objects = reduced.before.objects.map(item => ({ ...prior.get(item.key), ...item }));
+    reduced.files = { "database.dump": reduced.files["database.dump"], ...Object.fromEntries(
+      reduced.objects.map(item => [item.file, checkpoint.files[prior.get(item.key).file]])) };
+    pg.verifyStoragePlan(reduced);
+    const file = path.join(opDir(current.id), "capture.receipt.json");
+    const saved = file + ".fixture-held";
+    const receipt = readJson(file);
+    const checkpointBytes = Buffer.from(canonical(reduced) + "\n");
+    const { receiptDigest: _original, ...body } = receipt;
+    body.proof.manifestDigest = digest(reduced);
+    body.proof.members = { ...reduced.files, "checkpoint.json": fileProof(checkpointBytes) };
+    body.proof.payloadBytes = Object.values(body.proof.members).reduce((sum, item) => sum + item.bytes, 0);
+    fs.renameSync(file, saved);
+    try {
+      writeJson(file, { ...body, receiptDigest: digest(body) });
+      expectStatus(await run(current, credentials), "BLOCKED", "LAB_CAPTURE_AUTHORITY_MISMATCH");
+    } finally { fs.renameSync(saved, file); }
+  });
+
   await t.test("Phase 1.1 uses the exact lab binding and refuses real recovery eligibility", async () => {
     assert.ok(v23);
     const result = expectStatus(await run(current, credentials, null, manifest), "PASS");
@@ -219,7 +365,7 @@ test("isolated PostgreSQL + Storage lab", {
     assert.equal(receipt.data.inventory.checkpoint.targetProfileId, "commercial");
     assert.equal(receipt.data.inventory.checkpoint.objects.length, 5);
     const { evaluateRelease } = releaseModule("release-evidence");
-    const checked = evaluateRelease(history.registry, manifest, result.evidence);
+    const checked = evaluateRelease(fixture.registry, manifest, result.evidence);
     assert.equal(checked.evidence.find(entry => entry.stage === "recovery").status, "UNKNOWN");
     assert.equal(checked.evidence.find(entry => entry.stage === "recovery").authenticity, "DECLARED");
     assert.equal(checked.authorizedToDeploy, false);
@@ -232,7 +378,39 @@ test("isolated PostgreSQL + Storage lab", {
     const { environment, ...unmarked } = receipt.data;
     assert.equal(isRecovery(unmarked), false);
     writeJson(path.join(opDir(current.id), "phase1-lab-evidence.json"), result.evidence);
+
     writeJson(path.join(opDir(current.id), "release-manifest-v2.json"), manifest);
+    const transport = regular(path.join(opDir(current.id), result.evidenceImport.artifact), 2 * 1024 * 1024);
+    assert.equal(result.evidenceImport.status, "READY");
+    assert.equal(result.evidenceImport.bytes, transport.length);
+    const { runCli } = releaseModule("cli");
+    const accepted = await runCli(["--v2"], Readable.from([transport], { objectMode: false }), () => undefined);
+    assert.equal(JSON.parse(accepted.output).evidence.find(item => item.stage === "recovery").status, "UNKNOWN");
+
+    const large = structuredClone(result.evidence);
+    const recovery = large.receipts[0];
+    const datasets = Array.from({ length: 4500 }, (_, index) =>
+      ({ id: "pg.synthetic_dataset_" + "x".repeat(70) + index, sha256: "f".repeat(64) }));
+    recovery.data.inventory.checkpoint.datasets = datasets;
+    recovery.data.inventory.restore.datasets = datasets;
+    recovery.data.databaseDatasets = datasets.length;
+    const { digest: ignored, ...unsigned } = recovery;
+    recovery.digest = releaseModule("release-manifest").releaseDigest(unsigned);
+    assert.equal(isRecovery(recovery.data), true);
+    assert.equal(evaluateRelease(fixture.registry, manifest, large).evidence.find(item => item.stage === "recovery").status, "UNKNOWN");
+    const measured = phase1Input(manifest, large);
+    assert.equal(measured.status, "BLOCKED");
+    assert.equal(measured.code, "LAB_PHASE1_IMPORT_TOO_LARGE");
+    assert.equal(measured.limitBytes, 1024 * 1024);
+    assert.ok(measured.bytes > measured.limitBytes);
+    const overflowFolder = safeDirectory(path.join(opDir(current.id), "oversize-fixture"), true);
+    const saved = savePhase1Input({ directory: overflowFolder, verifyDirectory: targets => laboratory.privateFiles(targets ?? [overflowFolder]) }, manifest, large);
+    assert.equal(saved.status, "BLOCKED");
+    const oversized = regular(path.join(overflowFolder, saved.artifact), 3 * 1024 * 1024);
+    assert.equal(oversized.length, measured.bytes);
+    assert.equal(JSON.parse(oversized).evidence.receipts[0].data.inventory.restore.datasets.length, datasets.length);
+    const rejected = await runCli(["--v2"], Readable.from([oversized], { objectMode: false }), () => assert.fail("import parser called above byte cap"));
+    assert.deepEqual(JSON.parse(rejected.output).errors, ["input_too_large"]);
   });
 
   await t.test("refuses corrupt archive, wrong independent copy, partial restore and missing objects", async () => {
@@ -272,23 +450,43 @@ test("isolated PostgreSQL + Storage lab", {
     assert.equal(compare(original, await pg.observe(laboratory, "restore", dest, 22, activeVerifiers)).datasets, 33);
   });
 
-  await t.test("expired upload window, writer-guard loss and unreconciled stages fail closed", async () => {
+  await t.test("expired uploads and durable guard invalidation reject stale epochs across process restart", async () => {
     const guarded = { ...old, id: "p2_guard_" + salt, purpose: "protected" };
     const client = await laboratory.connect("source", "postgres");
     const query = "SELECT epoch::text, active, last_possible_put FROM public.recovery_lab_guard WHERE version=22";
     const saved = (await client.query(query)).rows[0];
+    const epoch = randomUUID();
     try {
-      await client.query("UPDATE public.recovery_lab_guard SET last_possible_put=clock_timestamp() WHERE version=22");
+      await client.query("UPDATE public.recovery_lab_guard SET epoch=$1,last_possible_put=clock_timestamp() WHERE version=22", [epoch]);
       expectStatus(await run(guarded, credentials), "BLOCKED", "LAB_WRITER_GUARD_OR_PUT_WINDOW_LOST");
       assert.equal(fs.existsSync(path.join(opDir(guarded.id), "capture.intent.json")), false);
       await client.query("UPDATE public.recovery_lab_guard SET last_possible_put=$1 WHERE version=22", [saved.last_possible_put]);
       expectStatus(await run(guarded, credentials, "after-capture"), "UNKNOWN", "LAB_SIMULATED_INTERRUPTION_AFTER_CAPTURE");
       await client.query("UPDATE public.recovery_lab_guard SET active=false WHERE version=22");
-      expectStatus(await run(guarded, credentials), "BLOCKED", "LAB_WRITER_GUARD_OR_PUT_WINDOW_LOST");
+
+      expectStatus(await run(guarded, credentials), "BLOCKED", "LAB_WRITER_GUARD_INVALIDATED");
+      await client.query("UPDATE public.recovery_lab_guard SET active=true WHERE version=22");
+      const resumed = spawnSync(process.execPath, [path.join(__dirname, "cli.cjs"), "run", guarded.id, guarded.profile, "22", "protected"], {
+        input: JSON.stringify(credentials), encoding: "utf8", windowsHide: true, timeout: 65_000,
+      });
+      assert.equal(resumed.status, 1, resumed.stderr);
+      const invalid = expectStatus(JSON.parse(resumed.stdout), "BLOCKED", "LAB_WRITER_GUARD_INVALIDATED");
+      assert.equal(invalid.protectedCheckpoint.eligibility, "INVALIDATED");
       assert.equal(fs.existsSync(path.join(opDir(guarded.id), "seal.intent.json")), false);
+      assert.equal(fs.existsSync(checkPath(guarded.id)), true);
+      expectStatus(await run({ ...guarded, id: "p21_old_" + salt }, credentials), "BLOCKED", "LAB_NEW_GUARD_EPOCH_REQUIRED");
+      await client.query("UPDATE public.recovery_lab_guard SET epoch=$1 WHERE version=22", [randomUUID()]);
+      const fresh = expectStatus(await run({ ...guarded, id: "p21_new_" + salt }, credentials, "after-capture"),
+        "UNKNOWN", "LAB_SIMULATED_INTERRUPTION_AFTER_CAPTURE");
+
+      assert.ok(step(fresh, "capture"));
+      // Neither update is observed by the runner. PostgreSQL invalidates the capture transactionally.
+      await client.query("UPDATE public.recovery_lab_guard SET active=false WHERE version=22");
+      await client.query("UPDATE public.recovery_lab_guard SET active=true WHERE version=22");
+      expectStatus(await run({ ...guarded, id: "p21_new_" + salt }, credentials), "BLOCKED", "LAB_WRITER_GUARD_INVALIDATED");
     } finally {
-      await client.query("UPDATE public.recovery_lab_guard SET active=$1,last_possible_put=$2 WHERE version=22",
-        [saved.active, saved.last_possible_put]);
+      await client.query("UPDATE public.recovery_lab_guard SET active=$1,last_possible_put=$2,epoch=$3 WHERE version=22",
+        [saved.active, saved.last_possible_put, randomUUID()]);
       await client.end();
     }
     const locked = { ...old, id: "p2_locked_" + salt };
@@ -298,8 +496,26 @@ test("isolated PostgreSQL + Storage lab", {
     assert.equal(fs.existsSync(path.join(opDir(locked.id), "capture.intent.json")), false);
   });
 
+
+  await t.test("oversized payload cannot issue a capture receipt or reuse partial files", async t => {
+    const input = { ...old, id: "p21_bound_" + salt };
+    const injected = t.mock.method(pg, "capture", async (_lab, _input, _verifiers, _guard, save) => {
+      await save("database.dump", Buffer.from("bounded synthetic test"));
+      await save("object-000001.bin", Buffer.alloc(archive.maxPayload));
+    });
+    try {
+      expectStatus(await run(input, credentials), "BLOCKED", "LAB_CHECKPOINT_PAYLOAD_BOUND");
+    } finally { injected.mock.restore(); }
+    const root = opDir(input.id);
+    assert.equal(fs.existsSync(path.join(root, "capture.intent.json")), true);
+    assert.equal(fs.existsSync(path.join(root, "capture.receipt.json")), false);
+    assert.equal(fs.existsSync(path.join(root, "payload", "object-000001.bin")), false);
+    assert.equal(fs.existsSync(checkPath(input.id)), false);
+    expectStatus(await run(input, credentials), "UNKNOWN", "LAB_STAGE_UNRECONCILED_CAPTURE");
+  });
+
   if (v22 && v23) t.diagnostic(JSON.stringify({
-    v22: { id: v22.operation.id, checkpoint: v22.checkpointDigest, restore: v22.restore },
-    v23: { id: v23.operation.id, checkpoint: v23.checkpointDigest, restore: v23.restore },
+    v22: { id: v22.operation.id, checkpoint: v22.checkpointDigest, footprint: v22.footprint, restore: v22.restore },
+    v23: { id: v23.operation.id, checkpoint: v23.checkpointDigest, footprint: v23.footprint, restore: v23.restore },
   }));
 });

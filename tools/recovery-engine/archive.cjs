@@ -8,7 +8,7 @@ const maxPayload = 48 * 1024 * 1024;
 const maxArchive = 64 * 1024 * 1024;
 const memberName = /^(?:checkpoint\.json|database\.dump|object-[0-9]{6}\.bin)$/;
 const reusableArtifacts = operation => {
-  const posix = "/recovery-lab/operations/" + readyId(operation.id);
+  const posix = require("./lab.cjs").artifactMount + "/operations/" + readyId(operation.id);
   return {
     payload: posix + "/payload", encrypted: posix + "/sealed.7z", copy: posix + "/independent/restore.7z",
     local: path.join(operation.directory, "sealed.7z"),
@@ -35,6 +35,7 @@ function invoke(lab, args, password, twice = false, cwd) {
   const input = twice ? Buffer.concat([password, suffix, password, suffix]) : Buffer.concat([password, suffix]);
   try {
     const result = lab.archive(args, input, cwd);
+    if (result.error?.code === "ENOBUFS") throw Error("LAB_SUBPROCESS_OUTPUT_BOUND");
     check(!result.error && result.status !== null, "LAB_CODEC_INTERRUPTED");
     check(result.status === 0, "LAB_ARCHIVE_AUTH_OR_FORMAT");
     return result.stdout;
