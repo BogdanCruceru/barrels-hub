@@ -7,6 +7,11 @@ on:
         description: Exact approved Web source SHA to test
         required: true
         type: string
+      css_pilot:
+        description: Verify the fixed Development/Test CSS pilot ref
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -35,7 +40,7 @@ jobs:
           lfs: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: refs/heads/codex/approval-no-self-20261030
+          ref: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
           path: candidate
           persist-credentials: false
           submodules: false
@@ -60,7 +65,7 @@ jobs:
           import { readFileSync } from 'node:fs';
           import { createHash } from 'node:crypto';
           import { execFileSync } from 'node:child_process';
-          const files = {"tools/devtest-web-evidence/check-vitest.mjs":"792809780223dd1dd8c9728cdd27281e7eba1b5a6a029f016f2aef6eb0897c47","tools/devtest-web-evidence/container-runner.mjs":"d3c8c7097e37cf6242fda28afe7ab5ae22fd06ab2358ddb1d06c6cb46db85ca7","tools/devtest-web-evidence/Dockerfile":"b74be1e66e1fa39b2c42bde381b24ff15e2993f7e84100d6b28084eb392b22c1","tools/devtest-web-evidence/local-run.mjs":"eedf4d26eceb9020f99e54c6b59d38706f741567ea47dbc596af6c1e591ff80f","tools/devtest-web-evidence/policy.json":"17ea3c643052718aedf90a246c491b24a785cc1b587d6c00c3d5a4470d347088","tools/devtest-web-evidence/probe.mjs":"59bf1c893cc893965b6b00dc72ed6b4b8b418e5dbc4646e635598efbbb6feeba","tools/devtest-web-evidence/run.mjs":"515383fad6017a2313250361561eadccc3d0195d6bb72f55872f48164674d07a","tools/devtest-web-evidence/sandbox.sh":"7165b096ab4cb42799e77e34793de31d36044eda58bf4b8d335c0b4172921af7","tools/devtest-web-evidence/server.spec.ts":"79fcaaa98852a76f00d4bf3ad0fa914a8970ccfb6309925e3146d9c2aef22773","package.json":"081e9ebd9f56c5c39207dad8f6a351a590391408c69f8808cf35e1dad3c95dac","pnpm-lock.yaml":"a131ef78404dec89a8b7b6d15039bb4da4b5c0d5e2afd08f2bf46e6e35558e42","pnpm-workspace.yaml":"0d124dbd609864cf7cb3b1338204430a38aa5148d7a6242d1e6231808fb34dfe","tsconfig.base.json":"3b5146e1d274286bf73985426e41886257d25ee04d7d811ecd3dea3a11d1aa0c","apps/api/package.json":"bdbca898f5ed8f8926c87175160f7e4460b0bbf6c7830fbd9fca7d87b457e47b"};
+          const files = {"tools/devtest-web-evidence/check-vitest.mjs":"792809780223dd1dd8c9728cdd27281e7eba1b5a6a029f016f2aef6eb0897c47","tools/devtest-web-evidence/container-runner.mjs":"d3c8c7097e37cf6242fda28afe7ab5ae22fd06ab2358ddb1d06c6cb46db85ca7","tools/devtest-web-evidence/Dockerfile":"b74be1e66e1fa39b2c42bde381b24ff15e2993f7e84100d6b28084eb392b22c1","tools/devtest-web-evidence/local-run.mjs":"eedf4d26eceb9020f99e54c6b59d38706f741567ea47dbc596af6c1e591ff80f","tools/devtest-web-evidence/policy.json":"17ea3c643052718aedf90a246c491b24a785cc1b587d6c00c3d5a4470d347088","tools/devtest-web-evidence/probe.mjs":"59bf1c893cc893965b6b00dc72ed6b4b8b418e5dbc4646e635598efbbb6feeba","tools/devtest-web-evidence/run.mjs":"f92d1d3c8c105b215594a3a351992a4348aecea145e75e39a71f9feda2bfc607","tools/devtest-web-evidence/sandbox.sh":"7165b096ab4cb42799e77e34793de31d36044eda58bf4b8d335c0b4172921af7","tools/devtest-web-evidence/server.spec.ts":"79fcaaa98852a76f00d4bf3ad0fa914a8970ccfb6309925e3146d9c2aef22773","package.json":"081e9ebd9f56c5c39207dad8f6a351a590391408c69f8808cf35e1dad3c95dac","pnpm-lock.yaml":"a131ef78404dec89a8b7b6d15039bb4da4b5c0d5e2afd08f2bf46e6e35558e42","pnpm-workspace.yaml":"0d124dbd609864cf7cb3b1338204430a38aa5148d7a6242d1e6231808fb34dfe","tsconfig.base.json":"3b5146e1d274286bf73985426e41886257d25ee04d7d811ecd3dea3a11d1aa0c","apps/api/package.json":"bdbca898f5ed8f8926c87175160f7e4460b0bbf6c7830fbd9fca7d87b457e47b"};
           for (const [path, expected] of Object.entries(files)) {
             if (createHash('sha256').update(readFileSync('verifier/' + path)).digest('hex') !== expected) throw Error('UNAPPROVED_VERIFIER_BUNDLE');
           }
@@ -71,6 +76,7 @@ jobs:
       - name: Run isolated compatibility checks
         env:
           EXPECTED_WEB_SHA: ${{ inputs.candidate_sha }}
+          EXPECTED_CANDIDATE_REF: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
           EXPECTED_API_SHA: ${{ vars.DEVTEST_API_SHA }}
           EXPECTED_VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
         run: node verifier/tools/devtest-web-evidence/run.mjs

@@ -4,6 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
+const pilotRef = 'refs/heads/codex/devtest-css-pilot';
+
+export function approvedCandidateRef(policy, env) {
+  const ref = env.EXPECTED_CANDIDATE_REF ?? policy.candidateRef;
+  if (ref !== policy.candidateRef && ref !== pilotRef) throw Error('UNAPPROVED_SOURCE');
+  return ref;
+}
 
 // Candidate selection is a reviewed source-ref checkout, not the CI run's HEAD
 // or caller JSON. Context validation happens before any test container starts.
@@ -28,7 +35,8 @@ export async function main() {
   const command = (file, args, options = {}) => execFileSync(file, args, { encoding: 'utf8', maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
   const head = dir => command('git', ['-C', dir, 'rev-parse', 'HEAD']);
   const webSha = head(candidate), apiSha = head(api), verifierSha = head(verifier), workflowSha = head(workflow);
-  const candidateRefSha = command('git', ['-C', candidate, 'rev-parse', `refs/remotes/origin/${policy.candidateRef.replace(/^refs\/heads\//, '')}`]);
+  const candidateRef = approvedCandidateRef(policy, process.env);
+  const candidateRefSha = command('git', ['-C', candidate, 'rev-parse', `refs/remotes/origin/${candidateRef.slice('refs/heads/'.length)}`]);
   assertSourceBinding(policy, { webSha, apiSha, verifierSha, workflowSha, candidateRefSha }, process.env);
   for (const [path, blob] of Object.entries(policy.apiInputBlobs)) {
     if (command('git', ['-C', api, 'rev-parse', `HEAD:${path}`]) !== blob) throw Error('API_TOOLCHAIN_REVIEW_REQUIRED');
@@ -54,7 +62,7 @@ export async function main() {
   const { runContainers } = await import('./container-runner.mjs');
   try {
     const counts = await runContainers({ root, trusted, postgresImage });
-    const payload = { version: policy.version, repository: policy.repository, repositoryId: policy.repositoryId, candidateSha: webSha, candidateRef: policy.candidateRef, apiSha, verifierSha, workflowSha, workflowPath: policy.workflow, workflowSha256: createHash('sha256').update(readFileSync(join(workflow, policy.workflow))).digest('hex'), runId: Number(process.env.GITHUB_RUN_ID), runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), coverage: policy.coverage, tests: policy.requiredTests.map(id => ({ id, ...counts[id] })), restore: 'NOT_TESTED' };
+    const payload = { version: policy.version, repository: policy.repository, repositoryId: policy.repositoryId, candidateSha: webSha, candidateRef, apiSha, verifierSha, workflowSha, workflowPath: policy.workflow, workflowSha256: createHash('sha256').update(readFileSync(join(workflow, policy.workflow))).digest('hex'), runId: Number(process.env.GITHUB_RUN_ID), runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), coverage: policy.coverage, tests: policy.requiredTests.map(id => ({ id, ...counts[id] })), restore: 'NOT_TESTED' };
     const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     mkdirSync('evidence', { recursive: true });
     writeFileSync('evidence/report.json', JSON.stringify({ payload, digest }) + '\n', { flag: 'wx' });
