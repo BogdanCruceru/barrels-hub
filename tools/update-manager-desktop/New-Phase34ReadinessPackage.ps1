@@ -34,16 +34,22 @@ foreach ($file in $files) {
     New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repository $file) -Destination $target
 }
-$dist = Join-Path $root 'apps/api/dist/update-manager'
+$dist = Join-Path $root 'apps/api/dist'
 New-Item -ItemType Directory -Path $dist | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $build 'update-manager') -Filter '*.js' -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $dist
+foreach ($directory in @('update-manager','database','release')) {
+    Get-ChildItem -LiteralPath (Join-Path $build $directory) -Recurse -File | Where-Object { $_.Extension -in @('.js','.json') } | ForEach-Object {
+        $target = Join-Path $dist ([IO.Path]::GetRelativePath($build, $_.FullName))
+        New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
+        Copy-Item -LiteralPath $_.FullName -Destination $target
+    }
 }
 $checker = Join-Path $root 'apps/api/node_modules/typescript'
 New-Item -ItemType Directory -Path (Join-Path $checker 'lib') | Out-Null
 foreach ($file in @('package.json', 'LICENSE.txt', 'ThirdPartyNoticeText.txt', 'lib/typescript.js')) {
     Copy-Item -LiteralPath (Join-Path $typescript $file) -Destination (Join-Path $checker $file)
 }
+node (Join-Path $PSScriptRoot 'copy-preview-runtime.cjs') $api (Split-Path $checker -Parent)
+if ($LASTEXITCODE -ne 0) { throw 'Candidate runtime dependencies incomplete' }
 
 $archive = Join-Path $root 'candidate-source.zip'
 git -C $repository archive --format=zip --output=$archive $commit apps/api packages/contracts tools/update-manager-browser tools/update-manager-desktop docs/RELEASE-RECOVERY-PHASE3.4A.md package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json

@@ -10,7 +10,7 @@ if ($manifest.schema -ne 1 -or $manifest.commit -cnotmatch '^[0-9a-f]{40}$' -or 
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($entry in $manifest.files) {
     $name = [string]$entry.path
-    if ($name -notmatch '^[a-zA-Z0-9_.\\-]+$' -or $name.StartsWith('\') -or ($name -split '\\') -contains '..' -or $name -eq 'manifest.json' -or -not $seen.Add($name) -or $entry.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid manifest entry' }
+    if ($name -notmatch '^(?:@?[a-zA-Z0-9_.-]+\\)*[a-zA-Z0-9_.-]+$' -or ($name -split '\\') -contains '..' -or ($name -split '\\') -contains '.' -or $name -eq 'manifest.json' -or -not $seen.Add($name) -or $entry.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid manifest entry' }
     $file = Join-Path $root $name
     $item = Get-Item -LiteralPath $file -Force
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.sha256) { throw 'Package integrity check failed' }

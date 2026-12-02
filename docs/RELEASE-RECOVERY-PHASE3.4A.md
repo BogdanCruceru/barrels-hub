@@ -36,7 +36,7 @@ Vite 8.2.1 a produs două manifeste, două variante de asset-uri și workeri cu 
 ./tools/update-manager-desktop/New-Phase34ReadinessPackage.ps1 -PackagePath <director-nou>
 ```
 
-Scriptul compilează dintr-un checkout curat, arhivează sursa Git exactă și verifică fișierele prin `Verify-Package.ps1`. Pachetul local permite numai demonstrația directă. Arhiva internă de sursă păstrează launcherul operațional pentru o etapă ulterioară și are nevoie de dependențele fixate în lockfile. Inventarul SHA-256 verifică integritatea locală. O eventuală distribuție cere verificare independentă a provenienței și a artefactului exact.
+Scriptul compilează dintr-un checkout curat, arhivează sursa Git exactă și verifică fișierele prin `Verify-Package.ps1`. Include dependențele runtime folosite la încărcarea dashboardului comun, cu versiunile și rezoluția tranzitivă din instalarea locală fixată în lockfile. Pachetul local permite numai demonstrația directă. Arhiva internă de sursă păstrează launcherul operațional pentru o etapă ulterioară și are nevoie de dependențele fixate în lockfile. Inventarul SHA-256 verifică integritatea locală. O eventuală distribuție cere verificare independentă a provenienței și a artefactului exact.
 
 Pentru verificare după extracția ZIP, rulează `Verify-Package.ps1 -PackagePath <directorul-extras>` din pachet. Cu versiunea Node declarată în manifest, `node tools/update-manager-browser/catalog-preview.cjs presentation` pornește numai preview-ul local și creează propriul jurnal temporar. Nu este necesară pornirea wrapperului Desktop.
 
