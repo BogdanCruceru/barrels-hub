@@ -2,19 +2,19 @@ export type Status = "READY" | "BLOCKED" | "UNKNOWN";
 export type Check = { id: string; status: Status; basis: "local-validation" | "untrusted-declaration"; message: string };
 export type Report = { status: Status; checks: Check[]; authorizedToDeploy: false; errors?: string[] };
 type Obj = Record<string, unknown>;
-const id = /^[a-z][a-z0-9_-]{1,63}$/;
-const sha = /^[0-9a-f]{40}$/;
+export const id = /^[a-z][a-z0-9_-]{1,63}$/;
+export const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const project = /^[a-z]{20}$/;
-function validBranch(value: unknown): value is string {
+export function validBranch(value: unknown): value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(value)) return false;
   if (value.endsWith(".") || value.endsWith("/") || value.includes("..") || value.includes("//") || value.includes("@{")) return false;
   return value.split("/").every(part => !part.startsWith(".") && !part.endsWith(".lock"));
 }
-const obj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
-const shape = (v: unknown, keys: string[]): v is Obj => obj(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
-const text = (v: unknown, pattern: RegExp): v is string => typeof v === "string" && pattern.test(v);
-const version = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 100000;
+export const obj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
+export const shape = (v: unknown, keys: string[]): v is Obj => obj(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+export const text = (v: unknown, pattern: RegExp): v is string => typeof v === "string" && pattern.test(v);
+export const version = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 100000;
 const nullableBoolean = (v: unknown) => v === null || typeof v === "boolean";
 const identity = ["railwayProjectId", "railwayEnvironmentId", "apiServiceId", "webServiceId", "supabaseProjectId", "branch"];
 const instanceKeys = ["id", "classification", ...identity, "critical"];
@@ -24,8 +24,8 @@ function validIdentity(v: Obj): boolean {
   return identity.slice(0, 4).every(k => text(v[k], uuid)) && text(v.supabaseProjectId, project) && validBranch(v.branch);
 }
 function invalid(errors: string[]): Report { return { status: "BLOCKED", checks: [], authorizedToDeploy: false, errors }; }
-/** Accept unknown at the only evaluation boundary; input is never trusted as live evidence. */
-export function evaluate(registry: unknown, manifest: unknown, evidence: unknown, now = new Date()): Report {
+/** Shared by the two offline manifest versions. */
+export function validateRegistry(registry: unknown): string[] {
   const errors: string[] = [];
   if (!shape(registry, ["version", "instances"]) || registry.version !== 1 || !Array.isArray(registry.instances) || registry.instances.length < 1 || registry.instances.length > 100) errors.push("registry_invalid");
   else {
@@ -43,6 +43,12 @@ export function evaluate(registry: unknown, manifest: unknown, evidence: unknown
       seen.set("all_services", serviceSet);
     }
   }
+  return errors;
+}
+
+/** Accept unknown at the only evaluation boundary; input is never trusted as live evidence. */
+export function evaluate(registry: unknown, manifest: unknown, evidence: unknown, now = new Date()): Report {
+  const errors = validateRegistry(registry);
   if (!shape(manifest, manifestKeys) || manifest.version !== 1 || !text(manifest.releaseId, id) || !text(manifest.targetId, id) || !["sourceSha", "apiSha", "webSha"].every(k => text(manifest[k], sha)) || !version(manifest.minSchema) || !version(manifest.maxSchema) || (manifest.minSchema as number) > (manifest.maxSchema as number) || !["LEGACY", "CLEAN_BASELINE"].includes(String(manifest.origin)) || !["none", "required"].includes(String(manifest.migrations)) || !nullableBoolean(manifest.rollbackCompatible) || typeof manifest.devtestAccepted !== "boolean") errors.push("manifest_invalid");
   if (evidence !== null && (!shape(evidence, evidenceKeys) || !validIdentity(evidence) || typeof evidence.observedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(evidence.observedAt) || !Number.isFinite(Date.parse(evidence.observedAt)) || new Date(evidence.observedAt).toISOString() !== evidence.observedAt || !["apiSha", "webSha"].every(k => text(evidence[k], sha)) || !version(evidence.schemaVersion) || !["LEGACY", "CLEAN_BASELINE"].includes(String(evidence.schemaOrigin)) || !["SUCCESS", "IN_PROGRESS", "FAILED"].includes(String(evidence.deploymentState)) || typeof evidence.stagedChanges !== "boolean" || !nullableBoolean(evidence.backupVerified) || !nullableBoolean(evidence.testsVerified))) errors.push("evidence_invalid");
   if (!Number.isFinite(now.getTime())) errors.push("clock_invalid");

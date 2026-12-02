@@ -4,8 +4,9 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { TextDecoder } from "node:util";
 import { isFullGitSha } from "./github-railway-comparison";
+import { classifyHistoricalPath, type Category } from "./historical-change-path";
+export { classifyHistoricalPath } from "./historical-change-path";
 
-type Category = "WEB" | "API" | "MIGRATION" | "CONFIGURATION" | "SECURITY" | "DOCUMENTATION" | "OTHER";
 type Change = { status: "A" | "M" | "D" | "T"; path: string; categories: Category[]; additionalReview: boolean };
 type Relation = "SAME" | "FROM_ANCESTOR" | "TO_ANCESTOR" | "DIVERGED" | "UNRELATED" | "UNKNOWN";
 type RiskFinding = { path: string; signals: string[]; environmentNames: string[] };
@@ -34,19 +35,6 @@ export function scanHistoricalRisk(patch: string): { signals: string[]; environm
   const names = new Set<string>();
   for (const m of s.matchAll(/\bprocess\.env(?:\.([A-Z][A-Z0-9_]{0,99})|\[["']([A-Z][A-Z0-9_]{0,99})["']\])/g)) { const name = m[1] ?? m[2]; if (name) names.add(name); }
   return { signals, environmentNames: [...names].sort().slice(0, 100) };
-}
-
-/** Labels are conservative path hints, not content or security analysis. */
-export function classifyHistoricalPath(path: string): { categories: Category[]; additionalReview: boolean } {
-  const p = path.toLowerCase(), c: Category[] = [];
-  if (p.startsWith("apps/web/")) c.push("WEB");
-  if (p.startsWith("apps/api/")) c.push("API");
-  if (/(^|\/)(migrations?|migrate[^/]*|schema[^/]*)(\/|$)|\.sql$/.test(p)) c.push("MIGRATION");
-  if (/(^|\/)(docs?|documentation)(\/|$)|\.(md|mdx)$/.test(p)) c.push("DOCUMENTATION");
-  if (/(auth|permissions?|polic(?:y|ies)|guards?|security|tls|jwt|rbac)/.test(p)) c.push("SECURITY");
-  if (/(^|\/)(\.github|infra(?:structure)?|deploy(?:ment)?|config(?:uration)?)(\/|$)|(^|[\/._-])(railway|docker|config|env|deployment)([\/._-]|$)|(^|\/)(package\.json|pnpm-lock\.yaml|caddyfile)$/.test(p)) c.push("CONFIGURATION");
-  if (!c.length) c.push("OTHER");
-  return { categories: c, additionalReview: c.some(x => ["API", "WEB", "SECURITY", "MIGRATION", "CONFIGURATION", "OTHER"].includes(x)) };
 }
 
 /** Repository is local/trusted; no shell, fetch, hooks, external diff or text conversion. */

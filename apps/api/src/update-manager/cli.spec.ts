@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { runCli } from "./cli";
+import compact from "./fixtures/release-phase1/compact-chat-devtest.json";
 
 const MAX = 1024 * 1024;
 const instance = { id: "devtest", classification: "DEVTEST", railwayProjectId: "11111111-1111-4111-8111-111111111111", railwayEnvironmentId: "22222222-2222-4222-8222-222222222222", apiServiceId: "33333333-3333-4333-8333-333333333333", webServiceId: "44444444-4444-4444-8444-444444444444", supabaseProjectId: "aaaaaaaaaaaaaaaaaaaa", branch: "example/main", critical: false };
@@ -47,14 +48,22 @@ describe("stdin CLI", () => {
   it("runs the real CLI entry point with real process exit codes and guarded imports", () => {
     const dir=mkdtempSync(join(tmpdir(),"um-stdin-"));
     try {
-      for (const name of ["validator", "cli"]) {
+      for (const name of [
+        "validator", "cli", "release-manifest", "release-evidence", "release-classification", "release-report",
+        "historical-change-path", "approved-read-only-targets", "commercial-iphone-preparation", "api-release-profile",
+      ]) {
         const source=readFileSync(join(__dirname,`${name}.ts`),"utf8");
         writeFileSync(join(dir,`${name}.js`),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
       }
       const guard=join(dir,"guard.cjs");
-      writeFileSync(guard,`const M=require('module'),old=M._load;M._load=function(id,...args){if(['fs','node:fs','fs/promises','node:fs/promises','net','node:net','http','node:http','https','node:https','dns','node:dns','child_process','node:child_process'].includes(id))throw Error('blocked module');return old.call(this,id,...args)};`);
+      writeFileSync(guard,`const M=require('module'),old=M._load;M._load=function(id,...args){if(['fs','node:fs','fs/promises','node:fs/promises','net','node:net','http','node:http','https','node:https','dns','node:dns','child_process','node:child_process','node:sqlite'].includes(id))throw Error('blocked module');return old.call(this,id,...args)};`);
       const invoke=(data:string,args:string[]=[])=>spawnSync(process.execPath,["-r",guard,join(dir,"cli.js"),...args],{input:data,encoding:"utf8",timeout:10000});
       const ok=invoke(valid); expect(ok.status).toBe(1); expect(JSON.parse(ok.stdout).authorizedToDeploy).toBe(false);
+      const replay = invoke(JSON.stringify(compact), ["--markdown"]);
+      expect(replay.status).toBe(1);
+      expect(replay.stdout).toContain("Clasă dedusă " + String.fromCharCode(96) + "WEB_ONLY");
+      expect(replay.stdout).toContain("18/18");
+      expect(replay.stdout).toContain("authorizedToDeploy false");
       const bad=invoke("{"); expect(bad.status).toBe(2); expect(JSON.parse(bad.stdout).reason).toBe("invalid_json");
       const usage=invoke(valid,["some-path"]); expect(usage.status).toBe(2); expect(JSON.parse(usage.stdout).reason).toBe("usage");
       const empty=invoke(""); expect(empty.status).toBe(2); expect(JSON.parse(empty.stdout).reason).toBe("empty_input");

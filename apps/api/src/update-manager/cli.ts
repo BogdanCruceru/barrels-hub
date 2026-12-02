@@ -1,6 +1,8 @@
 import { Readable } from "node:stream";
 import { TextDecoder } from "node:util";
-import { evaluate } from "./validator";
+import { evaluate, obj } from "./validator";
+import { evaluateRelease } from "./release-evidence";
+import { renderReleaseReport } from "./release-report";
 
 const MAX_BYTES = 1024 * 1024;
 type Result = { code: number; output: string };
@@ -49,7 +51,8 @@ function readBounded(input: Readable): Promise<ReadResult> {
 }
 /** No file paths are accepted. The stream's producer is outside our trust boundary. */
 export async function runCli(args: string[], input: Readable): Promise<Result> {
-  if (args.length !== 0) return error("usage");
+  const markdown = args.length === 1 && args[0] === "--markdown";
+  if (args.length !== 0 && !markdown) return error("usage");
   const read = await readBounded(input);
   if ("reason" in read) return error(read.reason);
   if (read.length === 0) return error("empty_input");
@@ -61,6 +64,11 @@ export async function runCli(args: string[], input: Readable): Promise<Result> {
       Object.keys(payload).length !== 3 || !["registry", "manifest", "evidence"].every(key => Object.hasOwn(payload, key))) return error("invalid_envelope");
   try {
     const data = payload as Record<string, unknown>;
+    if (obj(data.manifest) && data.manifest.version === 2) {
+      const report = evaluateRelease(data.registry, data.manifest, data.evidence);
+      return { code: report.errors ? 2 : 1, output: markdown ? renderReleaseReport(report) : JSON.stringify(report, null, 2) };
+    }
+    if (markdown) return error("usage");
     const report = evaluate(data.registry, data.manifest, data.evidence);
     return { code: report.errors ? 2 : report.status === "READY" ? 0 : 1, output: JSON.stringify(report, null, 2) };
   } catch { return error("internal_error"); }

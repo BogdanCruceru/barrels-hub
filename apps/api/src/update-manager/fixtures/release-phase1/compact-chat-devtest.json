@@ -1,0 +1,338 @@
+{
+  "registry": {
+    "version": 1,
+    "instances": [
+      {
+        "id": "development-test",
+        "classification": "DEVTEST",
+        "railwayProjectId": "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941",
+        "railwayEnvironmentId": "d1e67287-4880-47c7-aae5-f98f48141298",
+        "apiServiceId": "c1bb2912-88df-49d1-9d47-d8de2338050c",
+        "webServiceId": "424378c4-f2a9-48b1-a95c-620871339aa8",
+        "supabaseProjectId": "ogjorcenpvkrknjvarve",
+        "critical": false,
+        "branch": "codex/devtest-compact-chat-6ae21fb"
+      }
+    ]
+  },
+  "manifest": {
+    "version": 2,
+    "repository": "BogdanCruceru/barrels-hub",
+    "releaseId": "compact-chat-devtest",
+    "title": "Compact Mobile Chat",
+    "description": "Actualizarea Web Development Test pentru conversațiile mobile.",
+    "ref": "refs/heads/codex/devtest-compact-chat-6ae21fb",
+    "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+    "targetId": "development-test",
+    "baseline": {
+      "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+      "webSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 23
+      }
+    },
+    "candidate": {
+      "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+      "webSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 23
+      }
+    },
+    "affectedServices": [
+      "WEB"
+    ],
+    "migration": null,
+    "updateClass": "WEB_ONLY",
+    "compatibilityProfile": "WEB_REVIEW_V1",
+    "recoveryProfile": "WEB_IMAGE_V1",
+    "rollback": {
+      "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+      "webSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 23
+      }
+    },
+    "postChecks": [
+      "WEB_ASSETS",
+      "PROXIED_READY",
+      "PWA"
+    ],
+    "evidenceRefs": {
+      "changes": "compact-chat-devtest-changes",
+      "compatibility": "compact-chat-devtest-compatibility",
+      "infrastructure": "compact-chat-devtest-infrastructure",
+      "authorization": "compact-chat-devtest-authorization",
+      "downtime": "compact-chat-devtest-downtime",
+      "recovery": "compact-chat-devtest-recovery",
+      "migration": "compact-chat-devtest-migration",
+      "deployment": "compact-chat-devtest-deployment",
+      "verification": "compact-chat-devtest-verification",
+      "physicalAcceptance": "compact-chat-devtest-physicalacceptance"
+    }
+  },
+  "evidence": {
+    "version": 1,
+    "binding": {
+      "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+      "repository": "BogdanCruceru/barrels-hub",
+      "ref": "refs/heads/codex/devtest-compact-chat-6ae21fb",
+      "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+      "targetId": "development-test",
+      "baseline": {
+        "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+        "webSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+        "schema": {
+          "origin": "LEGACY",
+          "version": 23
+        }
+      },
+      "candidate": {
+        "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+        "webSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "schema": {
+          "origin": "LEGACY",
+          "version": 23
+        }
+      }
+    },
+    "receipts": [
+      {
+        "id": "compact-chat-devtest-changes",
+        "kind": "changes",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "GIT_DIFF",
+          "commitSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+          "path": null,
+          "sha256": "11afa8cfd0c21d2bd6dea712f789910f9423e42b3369b72297de93518cd34e5d"
+        },
+        "outcome": "PASS",
+        "data": {
+          "comparisons": [
+            {
+              "baseSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+              "candidateSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+              "changes": [
+                {"status": "M", "path": "apps/web/src/AppShell.tsx"},
+                {"status": "M", "path": "apps/web/src/PushNavigation.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ChatIcon.tsx"},
+                {"status": "M", "path": "apps/web/src/communications/CommunicationComposer.tsx"},
+                {"status": "M", "path": "apps/web/src/communications/CommunicationThread.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.tsx"},
+                {"status": "M", "path": "apps/web/src/communications/communications.css"},
+                {"status": "M", "path": "apps/web/src/main.tsx"},
+                {"status": "M", "path": "docs/RELEASE-B-INFORMARI-v23.md"}
+              ]
+            }
+          ],
+          "reviewedEffects": [
+            "PWA"
+          ]
+        },
+        "digest": "42cc0464fb54427deb3e649f1ccae3251883958b5ec23228c08465a31c1b1cd1"
+      },
+      {
+        "id": "compact-chat-devtest-compatibility",
+        "kind": "compatibility",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "PASS",
+        "data": {
+          "profile": "WEB_REVIEW_V1",
+          "coverage": [
+            "WEB_BUILD",
+            "API_CONTRACT",
+            "PWA"
+          ]
+        },
+        "digest": "826496c71561e73ace583c79475207a7c31988d1f80545404fb80056b209b358"
+      },
+      {
+        "id": "compact-chat-devtest-infrastructure",
+        "kind": "infrastructure",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/INSTANCE-REGISTRY.md",
+          "sha256": "b83fd04c744de2331686522bd5ab699516b112dbbf5c07906eb81a606d0d4f5a"
+        },
+        "outcome": "PASS",
+        "data": {
+          "projectId": "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941",
+          "environmentId": "d1e67287-4880-47c7-aae5-f98f48141298",
+          "apiServiceId": "c1bb2912-88df-49d1-9d47-d8de2338050c",
+          "webServiceId": "424378c4-f2a9-48b1-a95c-620871339aa8",
+          "apiDeploymentId": "fbe6244f-9cad-4f43-b777-bb4d0cefab35",
+          "webDeploymentId": "e717d22b-646b-4a58-b0d1-06db35d1da35",
+          "stagedChanges": null
+        },
+        "digest": "dd3b0252b97022d406d30965f2aa627f244baad3f1c490bd4305dd5abd10116e"
+      },
+      {
+        "id": "compact-chat-devtest-authorization",
+        "kind": "authorization",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "PASS",
+        "data": {
+          "scope": "EXACT_TARGET_RELEASE"
+        },
+        "digest": "a9743742d2a248116c03d80afbdf5bf67b761001717363282d9634147008eac4"
+      },
+      {
+        "id": "compact-chat-devtest-downtime",
+        "kind": "downtime",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "PASS",
+        "data": {
+          "durationMs": 0
+        },
+        "digest": "3e36525231eb2dfed5bf3cc7061ef6cf09e31df239d307655ac4d55b0e400a84"
+      },
+      {
+        "id": "compact-chat-devtest-recovery",
+        "kind": "recovery",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/RELEASE-ROLLBACK.md",
+          "sha256": "f77e72a60d092b0536be0bfc93d58b92abcaeae959beca1a7d4ac8ae2b8d1182"
+        },
+        "outcome": "NOT_EXECUTED",
+        "data": null,
+        "digest": "c3a3f3a05ae237ba997eb8d8571502001a20bcbba25de4adad9c987b53c931a8"
+      },
+      {
+        "id": "compact-chat-devtest-migration",
+        "kind": "migration",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "NOT_EXECUTED",
+        "data": null,
+        "digest": "c29e826e733056bfab027c8743048db23b1ce8fd24991ff56a25e4b8628878af"
+      },
+      {
+        "id": "compact-chat-devtest-deployment",
+        "kind": "deployment",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/INSTANCE-REGISTRY.md",
+          "sha256": "b83fd04c744de2331686522bd5ab699516b112dbbf5c07906eb81a606d0d4f5a"
+        },
+        "outcome": "PASS",
+        "data": {
+          "apiDeploymentId": "fbe6244f-9cad-4f43-b777-bb4d0cefab35",
+          "webDeploymentId": "69cfe0fc-6cb2-4feb-880c-8cb1ef46c429",
+          "durationMs": null
+        },
+        "digest": "ec8aa187a61f5b4ce52896f2c684a667d0d1930e40d250977cf36222f18c288f"
+      },
+      {
+        "id": "compact-chat-devtest-verification",
+        "kind": "verification",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "PASS",
+        "data": {
+          "checks": [
+            "WEB_ASSETS",
+            "PROXIED_READY",
+            "PWA"
+          ]
+        },
+        "digest": "207ecc5785a1aeeb52e391663e67c5becac47ae9fb5da961917349958f06780d"
+      },
+      {
+        "id": "compact-chat-devtest-physicalacceptance",
+        "kind": "physicalAcceptance",
+        "manifestDigest": "8ab1a7d246734fc5bfa56d1fd1be96089a4a86f93d1bb4c6834a6869399777f9",
+        "sourceSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+        "targetId": "development-test",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/PROJECT-CURRENT-STATE.md",
+          "sha256": "b90e2296e5f4b0a02418a6349ea90916302788fca86d28627fe6ec83506ff640"
+        },
+        "outcome": "PASS",
+        "data": {
+          "passed": 18,
+          "total": 18
+        },
+        "digest": "93f106fb9a38af853980c75b7f3a9802d2832ef7443bb01aab1e385fc51e55f4"
+      }
+    ]
+  }
+}

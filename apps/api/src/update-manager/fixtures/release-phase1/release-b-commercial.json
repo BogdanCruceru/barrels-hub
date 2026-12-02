@@ -1,0 +1,581 @@
+{
+  "registry": {
+    "version": 1,
+    "instances": [
+      {
+        "id": "commercial",
+        "classification": "COMMERCIAL",
+        "railwayProjectId": "e46cb947-e96d-4fbe-8812-cefb98b64425",
+        "railwayEnvironmentId": "05f0f479-ad4a-4594-a747-465f008784bb",
+        "apiServiceId": "bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d",
+        "webServiceId": "a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1",
+        "supabaseProjectId": "iejwixsxkesqyfrwscdr",
+        "critical": false,
+        "branch": "codex/commercial-release-b-v23-20261201"
+      }
+    ]
+  },
+  "manifest": {
+    "version": 2,
+    "repository": "BogdanCruceru/barrels-hub",
+    "releaseId": "release-b-commercial",
+    "title": "Release B Commercial",
+    "description": "Promovarea Informărilor cu migrarea controlată de la LEGACY v22 la v23.",
+    "ref": "refs/heads/codex/commercial-release-b-v23-20261201",
+    "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+    "targetId": "commercial",
+    "baseline": {
+      "apiSha": "e0043f14c74fee52c0c69ddc0ec856c1b4447601",
+      "webSha": "c378f1c325088aebbd4d8bf90d7ba2c95c9ad579",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 22
+      }
+    },
+    "candidate": {
+      "apiSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+      "webSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 23
+      }
+    },
+    "affectedServices": [
+      "API",
+      "WEB"
+    ],
+    "migration": {
+      "versions": [
+        23
+      ]
+    },
+    "updateClass": "PROTECTED_MIGRATION_OR_DATA_CHANGE",
+    "compatibilityProfile": "PROTECTED_REVIEW_V1",
+    "recoveryProfile": "PROTECTED_CHECKPOINT_V1",
+    "rollback": {
+      "apiSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+      "webSha": "c378f1c325088aebbd4d8bf90d7ba2c95c9ad579",
+      "schema": {
+        "origin": "LEGACY",
+        "version": 23
+      }
+    },
+    "postChecks": [
+      "API_READY",
+      "PROXIED_READY",
+      "WEB_ASSETS",
+      "SCHEMA_LEDGER",
+      "AUTHENTICATION",
+      "AUTHORIZATION",
+      "API_CONTRACT",
+      "CONFIGURATION",
+      "DATA_CHANGE",
+      "PWA",
+      "STORAGE",
+      "WORKERS"
+    ],
+    "evidenceRefs": {
+      "changes": "release-b-commercial-changes",
+      "compatibility": "release-b-commercial-compatibility",
+      "infrastructure": "release-b-commercial-infrastructure",
+      "preparation": "release-b-commercial-preparation",
+      "downtime": "release-b-commercial-downtime",
+      "recovery": "release-b-commercial-recovery",
+      "migration": "release-b-commercial-migration",
+      "deployment": "release-b-commercial-deployment",
+      "verification": "release-b-commercial-verification",
+      "physicalAcceptance": "release-b-commercial-physicalacceptance"
+    }
+  },
+  "evidence": {
+    "version": 1,
+    "binding": {
+      "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+      "repository": "BogdanCruceru/barrels-hub",
+      "ref": "refs/heads/codex/commercial-release-b-v23-20261201",
+      "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+      "targetId": "commercial",
+      "baseline": {
+        "apiSha": "e0043f14c74fee52c0c69ddc0ec856c1b4447601",
+        "webSha": "c378f1c325088aebbd4d8bf90d7ba2c95c9ad579",
+        "schema": {
+          "origin": "LEGACY",
+          "version": 22
+        }
+      },
+      "candidate": {
+        "apiSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "webSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "schema": {
+          "origin": "LEGACY",
+          "version": 23
+        }
+      }
+    },
+    "receipts": [
+      {
+        "id": "release-b-commercial-changes",
+        "kind": "changes",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "GIT_DIFF",
+          "commitSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+          "path": null,
+          "sha256": "3bbe4b9228c126a8644874482a7cc54359d61c05f7bcb63fa104ab19b381fb16"
+        },
+        "outcome": "PASS",
+        "data": {
+          "comparisons": [
+            {
+              "baseSha": "e0043f14c74fee52c0c69ddc0ec856c1b4447601",
+              "candidateSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+              "changes": [
+                {"status": "M", "path": "Dockerfile.api"},
+                {"status": "M", "path": "apps/api/src/attachments/attachment-runtime.provider.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/attachment-staging-cleanup.worker.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/attachments.module.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/conversation-photos.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/object-storage.port.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/supabase-object-storage.adapter.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-access.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-directory.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-keys.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-media.service.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-push.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-rate.guard.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication.service.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communications.controller.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communications.postgres.spec.ts"},
+                {"status": "A", "path": "apps/api/src/communications/pdf-security.spec.ts"},
+                {"status": "A", "path": "apps/api/src/communications/pdf-security.ts"},
+                {"status": "M", "path": "apps/api/src/database/commercial-photo-startup.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/commercial-startup.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-initialization.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-initialization.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-tls-v21.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/database.service.ts"},
+                {"status": "M", "path": "apps/api/src/database/managed-clean-profile.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-commercial-v20.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-commercial-v22.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v19.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v20.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v21.ts"},
+                {"status": "A", "path": "apps/api/src/database/migrate-devtest-v23.ts"},
+                {"status": "M", "path": "apps/api/src/database/schema-contract.ts"},
+                {"status": "A", "path": "apps/api/src/database/schema-v23.ts"},
+                {"status": "M", "path": "apps/api/src/health.controller.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.config.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.repository.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.service.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.types.ts"},
+                {"status": "M", "path": "apps/api/src/release/release-safety.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/work-requests/attention-overview.service.ts"},
+                {"status": "M", "path": "apps/api/src/work-requests/task-attention.controller.ts"},
+                {"status": "M", "path": "apps/web/src/AdminUsersPage.tsx"},
+                {"status": "M", "path": "apps/web/src/App.tsx"},
+                {"status": "M", "path": "apps/web/src/AppShell.tsx"},
+                {"status": "M", "path": "apps/web/src/HomePage.tsx"},
+                {"status": "A", "path": "apps/web/src/LoginPage.audio.mounted.spec.tsx"},
+                {"status": "M", "path": "apps/web/src/LoginPage.tsx"},
+                {"status": "A", "path": "apps/web/src/PushNavigation.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/PushNavigation.tsx"},
+                {"status": "M", "path": "apps/web/src/RequestsPage.tsx"},
+                {"status": "M", "path": "apps/web/src/TaskDeadlinePicker.tsx"},
+                {"status": "M", "path": "apps/web/src/api.ts"},
+                {"status": "M", "path": "apps/web/src/attachments/AttachmentGallery.tsx"},
+                {"status": "M", "path": "apps/web/src/attention-overview.mounted.spec.tsx"},
+                {"status": "M", "path": "apps/web/src/attention-overview.tsx"},
+                {"status": "M", "path": "apps/web/src/branding.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communication-notification-click.spec.ts"},
+                {"status": "A", "path": "apps/web/src/communications/ChatIcon.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationAlerts.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationAlerts.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationComposer.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationComposer.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationFiles.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationReadControls.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationReadControls.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationThread.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationsPage.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/RecipientSelector.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/communication-signal.ts"},
+                {"status": "A", "path": "apps/web/src/communications/communication-tone.ts"},
+                {"status": "A", "path": "apps/web/src/communications/communications.css"},
+                {"status": "A", "path": "apps/web/src/communications/presentation.ts"},
+                {"status": "A", "path": "apps/web/src/communications/useVisibleRead.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/useVisibleRead.ts"},
+                {"status": "M", "path": "apps/web/src/ios-input-zoom.browser.spec.ts"},
+                {"status": "M", "path": "apps/web/src/main.tsx"},
+                {"status": "M", "path": "apps/web/src/push-payload.spec.ts"},
+                {"status": "M", "path": "apps/web/src/push-payload.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-handoff.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-update-safety.spec.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-update-safety.ts"},
+                {"status": "M", "path": "apps/web/src/pwa.mounted.spec.tsx"},
+                {"status": "M", "path": "apps/web/src/pwa.spec.ts"},
+                {"status": "M", "path": "apps/web/src/pwa.tsx"},
+                {"status": "M", "path": "apps/web/src/styles.css"},
+                {"status": "M", "path": "apps/web/src/sw.ts"},
+                {"status": "A", "path": "packages/contracts/src/communications.ts"},
+                {"status": "M", "path": "packages/contracts/src/index.ts"},
+                {"status": "A", "path": "packages/contracts/src/roles.ts"},
+                {"status": "A", "path": "tools/recovery-v23/archive-tables.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/bootstrap-extension-owners.sql"},
+                {"status": "A", "path": "tools/recovery-v23/catalog.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/checkpoint.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/database-access.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/photo-storage.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/photo-storage.test.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/provider-realtime-bootstrap.sql"},
+                {"status": "A", "path": "tools/recovery-v23/s3.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/structure.sql"},
+                {"status": "A", "path": "tools/recovery-v23/verify-rows.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/api.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/browser.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/compose.yaml"},
+                {"status": "A", "path": "tools/release-b-lab/lab.ps1"},
+                {"status": "A", "path": "tools/release-b-lab/read-only.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/recovery.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/seed.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/verify.cjs"}
+              ]
+            },
+            {
+              "baseSha": "c378f1c325088aebbd4d8bf90d7ba2c95c9ad579",
+              "candidateSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+              "changes": [
+                {"status": "M", "path": "Dockerfile.api"},
+                {"status": "M", "path": "apps/api/src/attachments/attachment-runtime.provider.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/attachment-staging-cleanup.worker.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/attachments.module.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/conversation-photos.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/object-storage.port.ts"},
+                {"status": "M", "path": "apps/api/src/attachments/supabase-object-storage.adapter.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-access.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-directory.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-keys.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-media.service.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-push.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication-rate.guard.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communication.service.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communications.controller.ts"},
+                {"status": "A", "path": "apps/api/src/communications/communications.postgres.spec.ts"},
+                {"status": "A", "path": "apps/api/src/communications/pdf-security.spec.ts"},
+                {"status": "A", "path": "apps/api/src/communications/pdf-security.ts"},
+                {"status": "M", "path": "apps/api/src/database/commercial-photo-startup.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/commercial-startup.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-initialization.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-initialization.ts"},
+                {"status": "M", "path": "apps/api/src/database/database-tls-v21.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/database.service.ts"},
+                {"status": "M", "path": "apps/api/src/database/managed-clean-profile.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-commercial-v20.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-commercial-v22.spec.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v19.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v20.ts"},
+                {"status": "M", "path": "apps/api/src/database/migrate-devtest-v21.ts"},
+                {"status": "A", "path": "apps/api/src/database/migrate-devtest-v23.ts"},
+                {"status": "M", "path": "apps/api/src/database/schema-contract.ts"},
+                {"status": "A", "path": "apps/api/src/database/schema-v23.ts"},
+                {"status": "M", "path": "apps/api/src/health.controller.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.config.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.repository.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.service.ts"},
+                {"status": "M", "path": "apps/api/src/push/push-delivery.types.ts"},
+                {"status": "M", "path": "apps/api/src/release/release-safety.postgres.spec.ts"},
+                {"status": "M", "path": "apps/api/src/work-requests/attention-overview.service.ts"},
+                {"status": "M", "path": "apps/api/src/work-requests/task-attention.controller.ts"},
+                {"status": "M", "path": "apps/web/src/AdminUsersPage.tsx"},
+                {"status": "M", "path": "apps/web/src/App.tsx"},
+                {"status": "M", "path": "apps/web/src/AppShell.tsx"},
+                {"status": "M", "path": "apps/web/src/HomePage.tsx"},
+                {"status": "A", "path": "apps/web/src/LoginPage.audio.mounted.spec.tsx"},
+                {"status": "M", "path": "apps/web/src/LoginPage.tsx"},
+                {"status": "A", "path": "apps/web/src/PushNavigation.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/PushNavigation.tsx"},
+                {"status": "M", "path": "apps/web/src/RequestsPage.tsx"},
+                {"status": "M", "path": "apps/web/src/api.ts"},
+                {"status": "M", "path": "apps/web/src/attachments/AttachmentGallery.tsx"},
+                {"status": "M", "path": "apps/web/src/attention-overview.mounted.spec.tsx"},
+                {"status": "M", "path": "apps/web/src/attention-overview.tsx"},
+                {"status": "M", "path": "apps/web/src/branding.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communication-notification-click.spec.ts"},
+                {"status": "A", "path": "apps/web/src/communications/ChatIcon.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationAlerts.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationAlerts.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationComposer.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationComposer.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationFiles.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationReadControls.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationReadControls.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationThread.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/CommunicationsPage.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/RecipientSelector.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/ThreadLeaveGuard.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/communication-signal.ts"},
+                {"status": "A", "path": "apps/web/src/communications/communication-tone.ts"},
+                {"status": "A", "path": "apps/web/src/communications/communications.css"},
+                {"status": "A", "path": "apps/web/src/communications/presentation.ts"},
+                {"status": "A", "path": "apps/web/src/communications/useVisibleRead.mounted.spec.tsx"},
+                {"status": "A", "path": "apps/web/src/communications/useVisibleRead.ts"},
+                {"status": "M", "path": "apps/web/src/main.tsx"},
+                {"status": "M", "path": "apps/web/src/push-payload.spec.ts"},
+                {"status": "M", "path": "apps/web/src/push-payload.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-handoff.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-update-safety.spec.ts"},
+                {"status": "M", "path": "apps/web/src/pwa-update-safety.ts"},
+                {"status": "M", "path": "apps/web/src/styles.css"},
+                {"status": "M", "path": "apps/web/src/sw.ts"},
+                {"status": "A", "path": "packages/contracts/src/communications.ts"},
+                {"status": "M", "path": "packages/contracts/src/index.ts"},
+                {"status": "A", "path": "packages/contracts/src/roles.ts"},
+                {"status": "A", "path": "tools/recovery-v23/archive-tables.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/bootstrap-extension-owners.sql"},
+                {"status": "A", "path": "tools/recovery-v23/catalog.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/checkpoint.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/database-access.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/photo-storage.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/photo-storage.test.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/provider-realtime-bootstrap.sql"},
+                {"status": "A", "path": "tools/recovery-v23/s3.cjs"},
+                {"status": "A", "path": "tools/recovery-v23/structure.sql"},
+                {"status": "A", "path": "tools/recovery-v23/verify-rows.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/api.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/browser.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/compose.yaml"},
+                {"status": "A", "path": "tools/release-b-lab/lab.ps1"},
+                {"status": "A", "path": "tools/release-b-lab/read-only.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/recovery.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/seed.cjs"},
+                {"status": "A", "path": "tools/release-b-lab/verify.cjs"}
+              ]
+            }
+          ],
+          "reviewedEffects": [
+            "DATA_CHANGE"
+          ]
+        },
+        "digest": "92668cd61bf7f6a09c5ec0e38c96ef0a2e5a7b68f2696d78a539efc4d1319a20"
+      },
+      {
+        "id": "release-b-commercial-compatibility",
+        "kind": "compatibility",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "profile": "PROTECTED_REVIEW_V1",
+          "coverage": [
+            "API_BUILD",
+            "WEB_BUILD",
+            "SCHEMA_COMPATIBILITY",
+            "AUTHORIZATION",
+            "PWA",
+            "STORAGE"
+          ]
+        },
+        "digest": "110d0d861e9deda7ddd4946abcc2ddebc70c6839e068da93e046c00b8bdb999a"
+      },
+      {
+        "id": "release-b-commercial-infrastructure",
+        "kind": "infrastructure",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "projectId": "e46cb947-e96d-4fbe-8812-cefb98b64425",
+          "environmentId": "05f0f479-ad4a-4594-a747-465f008784bb",
+          "apiServiceId": "bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d",
+          "webServiceId": "a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1",
+          "apiDeploymentId": "f4c41e32-d8b8-4627-9351-c9d0b3f2e411",
+          "webDeploymentId": "9b5d6da3-b79b-45bb-9595-6d8152bce55e",
+          "stagedChanges": null
+        },
+        "digest": "65f24ef637f58575bf50ba6c846a03077e5fc3924438c1ac5c0a1430328731b8"
+      },
+      {
+        "id": "release-b-commercial-preparation",
+        "kind": "preparation",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "durationMs": null
+        },
+        "digest": "a6d6338a1c6ba828bcd7bcb694032e58195f2dd979ab6fe0eb63e7b9a5d8ebdb"
+      },
+      {
+        "id": "release-b-commercial-downtime",
+        "kind": "downtime",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "durationMs": 1145111
+        },
+        "digest": "1cefef85f0f9a6068fcc6a6ca56b2806944e600e319ed29728bc7c5fa6562247"
+      },
+      {
+        "id": "release-b-commercial-recovery",
+        "kind": "recovery",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "durationMs": 295341,
+          "archiveSha256": "8e6446397c45fcbca6d8a7fa01ba7c1187ec43a1a01f1c2ac934206c7ee4ce0a",
+          "databaseDatasets": 64,
+          "privateObjects": 4
+        },
+        "digest": "4fd0ed12b1e7188fea14e4341d93c0a6a220b42c3c53c39e7994cbb891e00807"
+      },
+      {
+        "id": "release-b-commercial-migration",
+        "kind": "migration",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "durationMs": null
+        },
+        "digest": "3b406456daef00cff2a5e9e8c28f723f28e8e6c9200ea3e5aec8b774a60b432a"
+      },
+      {
+        "id": "release-b-commercial-deployment",
+        "kind": "deployment",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "apiDeploymentId": "a15679d2-c4a3-4fca-baf6-cd055125ca48",
+          "webDeploymentId": "6797c470-32a8-4dc7-8b9e-86cb49e78a7b",
+          "durationMs": null
+        },
+        "digest": "2c0d21d06c8cb74a7bd0eb8ea81de083da815ad4758aa9e89a479b8bba30bd5a"
+      },
+      {
+        "id": "release-b-commercial-verification",
+        "kind": "verification",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "checks": [
+            "API_READY",
+            "PROXIED_READY",
+            "WEB_ASSETS",
+            "SCHEMA_LEDGER",
+            "AUTHORIZATION",
+            "API_CONTRACT",
+            "CONFIGURATION",
+            "DATA_CHANGE",
+            "PWA",
+            "STORAGE",
+            "WORKERS"
+          ]
+        },
+        "digest": "af9acb6d323f5e0806a7388e32ae3076b5c66a590cd81b4ef6ea96dc425515fb"
+      },
+      {
+        "id": "release-b-commercial-physicalacceptance",
+        "kind": "physicalAcceptance",
+        "manifestDigest": "1daec0912fdc4ddb620bbcd5b0c9ec56ea8d080eb346462d0b822c66e306caf7",
+        "sourceSha": "785d3c958e4508307bda2c51384b5c5c7fee1361",
+        "targetId": "commercial",
+        "observedAt": "2026-12-01T11:32:27.000Z",
+        "expiresAt": null,
+        "provenance": {
+          "kind": "DOCUMENTED_HISTORY",
+          "commitSha": "ca764dd80bc48d2efedbd8fde5af89eaaeea49b4",
+          "path": "docs/COMMERCIAL-RELEASE-B-v23.md",
+          "sha256": "015e652dd95c7522e4a117f5e16dc391fdd38e048246c3af3fc81029b29bc9b2"
+        },
+        "outcome": "PASS",
+        "data": {
+          "passed": 26,
+          "total": 26
+        },
+        "digest": "cf36922be6f756c2058fe3365109c8c884a001617c4de5242ddb02df2f918fcf"
+      }
+    ]
+  }
+}
