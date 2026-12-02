@@ -194,7 +194,13 @@ describe("DevTest integrated recovery release plan", () => {
     const wrongRailway={...railway,projectId:'wrong'};trusted.railway.add(wrongRailway);
     for(const bad of [{history:noPrior},{history:wrongPrior},{history:noRollback},{history:staleHistory},{settings:badConfig},{settings:staleConfig},{diff:unsafeDiff},{diff:blockedDiff},{diff:{...diff}},{github:expiredGithub},{railway:expiredRailway},{railway:wrongRailway}])expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,time,local,{...context,...bad}))).toBe(false);
     expect(createWebOnlyRecoveryPlan('client-production',sha,time,local,context)).toMatchObject({provenance:'UNVERIFIED',webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT'},authorizedToDeploy:false});
-    expect(createWebOnlyRecoveryPlan('commercial',sha,time,local,context)).toMatchObject({provenance:'UNVERIFIED',targetId:null,authorizedToDeploy:false});
+    const commercial = createWebOnlyRecoveryPlan("commercial", sha, time, local, context);
+    expect(commercial).toMatchObject({
+      targetId: "commercial", provenance: "UNVERIFIED", authorizedToDeploy: false, verdict: "BLOCKED",
+      expiresAt: null, evidenceDigest: null,
+      webOnlyPolicy: { recoveryStatus: "BLOCKED", source: "UNKNOWN", rollback: "UNKNOWN" },
+    });
+    expect(isTrustedDevtestRecovery(commercial)).toBe(false);
   });
   it("projects only fresh authenticated DevTest Web-only evidence and never invents restore or configuration proof", () => {
     const observedAt="2026-11-09T09:59:59.000Z", expiresAt="2026-11-09T10:00:20.000Z", sessionExpiresAt=Date.parse(expiresAt), ref="refs/heads/codex/approval-no-self-20261030", base="b".repeat(40);

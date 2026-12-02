@@ -1,4 +1,5 @@
 import { approvedGitHubRef } from "./approved-read-only-targets";
+import { readStaticPresentation } from "./catalog-static-presentation";
 import { classifyDevtestWebBehavior, isPassiveCandidateCss } from "./devtest-web-behavior";
 import type { readDevtestPendingOperations } from "./devtest-approval-store";
 import { assessDevtestWebDiff } from "./github-candidate";
@@ -22,13 +23,14 @@ const registry = { version: 1, instances: [{
 
 type Journal = ReturnType<typeof readDevtestPendingOperations>;
 type CatalogBlob = { repository: string; ref: string; path: string; revision: string; contents: string };
-type CssFile = {
+type WebFile = {
   filename: string; status: "added" | "modified" | "removed"; additions: number; deletions: number;
-  patch: string; contents: string;
+  patch: string; contents: string; baselineContents?: string;
 };
+type CatalogProfile = "CSS_ONLY" | "PRESENTATION_ONLY_V1";
 type CandidateObservation = {
   repository: string; ref: string; refSha: string; apiSourceSha: string;
-  buildInputs: "MATCH" | "UNKNOWN"; coverage: "CSS_ONLY" | "UNKNOWN"; comparison: unknown; files: readonly CssFile[]; evidence: unknown;
+  buildInputs: "MATCH" | "UNKNOWN"; coverage: CatalogProfile | "UNKNOWN"; comparison: unknown; files: readonly WebFile[]; evidence: unknown;
 };
 type TargetObservation = {
   targetId: string; revision: ReleaseManifest["baseline"]; webDeploymentId: string;
@@ -45,11 +47,15 @@ type Reason = "NOT_IN_CATALOG" | "MANIFEST_INVALID" | "WRONG_TARGET" | "PROFILE_
   "EVIDENCE_MISSING" | "EVIDENCE_INSUFFICIENT_OR_EXPIRED" | "INSTALLED" | "ACTIVE_UNCONFIRMED" |
   "OPERATION_UNRESOLVED" | "OBSERVATION_UNAVAILABLE" | "READY" | "CATALOG_CHANGED";
 type Binding = { revision: string; manifestDigest: string | null };
-type Offer = { id: string; title: string; reason: Reason; sha: string | null };
+type Offer = { id: string; title: string; reason: Reason; sha: string | null; profile?: "PRESENTATION_ONLY_V1" };
 type Selection = Offer & { manifestDigest: string | null };
+export type CatalogReview = {
+  manifest: ReleaseManifest; baselineDeploymentId: string; filesDigest: string; evidenceDigest: string;
+};
 
-const boundary = Object.freeze({ simulated: true as const, authorizedToDeploy: false as const,
+export const catalogSimulationBoundary = Object.freeze({ simulated: true as const, authorizedToDeploy: false as const,
   liveEligibility: "NOT_EVALUATED" as const, execution: "NOT_EXECUTED" as const });
+const boundary = catalogSimulationBoundary;
 export const validOfferId = (value: unknown): value is string => text(value, id);
 const isFreshTarget = (value: TargetObservation | null, now: number): value is TargetObservation =>
   !!value && value.targetId === catalogTarget && text(value.webDeploymentId, uuid) && isRevision(value.revision) &&
@@ -57,7 +63,7 @@ const isFreshTarget = (value: TargetObservation | null, now: number): value is T
   Number.isSafeInteger(value.expiresAt) && value.observedAt <= now && now < value.expiresAt &&
   value.expiresAt - value.observedAt <= 30_000;
 
-function passiveManifest(manifest: ReleaseManifest): boolean {
+function webManifest(manifest: ReleaseManifest): boolean {
   const { baseline, candidate, rollback, serviceRefs } = manifest;
   return manifest.updateClass === "WEB_ONLY" && manifest.compatibilityProfile === "WEB_REVIEW_V1" &&
     manifest.recoveryProfile === "WEB_IMAGE_V1" && manifest.affectedServices.length === 1 &&
@@ -67,17 +73,36 @@ function passiveManifest(manifest: ReleaseManifest): boolean {
     releaseDigest(baseline.schema) === releaseDigest(candidate.schema) && releaseDigest(rollback) === releaseDigest(baseline);
 }
 
+export function catalogFilesDigest(files: readonly Pick<WebFile, "filename" | "contents">[]) {
+  return releaseDigest(files.map(({ filename, contents }) => [filename, releaseDigest(contents)]).sort());
+}
+
+function isCatalogWebFile(file: WebFile, profile: CatalogProfile): boolean {
+  if (file.status !== "added" && file.status !== "modified") return false;
+  if (file.filename.endsWith(".css")) return isPassiveCandidateCss(file.contents);
+  if (profile !== "PRESENTATION_ONLY_V1") return false;
+  const candidate = readStaticPresentation(file.filename, file.contents);
+  if (!candidate) return false;
+  return file.status === "added" || (typeof file.baselineContents === "string" &&
+    readStaticPresentation(file.filename, file.baselineContents)?.component === candidate.component);
+}
+
 function syntheticCompatibility(manifest: ReleaseManifest, proof: CandidateObservation, now: number) {
   const { baseline, candidate } = manifest;
   if (proof.repository !== repository || proof.ref !== candidateRef || proof.refSha !== candidate.webSha ||
-    proof.apiSourceSha !== baseline.apiSha || proof.buildInputs !== "MATCH" || proof.coverage !== "CSS_ONLY" ||
+    proof.apiSourceSha !== baseline.apiSha || proof.buildInputs !== "MATCH" ||
+    (proof.coverage !== "CSS_ONLY" && proof.coverage !== "PRESENTATION_ONLY_V1") ||
     assessDevtestWebDiff(proof.comparison, baseline.webSha, candidate.webSha) !== "WEB_FILES_ONLY" ||
     !Array.isArray(proof.files)) return false;
   const compareFiles = (proof.comparison as { files: unknown[] }).files;
-  if (compareFiles.length !== proof.files.length || proof.files.some(({ contents, ...file }, index) =>
-    !isPassiveCandidateCss(contents) || releaseDigest(compareFiles[index]) !== releaseDigest(file))) return false;
+  const profile = proof.coverage;
+  if (compareFiles.length !== proof.files.length || proof.files.some((file, index) => {
+    const { contents: _, baselineContents: _baseline, ...diff } = file;
+    return !isCatalogWebFile(file, profile) || releaseDigest(compareFiles[index]) !== releaseDigest(diff);
+  })) return false;
   const behavior = classifyDevtestWebBehavior(compareFiles);
-  if (behavior.status !== "BEHAVIOR" || behavior.categories.length !== 1 || behavior.categories[0] !== "CSS") return false;
+  if (behavior.status !== "BEHAVIOR" || (profile === "CSS_ONLY" ? behavior.categories.join() !== "CSS" :
+    !behavior.categories.includes("REACT_UI") || behavior.categories.includes("WEB_LOGIC"))) return false;
 
   const comparison: GitComparison = {
     service: "WEB", ddl: false, baseSha: baseline.webSha, candidateSha: candidate.webSha,
@@ -124,13 +149,13 @@ export function createSyntheticReleaseCatalog(sources: SyntheticCatalogSources, 
       .map(item => ({ targetId: catalogTarget, state: item.state }));
     return { status: journal.status, operations, ...boundary };
   };
-  async function assess(offerId: string, manifest: ReleaseManifest | null): Promise<Offer> {
+  async function assess(offerId: string, manifest: ReleaseManifest | null): Promise<Offer & { review?: CatalogReview }> {
     const result = (reason: Reason) => offer(offerId, manifest, reason);
     if (!manifest) return result("MANIFEST_INVALID");
     if (manifest.targetId !== catalogTarget) return result("WRONG_TARGET");
-    if (!passiveManifest(manifest)) return result("PROFILE_UNSUPPORTED");
-    const targetState = (): Reason | null => {
-      const journal = sources.readJournal(), current = sources.readTarget();
+    if (!webManifest(manifest)) return result("PROFILE_UNSUPPORTED");
+    const targetState = (current: TargetObservation | null): Reason | null => {
+      const journal = sources.readJournal();
       if (journal.status === "UNKNOWN" || !isFreshTarget(current, now())) return "OBSERVATION_UNAVAILABLE";
       if (journal.operations.some(item => (item.targetId ?? catalogTarget) === catalogTarget)) return "OPERATION_UNRESOLVED";
       if (releaseDigest(current.revision) === releaseDigest(manifest.candidate)) {
@@ -141,17 +166,21 @@ export function createSyntheticReleaseCatalog(sources: SyntheticCatalogSources, 
       }
       return releaseDigest(current.revision) !== releaseDigest(manifest.baseline) ? "BASELINE_INCOMPATIBLE" : null;
     };
-    const before = targetState();
+    const before = targetState(sources.readTarget());
     if (before) return result(before);
     if (!manifest.evidenceRefs.compatibility) return result("EVIDENCE_MISSING");
     const proof = await sources.readCandidate(manifest.ref, manifest.candidate.webSha);
-    const after = targetState();
+    const observed = sources.readTarget();
+    const after = targetState(observed);
     if (after) return result(after);
     if (!proof?.evidence) return result("EVIDENCE_MISSING");
-    if (!syntheticCompatibility(manifest, proof, now())) {
+    if (!observed || !syntheticCompatibility(manifest, proof, now())) {
       return result("EVIDENCE_INSUFFICIENT_OR_EXPIRED");
     }
-    return { ...result("READY"), sha: manifest.candidate.webSha };
+    return { ...result("READY"), sha: manifest.candidate.webSha,
+      ...(proof.coverage === "PRESENTATION_ONLY_V1" ? { profile: proof.coverage } : {}),
+      review: { manifest, baselineDeploymentId: observed.webDeploymentId, filesDigest: catalogFilesDigest(proof.files),
+        evidenceDigest: releaseDigest([proof.coverage, proof.files, proof.evidence]) } };
   }
   async function list() {
     try {
@@ -160,7 +189,7 @@ export function createSyntheticReleaseCatalog(sources: SyntheticCatalogSources, 
         const bindings = new Map<string, Binding>();
         const offers = await Promise.all([...snapshot.entries].map(async ([id, manifest]) => {
           bindings.set(id, { revision: snapshot.revision, manifestDigest: manifest ? releaseDigest(manifest) : null });
-          const { sha: _, ...display } = await assess(id, manifest);
+          const { sha: _, review: _review, ...display } = await assess(id, manifest);
           return display;
         }));
         return { bindings, body: { instanceId: catalogTarget, status: "AVAILABLE" as const, offers, ...boundary } };
@@ -168,8 +197,9 @@ export function createSyntheticReleaseCatalog(sources: SyntheticCatalogSources, 
     } catch { /* An unreadable source never leaves an available offer. */ }
     return { bindings: new Map<string, Binding>(), body: { instanceId: catalogTarget, status: "UNKNOWN" as const, offers: [], ...boundary } };
   }
-  async function select(offerId: string, binding?: Binding): Promise<Selection & typeof boundary> {
-    const response = (result: Offer, manifestDigest: string | null = null) => ({ ...result, manifestDigest, ...boundary });
+  async function resolve(offerId: string, binding?: Binding): Promise<{ selection: Selection & typeof boundary; review?: CatalogReview }> {
+    const response = ({ review, ...result }: Offer & { review?: CatalogReview }, manifestDigest: string | null = null) =>
+      ({ selection: { ...result, manifestDigest, ...boundary }, review });
     if (!validOfferId(offerId) || !binding) return response(offer(offerId, null, "NOT_IN_CATALOG"));
     try {
       const snapshot = await read();
@@ -185,7 +215,8 @@ export function createSyntheticReleaseCatalog(sources: SyntheticCatalogSources, 
       return response(result, manifestDigest);
     } catch { return response(offer(offerId, null, "OBSERVATION_UNAVAILABLE")); }
   }
-  return { list, select, pending };
+  const select = async (offerId: string, binding?: Binding) => (await resolve(offerId, binding)).selection;
+  return { list, select, resolve, pending };
 }
 export type SyntheticReleaseCatalog = ReturnType<typeof createSyntheticReleaseCatalog>;
 export type CatalogBindings = Awaited<ReturnType<SyntheticReleaseCatalog["list"]>>["bindings"];

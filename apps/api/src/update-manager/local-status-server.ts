@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { catalogTarget, validOfferId, type CatalogBindings, type SyntheticReleaseCatalog } from "./release-catalog";
+import type { SyntheticWebLab } from "./release-catalog-lab";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
@@ -29,6 +30,10 @@ import type { DevtestProjectCredentialControl } from "./devtest-project-credenti
 import { MIGRATION_ERRORS, MigrationFailure, type MigrationReview, type MigrationSaved } from "./devtest-web-config-migration";
 
 const defaultSessionLifetime = 15 * 60_000;
+type CatalogView = {
+  version: string; bindings: CatalogBindings | null; selection?: symbol;
+  approval?: { offerId: string; token: string; expiresAt: number; digest: string; evidenceDigest: string; baselineDeploymentId: string };
+};
 type Reader = typeof readRailwayStatus;
 type WebApproval = { id: string; intentId: string; sha: string; expiresAt: number; evidenceHash: string; apiSha: string; webSha: string; apiId: string; webId: string; ref: string; selection: string };
 type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean; githubGeneration: number; railwayGeneration: number };
@@ -52,7 +57,7 @@ export type DevtestMigrationHooks = {
 export type LiveOptions = { apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions, catalogPreview?: SyntheticReleaseCatalog) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions, catalogPreview?: SyntheticReleaseCatalog & { lab?: SyntheticWebLab }) {
   if (catalogPreview && (oauth || pin || writeCredentialProvider || liveOptions)) throw Error("SYNTHETIC_CATALOG_ONLY");
   if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
@@ -67,9 +72,11 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   const readApiOperations = liveOptions?.apiPendingReader??readDefaultApiPendingOperations;
   const apiController = liveOptions?.apiRuntime ? new ApiReleaseController({runtime:liveOptions.apiRuntime,
     store:()=>store??=storeFactory(),read:readApiOperations}) : undefined;
-  const dashboardHtml = catalogPreview ? html.replace('<html', '<html data-release-catalog-preview="true"') :
+  const catalogLab = catalogPreview?.lab;
+  const dashboardHtml = catalogPreview ? html.replace('<html', '<html data-release-catalog-preview="true"' +
+    (catalogLab ? ' data-release-catalog-lab="true"' : '')) :
     apiController ? html.replace('<html', '<html data-api-release-supported="true"') : html;
-  const catalogSelection = new WeakMap<Session, { version: string; bindings: CatalogBindings | null }>();
+  const catalogSelection = new WeakMap<Session, CatalogView>();
   // A project credential is requested only for an explicit live review.
   // Live configuration is target-bound and still needs a separate,
   // short-lived operator confirmation and all coordinator gates.
@@ -209,7 +216,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const configMigration = /^\/oauth\/devtest-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
     const commercialConfigMigration = /^\/oauth\/commercial-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
     const apiAction=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|continue-dispatch|supersede-review|supersede)(?:\?id=[a-f0-9-]{36})?$/.test(req.url??'');
-    if (req.method !== "GET" && !(req.method === "POST" && ((apiAction && apiController) || configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    const labAction = catalogLab && req.method === "POST" &&
+      /^\/release-catalog-lab\/(install|reconcile|rollback)\/([a-z0-9_-]{2,64})$/.exec(req.url ?? "");
+    if (!labAction && req.method !== "GET" && !(req.method === "POST" && ((apiAction && apiController) || configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -241,13 +250,39 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
 
     if (catalogPreview) {
-      // The preview uses the same local session. Only these read-only routes are reachable.
+      // This branch never reaches provider, credential, or real journal handlers.
       const owner = session;
       const valid = () => session === owner && Date.now() < owner.expires;
       const json = (body: unknown) => send(res, 200, JSON.stringify(body), "application/json; charset=utf-8");
-      if (req.method !== "GET") return send(res, 405, "SYNTHETIC_CATALOG_READ_ONLY");
+      if (labAction && catalogLab) {
+        if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" ||
+          req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
+        const [, action, id] = labAction;
+        if (!id) return send(res, 400, "LAB_ACTION_INVALID");
+        if (action === "install") {
+          const view = catalogSelection.get(owner), approval = view?.approval, selectionAt = view?.selection;
+          if (!view?.bindings || req.headers["if-match"] !== view.version || !approval || approval.offerId !== id ||
+            req.headers["x-catalog-approval"] !== approval.token || Date.now() >= approval.expiresAt)
+            return send(res, 412, "LAB_APPROVAL_INVALID");
+          view.approval = undefined;
+          const current = () => valid() && catalogSelection.get(owner) === view &&
+            view.selection === selectionAt && Date.now() < approval.expiresAt;
+          const resolved = await catalogPreview.resolve(id, view.bindings.get(id));
+          if (!current() || !resolved.review || resolved.selection.manifestDigest !== approval.digest ||
+            resolved.review.evidenceDigest !== approval.evidenceDigest ||
+            resolved.review.baselineDeploymentId !== approval.baselineDeploymentId ||
+            !await catalogLab.install(resolved.review, current)) return send(res, 412, "LAB_EVIDENCE_CHANGED");
+        } else {
+          const changed = action === "reconcile" ? catalogLab.reconcile(id) : catalogLab.rollback(id);
+          if (!changed) return send(res, 409, "LAB_OPERATION_BLOCKED");
+        }
+        return valid() ? json(catalogLab.status()) : send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+      }
+      if (req.method !== "GET") return send(res, 405, "SYNTHETIC_CATALOG_ONLY");
+      if (catalogLab && req.url === "/release-catalog-lab/status") return json(catalogLab.status());
+      if (catalogLab && req.url === "/release-catalog-lab/web") return json(catalogLab.web());
       if (req.url === "/release-candidate-refs/" + catalogTarget) {
-        const view: { version: string; bindings: CatalogBindings | null } = {
+        const view: CatalogView = {
           version: '"' + randomBytes(16).toString("hex") + '"', bindings: null,
         };
         catalogSelection.set(owner, view);
@@ -261,9 +296,18 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (validOfferId(offerId)) {
         const view = catalogSelection.get(owner);
         if (!view?.bindings || req.headers["if-match"] !== view.version) return send(res, 412, "CATALOG_CHANGED");
-        const selection = await catalogPreview.select(offerId, view.bindings.get(offerId));
+        const request = Symbol();
+        view.selection = request;
+        view.approval = undefined;
+        const { selection, review } = await catalogPreview.resolve(offerId, view.bindings.get(offerId));
         if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
-        if (catalogSelection.get(owner) !== view) return send(res, 412, "CATALOG_CHANGED");
+        if (catalogSelection.get(owner) !== view || view.selection !== request) return send(res, 412, "CATALOG_CHANGED");
+        if (catalogLab && review && selection.manifestDigest && catalogLab.canInstall(review)) {
+          const token = randomBytes(16).toString("hex");
+          view.approval = { offerId, token, expiresAt: Math.min(Date.now() + 120_000, owner.expires),
+            digest: selection.manifestDigest, evidenceDigest: review.evidenceDigest, baselineDeploymentId: review.baselineDeploymentId };
+          return json({ ...selection, labApproval: token, labRecovery: "BASELINE_AVAILABLE" });
+        }
         return json(selection);
       }
       if (req.url === "/devtest-pending") {

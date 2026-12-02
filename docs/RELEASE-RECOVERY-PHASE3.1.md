@@ -1,5 +1,7 @@
 # Release & Recovery Optimization · Phase 3.1
 
+Pentru profilul UX de prezentare și instalarea simulată vezi [laboratorul Phase 3.2–3.3](RELEASE-RECOVERY-PHASE3.2-3.3.md). Scenariile Phase 3.1 rămân disponibile pentru verificarea catalogului în citire.
+
 Previzualizarea locală folosește selectorul existent din Update Manager. MVP-ul acceptă oferte Web-only cu CSS pasiv pentru Development/Test și folosește exclusiv observații și dovezi sintetice. Indicatorul „Catalog sintetic · instalare dezactivată” identifică sesiunea. Rezultatul afișează SHA-ul Web și digestul canonic al manifestului v2. „Verifică oferta” verifică datele simulării. Răspunsurile păstrează `liveEligibility: NOT_EVALUATED`, `authorizedToDeploy: false` și `execution: NOT_EXECUTED`.
 
 ## Deschidere locală pentru review

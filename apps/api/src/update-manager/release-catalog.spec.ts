@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve, sep } from "node:path";
-import { chromium } from "playwright-core";
+import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { createLocalStatusServer } from "./local-status-server";
 import { catalogLocation, catalogTarget, createSyntheticReleaseCatalog } from "./release-catalog";
-import { makeCatalogFixture } from "./release-catalog-fixtures";
+import { makeCatalogFixture, previewCatalog } from "./release-catalog-fixtures";
+import type { SyntheticWebLab } from "./release-catalog-lab";
 import { releaseDigest } from "./release-manifest";
 
 const boundary = { simulated: true, authorizedToDeploy: false, liveEligibility: "NOT_EVALUATED", execution: "NOT_EXECUTED" };
@@ -159,10 +160,11 @@ const navigate = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-
 const same = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
 const listingPath = "/release-candidate-refs/development-test";
 const selectionPath = "/release-catalog-offer/";
+const labPath = "/release-catalog-lab/";
 const sample = "demo-card-spacing";
 const html = () => readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8");
 
-async function listen(catalog?: ReturnType<typeof createSyntheticReleaseCatalog>) {
+async function listen(catalog?: ReturnType<typeof createSyntheticReleaseCatalog> & { lab?: SyntheticWebLab }) {
   const blocked = vi.fn(() => { throw Error("REAL_ADAPTER_REACHED"); });
   const pending = vi.fn(() => ({ ...unavailable, operations: [] }));
   const server = createLocalStatusServer(pass, html(), blocked, undefined, undefined, blocked, catalog ? blocked : pending,
@@ -185,6 +187,33 @@ async function listen(catalog?: ReturnType<typeof createSyntheticReleaseCatalog>
     });
   const login = () => get("/", { ...navigate, authorization: "Basic " + Buffer.from("operator:" + pass).toString("base64") });
   return { origin: "http://127.0.0.1:" + port, get, login, close, blocked, pending };
+}
+
+async function withCatalogChrome(origin: string, test: (page: Page, context: BrowserContext, paths: string[]) => Promise<void>) {
+  const directory = mkdtempSync(resolve(".catalog-chrome-"));
+  if (!directory.startsWith(resolve(".") + sep + ".catalog-chrome-")) throw Error("INVALID_TEST_PROFILE");
+  try {
+    const context = await chromium.launchPersistentContext(directory, {
+      executablePath: resolve("C:/Program Files/Google/Chrome/Application/chrome.exe"),
+      chromiumSandbox: true, headless: true, timeout: 15_000, serviceWorkers: "block",
+      httpCredentials: { username: "operator", password: pass, origin },
+    });
+    try {
+      const paths: string[] = [], offOrigin: string[] = [], errors: string[] = [];
+      await context.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) { offOrigin.push(url.origin); return route.abort(); }
+        paths.push(url.pathname + url.search);
+        return route.continue();
+      });
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(error.message));
+      expect((await page.goto(origin))?.status()).toBe(200);
+      await test(page, context, paths);
+      expect(offOrigin).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await context.close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
 describe("catalog preview on the existing local server and selector", () => {
@@ -211,10 +240,10 @@ describe("catalog preview on the existing local server and selector", () => {
       expect((await server.get(selectionPath + sample, selected)).status).toBe(412);
       expect(JSON.parse((await server.get(selectionPath + sample, { ...session, "if-match": otherTab.selectionVersion })).body)
         .reason).toBe("READY");
-      for (const path of ["/status/development-test", "/oauth/status", "/release-candidate-source/development-test", "/api-release/pending"]) {
+      for (const path of ["/status/development-test", "/oauth/status", "/release-candidate-source/development-test", "/api-release/pending", labPath + "status"]) {
         expect((await server.get(path, session)).status).toBe(404);
       }
-      for (const path of ["/web-only-install", "/web-only-confirm", "/devtest-project-credential/replace", "/api-release/install"]) {
+      for (const path of ["/web-only-install", "/web-only-confirm", "/devtest-project-credential/replace", "/api-release/install", labPath + "install/" + sample]) {
         expect((await server.get(path, session, "POST")).status).toBe(405);
       }
       expect(server.blocked).not.toHaveBeenCalled();
@@ -233,15 +262,61 @@ describe("catalog preview on the existing local server and selector", () => {
       expect(list.status).toBe(200);
       expect(JSON.parse(list.body)).not.toHaveProperty("offers");
       expect((await server.get(selectionPath + sample, session)).status).toBe(404);
+      expect((await server.get(labPath + "status", session)).status).toBe(404);
+      expect((await server.get(labPath + "install/" + sample, session, "POST")).status).toBe(405);
       expect(server.blocked).not.toHaveBeenCalled();
       expect(server.pending).toHaveBeenCalledExactlyOnceWith(true);
     } finally { await server.close(); }
   });
 
+  it("binds a one-use lab confirmation to the session, catalog revision and reviewed files", async () => {
+    const data = makeCatalogFixture("presentation"), id = data.manifest.releaseId;
+    const server = await listen({ ...createSyntheticReleaseCatalog(data.sources), lab: data.lab });
+    const install = labPath + "install/" + id;
+    try {
+      expect((await server.get(labPath + "status", same)).status).toBe(401);
+      const page = await server.login(), session = { ...same, cookie: page.cookie! };
+      const { selectionVersion } = JSON.parse((await server.get(listingPath, session)).body);
+      const view = { ...session, "if-match": selectionVersion };
+      const action = { ...view, origin: server.origin, "content-length": "0", "x-update-manager-request": "1" };
+      const select = async () => JSON.parse((await server.get(selectionPath + id, view)).body);
+      expect((await server.get(install, action, "POST")).status).toBe(412);
+      const review = await select();
+      expect(review).toMatchObject({ ...boundary, reason: "READY", profile: "PRESENTATION_ONLY_V1", labRecovery: "BASELINE_AVAILABLE" });
+      const consent = (token: string) => ({ ...action, "x-catalog-approval": token });
+      expect((await server.get(install, { ...consent(review.labApproval), origin: "https://example.test" }, "POST")).status).toBe(403);
+      expect((await server.get(install, { ...view, "x-catalog-approval": review.labApproval }, "POST")).body).toBe("CSRF_CHECK_FAILED");
+      expect((await server.get(install + "?sha=" + "a".repeat(40), consent(review.labApproval), "POST")).status).toBe(405);
+      expect((await server.get("/web-only-install", consent(review.labApproval), "POST")).status).toBe(405);
+      expect((await server.get("/devtest-project-credential/replace", consent(review.labApproval), "POST")).status).toBe(405);
+
+      const approvedCatalog = data.blob.contents;
+      replaceManifest(data, { ...data.manifest, description: "Ofertă actualizată după review." });
+      expect((await server.get(install, consent(review.labApproval), "POST")).body).toBe("LAB_EVIDENCE_CHANGED");
+      expect((await server.get(install, consent(review.labApproval), "POST")).body).toBe("LAB_APPROVAL_INVALID");
+      data.blob.contents = approvedCatalog;
+      const second = await select();
+      const binding = data.sources.readCandidate;
+      data.sources.readCandidate = async (ref, commit) => {
+        const proof = await binding(ref, commit);
+        return proof && { ...proof, files: proof.files.map(file => file.filename.endsWith(".tsx") ?
+          { ...file, baselineContents: file.baselineContents?.replace("Sinteză", "Rezumat anterior") } : file) };
+      };
+      expect((await server.get(install, consent(second.labApproval), "POST")).body).toBe("LAB_EVIDENCE_CHANGED");
+      expect(data.lab!.status().dispatches).toBe(0);
+      data.sources.readCandidate = binding;
+      const approved = consent((await select()).labApproval);
+      const duplicates = await Promise.all([server.get(install, approved, "POST"), server.get(install, approved, "POST")]);
+      expect(duplicates.map(response => response.status).sort()).toEqual([200, 412]);
+      const state = data.lab!.status();
+      expect(state).toMatchObject({ ...boundary, dispatches: 1, rollbacks: 0, operation: { state: "RECONCILIATION_REQUIRED" } });
+      expect((await server.get(labPath + "rollback/" + state.operation!.id, action, "POST")).status).toBe(409);
+      expect(server.blocked).not.toHaveBeenCalled();
+    } finally { await server.close(); }
+  });
+
   it("renders both source versions, catalog drift, installed and pending in the existing Chrome UI", async () => {
     let data: Fixture = fixture();
-    const directory = mkdtempSync(resolve(".catalog-chrome-"));
-    if (!directory.startsWith(resolve(".") + sep + ".catalog-chrome-")) throw Error("INVALID_TEST_PROFILE");
     const server = await listen(createSyntheticReleaseCatalog({
       readCatalog: location => data.sources.readCatalog(location),
       readCandidate: (ref, commit) => data.sources.readCandidate(ref, commit),
@@ -249,23 +324,7 @@ describe("catalog preview on the existing local server and selector", () => {
       readTarget: () => data.sources.readTarget(),
     }));
     try {
-      const context = await chromium.launchPersistentContext(directory, {
-        executablePath: resolve("C:/Program Files/Google/Chrome/Application/chrome.exe"),
-        chromiumSandbox: true, headless: true, timeout: 15_000,
-        httpCredentials: { username: "operator", password: pass, origin: server.origin },
-      });
-      try {
-        const paths: string[] = [], offOrigin: string[] = [];
-        const page = await context.newPage();
-        const errors: string[] = [];
-        page.on("pageerror", error => errors.push(error.message));
-        await context.route("**/*", route => {
-          const url = new URL(route.request().url());
-          if (url.origin !== server.origin) { offOrigin.push(url.origin); return route.abort(); }
-          paths.push(url.pathname + url.search);
-          return route.continue();
-        });
-        expect((await page.goto(server.origin))?.status()).toBe(200);
+      await withCatalogChrome(server.origin, async (page, _context, paths) => {
         const picker = page.getByLabel("Alege actualizarea");
         const verify = page.getByRole("button", { name: "Verifică oferta" });
         const result = page.locator("#oneclick-result");
@@ -301,12 +360,76 @@ describe("catalog preview on the existing local server and selector", () => {
         expect(await verify.isDisabled()).toBe(true);
         expect([...new Set(paths)].sort()).toEqual(["/", "/devtest-pending", listingPath,
           selectionPath + sample, selectionPath + "demo-label-contrast"].sort());
-        expect(offOrigin).toEqual([]);
-        expect(errors).toEqual([]);
-        expect(server.blocked).not.toHaveBeenCalled();
-      } finally { await context.close(); }
-    } finally {
-      try { await server.close(); } finally { rmSync(directory, { recursive: true, force: true }); }
-    }
+      });
+      expect(server.blocked).not.toHaveBeenCalled();
+    } finally { await server.close(); }
+  }, 35_000);
+
+  it("verifies the existing Chrome flow from presentation review through timeout reconciliation and Web rollback", async () => {
+    const server = await listen(previewCatalog("presentation-timeout"));
+    try {
+      await withCatalogChrome(server.origin, async (page, context, paths) => {
+        const picker = page.getByLabel("Alege actualizarea");
+        const verify = page.getByRole("button", { name: "Verifică oferta" });
+        const install = page.getByRole("button", { name: "Simulează instalarea" });
+        const recovery = page.locator("#oneclick-recovery");
+        const artifact = await context.newPage();
+        const readWeb = () => page.evaluate(async path => {
+          const response = await fetch(path);
+          if (!response.ok) throw Error("LAB_ARTIFACT_UNAVAILABLE");
+          return await response.json() as ReturnType<SyntheticWebLab["web"]>;
+        }, labPath + "web");
+        async function render(snapshot: Awaited<ReturnType<typeof readWeb>>, title: string, padding: string) {
+          await artifact.setContent("<style>" + snapshot.css + "</style>" + snapshot.markup);
+          await artifact.getByRole("heading", { name: title, exact: true }).waitFor();
+          expect(await artifact.getByRole("article").evaluate(node => getComputedStyle(node).paddingTop)).toBe(padding);
+        }
+        try {
+          const before = await readWeb();
+          await render(before, "Sinteză", "8px");
+          expect(await install.isDisabled()).toBe(true);
+          await picker.selectOption("demo-presentation-card");
+          await verify.click();
+          await page.getByText(/Profil UX sintetic/).waitFor();
+          expect(await install.isEnabled()).toBe(true);
+          page.once("dialog", dialog => { void dialog.dismiss(); });
+          await install.click();
+          expect(paths.filter(path => path.startsWith(labPath + "install/"))).toEqual([]);
+          page.once("dialog", dialog => {
+            expect(dialog.message()).toContain("5".repeat(40));
+            void dialog.accept();
+          });
+          await install.click();
+          await recovery.getByText(/Rezultat simulat neconfirmat/).waitFor();
+          expect(await install.isDisabled()).toBe(true);
+          expect((await page.reload())?.status()).toBe(200);
+          await recovery.getByRole("button", { name: "Verifică rezultatul simulat" }).click();
+          await recovery.getByText(/Instalare simulată verificată/).waitFor();
+          await page.getByText(/Ofertele din catalog sunt deja instalate/).waitFor();
+          const candidate = await readWeb();
+          expect(candidate).toMatchObject({ webSha: "5".repeat(40), apiSha: before.apiSha, schema: before.schema });
+          expect(candidate.assetsDigest).not.toBe(before.assetsDigest);
+          await render(candidate, "Privire de ansamblu", "12px");
+          const rollback = recovery.getByRole("button", { name: "Simulează rollbackul Web" });
+          page.once("dialog", dialog => { void dialog.dismiss(); });
+          await rollback.click();
+          expect(paths.filter(path => path.startsWith(labPath + "rollback/"))).toEqual([]);
+          page.once("dialog", dialog => {
+            expect(dialog.message()).toContain(before.webSha);
+            void dialog.accept();
+          });
+          await rollback.click();
+          await recovery.getByText(/Rollback Web verificat în laborator/).waitFor();
+          const restored = await readWeb();
+          expect(restored).toEqual(before);
+          await render(restored, "Sinteză", "8px");
+          for (const action of ["install", "reconcile", "rollback"]) {
+            expect(paths.filter(path => path.startsWith(labPath + action + "/"))).toHaveLength(1);
+          }
+          expect(paths.every(path => path === "/" || path === listingPath || path.startsWith(selectionPath) || path.startsWith(labPath))).toBe(true);
+        } finally { await artifact.close(); }
+      });
+      expect(server.blocked).not.toHaveBeenCalled();
+    } finally { await server.close(); }
   }, 35_000);
 });

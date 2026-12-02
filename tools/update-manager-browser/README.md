@@ -1,8 +1,8 @@
 # Browser dashboard candidate
 
-## Phase 3.1 synthetic catalog
+## Phase 3 synthetic catalog
 
-The [local catalog review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) shows how to open the existing selector with two simulated Development/Test Web-only offers. This preview has no installation action.
+The [Phase 3.1 review guide](../../docs/RELEASE-RECOVERY-PHASE3.1.md) covers the read-only CSS scenarios. The [Phase 3.2–3.3 laboratory guide](../../docs/RELEASE-RECOVERY-PHASE3.2-3.3.md) covers static presentation, simulated installation, reconciliation and verified rollback of a synthetic Web artifact. The existing operational launcher uses its separate execution path.
 
 ## Native automatic Desktop delivered — 2026-11-17
 
