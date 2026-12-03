@@ -33,11 +33,12 @@
 <div id="oneclick-recovery" class="result" role="status" aria-live="polite" hidden></div>
 </section></main>
 <details id="advanced"><summary>Detalii tehnice și diagnostic</summary>
-<section><h2>Conexiuni și acces</h2><div class="connections" aria-live="polite"><span class="badge" id="primary-github-connection">GitHub: neverificat</span><span class="badge" id="primary-railway-connection">Railway: se verifică</span></div><div class="controls"><button id="connect" type="button">Conectează Railway</button><button id="connect-devtest-config" type="button" disabled>Autorizează configurația DevTest</button><button id="check-devtest-config" type="button" disabled>Verifică configurația DevTest</button><button id="logout" type="button">Închide sesiunea</button></div><p id="oauth-status" class="muted" role="status">Observațiile Railway necesită autentificare.</p><p id="devtest-config-status" class="muted" role="status">Railway cere acces de membru, care poate permite modificări în proiectele acordate. Această verificare inspectează numai Web DevTest și nu autorizează instalarea.</p><p id="devtest-config-evidence" class="muted" role="status" aria-live="polite"></p></section>
+<section><h2>Conexiuni și acces</h2><div class="connections" aria-live="polite"><span class="badge" id="primary-github-connection">GitHub: neverificat</span><span class="badge" id="primary-railway-connection">Railway: se verifică</span></div><div class="controls"><button id="connect" type="button">Conectează Railway</button><button id="connect-devtest-config" type="button" disabled>Autorizează configurația DevTest</button><button id="check-devtest-config" type="button" disabled>Verifică configurația DevTest</button><button id="logout" type="button">Închide sesiunea</button></div><p id="oauth-status" class="muted" role="status">Observațiile Railway necesită autentificare.</p><p id="devtest-config-status" class="muted" role="status">Railway cere acces de membru, care poate permite modificări în proiectele acordate. Această verificare inspectează numai Web DevTest și nu autorizează instalarea.</p><p id="devtest-config-evidence" class="muted" role="status" aria-live="polite"></p>
+<section id="devtest-project-credential-controls" hidden><h2>Accesul de instalare DevTest</h2><p>Tokenul de proiect se introduce într-o fereastră locală mascată și se păstrează protejat pentru utilizatorul Windows. Instalarea necesită în continuare verificări și confirmare.</p><div class="controls"><button id="devtest-project-credential-replace" type="button">Configurează sau înlocuiește tokenul</button><button id="devtest-project-credential-remove" type="button">Elimină tokenul de pe acest PC</button></div><p id="devtest-project-credential-status" aria-live="polite">Eliminarea locală nu revocă tokenul în Railway.</p></section>
+<section id="devtest-session-controls" hidden><h3 id="app-credential-title">Acces la aplicația Development/Test</h3><div class="controls"><button id="app-login-replace" type="button" hidden>Actualizează utilizatorul și PIN-ul</button><button id="app-login-remove" type="button" hidden>Elimină credențialele aplicației</button><button id="devtest-session-revoke" type="button">Revocă sesiunea de verificare</button></div><p id="app-login-state" aria-live="polite"></p><p id="devtest-session-status" aria-live="polite"></p></section>
+</section>
 <details id="workflow-details"><summary>Verificări și pregătire avansate</summary><button id="primary-verify" type="button" disabled>Verifică actualizarea</button><button id="primary-devtest-check" type="button" hidden disabled>Verifică sursa și pregătirea Web</button><div id="primary-result" class="result" role="status" aria-live="polite">Nicio verificare efectuată.</div></details>
 <section><h2>Ultima verificare și diagnostic</h2><div id="primary-diagnostics" aria-live="polite">UNKNOWN — nicio verificare curentă.</div><div id="result-diagnostics" aria-live="polite" hidden></div><div id="operation-diagnostics" hidden></div><p id="devtest-config-response-diagnostic" class="muted" aria-live="polite"></p></section><header><p class="warning">SIMULARE: date sintetice în secțiunea de simulare. NO DEPLOYMENT EXECUTED.</p><p>Instalarea DevTest necesită dovezi actuale și confirmare. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="check-oauth" type="button">Verifică sesiunea OAuth</button></header>
-<section id="devtest-session-controls" hidden><h2>Sesiunea Development/Test</h2><button id="devtest-session-revoke" type="button">Revocă sesiunea de verificare</button><p id="devtest-session-status" aria-live="polite"></p></section>
-<section id="devtest-project-credential-controls" hidden><h2>Accesul de instalare DevTest</h2><p>Tokenul de proiect se introduce într-o fereastră locală mascată și se păstrează protejat pentru utilizatorul Windows. Instalarea necesită în continuare verificări și confirmare.</p><div class="controls"><button id="devtest-project-credential-replace" type="button">Configurează sau înlocuiește tokenul</button><button id="devtest-project-credential-remove" type="button">Elimină tokenul de pe acest PC</button></div><p id="devtest-project-credential-status" aria-live="polite">Eliminarea locală nu revocă tokenul în Railway.</p></section>
 <section><h2>Observații Railway autentificate</h2><button id="live-refresh" type="button">Citește status Railway</button><div id="live-results" aria-live="polite">UNKNOWN — nu există observații verificate.</div></section>
 <section><h2>Plan de release și verificări de siguranță</h2><p>Development/Test → Client Production. Niciun candidat nu este aprobat automat.</p><button id="github-candidate" type="button">Verifică sursa GitHub Development/Test</button><p id="github-status">GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.</p><p id="devtest-version-status" aria-live="polite">Development/Test: UNKNOWN — lipsesc observații proaspete.</p><label for="candidate">SHA candidat (40 caractere, opțional)</label> <input id="candidate" maxlength="40" pattern="[a-f0-9]{40}" autocomplete="off"> <button id="release-check" type="button">Analizează read-only</button><div id="release-results" aria-live="polite">BLOCKED — lipsește analiza și aprobarea.</div></section>
 <section><h2>Development/Test — dry run deployment</h2><p class="warning">SIMULARE LOCALĂ — NU EXECUTĂ DEPLOYMENT. authorizedToDeploy=false.</p><label for="devtest-scenario">Scenariu fictiv:</label> <select id="devtest-scenario"><option value="success">Ambele reușesc simulat</option><option value="web-fails">API reușește, Web eșuează</option><option value="api-fails">API eșuează</option><option value="timeout">Timeout: rezultat necunoscut</option><option value="contradictory">Rezultat contradictoriu</option></select> <label><input id="devtest-intent" type="checkbox"> Intenție simulată, nu aprobare</label> <button id="devtest-dry-run" type="button">Simulează planul DevTest</button><div id="devtest-dry-results" aria-live="polite">BLOCKED — simularea nu a fost rulată.</div></section>
@@ -727,9 +728,11 @@
     const safeCode=Object.prototype.hasOwnProperty.call(projectCredentialErrors,code)?code:'CREDENTIAL_RESPONSE_UNRECOGNIZED';
     projectStatus.textContent='HTTP '+(Number.isInteger(http)&&http>=100&&http<=599?http:'NECONFIRMAT')+' — '+safeCode+': '+projectCredentialErrors[safeCode];
   }
+  let projectCredentialBusy=false;
   async function manageProjectCredential(action) {
     if(localEnded||projectButtons.some(button=>button.disabled))return;
     const selectedTarget=target.value, prefix=credentialPrefix();
+    projectCredentialBusy=true;
     projectButtons.forEach(button=>{button.disabled=true});reset();projectStatus.textContent=action==='replace'?'Se deschide fereastra locală mascată.':'Se elimină tokenul local…';
     let http=null;
     try {
@@ -739,10 +742,43 @@
       if(localEnded)return;
       if(data?.authorizedToDeploy===false&&data.state===(action==='replace'?'REPLACED':'REMOVED'))projectStatus.textContent='HTTP '+http+' — '+data.state+': '+(action==='replace'?'Tokenul instanței selectate a fost verificat și salvat protejat. Reia verificarea instalării.':'Tokenul a fost eliminat local; nu a fost revocat în Railway. Reia verificarea instalării.');
       else projectCredentialFailure(http,'CREDENTIAL_RESPONSE_INVALID');
-    } catch {if(!localEnded)projectCredentialFailure(http,'CREDENTIAL_TRANSPORT_FAILED');} finally {projectButtons.forEach(button=>{button.disabled=localEnded});}
+    } catch {if(!localEnded)projectCredentialFailure(http,'CREDENTIAL_TRANSPORT_FAILED');}
+    finally {
+      projectCredentialBusy=false;
+      projectButtons.forEach(button=>{button.disabled=localEnded});
+      if(!localEnded&&action==='replace'&&usesDevtestProject(selectedTarget||'development-test'))void loadRecovery();
+    }
   }
   projectButtons[0].addEventListener('click',()=>void manageProjectCredential('replace'));
   projectButtons[1].addEventListener('click',()=>void manageProjectCredential('remove'));
+  let appCredentialBusy=false;
+  async function manageAppLogin(action) {
+    if(localEnded||appCredentialBusy)return;
+    const prefix=appSessionPrefix(), status=$('devtest-session-status');
+    appCredentialBusy=true;
+    $('app-login-replace').disabled=$('app-login-remove').disabled=true;
+    status.textContent=action==='replace'?'Se deschide fereastra locală mascată.':'Se elimină credențialele locale.';
+    try{
+      const data=await oneRequest(prefix+action,true);
+      if(localEnded||prefix!==appSessionPrefix())return;
+      if(data?.authorizedToDeploy!==false||data.state!==(action==='replace'?'REPLACED':'REMOVED'))throw Error('UNKNOWN');
+      status.textContent=action==='replace'?'Utilizatorul și PIN-ul au fost verificați și salvați protejat.':'Credențialele aplicației au fost eliminate local.';
+      await refreshCredentialControls();
+      if(action==='replace'&&usesDevtestProject(target.value||'development-test')){
+        appCredentialBusy=false;
+        await loadRecovery();
+      }
+    }catch(error){
+      if(!localEnded&&prefix===appSessionPrefix())status.textContent=appLoginErrors[error?.message]||'Modificarea credențialelor nu a putut fi confirmată.';
+    }finally{
+      appCredentialBusy=false;
+      $('app-login-replace').disabled=$('app-login-remove').disabled=localEnded;
+    }
+  }
+  $('app-login-replace').addEventListener('click',()=>void manageAppLogin('replace'));
+  $('app-login-remove').addEventListener('click',()=>{
+    if(confirm('Elimini utilizatorul și PIN-ul salvați pentru instanța selectată?'))void manageAppLogin('remove');
+  });
   async function refreshCredentialControls() {
     const selectedTarget=target.value||'development-test', panel=$('devtest-project-credential-controls');panel.hidden=true;$('devtest-session-controls').hidden=true;
     if(!['development-test','client-production','commercial'].includes(selectedTarget))return;
@@ -751,6 +787,16 @@
     if(localEnded||(target.value||'development-test')!==selectedTarget)return;
     panel.hidden=!(project?.authorizedToDeploy===false&&project.available===true);
     $('devtest-session-controls').hidden=!(app?.authorizedToDeploy===false&&app.available===true);
+    $('app-credential-title').textContent='Acces la aplicația '+(selectedTarget==='commercial'?'Report & Track Commercial':selectedTarget==='client-production'?'Client Production':'Development/Test');
+    const saved=app?.authorizedToDeploy===false&&app.savedLoginAvailable===true;
+    $('app-login-replace').hidden=$('app-login-remove').hidden=!saved;
+    $('devtest-session-revoke').hidden=app?.revocationAvailable===false;
+    $('app-login-state').textContent=saved?({
+      SAVED:'Credențiale salvate în seiful Windows.',
+      NOT_CONFIGURED:'Utilizatorul și PIN-ul pot fi configurați aici.',
+      REJECTED:'Aplicația a respins credențialele salvate. Actualizează-le.',
+      UNAVAILABLE:'Starea seifului Windows este indisponibilă.'
+    })[app.state]||'Starea credențialelor nu este disponibilă.':'';
   }
   target.addEventListener('change',()=>void refreshCredentialControls());
   void refreshCredentialControls();
@@ -966,10 +1012,19 @@
   const sessionMessages={SESSION_NOT_ATTEMPTED:'Autentificarea aplicației nu a fost încercată. Verifică întâi dovezile Railway și disponibilitatea lansatorului, apoi reia verificarea.',SESSION_VAULT_UNAVAILABLE:'Seiful Windows al sesiunii DevTest nu este disponibil. Verifică accesul la profilul Windows și reia verificarea.',SESSION_DIALOG_UNAVAILABLE:'Fereastra de conectare DevTest nu a putut fi folosită sau a fost anulată. Reia verificarea și completeaz-o dacă apare.',SESSION_DIALOG_START_FAILED:'Fereastra de conectare DevTest nu a putut porni. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_PROCESS_FAILED:'Procesul ferestrei de conectare DevTest s-a încheiat cu eroare. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_CANCELLED:'Fereastra de conectare DevTest a fost închisă fără confirmare. Reia verificarea dacă dorești să te conectezi.',SESSION_DIALOG_TIMEOUT:'Fereastra de conectare DevTest nu a primit un răspuns în două minute. Reia verificarea.',SESSION_DIALOG_INVALID_RESPONSE:'Răspunsul ferestrei de conectare DevTest nu a putut fi validat. Reia verificarea.',SESSION_AUTH_UNAVAILABLE:'Autentificarea DevTest nu a putut fi confirmată. Verifică accesul la aplicație și datele de conectare, apoi reia verificarea.',SESSION_CANCELLED:'Verificarea sesiunii DevTest a fost întreruptă. Reia verificarea.',SESSION_AVAILABLE:'Sesiunea a fost obținută, dar accesul autentificat la aplicație nu a putut fi confirmat. Verifică aplicația DevTest și reia verificarea.'};
   const resultErrors={...sessionMessages,RESULT_CHECK_IN_PROGRESS:'O verificare a acestei operații este deja în curs. Așteaptă finalizarea ei.',APPLICATION_SMOKE_IN_PROGRESS:'O verificare a sesiunii aplicației este deja în curs. Așteaptă finalizarea ei.',SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat. Repornește Update Manager și conectează-te din nou.',RECONCILIATION_EVIDENCE_REQUIRED:'Lipsesc sesiunea sau datele locale necesare verificării. Conectează Railway și verifică operația existentă.',RECONCILIATION_UNAVAILABLE:'Dovezile pentru rezultat nu au putut fi citite. Verifică conexiunea Railway și reia verificarea.',RECONCILIATION_REVIEW_REQUIRED:'Revizuirea rezultatului nu mai este activă. Reia verificarea operației existente.',RECONCILIATION_BLOCKED:'Rezultatul nu a putut fi înregistrat. Verifică jurnalul și reia revizuirea.',EVIDENCE_SUPERSEDED:'Sesiunea sau dovezile s-au schimbat în timpul verificării. Reia verificarea.'};
   Object.assign(resultErrors,{
+    RESULT_RAILWAY_CREDENTIAL_REQUIRED:'Accesul Railway nu a putut fi validat. Verifică Project Token-ul din Conexiuni și acces.',
     DEVTEST_CLOSURE_REVIEW_REQUIRED:'Reia verificarea operațiunii înainte de închidere.',
     DEVTEST_CLOSURE_CONDITIONS_CHANGED:'Starea Railway sau operațiunea din jurnal s-a schimbat. Verifică din nou.',
     DEVTEST_CLOSURE_BLOCKED:'Închiderea nu a putut fi înregistrată. Operațiunea rămâne blocantă.',
   });
+  const appLoginErrors={
+    APPLICATION_DIALOG_CANCELLED:'Configurarea a fost anulată.',
+    APPLICATION_LOGIN_NOT_SAVED:'Conectarea sau salvarea nu a putut fi confirmată.',
+    APPLICATION_LOGIN_NOT_REMOVED:'Eliminarea credențialelor nu a putut fi confirmată.',
+    APPLICATION_LOGIN_UNAVAILABLE:'Accesul la seif nu este disponibil.',
+    OPERATION_IN_PROGRESS:'O altă verificare este în curs.',
+  };
+  Object.assign(resultErrors,appLoginErrors);
   const oneRequest=async(path,post=false,reviewId)=>{
     const response=await fetch(path,{method:post?'POST':'GET',headers:post?{'X-Update-Manager-Request':'1',...(reviewId?{'X-Update-Manager-Review':reviewId}:{})}:{},credentials:'same-origin',cache:'no-store'});
     if(!response.ok){const raw=(await response.text()).trim();throw Error(Object.prototype.hasOwnProperty.call(oneErrors,raw)||Object.prototype.hasOwnProperty.call(resultErrors,raw)?raw:'UNKNOWN');}
@@ -1067,13 +1122,21 @@
     void inspect();
   }
   function restoreProgress(){
-    if(oneBusy||resultBusy||localEnded)return;
-    const operation=pendingOperations.find(item=>item.targetId===target.value)||(!target.value&&pendingOperations.length===1?pendingOperations[0]:null);
+    if(oneBusy||resultBusy||localEnded||projectCredentialBusy||appCredentialBusy)return;
+    const resumableDevtest=pendingOperations.filter(item=>usesDevtestProject(item.targetId)&&uuid(item.providerDeploymentId));
+    const fallback=resumableDevtest.length===1?resumableDevtest[0]:pendingOperations.length===1?pendingOperations[0]:null;
+    const operation=pendingOperations.find(item=>item.targetId===target.value)||(!target.value?fallback:null);
     if(operation&&progress?.watch?.id!==operation.id){
       beginProgress(operation.targetId,'journal');progressObserved();
       progressStep('check','waiting','Nu se reia automat');progressStep('confirmation','waiting','Nu se reia automat');
       progressStep('result','attention','Necesită verificare');
-      if(Number.isFinite(Date.parse(operation.dispatchAt))){progressStep('install','recorded','Trimitere înregistrată local');watchProvider(operation.id,true);}
+      if(Number.isFinite(Date.parse(operation.dispatchAt))){
+        progressStep('install','recorded','Trimitere înregistrată local');
+        if(usesDevtestProject(operation.targetId)){
+          if(uuid(operation.providerDeploymentId))void verifyExisting({id:operation.targetId,candidate:operation.sha,operationId:operation.id,simulated:false},false,true);
+          else finishProgress('UNKNOWN');
+        }else watchProvider(operation.id,true);
+      }
       else{progressStep('install','attention','Trimiterea necesită verificare');finishProgress('UNKNOWN');}
     }
     else if(!operation&&progress?.source==='journal'&&progress.role==='web'&&!progress.outcome){stopProgressWatch();progress=null;renderProgress();}
@@ -1099,14 +1162,14 @@
     if(!valid){pendingState='UNKNOWN';pendingOperations=[];}else{pendingState='READY';pendingOperations=data.operations.filter(item=>['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state));}
     renderRecovery();restoreProgress();setButton();await loadApiRecovery();
   }
-  async function verifyExisting(context,checkConnection=false){
+  async function verifyExisting(context,checkConnection=false,automatic=false){
     if(localEnded||oneBusy||resultBusy)return;resultBusy=true;target.disabled=true;updates.disabled=true;setButton();
     try{
       if(checkConnection&&!usesDevtestProject(context.id)){const status=await read('/oauth/status');if(localEnded)return;if(!status||status.state!=='CONNECTED'||status.authorizedToDeploy!==false){oneMessage('Conectează Railway pentru a verifica rezultatul operației existente.');return;}}
       if(!progress||progress.targetId!==context.id||progress.role!=='web')beginProgress(context.id,'journal');
       else{stopProgressWatch();progress.outcome=null;}
       oneRecovery.hidden=true;oneLocked=true;setButton();oneMessage('Se verifică rezultatul existent. Dacă este solicitată, conectează-te la aplicația instanței selectate.');
-      await inspectOneResult(context,false);
+      await inspectOneResult(context,automatic);
     }finally{resultBusy=false;if(!localEnded){target.disabled=oneBusy;updates.disabled=oneBusy||!configuration||!(configuration.candidates.length||configuration.devRefs.length);}setButton();await loadApiRecovery();}
   }
   function showReconcile(context,message,details=[]){
@@ -1145,7 +1208,9 @@
     if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke!=='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Verificarea publică Web nu a putut fi corelată cu deploymentul. Verifică accesul la aplicația Web.');
     if(report.authenticatedSmoke!=='VERIFIED'){
       const authDetail=['client-production','commercial'].includes(targetId)&&report.appSessionDiagnostic==='SESSION_AUTH_UNAVAILABLE'?clientAuthDetail(report.appAuthDiagnostic):null;
-      reasons.push(authDetail??(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.'));
+      if(['SESSION_CREDENTIALS_REQUIRED','SESSION_CREDENTIALS_REJECTED'].includes(report.appSessionDiagnostic))
+        reasons.push('Configurează utilizatorul și PIN-ul pentru această instanță din Conexiuni și acces.');
+      else reasons.push(authDetail??(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.'));
     }else if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke==='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Starea completă de sănătate Web nu a putut fi confirmată. Reia verificarea.');
     if(!reasons.length)reasons.push('Rezultatul nu a fost confirmat în jurnal. Reia verificarea operației existente.');
     if(targetId==='commercial')return reasons.map(message=>message.replaceAll('DevTest','Commercial').replaceAll('Client Production','Commercial').replaceAll('Autentificare Client —','Autentificare Commercial —'));
@@ -1194,28 +1259,61 @@
         const found=pending?.status==='AVAILABLE'&&Array.isArray(pending.operations)?pending.operations.filter(item=>item.targetId===context.id&&item.sha===context.candidate&&['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state)):[];
         if(found.length!==1||!uuid(found[0].id))throw Error('UNKNOWN');context.operationId=found[0].id;
       }
-      watchProvider(context.operationId);
-      for(let attempt=0;attempt<60;attempt++){
-        const report=await oneRequest('/web-only-result?id='+encodeURIComponent(context.operationId));if(localEnded||revision!==generation)return;
+      const devtest=usesDevtestProject(context.id);
+      if(!devtest)watchProvider(context.operationId);
+      const current=()=>!localEnded&&revision===generation;
+      const waitForEvidence=async message=>{
+        if(operatorNotice!==message)oneMessage(message);
+        await delay(5000);
+      };
+      for(let attempt=0;current()&&(devtest||attempt<60);attempt++){
+        let report;
+        try{report=await oneRequest('/web-only-result?id='+encodeURIComponent(context.operationId));}
+        catch(error){
+          if(!current())return;
+          if(!devtest||!['RECONCILIATION_UNAVAILABLE','RESULT_CHECK_IN_PROGRESS','APPLICATION_SMOKE_IN_PROGRESS'].includes(error?.message)&&!(error instanceof TypeError))throw error;
+          await waitForEvidence('Citirea Railway sau verificarea aplicației este temporar indisponibilă. Urmărirea continuă.');
+          continue;
+        }
+        if(!current())return;
         if(report?.authorizedToDeploy!==false||report.targetId!==context.id)throw Error('UNKNOWN');
         progressObserved();
         if(context.id==='development-test'&&usesDevtestProject(context.id)&&report.state==='RECONCILIATION_REQUIRED'&&Object.hasOwn(report,'administrativeReview')){
           return showDevtestClosure(context,report.administrativeReview);
         }
-        if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(automatic||['client-production','commercial'].includes(context.id))){
+        if((report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(devtest||automatic||['client-production','commercial'].includes(context.id)))||
+            (devtest&&report.awaitingProviderReceipt===true)){
           const install=progress?.steps.install;
-          if(install?.state!=='done'&&!Object.values(providerMessages).includes(install?.text))progressStep('install','active','Instalare în curs la Railway');
+          const status=Object.hasOwn(providerMessages,report.providerDeploymentState)?providerMessages[report.providerDeploymentState]:'Instalare în curs la Railway';
+          if(install?.state!=='done'&&(devtest||!Object.values(providerMessages).includes(install?.text)))progressStep('install','active',status);
           if(install?.state!=='done')progressStep('result','waiting','După finalizarea instalării');
-          oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);if(localEnded||revision!==generation)return;continue;
+          await waitForEvidence('Instalare în curs; rezultatul se verifică automat.');
+          continue;
         }
         if(report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED')progressStep('install','done','Versiunea instalată este confirmată');
         if(report.providerDisposition==='PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED'){progressStep('install','attention','Instalare eșuată în Railway');finishProgress('BLOCKED');}
         else progressStep('result','active','Se verifică aplicația și rezultatul');
         const complete=report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED'&&report.api==='MATCHES_DECLARED_BASELINE_UNVERIFIED'&&report.health==='SCOPED_CHECKS_VERIFIED'&&report.authenticatedSmoke==='VERIFIED'&&['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance);
-        if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(localEnded||revision!==generation)return;if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){progressObserved();progressStep('result','done','Verificat și înregistrat în jurnal');finishProgress('SUCCESS');const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();await loadChoices(context.id,false,true);return;}}
+        if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(!current())return;if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){progressObserved();progressStep('result','done','Verificat și înregistrat în jurnal');finishProgress('SUCCESS');if(devtest)oneLocked=false;const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();if(!devtest||target.value===context.id)await loadChoices(context.id,false,true);return;}}
+        if(devtest&&report.providerDisposition==='PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED'&&
+            report.baselineProvenance==='PROVIDER_CORROBORATED'&&report.publicSmokeVerified===true){
+          const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);
+          if(!current())return;
+          if(audit?.state==='RECONCILED_FAILURE'&&audit.authorizedToDeploy===false){
+            oneLocked=false;progressStep('result','done','Eșec verificat și înregistrat');
+            oneMessage('Railway a confirmat eșecul instalării. Versiunea Web anterioară și API-ul sunt active.');
+            await loadRecovery();return;
+          }
+        }
+        const credentialsRequired=['SESSION_CREDENTIALS_REQUIRED','SESSION_CREDENTIALS_REJECTED'].includes(report.appSessionDiagnostic);
+        if(credentialsRequired)return showReconcile(context,'Configurează utilizatorul și PIN-ul pentru această instanță din Conexiuni și acces.',resultDetails(report,context.id));
+        if(devtest&&(report.appAuthRetryable===true||report.webVerificationRetryable===true)){
+          await waitForEvidence('Verificarea aplicației este temporar indisponibilă. Urmărirea continuă.');
+          continue;
+        }
         return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul sau verificările post-instalare sunt neconcludente.',resultDetails(report,context.id));
       }
-      showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
+      if(current())showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
     }catch(error){if(localEnded||revision!==generation)return;const message=Object.prototype.hasOwnProperty.call(resultErrors,error?.message)?resultErrors[error.message]:'Rezultatul nu a putut fi verificat. Verifică sesiunea Railway și reia verificarea.';showReconcile(context,'RECONCILIATION_REQUIRED — '+message);}
   }
   const apiRecoveryErrors={

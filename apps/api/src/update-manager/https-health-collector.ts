@@ -1,8 +1,9 @@
 /** Read-only, allowlisted HTTPS. Never grants deployment authorization. */
+import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
-import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget, type WebOnlyTargetId } from "./approved-read-only-targets";
 import { assessHealthObservation } from "./health-observation";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 
@@ -150,6 +151,14 @@ function tokenIdentity(value: unknown): { token: string; userId: string } | null
     return { token: value, userId };
   } catch { return null; }
 }
+function normalizeCredentials(value: unknown): DevtestCredentials | null {
+  if (!value || typeof value !== "object") return null;
+  const { username, pin } = value as Partial<DevtestCredentials>;
+  if (typeof username !== "string" || typeof pin !== "string" || username.length < 3 || username.length > 50 ||
+      !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username.toLowerCase()) || !/^\d{4}$/.test(pin)) return null;
+  return { username: username.toLowerCase(), pin };
+}
+
 /** Fixed DevTest login contract; a trusted caller may protect a renewable cookie. */
 export function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
   return authenticateApplication(credentials, signal, persistCookie, targetId, 'PROBE_RENEWABLE');
@@ -158,8 +167,8 @@ export function authenticateDevtestApplication(credentials: DevtestCredentials, 
 async function authenticateApplication(credentials: DevtestCredentials, signal: AbortSignal | undefined, persistCookie: ((cookie: string) => Promise<void>) | undefined, targetId: "development-test" | "client-production" | "commercial", profile: 'PROBE_RENEWABLE' | 'CLIENT_IPHONE_NORMAL_LOGIN' | 'COMMERCIAL_IPHONE_NORMAL_LOGIN'): Promise<DevtestAppSession> {
   if(targetId==='commercial'&&(profile!=='COMMERCIAL_IPHONE_NORMAL_LOGIN'||persistCookie))throw Error('APPLICATION_AUTH_UNAVAILABLE');
   if (profile === 'CLIENT_IPHONE_NORMAL_LOGIN' && (targetId !== 'client-production' || persistCookie)) throw Error('APPLICATION_AUTH_UNAVAILABLE');
-  const username = credentials.username.toLowerCase();
-  if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw authFailure('LOGIN', null, signal?.aborted ? 'CANCELLED' : 'CREDENTIAL_FORMAT_INVALID');
+  const normalized = normalizeCredentials(credentials);
+  if (!normalized || signal?.aborted) throw authFailure('LOGIN', null, signal?.aborted ? 'CANCELLED' : 'CREDENTIAL_FORMAT_INVALID');
   const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal, targetId);
   let refreshCookie: string | undefined;
   const dispose = async () => {
@@ -179,7 +188,7 @@ async function authenticateApplication(credentials: DevtestCredentials, signal: 
       renewable = probe.status === 401 && probeBody?.error === "auth_invalid";
       if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_MODE_UNVERIFIED');
     }
-    const login = await authPost('LOGIN', () => post("/api/v1/auth/login", JSON.stringify({ username, pin: credentials.pin }), renewable), signal);
+    const login = await authPost('LOGIN', () => post("/api/v1/auth/login", JSON.stringify(normalized), renewable), signal);
     refreshCookie = login.refreshCookie;
     if (![200,201].includes(login.status)) throw authHttpFailure('LOGIN', login);
     const value = checkedAuthJson(login, 'LOGIN'), principal = value.principal as Record<string, unknown> | undefined, identity = tokenIdentity(value.accessToken);
@@ -229,7 +238,9 @@ export async function persistentDevtestApplicationSession(vault: ViewerCredentia
         await vault.markPending(pending);
         diagnostic = "SESSION_AUTH_UNAVAILABLE";
         const result = await authPost('REFRESH', () => postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal, targetId), signal);
-        if (result.status !== 401) {
+        const disabled = result.status === 404 && authJson(result)?.error === "renewable_sessions_unavailable" &&
+          /\bno-store\b/i.test(result.cacheControl ?? "");
+        if (result.status !== 401 && !disabled) {
           if (result.status !== 200) throw authHttpFailure('REFRESH', result);
           if (!/\bno-store\b/i.test(result.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', result.status, 'REFRESH_NO_STORE_MISSING');
           const identity = tokenIdentity(checkedAuthJson(result, 'REFRESH').accessToken);
@@ -289,12 +300,110 @@ export async function revokePersistentDevtestApplicationSession(vault: ViewerCre
   } catch { return "UNKNOWN"; }
 }
 
-type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_TLS"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
+function tokenExpiry(token: string): number {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"));
+    return Number.isSafeInteger(claims?.exp) ? claims.exp * 1000 : 0;
+  } catch { return 0; }
+}
+
+const savedLoginPrefix = "app-login-v1:";
+const rejectedLogin = savedLoginPrefix + "rejected";
+
+function savedCredentials(value: string | null) {
+  if (value === null || value === rejectedLogin) return null;
+  if (!value.startsWith(savedLoginPrefix)) throw Error("APPLICATION_LOGIN_VAULT_UNAVAILABLE");
+  try {
+    const encoded = value.slice(savedLoginPrefix.length);
+    const decoded = Buffer.from(encoded, "base64url");
+    const result = normalizeCredentials(JSON.parse(decoded.toString("utf8")));
+    if (result && decoded.toString("base64url") === encoded) return result;
+  } catch { /* Corrupt credential. */ }
+  throw Error("APPLICATION_LOGIN_VAULT_UNAVAILABLE");
+}
+
+function appSessionFailure(diagnostic: string) {
+  return Object.assign(Error("APPLICATION_AUTH_UNAVAILABLE"), { diagnostic });
+}
+
+/** Existing provider login modes, protected with the same per-purpose DPAPI vault. */
+export function createSavedApplicationAccess(
+  target: WebOnlyTargetId, login: ViewerCredentialVault, prompt: (signal?: AbortSignal) => Promise<DevtestCredentials>,
+  renewable?: ViewerCredentialVault,
+) {
+  const signIn = (credentials: DevtestCredentials, signal?: AbortSignal) =>
+    authenticateApplication(credentials, signal, undefined, target, target === "development-test"
+      ? "PROBE_RENEWABLE" : target === "client-production" ? "CLIENT_IPHONE_NORMAL_LOGIN" : "COMMERCIAL_IPHONE_NORMAL_LOGIN");
+  let ordinarySession: { binding: string; session: DevtestAppSession } | undefined;
+  return {
+    forgetSession() { ordinarySession = undefined; },
+    async status() {
+      const stored = await login.load();
+      return stored === rejectedLogin ? "REJECTED" as const : savedCredentials(stored) ? "SAVED" as const : "NOT_CONFIGURED" as const;
+    },
+    acquire(signal?: AbortSignal) {
+      return login.withLock(async () => {
+        let missing: "SESSION_CREDENTIALS_REQUIRED" | "SESSION_CREDENTIALS_REJECTED" | undefined;
+        const credentials = async () => {
+          const stored = await login.load();
+          const saved = savedCredentials(stored);
+          if (saved) return saved;
+          missing = stored === rejectedLogin ? "SESSION_CREDENTIALS_REJECTED" : "SESSION_CREDENTIALS_REQUIRED";
+          throw appSessionFailure(missing);
+        };
+        try {
+          if (signal?.aborted) throw appSessionFailure("SESSION_CANCELLED");
+          if (renewable && target === "development-test")
+            return await persistentDevtestApplicationSession(renewable, credentials, signal);
+          const saved = await credentials();
+          const binding = createHash("sha256").update(JSON.stringify(saved)).digest("hex");
+          if (ordinarySession?.binding === binding && tokenExpiry(ordinarySession.session.token) > Date.now())
+            return ordinarySession.session;
+          const session = await signIn(saved, signal);
+          ordinarySession = { binding, session };
+          return session;
+        } catch (error) {
+          if (missing) throw appSessionFailure(missing);
+          const diagnostic = applicationAuthDiagnostic(error);
+          if (diagnostic?.phase === "LOGIN" && diagnostic.httpStatus === 401 &&
+              diagnostic.code === "HTTP_AUTH_REJECTED") {
+            await login.save(rejectedLogin);
+            throw appSessionFailure("SESSION_CREDENTIALS_REJECTED");
+          }
+          throw error;
+        }
+      });
+    },
+    replace(signal?: AbortSignal) {
+      return login.withLock(async () => {
+        const credentials = normalizeCredentials(await prompt(signal));
+        if (!credentials || signal?.aborted) throw Error("APPLICATION_LOGIN_NOT_SAVED");
+        const verified = await signIn(credentials, signal);
+        try {
+          const smoke = await collectAuthenticatedWebSmoke(target, verified);
+          if (smoke.status !== "AUTHENTICATED_SMOKE_OK" || signal?.aborted) throw Error("APPLICATION_LOGIN_NOT_VERIFIED");
+          if (renewable) await renewable.withLock(() => renewable.clear());
+          await login.save(savedLoginPrefix + Buffer.from(JSON.stringify(credentials)).toString("base64url"));
+          ordinarySession = undefined;
+        } finally { await verified.dispose?.(); }
+      });
+    },
+    remove() {
+      return login.withLock(async () => {
+        if (renewable) await renewable.withLock(() => renewable.clear());
+        await login.clear();
+        ordinarySession = undefined;
+      });
+    },
+  };
+}
+
+type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; retryable?: true; source: "FIXED_HTTPS_TLS"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
 const webSmokeProofs = new WeakSet<object>();
 export const isTrustedDevtestWebSmoke = (value: unknown): value is WebSmoke => !!value && typeof value === "object" && webSmokeProofs.has(value);
 export const isTrustedWebOnlySmoke = isTrustedDevtestWebSmoke;
 
-type AuthenticatedSmoke = Readonly<{ status: "AUTHENTICATED_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_APP_SESSION"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
+type AuthenticatedSmoke = Readonly<{ status: "AUTHENTICATED_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; authenticationRejected?: true; retryable?: true; source: "FIXED_HTTPS_APP_SESSION"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
 const authenticatedSmokeProofs = new WeakSet<object>();
 export const isTrustedAuthenticatedWebSmoke = (value: unknown): value is AuthenticatedSmoke => !!value && typeof value === "object" && authenticatedSmokeProofs.has(value);
 
@@ -324,14 +433,19 @@ export async function collectAuthenticatedWebSmoke(targetId: unknown, credential
   try {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("TIMEOUT")); }, TIMEOUT_MS); });
     const raw = await Promise.race([read(HOSTS[fixed.id]!.web, "/api/v1/me", controller.signal, false, credential.token), timeout]);
-    if ([401, 403].includes(raw.status) || raw.status >= 500) return result("BLOCKED");
+    if (raw.status === 401) return Object.freeze({ ...result("BLOCKED"), authenticationRejected: true });
+    if (raw.status === 429 || raw.status >= 500) return Object.freeze({ ...result("BLOCKED"), retryable: true });
+    if (raw.status === 403) return result("BLOCKED");
     if (raw.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(raw.contentType)) return result("UNKNOWN");
     let principal: unknown; try { principal = JSON.parse(raw.body); } catch { return result("UNKNOWN"); }
     if (!principal || typeof principal !== "object" || Array.isArray(principal)) return result("UNKNOWN");
     const data = principal as Record<string, unknown>;
     if (data.userId !== credential.userId || typeof data.displayName !== "string" || !Array.isArray(data.roles) || !data.roles.length || !data.roles.every(value => typeof value === "string") || !Array.isArray(data.locationIds) || Date.now() >= started + 30000) return result("UNKNOWN");
     const proof = result("AUTHENTICATED_SMOKE_OK"); authenticatedSmokeProofs.add(proof); return proof;
-  } catch { return result("UNKNOWN"); }
+  } catch (error) {
+    return error instanceof Error && ["TIMEOUT", "NETWORK"].includes(error.message)
+      ? Object.freeze({ ...result("UNKNOWN"), retryable: true }) : result("UNKNOWN");
+  }
   finally { if (timer) clearTimeout(timer); controller.abort(); }
 }
 
@@ -345,15 +459,20 @@ export async function collectWebOnlySmoke(targetId: unknown): Promise<WebSmoke> 
   try {
     const timeout = new Promise<never>((_, reject) => { timer=setTimeout(()=>{controller.abort();reject(new Error("TIMEOUT"));}, TIMEOUT_MS); });
     const page = await Promise.race([read(host,"/",controller.signal),timeout]);
-    if (page.status === 403 || page.status === 401 || page.status >= 500) return result("BLOCKED");
+    if (page.status === 429 || page.status >= 500) return Object.freeze({ ...result("BLOCKED"), retryable: true });
+    if (page.status === 403 || page.status === 401) return result("BLOCKED");
     if (page.status !== 200 || !/^text\/html(?:\s*;.*)?$/i.test(page.contentType) || !/<html(?:\s|>)/i.test(page.body) || !/<div\b[^>]*\bid\s*=\s*(["'])root\1/i.test(page.body)) return result("UNKNOWN");
     const matches = [...page.body.matchAll(/<script\b[^>]*\bsrc\s*=\s*(["'])([^"']+)\1[^>]*>/gi)];
     if (matches.length !== 1 || !/^\/assets\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}\.js$/.test(matches[0]![2]!) || matches[0]![2]!.includes("..")) return result("UNKNOWN");
     const asset = await Promise.race([read(host,matches[0]![2]!,controller.signal,true),timeout]);
-    if (asset.status === 403 || asset.status === 401 || asset.status >= 500) return result("BLOCKED");
+    if (asset.status === 429 || asset.status >= 500) return Object.freeze({ ...result("BLOCKED"), retryable: true });
+    if (asset.status === 403 || asset.status === 401) return result("BLOCKED");
     if (![200,206].includes(asset.status) || !/^(?:application|text)\/(?:javascript|ecmascript)(?:\s*;.*)?$/i.test(asset.contentType) || !asset.body.trim() || /^\s*(?:<!doctype|<html)/i.test(asset.body) || Date.now() >= started+30000) return result("UNKNOWN");
     const proof=result("PUBLIC_WEB_SMOKE_OK"); webSmokeProofs.add(proof); return proof;
-  } catch { return result("UNKNOWN"); }
+  } catch (error) {
+    return error instanceof Error && ["TIMEOUT", "NETWORK"].includes(error.message)
+      ? Object.freeze({ ...result("UNKNOWN"), retryable: true }) : result("UNKNOWN");
+  }
   finally { if (timer) clearTimeout(timer); controller.abort(); }
 }
 export function collectDevtestWebSmoke() { return collectWebOnlySmoke("development-test"); }

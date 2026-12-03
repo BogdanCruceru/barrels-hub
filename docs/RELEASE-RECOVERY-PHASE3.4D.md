@@ -2,6 +2,8 @@
 
 Referință Update Manager `d6b311ef7fd22e49248a29316e3ece2b7dfc6484`. Candidatul local pregătește autorizarea unui singur pilot Development/Test Web-only, CSS pasiv. Configurația pilotului lipsește implicit și din pachet. Review-ul independent și calificarea operațională rămân deschise.
 
+Pilotul real CSS Development/Test a fost consemnat la 3 decembrie 2026 și a ajuns la `VERIFIED_SUCCESS`. Secțiunile de mai jos păstrează contextul istoric al pregătirii și baseline-ul anterior. [Dovezile pilotului și lucrările UX rămase](RELEASE-ROLLBACK.md#developmenttest-dynamic-css-pilot-2026-12-03)
+
 ## Proveniența baseline-ului
 
 Citirea Railway din 2 decembrie 2026 a identificat Web activ `6ae21fb154db5c7036dc28fcc461cc0152683ed1`, deployment `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429`, creat la 1 decembrie 2026, 00:02:59 ora Bucureștiului. API activ este `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`, deployment `fbe6244f-9cad-4f43-b777-bb4d0cefab35`. Pe Web, Railway raportează motivul `deploy`, commitul exact activ, eticheta de branch `codex/task-ux-chat` și configurarea sursei la head-ul distinct `18c7989aa0ea7b401a2a796eae994f62f35327e5`. Istoricul de release și ref-ul GitHub `codex/devtest-compact-chat-6ae21fb` identifică sursa release-ului Web fixat explicit. Eticheta Railway descrie branch-ul asociat serviciului și nu atestă un checkout al head-ului său. [Raportul istoric](release-recovery-phase1/compact-chat-devtest.md)

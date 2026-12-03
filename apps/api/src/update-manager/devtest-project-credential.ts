@@ -53,11 +53,11 @@ async function validateProjectCredentialFor(target: typeof devtestTarget, creden
   });
 }
 
-export async function requireValidDevtestProjectCredential(credential: string, signal?: AbortSignal, validate: Validator = validateDevtestProjectCredential): Promise<void> {
+export async function requireValidDevtestProjectCredential(credential: string, signal?: AbortSignal, validate: Validator = validateDevtestProjectCredential, validationUnavailable = "CREDENTIAL_UNAVAILABLE"): Promise<void> {
   if (!validFormat(credential) || signal?.aborted) throw Error("CREDENTIAL_UNAVAILABLE");
   const result = await validate(credential, signal);
   if (signal?.aborted) throw Error("CREDENTIAL_CANCELLED");
-  if (result !== "VALID") throw Error(result === "REJECTED" ? "CREDENTIAL_REJECTED" : result === "WRONG_TARGET" ? "CREDENTIAL_WRONG_TARGET" : "CREDENTIAL_UNAVAILABLE");
+  if (result !== "VALID") throw Error(result === "REJECTED" ? "CREDENTIAL_REJECTED" : result === "WRONG_TARGET" ? "CREDENTIAL_WRONG_TARGET" : validationUnavailable);
 }
 
 /** The saved project credential is independent of both OAuth and app sessions. */
@@ -81,7 +81,8 @@ export function createDevtestProjectCredentialControl(vault: ViewerCredentialVau
     if (!saved) { if (allowFirstSetup) return enter(signal); throw Error("CREDENTIAL_UNAVAILABLE"); }
     // Replacing a rejected credential is an explicit action, so it always
     // invalidates an existing confirmation instead of changing it underneath.
-    await requireValidDevtestProjectCredential(saved, signal, validate);
+    await requireValidDevtestProjectCredential(saved, signal, validate,
+      allowFirstSetup ? "CREDENTIAL_UNAVAILABLE" : "CREDENTIAL_VALIDATION_UNAVAILABLE");
     return saved;
   });
   return Object.freeze({

@@ -16,6 +16,7 @@ Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first as the maste
 - Do not perform destructive database work without impact inspection, a verified backup, a reviewed rollback/recovery plan and target-specific authorization. A code rollback is not a database rollback.
 - Use isolated branches, focused tests, relevant regression checks and review before promotion. A feature reaches a customer only through explicitly authorized promotion/deployment to that instance; check automatic deployment triggers before pushing.
 - For update distribution, recommend Update Manager first when the exact instance and change are supported and eligible. Follow the [standard distribution workflow](docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow); retain exact-target approval, evidence, recovery and reconciliation gates. Unsupported categories or instances remain blocked, not automatically eligible for manual deployment.
+- Follow the [persistent Update Manager credentials policy](docs/RELEASE-ROLLBACK.md#persistent-update-manager-credentials) for every instance and flow.
 - Never expose secrets in source, documentation, logs, tool output or conversation. Keep credentials and backups outside the repository; do not copy live data into commercial/demo instances.
 
 ## Efficient working protocol — 2026-10-03

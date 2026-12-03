@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
-import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
+import { createSavedApplicationAccess, persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, collectCommercialIphoneRouteHealth, isTrustedCommercialIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession, requestCommercialIphoneApplicationSession } from './https-health-collector';
 
@@ -195,6 +195,83 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     mocks.request.mockClear();answerAuth([{status:401,body:'{"error":"auth_invalid"}',cacheControl:'public'}]);
     await expect(authenticateDevtestApplication({username:'synthetic.operator',pin:'2468'})).rejects.toThrow('APPLICATION_AUTH_UNAVAILABLE');expect(mocks.request).toHaveBeenCalledTimes(1);
   });
+  const me = { status: 200, body: JSON.stringify({ userId: authUser, displayName: "Synthetic", roles: ["STAFF"], locationIds: [] }) };
+
+  it("renews and later reconnects DevTest after expiry using the saved login without a second prompt", async () => {
+    const login = memoryVault(), session = memoryVault(), prompt = vi.fn(provider);
+    const build = () => createSavedApplicationAccess("development-test", login.vault, prompt, session.vault);
+    answerAuth([probe, { status: 200, body: authBody, cookie: authCookie }, me, { status: 204, body: "" }]);
+    await build().replace();
+    expect(await build().status()).toBe("SAVED");
+    // Install a session from the preceding authenticated operation as the real launcher would.
+    await session.vault.save("devtest-v1:ready:__Host-barrels_refresh=rt1.k1.PREVIOUS");
+    const sequence = [
+      { status: 200, body: JSON.stringify({ accessToken: authToken }), cookie: authCookie },
+      probe, probe, { status: 200, body: authBody, cookie: authCookie },
+    ];
+    answerAuth(sequence);
+    expect(await build().acquire()).toMatchObject({ userId: authUser });
+    expect(await build().acquire()).toMatchObject({ userId: authUser });
+    expect(sequence).toEqual([]);
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(session.stored()).toBe("devtest-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC");
+    await build().remove();
+    expect(await build().status()).toBe("NOT_CONFIGURED");
+    expect(session.stored()).toBeNull();
+    await expect(build().acquire()).rejects.toMatchObject({ diagnostic: "SESSION_CREDENTIALS_REQUIRED" });
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["client-production", "romantic-respect-production-2bb8.up.railway.app"],
+    ["commercial", "report-track-web-production.up.railway.app"],
+  ] as const)("reuses the saved %s login after restart and suppresses repeated rejected PIN attempts", async (target, hostname) => {
+    const login = memoryVault(), prompt = vi.fn(provider);
+    const build = () => createSavedApplicationAccess(target, login.vault, prompt);
+    const answers = [{ status: 200, body: authBody }, me, { status: 200, body: authBody }, probe];
+    answerAuth(answers);
+    await build().replace();
+    expect(await build().acquire()).toMatchObject({ userId: authUser });
+    await expect(build().acquire()).rejects.toMatchObject({ diagnostic: "SESSION_CREDENTIALS_REJECTED" });
+    expect(await build().status()).toBe("REJECTED");
+    await expect(build().acquire()).rejects.toMatchObject({ diagnostic: "SESSION_CREDENTIALS_REJECTED" });
+    expect(answers).toEqual([]);
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(mocks.request.mock.calls.map(call=>[call[0].hostname,call[0].path])).toEqual([
+      [hostname,"/api/v1/auth/login"],[hostname,"/api/v1/me"],
+      [hostname,"/api/v1/auth/login"],[hostname,"/api/v1/auth/login"],
+    ]);
+  });
+
+  it("uses the existing ordinary bearer until its provider expiry, then reconnects silently", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const login = memoryVault(), prompt = vi.fn(provider), now = Date.now();
+    const token = `e30.${Buffer.from(JSON.stringify({ sub: authUser, exp: Math.floor(now/1000)+60 })).toString("base64url")}.c2ln`;
+    const signed = { status: 200, body: JSON.stringify({ accessToken: token, principal: { userId: authUser } }) };
+    const responses = [signed, me, signed, signed];
+    answerAuth(responses);
+    const access = createSavedApplicationAccess("client-production", login.vault, prompt);
+    await access.replace();
+    await access.acquire();
+    await access.acquire();
+    expect(responses).toHaveLength(1);
+    vi.setSystemTime(now + 61_000);
+    await access.acquire();
+    expect(responses).toHaveLength(0);
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a valid saved login when a replacement fails authenticated /me", async () => {
+    const login = memoryVault(), prompt = vi.fn(provider);
+    const access = createSavedApplicationAccess("commercial", login.vault, prompt);
+    answerAuth([{ status: 200, body: authBody }, me]);
+    await access.replace();
+    const previous = login.stored();
+    answerAuth([{ status: 200, body: authBody }, { status: 403, body: "" }]);
+    await expect(access.replace()).rejects.toThrow("APPLICATION_LOGIN_NOT_VERIFIED");
+    expect(login.stored()).toBe(previous);
+  });
+
   it('stores a renewable DevTest session and rotates it after a synthetic restart without retaining the PIN',async()=>{
     const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({sub:userId})).toString('base64url')}.c2ln`,memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
     const cookie=(value:string)=>`__Host-barrels_refresh=${value}; Path=/; HttpOnly; Secure; SameSite=Lax`;

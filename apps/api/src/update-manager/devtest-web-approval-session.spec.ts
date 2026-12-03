@@ -8,7 +8,7 @@ import { chromium } from "playwright-core";
 import { APPROVED_READ_ONLY_TARGETS, devtestCssCatalogRef, devtestCssCatalogSelection } from "./approved-read-only-targets";
 import { readDevtestCatalogPilot } from "./devtest-catalog-pilot";
 import { releaseDigest } from "./release-manifest";
-import { createLocalStatusServer } from "./local-status-server";
+import { createLocalStatusServer, type LiveOptions } from "./local-status-server";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
@@ -45,7 +45,7 @@ const servers:ReturnType<typeof createLocalStatusServer>[]=[],pass="synthetic-lo
 const dirs:string[]=[];
 afterEach(async()=>{fixture.credentialRelease?.();fixture.railwayRelease?.();fixture.credentialRelease=null;fixture.railwayRelease=null;await Promise.all(servers.splice(0).map(server=>new Promise<void>(done=>server.close(()=>done()))));vi.useRealTimers();for(const dir of dirs.splice(0))if(dir.startsWith(resolve(process.cwd())+sep+'.web-approval-session-')||dir.startsWith(resolve(tmpdir())+sep+'barrels-catalog-lab-'))rmSync(dir,{recursive:true,force:true})});
 
-async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-journal" | "pilot" | "project", html = "synthetic", configurePilot?: (config: Record<string, unknown>) => void, reuseProjectFile?: string, bootstrap = true){
+async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-journal" | "pilot" | "project", html = "synthetic", configurePilot?: (config: Record<string, unknown>) => void, reuseProjectFile?: string, bootstrap = true, configureLive?: (options: LiveOptions) => void){
   const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!,now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+25000).toISOString(),candidate="a".repeat(40);
   fixture.projectReads=0;fixture.projectCredentialFailure='';fixture.projectSettingFailure=false;fixture.projectOutcomeUnknown=false;fixture.projectSaved=null;
   fixture.connected=true;fixture.storeCalls=0;fixture.githubReads=0;fixture.railwayReads=0;fixture.healthReads=0;fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.appSessionFailure='';fixture.trustRecovery=true;fixture.history=null;fixture.smoke=null;fixture.authSmoke=null;fixture.credentialWait=null;fixture.credentialRelease=null;fixture.railwayWait=null;fixture.railwayRelease=null;
@@ -140,6 +140,7 @@ async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-
     ? { enabled: true, catalogPilot: readDevtestCatalogPilot(JSON.stringify(config)), projectCredentialCheck: async () => {} }
     : catalogMode === "read-only" ? { enabled: true, projectCredentialCheck: async () => { throw Error("LIVE_TRANSPORT_FORBIDDEN"); } } :
     live || catalogMode ? { enabled: true, fake, postSmoke: async () => fixture.authSmoke } : undefined;
+  if (options) configureLive?.(options);
   const password = catalogMode === "project" ? "A".repeat(43) : pass;
   const server=createLocalStatusServer(password,html,undefined,oauth,catalogMode === "project" ? { strong: true } : undefined,getStore,readPending,credentials,options,
     undefined,catalogEnabled ? catalog : undefined);
@@ -244,6 +245,99 @@ describe("DevTest Web with a durable confirmation", () => {
     expect(readDevtestPendingOperations(s.file).operations).toHaveLength(0);
     expect(s.sends).toHaveLength(1);
   });
+
+  it("manages only the application credential of the selected instance on the protected local route", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const createAccess = () => ({
+      status: vi.fn(async () => "SAVED" as const), forgetSession: vi.fn(),
+      replace: vi.fn(async () => {}), remove: vi.fn(async () => {}), acquire: vi.fn(),
+    });
+    const devtest = createAccess(), client = createAccess(), commercial = createAccess();
+    const s = await setup(false, "project", undefined, undefined, undefined, true, live => {
+      live.appAccess = devtest;
+      live.client = { enabled: true, appAccess: client };
+      live.commercial = { enabled: true, appAccess: commercial };
+    });
+    vi.setSystemTime(s.now + 75*60_000);
+    const status = await s.get("/client-app-session/status");
+    expect(JSON.parse(status.body)).toMatchObject({ state: "SAVED", savedLoginAvailable: true, authorizedToDeploy: false });
+    expect((await s.send("/commercial-app-session/replace","POST",{...s.postHeaders,origin:"http://example.invalid"})).status).toBe(403);
+    expect((await s.post("/commercial-app-session/replace")).status).toBe(200);
+    expect((await s.post("/client-app-session/remove")).status).toBe(200);
+    expect(commercial.replace).toHaveBeenCalledOnce();
+    expect(client.remove).toHaveBeenCalledOnce();
+    expect(devtest.replace).not.toHaveBeenCalled();
+    expect(devtest.remove).not.toHaveBeenCalled();
+    expect(s.sends).toHaveLength(0);
+  });
+
+  it("resumes a journaled Railway deployment after a server restart and verifies it after more than 60 observations", async () => {
+    const current = await setup(false, "project"), baseline = { ...fixture.railway.services.web };
+    const { reviewId } = await review(current);
+    const sent = JSON.parse((await postReview(current, reviewId)).body);
+    expect(sent).toMatchObject({ state: "DISPATCH_RECORDED" });
+    const [operation] = readDevtestPendingOperations(current.file).operations;
+    expect(operation).toMatchObject({ id: sent.operationId, providerDeploymentId: expect.any(String) });
+    const historical = { id: baseline.id, sha: baseline.sha, status: "SUCCESS", createdAt: new Date(current.now-1000).toISOString() };
+    const setHistory = (deployment?: { id: string; sha: string; status: string; createdAt: string }, active = false) => {
+      const observedAt = new Date().toISOString();
+      fixture.railway.observedAt = observedAt;
+      if (active && deployment) Object.assign(fixture.railway.services.web, { id: deployment.id, sha: deployment.sha });
+      fixture.history = { targetId: "development-test", projectId: fixture.railway.projectId,
+        environmentId: fixture.railway.environmentId, serviceId: baseline.serviceId, source: "RAILWAY_PROJECT_TOKEN",
+        provenance: "VERIFIED", observedAt, authorizedToDeploy: false, historyCoverage: "ORDERED_PREFIX",
+        current: active ? deployment : historical,
+        recent: deployment ? [deployment, { ...historical, status: active ? "REMOVED" : "SUCCESS" }] : [historical] };
+      const expiresAt = new Date(Date.now()+30_000).toISOString();
+      fixture.smoke = { targetId: "development-test", source: "FIXED_HTTPS_TLS", status: "PUBLIC_WEB_SMOKE_OK", observedAt, expiresAt, authorizedToDeploy: false };
+      fixture.authSmoke = { targetId: "development-test", source: "FIXED_HTTPS_APP_SESSION", status: "AUTHENTICATED_SMOKE_OK", observedAt, expiresAt, authorizedToDeploy: false };
+    };
+    setHistory();
+    const beforeIndexing = await current.get("/web-only-result?id=" + operation!.id);
+    expect(beforeIndexing.status, beforeIndexing.body).toBe(200);
+    expect(JSON.parse(beforeIndexing.body)).toMatchObject({ awaitingProviderReceipt: true, health: "UNKNOWN" });
+    expect(fixture.appSmokeReads).toBe(0);
+    expect(current.sends).toHaveLength(1);
+    await new Promise<void>(done => current.server.close(() => done()));
+
+    const next = await setup(false, "project", readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8"), undefined, current.file, false);
+    const origin = "http://" + next.host;
+    const browser = await chromium.launch({ executablePath: resolve("C:/Program Files/Google/Chrome/Application/chrome.exe"),
+      chromiumSandbox: true, headless: true, timeout: 15_000 });
+    try {
+      const receipt = { id: operation!.providerDeploymentId!, sha: next.candidate, status: "BUILDING",
+        createdAt: operation!.dispatchAt! };
+      let reads = 0;
+      const posts: string[] = [];
+      const context = await browser.newContext({ httpCredentials: { username: "operator", password: next.password, origin }, serviceWorkers: "block" });
+      await context.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (route.request().method() === "POST") posts.push(url.pathname);
+        if (url.pathname === "/web-only-result") {
+          expect(url.searchParams.get("id")).toBe(operation!.id);
+          reads++;
+          if (reads === 2) return route.fulfill({ status: 503, body: "RECONCILIATION_UNAVAILABLE" });
+          setHistory(reads > 65 ? { ...receipt, status: "SUCCESS" } : receipt, reads > 65);
+        }
+        await route.continue();
+      });
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        const original = window.setTimeout.bind(window);
+        Object.defineProperty(window,"setTimeout",{ value: (handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+          original(handler, delay === 5000 ? 10 : delay, ...args) });
+      });
+      await page.goto(origin + "/");
+      await page.getByText("Actualizare instalată și verificată", { exact: true }).waitFor({ timeout: 20000 });
+      expect(reads).toBeGreaterThan(65);
+      expect(posts).toEqual(["/web-only-reconcile"]);
+      expect(next.sends).toHaveLength(0);
+      expect(fixture.railwayReads).toBe(0);
+      expect(readDevtestPendingOperations(next.file, true)).toMatchObject({ operations: [],
+        confirmed: [{ scope: "WEB_ONLY", sha: next.candidate, deploymentId: receipt.id }] });
+    } finally { await browser.close(); }
+  }, 35000);
 
   function setClosureBaseline(now: number) {
     const { api, web } = fixture.railway.services;

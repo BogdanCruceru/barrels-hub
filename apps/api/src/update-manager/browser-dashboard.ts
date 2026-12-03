@@ -6,13 +6,12 @@ import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createCommercialProjectCredentialControl,requireValidCommercialProjectCredential } from './devtest-project-credential';
 import { createWindowsCommercialProjectCredentialVault } from './windows-credential-vault';
 import { requestWindowsCommercialCredentials,requestWindowsCommercialProjectToken } from './windows-devtest-prompt';
-import { requestCommercialIphoneApplicationSession } from './https-health-collector';
 import { readClientIphoneConfiguration } from "./railway-oauth-transport";
 import { CLIENT_IPHONE } from "./client-iphone-policy";
 import { createClientProjectCredentialControl, requireValidClientProjectCredential } from "./devtest-project-credential";
 import { createWindowsClientCredentialVault, createWindowsClientProjectCredentialVault } from "./windows-credential-vault";
 import { requestWindowsClientCredentials, requestWindowsClientProjectToken } from "./windows-devtest-prompt";
-import { requestClientIphoneApplicationSession, revokePersistentClientApplicationSession } from "./https-health-collector";
+import { revokePersistentClientApplicationSession } from "./https-health-collector";
 /** Local browser dashboard; provider observations and live execution have separate gates. */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -22,8 +21,8 @@ import { readLocalGitHubCatalog } from "./release-catalog-github";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
 import { createBrowserOAuth, createPersistentBrowserOAuth } from "./browser-oauth";
-import { authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession } from "./https-health-collector";
-import { createWindowsDevtestCredentialVault, createWindowsDevtestProjectCredentialVault, createWindowsViewerCredentialVault } from "./windows-credential-vault";
+import { authenticateDevtestApplication, createSavedApplicationAccess, revokePersistentDevtestApplicationSession } from "./https-health-collector";
+import { createWindowsApplicationLoginVault, createWindowsDevtestCredentialVault, createWindowsDevtestProjectCredentialVault, createWindowsViewerCredentialVault } from "./windows-credential-vault";
 import { requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken } from "./windows-devtest-prompt";
 import { createDevtestProjectCredentialControl, requireValidDevtestProjectCredential } from "./devtest-project-credential";
 
@@ -84,18 +83,26 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
   const readClientConfiguration = clientCredentials ? async () => { const credential = await clientCredentials.acquireExisting(); return readClientIphoneConfiguration(credential, undefined, 'project', { baseline: CLIENT_IPHONE.baseline, candidate: CLIENT_IPHONE.candidate }); } : undefined;
   const oauth = options?.persistentViewer ? createPersistentBrowserOAuth(createWindowsViewerCredentialVault(), readClientConfiguration,readCommercialConfiguration) : createBrowserOAuth(undefined, undefined, false, readClientConfiguration,readCommercialConfiguration);
   const vault = options?.persistentDevtestSession ? createWindowsDevtestCredentialVault() : undefined;
-  const appSession = vault ? (signal?: AbortSignal) => persistentDevtestApplicationSession(vault, requestWindowsDevtestCredentials, signal) : (signal?: AbortSignal) => requestDevtestApplicationSession(process.stdin, process.stderr, signal);
+  const devtestApp = vault ? createSavedApplicationAccess("development-test", createWindowsApplicationLoginVault("development-test"), requestWindowsDevtestCredentials, vault) : undefined;
+  const appSession = devtestApp?.acquire ?? ((signal?: AbortSignal) => requestDevtestApplicationSession(process.stdin, process.stderr, signal));
   const projectCredentials = live && options?.persistentDevtestProjectCredential ? createDevtestProjectCredentialControl(createWindowsDevtestProjectCredentialVault(), requestWindowsDevtestProjectToken) : undefined;
   const projectProvider = projectCredentials?.acquireExisting;
 
-  const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => requestClientIphoneApplicationSession(requestWindowsClientCredentials, signal) } : undefined;
-  const commercial=commercialCredentials?{enabled:true,commercialIphone:true as const,projectCredentials:commercialCredentials,projectCredentialCheck:requireValidCommercialProjectCredential,appSession:(signal?:AbortSignal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal)}:undefined;
+  const clientSession = clientCredentials ? createWindowsClientCredentialVault() : undefined;
+  const clientApp = clientCredentials ? createSavedApplicationAccess("client-production", createWindowsApplicationLoginVault("client-production"), requestWindowsClientCredentials, clientSession) : undefined;
+  const commercialApp = commercialCredentials ? createSavedApplicationAccess("commercial", createWindowsApplicationLoginVault("commercial"), requestWindowsCommercialCredentials) : undefined;
+  const client = clientCredentials && clientApp && clientSession
+    ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential,
+      appAccess: clientApp, appSession: clientApp.acquire, revokeAppSession: () => revokePersistentClientApplicationSession(clientSession) } : undefined;
+  const commercial = commercialCredentials && commercialApp
+    ? { enabled: true, commercialIphone: true as const, projectCredentials: commercialCredentials, projectCredentialCheck: requireValidCommercialProjectCredential,
+      appAccess: commercialApp, appSession: commercialApp.acquire } : undefined;
   const recovery=options?.apiRecovery??(process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT&&process.env.UPDATE_MANAGER_API_RECOVERY_SHA256?{receiptFile:process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT,receiptSha256:process.env.UPDATE_MANAGER_API_RECOVERY_SHA256}:undefined);
-  const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials?createAutomaticCommercialRuntime({
-    credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
+  const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials&&commercialApp?createAutomaticCommercialRuntime({
+    credentials:()=>commercialCredentials.acquireExisting(),appSession:commercialApp.acquire,
     recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
   const desktopPin = pin?.strong && apiRuntime && options?.apiExecutionEnabled ? { ...pin, nativeApiDesktop: true as const } : pin;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, projectProvider, { apiRuntime, enabled: live, appSession, client, commercial, ...(projectCredentials ? { devtestProjectWeb: true as const } : {}), ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, projectProvider, { apiRuntime, enabled: live, appSession, appAccess: devtestApp, client, commercial, ...(projectCredentials ? { devtestProjectWeb: true as const } : {}), ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
     createOperationalReleaseCatalog(readLocalGitHubCatalog));
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt?: number; strong?: true }, options?: BrowserDashboardOptions) {

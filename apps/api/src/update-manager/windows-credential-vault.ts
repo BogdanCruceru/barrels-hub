@@ -5,7 +5,15 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
+import type { WebOnlyTargetId } from "./approved-read-only-targets";
+
 type Protection = { protect: (value: Buffer) => Buffer; unprotect: (value: Buffer) => Buffer };
+const appLoginPurpose = {
+  "development-test": "devtest-app-login",
+  "client-production": "client-app-login",
+  commercial: "commercial-app-login",
+} as const;
+type AppLoginPurpose = (typeof appLoginPurpose)[WebOnlyTargetId];
 export type ViewerCredentialVault = { load: () => Promise<string | null>; save: (value: string) => Promise<void>; markPending: (value: string) => Promise<void>; clear: () => Promise<void>; withLock: <T>(action: () => Promise<T>) => Promise<T> };
 
 // The only plaintext transport is the private child-process pipe. No credential
@@ -25,7 +33,7 @@ const validToken = (value: string) => typeof value === "string" && value.length 
 const missing = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 
 /** Fixed-purpose vault; directory and protector are injectable only for isolated tests. */
-function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token" | "client-project-token" | "commercial-project-token" | "client-session", protection: Protection): ViewerCredentialVault {
+function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token" | "client-project-token" | "commercial-project-token" | "client-session" | AppLoginPurpose, protection: Protection): ViewerCredentialVault {
   if (!isAbsolute(base)) throw Error("VAULT_UNAVAILABLE");
   const dir = join(base, "BarrelHub", "UpdateManager", "CredentialVault"), file = join(dir, `${purpose}.dat`);
   const lockName = `\\\\.\\pipe\\barrelhub-vault-${createHash("sha256").update(base.toLowerCase() + ":" + purpose).digest("hex").slice(0, 32)}`;
@@ -93,6 +101,15 @@ function createCredentialVault(base: string, purpose: "railway-viewer" | "devtes
 export function createViewerCredentialVault(base: string, protection: Protection = windowsProtection): ViewerCredentialVault { return createCredentialVault(base, "railway-viewer", protection); }
 export function createDevtestCredentialVault(base: string, protection: Protection = windowsProtection): ViewerCredentialVault { return createCredentialVault(base, "devtest-session", protection); }
 export function createDevtestProjectCredentialVault(base: string, protection: Protection = windowsProtection): ViewerCredentialVault { return createCredentialVault(base, "devtest-project-token", protection); }
+export function createApplicationLoginVault(base: string, target: WebOnlyTargetId, protection: Protection = windowsProtection): ViewerCredentialVault {
+  if (!Object.hasOwn(appLoginPurpose, target)) throw Error("VAULT_UNAVAILABLE");
+  return createCredentialVault(base, appLoginPurpose[target], protection);
+}
+
+export function createWindowsApplicationLoginVault(target: WebOnlyTargetId): ViewerCredentialVault {
+  if (process.platform !== "win32") throw Error("VAULT_UNAVAILABLE");
+  return createApplicationLoginVault(join(homedir(), "AppData", "Local"), target);
+}
 
 /** Storage is always outside the repository and tied to the current Windows account. */
 export function createWindowsViewerCredentialVault(): ViewerCredentialVault {

@@ -50,7 +50,7 @@ $inputBox.Clear(); $form.Dispose()
 `;
 const defaultStart: Start = (file, args) => spawn(file, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }) as unknown as ChildProcessWithoutNullStreams;
 
-function requestDialog<T>(script: string, maxOutput: number, errors: { start: string; process: string; cancelled: string; timeout: string; invalid: string }, parse: (value: unknown) => T | undefined, signal?: AbortSignal, start: Start = defaultStart): Promise<T> {
+function requestDialog<T>(script: string, maxOutput: number, errors: { start: string; process: string; cancelled: string; invalid: string }, parse: (value: unknown) => T | undefined, signal?: AbortSignal, start: Start = defaultStart): Promise<T> {
   if (process.platform !== "win32" || !process.env.SystemRoot) return Promise.reject(Error(errors.start));
   if (signal?.aborted) return Promise.reject(Error(errors.cancelled));
   const executable = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), encoded = Buffer.from(script, "utf16le").toString("base64");
@@ -60,12 +60,11 @@ function requestDialog<T>(script: string, maxOutput: number, errors: { start: st
     catch { reject(Error(errors.start)); return; }
     let value = "", done = false;
     const finish = (credentials?: T, error = errors.start) => {
-      if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener("abort", abort); value = "";
+      if (done) return; done = true; signal?.removeEventListener("abort", abort); value = "";
       if (credentials !== undefined) resolve(credentials); else reject(Error(error));
     };
     const stop = (error: string) => { try { child.kill(); } catch {} finish(undefined, error); };
     const abort = () => stop(errors.cancelled);
-    const timer = setTimeout(() => stop(errors.timeout), 120000); timer.unref();
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => { value += chunk; if (value.length > maxOutput) stop(errors.invalid); });
     child.once("error", () => finish());
@@ -85,7 +84,7 @@ function requestDialog<T>(script: string, maxOutput: number, errors: { start: st
 
 /** Initial sign-in is graphical; credentials travel only through a private pipe. */
 export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: Start = defaultStart, client: boolean|'commercial' = false): Promise<Credentials> {
-  return requestDialog(client==='commercial'?appScript.replace("Conectare Development/Test","Conectare Report & Track Commercial"):client ? appScript.replace("Conectare Development/Test", "Conectare Client Production") : appScript, 4096, { start: "APPLICATION_DIALOG_START_FAILED", process: "APPLICATION_DIALOG_PROCESS_FAILED", cancelled: "APPLICATION_DIALOG_CANCELLED", timeout: "APPLICATION_DIALOG_TIMEOUT", invalid: "APPLICATION_DIALOG_INVALID_RESPONSE" }, parsed => {
+  return requestDialog(client==='commercial'?appScript.replace("Conectare Development/Test","Conectare Report & Track Commercial"):client ? appScript.replace("Conectare Development/Test", "Conectare Client Production") : appScript, 4096, { start: "APPLICATION_DIALOG_START_FAILED", process: "APPLICATION_DIALOG_PROCESS_FAILED", cancelled: "APPLICATION_DIALOG_CANCELLED", invalid: "APPLICATION_DIALOG_INVALID_RESPONSE" }, parsed => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
     const item = parsed as Record<string, unknown>;
     if (Object.keys(item).sort().join(",") !== "pin,username" || typeof item.username !== "string" || !/^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/.test(item.username) || item.username.length < 3 || item.username.length > 50 || typeof item.pin !== "string" || !/^\d{4}$/.test(item.pin)) return;
@@ -95,7 +94,7 @@ export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: St
 
 /** One-time project-token entry; the dashboard never receives the value. */
 export function requestWindowsDevtestProjectToken(signal?: AbortSignal, start: Start = defaultStart, client: boolean|'commercial' = false): Promise<string> {
-  return requestDialog(client==='commercial' ? projectScript.replaceAll("Development/Test","Report & Track Commercial").replaceAll("DevTest","Commercial") : client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", timeout: "CREDENTIAL_TIMEOUT", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
+  return requestDialog(client==='commercial' ? projectScript.replaceAll("Development/Test","Report & Track Commercial").replaceAll("DevTest","Commercial") : client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
     const item = parsed as Record<string, unknown>, credential = item.credential;
     if (Object.keys(item).join(",") !== "credential" || typeof credential !== "string" || credential.length < 1 || credential.length > 8192 || !/^[\x21-\x7e]+$/.test(credential)) return;

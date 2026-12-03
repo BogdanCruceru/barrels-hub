@@ -29,7 +29,7 @@ describe.skipIf(process.platform!=="win32")("graphical DevTest sign-in with synt
     const invalid=child(),next=requestWindowsDevtestCredentials(undefined,(()=>invalid) as never);invalid.stdout.write('{"username":"synthetic.operator","pin":"bad"}');invalid.emit('close',0);
     await expect(next).rejects.toThrow('APPLICATION_DIALOG_INVALID_RESPONSE');
   });
-  it("distinguishes startup failure, cancellation, timeout and an invalid response without exposing errors",async()=>{
+  it("distinguishes startup failure, cancellation and an invalid response without exposing errors",async()=>{
     const startFailure=requestWindowsDevtestCredentials(undefined,(()=>{throw Error('SYNTHETIC_PRIVATE_FAILURE')}) as never);
     await expect(startFailure).rejects.toThrow('APPLICATION_DIALOG_START_FAILED');
     const failedSpawn=child(),spawnError=requestWindowsDevtestCredentials(undefined,(()=>failedSpawn) as never);failedSpawn.emit('error',Error('SYNTHETIC_PRIVATE_FAILURE'));await expect(spawnError).rejects.toThrow('APPLICATION_DIALOG_START_FAILED');
@@ -37,8 +37,14 @@ describe.skipIf(process.platform!=="win32")("graphical DevTest sign-in with synt
     const cancelled=child(),closed=requestWindowsDevtestCredentials(undefined,(()=>cancelled) as never);cancelled.emit('close',0);await expect(closed).rejects.toThrow('APPLICATION_DIALOG_CANCELLED');
     const malformed=child(),invalid=requestWindowsDevtestCredentials(undefined,(()=>malformed) as never);malformed.stdout.write('not-json');malformed.emit('close',0);await expect(invalid).rejects.toThrow('APPLICATION_DIALOG_INVALID_RESPONSE');
     const oversized=child(),tooLong=requestWindowsDevtestCredentials(undefined,(()=>oversized) as never);oversized.stdout.write('x'.repeat(4097));await expect(tooLong).rejects.toThrow('APPLICATION_DIALOG_INVALID_RESPONSE');expect(oversized.kill).toHaveBeenCalledOnce();
-    vi.useFakeTimers();const stalled=child(),pending=requestWindowsDevtestCredentials(undefined,(()=>stalled) as never),timedOut=expect(pending).rejects.toThrow('APPLICATION_DIALOG_TIMEOUT');
-    await vi.advanceTimersByTimeAsync(120000);await timedOut;expect(stalled.kill).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    const stalled=child(), cancel=new AbortController(), pending=requestWindowsDevtestCredentials(cancel.signal,(()=>stalled) as never);
+    const cancelledByCaller=expect(pending).rejects.toThrow('APPLICATION_DIALOG_CANCELLED');
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(stalled.kill).not.toHaveBeenCalled();
+    cancel.abort();
+    await cancelledByCaller;
+    expect(stalled.kill).toHaveBeenCalledOnce();
   });
   it.runIf(process.env.UPDATE_MANAGER_NATIVE_DIALOG_TEST==='1').each([
     ['application',requestWindowsDevtestCredentials],

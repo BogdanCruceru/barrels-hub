@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClientCredentialVault, createClientProjectCredentialVault, createCommercialProjectCredentialVault, createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
+import { createApplicationLoginVault, createClientCredentialVault, createClientProjectCredentialVault, createCommercialProjectCredentialVault, createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
 
 const roots: string[] = [];
 const root = () => { const value=mkdtempSync(join(tmpdir(),"um-viewer-vault-test-")); roots.push(value); return value; };
@@ -55,6 +55,31 @@ describe("Windows viewer credential vault with synthetic values",()=>{
     const child=spawnSync(process.execPath,['-e',script],{input:JSON.stringify({base,expected:value,source:resolve(process.cwd(),'src/update-manager/windows-credential-vault.ts')}),encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:2048});
     expect(child.status).toBe(0);expect(child.stdout).toBe('MATCH');
   },20000);
+  it.skipIf(process.platform!=="win32")("reloads separate application logins in a fresh Windows process", async () => {
+    const base = root(), targets = ["development-test", "client-production", "commercial"] as const;
+    const values = targets.map((_, index) => "app-login-v1:" + Buffer.from(JSON.stringify({
+      username: "synthetic." + index, pin: String(2468 + index),
+    })).toString("base64url"));
+    for (const [index, target] of targets.entries()) await createApplicationLoginVault(base, target).save(values[index]!);
+    const names = ["devtest-app-login.dat", "client-app-login.dat", "commercial-app-login.dat"];
+    for (const name of names) {
+      const file = readFileSync(join(base,"BarrelHub","UpdateManager","CredentialVault",name));
+      expect(values.some(value => file.includes(Buffer.from(value)))).toBe(false);
+    }
+    const script = `const fs=require('node:fs'),ts=require('typescript'),input=JSON.parse(fs.readFileSync(0,'utf8'));
+      require.extensions['.ts']=(module,file)=>module._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,file);
+      const {createApplicationLoginVault}=require(input.source);
+      Promise.all(input.targets.map(t=>createApplicationLoginVault(input.base,t).load()))
+        .then(values=>process.stdout.write(values.every((v,i)=>v===input.values[i])?'MATCH':'MISMATCH'),()=>{process.exitCode=1;});`;
+    const child = spawnSync(process.execPath, ["-e",script], { input: JSON.stringify({base,targets,values,
+      source:resolve(process.cwd(),"src/update-manager/windows-credential-vault.ts")}), encoding:"utf8", windowsHide:true, timeout:25000 });
+    expect(child.status).toBe(0);
+    expect(child.stdout).toBe("MATCH");
+    await createApplicationLoginVault(base,"client-production").clear();
+    expect(await createApplicationLoginVault(base,"client-production").load()).toBeNull();
+    expect(await createApplicationLoginVault(base,"development-test").load()).toBe(values[0]);
+    expect(await createApplicationLoginVault(base,"commercial").load()).toBe(values[2]);
+  }, 40000);
   it.skipIf(process.platform!=="win32")('excludes concurrent users of the same local viewer vault',async()=>{
     const base=root(),first=createViewerCredentialVault(base),second=createViewerCredentialVault(base);let release!:()=>void,started!:()=>void;
     const acquired=new Promise<void>(resolve=>{started=resolve}),holding=first.withLock(async()=>{started();await new Promise<void>(resolve=>{release=resolve})});

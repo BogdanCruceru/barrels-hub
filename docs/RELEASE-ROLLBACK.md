@@ -21,7 +21,16 @@ Product Owner policy, 2026-11-14: use Update Manager as the preferred distributi
 
 For unsupported targets or changes, keep the operation blocked until the relevant policy, compatibility and recovery evidence exist. Any alternative live procedure requires its own exact-target authorization and must not silently bypass Update Manager's applicable safeguards.
 
-### Development/Test Web-only desktop candidate
+### Persistent Update Manager credentials
+
+Permanent Product Owner requirement, 2026-12-03. This applies to every Update Manager flow for Development/Test, Client Production and Report & Track Commercial.
+
+- Persist every required credential in the existing Windows DPAPI vault, protected for the current Windows user. Isolate entries by instance, provider and purpose, and validate the approved target before use. This includes application usernames and PINs, provider tokens and renewable session material required by the supported flows. Keep credentials out of the browser, journal, logs and repository.
+- Reuse saved credentials automatically after closing Update Manager or restarting Windows. Reuse an existing valid session first. If it expires, automatically renew it or sign in again using saved credentials where the provider allows it. Honor provider expiry, revocation and mandatory interactive authentication. Keep the existing protection against replaying a refresh token after an uncertain rotation. Prompt only at initial configuration, when the saved credential is missing or invalid, or when the provider requires interaction. Apply only provider expiry and technical communication timeouts.
+- In **Conexiuni și acces**, show status and provide controls to update or remove saved credentials for the selected instance. Use the existing masked input and validation before replacement. Removal clears the applicable local credential and stops automatic use. Provider-side revocation follows its own explicit control.
+- Preserve exact-target authorization, the functional authenticated check, deployment duplicate prevention, reconciliation and separate rollback approval. Use the existing local vault, session and UI mechanisms.
+
+### Development/Test Web-only Desktop workflow
 
 For the isolated Development/Test Web-only candidate, use the standard graphical launcher and select an eligible offer. The backend loads the existing Windows DPAPI Project Token without an OAuth consent flow. Each review validates the exact environment and the complete read scope (active Web and API, native configuration, rendered Dockerfile selection, staged changes and Web rollback history). Missing or conflicting results stop the operation. GitHub catalog manifests and the approved passive CSS, exact-source, compatibility and recovery checks still apply.
 
@@ -37,7 +46,27 @@ The dialog identifies the attempt, candidate and baseline and asks the operator 
 
 A rollback to the prior Desktop launcher keeps the current journal. That launcher still treats the original uncertain attempt as blocking. Keep the Desktop checkpoint for evidence. Railway Support remains available if the provider data are incomplete or contradictory.
 
-Operation `6abaf686-f7e7-4005-a7a4-bfad8003adb5` remains `RECONCILIATION_REQUIRED`. A separate operational action through a qualified Desktop build is required to record the operator's acceptance.
+On 2026-12-03 at 17:49:03 Europe/Bucharest, the Product Owner recorded `UNKNOWN_SUPERSEDED` for `6abaf686-f7e7-4005-a7a4-bfad8003adb5`. The original row remains `RECONCILIATION_REQUIRED` with no provider deployment ID. The validated administrative record preserves the uncertainty and removes that attempt from the blocking set.
+
+### Development/Test dynamic CSS pilot (2026-12-03)
+
+Update Manager Desktop `b8449ed39b9bae41794694a8efd9ff7a7b7790d2` installed the catalog offer `devtest-inbox-accent-css`. The one-file candidate changes the Conversations card accent from 4px to 6px. The new operation `02ff1b38-1a36-4072-86b6-a14c58e068d8` records the same Railway Web deployment ID `afa15db3-3564-4545-91c5-ef7ee1e33847` observed active at SHA `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`. Railway reported SUCCESS at 17:55:33.626 and the SQLite journal recorded VERIFIED_SUCCESS at 17:56:33.861 Europe/Bucharest. The journal's integrity and foreign-key checks passed. The verified result includes the functional authenticated check.
+
+Development/Test API stayed on SHA `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`, deployment `fbe6244f-9cad-4f43-b777-bb4d0cefab35`. The direct and proxied readiness endpoints returned HTTP 200 and `communications-v23`. A read-only PostgreSQL transaction verified LEGACY, exactly 23 entries in order from 1 through 23, and no migration applied during the pilot. Railway confirmed the same active Web and API deployment IDs for Client Production and Commercial as before the pilot. All three environments had zero pending operations at verification.
+
+The technical pilot passed. The operator reported repeated result checks and a DevTest username/PIN prompt. Follow-up work should make the existing DevTest observer use the saved Project Token, resume by the journaled operation and provider deployment IDs, and automatically invoke the same verification on the exact active deployment. Remove the total UI polling limit and keep technical timeouts per request. Preserve the authenticated `/api/v1/me` check. The DevTest renewable session endpoint is enabled and the existing DPAPI session file was written during the pilot. Reuse that session, and apply the [persistent credentials policy](#persistent-update-manager-credentials) when a fresh login is required. The cause of the initial prompt and reuse on the next launch were not independently observed. No follow-up code change is included in this record.
+
+### Update Manager Desktop candidate after the CSS pilot
+
+For Development/Test Web-only, the graphical candidate follows the recorded operation and exact Railway deployment ID with the saved Project Token. Reopening the window resumes observation from the same journal. The result check waits for the deployment to become active, retries transient read or probe errors, and records the existing terminal evidence once all gates pass. An operation without a provider receipt stays in the existing reconciliation flow. A conclusive failure is recorded through the existing failure checks. The DevTest observer has no overall polling deadline and each network request still has a technical timeout. Observation never submits another deployment or rollback.
+
+In **Conexiuni și acces**, select the instance and use **Actualizează utilizatorul și PIN-ul** to configure or replace its application login. The masked Windows dialog validates the login and the authenticated /me result before replacing the local copy. **Elimină credențialele aplicației** clears its local login and any app session saved for that instance. Application logins have distinct DPAPI entries for all three instances. The existing per-instance Railway Project Token controls remain in the same section.
+
+DevTest first uses its existing renewable session and safely rotates the encrypted refresh cookie. A genuine refusal or confirmed provider mode change leads to login using the saved username and PIN. An ambiguous refresh leaves the existing pending marker so the old cookie cannot be replayed. Client Production and Commercial retain their ordinary login contract. A valid bearer can be reused in process until its provider expiry, and a new process or expired bearer can sign in using the saved DPAPI login. Existing provider permission boundaries, including any interactive grants a provider requires, still apply.
+
+The pilot proved that the former DevTest flow could save a renewable session, while login after a missing, pending or invalid session depended on the masked dialog because it did not retain the user and PIN. The original cause among these cases was not retained in the journal. An existing renewable session remains usable when moving to the candidate. A login that was never saved needs initial setup before it can be reused after genuine expiry.
+
+For Desktop rollback, restore the previous shortcut and keep the same SQLite journal and protected vault files. The older build ignores the new application-login entries and can still use its existing session mechanism. The rollback does not change Railway or undo any deployment. The new candidate remains local pending separate installation approval.
 
 ## Approved Client iPhone Web exception — 2026-11-13
 
