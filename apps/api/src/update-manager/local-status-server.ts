@@ -7,11 +7,11 @@ import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { catalogTarget, validOfferId, type CatalogBindings, type SyntheticReleaseCatalog } from "./release-catalog";
 import type { SyntheticWebLab } from "./release-catalog-lab";
 import { devtestCatalogPilotDeadline } from "./devtest-catalog-pilot";
-import { matchesCatalogPassiveCss, type OperationalCatalogOffer, type OperationalReleaseCatalog } from "./operational-release-catalog";
+import { catalogCssEvidenceIssue, type OperationalCatalogOffer, type OperationalReleaseCatalog } from "./operational-release-catalog";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
-import { DEVTEST_GRANT_STATUSES, type DevtestGrantStatus } from "./railway-oauth-transport";
+import { DEVTEST_GRANT_STATUSES, OAUTH_DIAGNOSTICS, type OAuthDiagnostic, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, devtestCssCatalogSelection, namedReleaseCandidates } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
@@ -40,6 +40,10 @@ type Reader = typeof readRailwayStatus;
 type WebApproval = { id: string; intentId: string; sha: string; expiresAt: number; evidenceHash: string; apiSha: string; webSha: string; apiId: string; webId: string; ref: string; selection: string };
 type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean; githubGeneration: number; railwayGeneration: number };
 type SharedWebApproval = WebApproval & { targetId: string; generation: number; catalog?: OperationalCatalogOffer };
+class CatalogEvidenceFailure extends Error {
+  constructor(readonly code: NonNullable<ReturnType<typeof catalogCssEvidenceIssue>> | "CATALOG_REVISION_CHANGED" | "CATALOG_RAILWAY_EVIDENCE_UNVERIFIED" | "CATALOG_BASELINE_MISMATCH") { super(code); }
+}
+
 type SharedSnapshot = { targetId: string; selection: string; sha: string; catalog?: OperationalCatalogOffer; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown; reviewedEvidenceHash?: string };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
 export type CommercialMigrationHooks = {
@@ -50,7 +54,7 @@ export type CommercialMigrationHooks = {
   stageCommercialMigration?:(review:string,valid:()=>boolean,expires:number)=>Promise<MigrationReview>;
   saveCommercialMigration?:(review:string,valid:()=>boolean,expires:number)=>Promise<MigrationSaved>;
 };
-export type BrowserOAuthHooks = DevtestMigrationHooks & CommercialMigrationHooks & { readCommercialConfiguration?:(valid:()=>boolean,expires:number)=>Promise<unknown>;readClientConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown>; readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
+export type BrowserOAuthHooks = DevtestMigrationHooks & CommercialMigrationHooks & { readCommercialConfiguration?:(valid:()=>boolean,expires:number)=>Promise<unknown>;readClientConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown>; readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; devtestConfigFailure?: () => OAuthDiagnostic | null; devtestConfigExpiresAt?: () => number | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 export type DevtestMigrationHooks = {
   inspectDevtestMigration?: (valid: () => boolean, expires: number) => Promise<MigrationReview>;
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
@@ -154,10 +158,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const afterRailway = smoke?.status === "PUBLIC_WEB_SMOKE_OK" && valid() ? await oauth.read(fixed.id, valid, owner.expires).catch(() => null) : null;
     if (catalog && railwayValid(railwayProof, fixed.id, owner) &&
       railwayProof.services.web.sha === catalog.manifest.candidate.webSha) throw Error("CANDIDATE_ALREADY_ACTIVE");
-    if (catalog && (!catalogIntegration || !await catalogIntegration.isCurrent(catalog) ||
-      !railwayValid(railwayProof, fixed.id, owner) || railwayProof.services.web.sha !== catalog.manifest.baseline.webSha ||
-      railwayProof.services.api.sha !== catalog.manifest.baseline.apiSha || !matchesCatalogPassiveCss(catalog, diff)))
-      throw Error("CATALOG_EVIDENCE_REQUIRED");
+    if (catalog) {
+      if (!catalogIntegration || !await catalogIntegration.isCurrent(catalog)) throw new CatalogEvidenceFailure("CATALOG_REVISION_CHANGED");
+      if (!railwayValid(railwayProof, fixed.id, owner)) throw new CatalogEvidenceFailure("CATALOG_RAILWAY_EVIDENCE_UNVERIFIED");
+      if (railwayProof.services.web.sha !== catalog.manifest.baseline.webSha || railwayProof.services.api.sha !== catalog.manifest.baseline.apiSha)
+        throw new CatalogEvidenceFailure("CATALOG_BASELINE_MISMATCH");
+      const issue = catalogCssEvidenceIssue(catalog, diff);
+      if (issue) throw new CatalogEvidenceFailure(issue);
+    }
     if (!valid()) throw Error("EVIDENCE_UNAVAILABLE");
     const recoveryContext = { github: githubProof, railway: railwayProof, diff, history, settings, savedConfiguration, smoke, afterRailway, selection, sessionExpiresAt: owner.expires, sessionConnected: true };
     return { targetId: fixed.id, selection, sha: expectedSha, catalog, githubProof, railwayProof, recoveryContext, localObservation };
@@ -538,7 +546,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const generation = prior ? prior.generation : owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1;
       const valid = () => session === owner && owner.sharedGeneration === generation && !req.aborted && !res.destroyed && Date.now() < owner.expires && oauth.state() === "CONNECTED";
       try {
-        if (catalog && !await catalogIntegration!.isCurrent(catalog)) return send(res, 409, "PREPARATION_REVIEW_REQUIRED");
+        if (catalog && !await catalogIntegration!.isCurrent(catalog)) return send(res, 409, "CATALOG_REVISION_CHANGED");
         const first = await readVerifiedGitHubCandidate(targetId, selection), named = namedReleaseCandidates(targetId).find(item => item.selection === selection);
         if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
         if (!isTrustedGithubCandidate(first) || first.instanceId !== targetId || first.repository !== "BogdanCruceru/barrels-hub" || first.ref !== ref || first.status !== "VERIFIED_SOURCE" || typeof first.sha !== "string" || !/^[a-f0-9]{40}$/.test(first.sha) || named && first.sha !== named.sha) return send(res, 403, "GITHUB_EVIDENCE_REQUIRED");
@@ -568,8 +576,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         return send(res, 200, JSON.stringify({ ready, reviewId, ...(catalog && { catalogStatus: verified ? isLiveMode(mode) ? "PILOT_REVIEW_READY" : "VERIFIED_READ_ONLY" : "BLOCKED" }), target: fixed, candidateSha: first.sha, currentWebSha: check.currentWebSha, currentApiSha: check.currentApiSha, api: "UNCHANGED", recovery: check.webOnlyPolicy, stops: isLiveMode(mode) ? check.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : check.stops, executionMode: mode, credentialMode: isLiveMode(mode) ? (liveForTarget(targetId)?.projectCredentials ? "WINDOWS_PROTECTED" : "LOCAL_TERMINAL") : null, existingPreparation: !!operation, retryAfterMs, authorizedToDeploy: false }), "application/json; charset=utf-8");
       } catch (error) {
         if (error instanceof Error && error.message === "CANDIDATE_ALREADY_ACTIVE") return send(res, 409, "CANDIDATE_ALREADY_ACTIVE");
-        return error instanceof Error && error.message === "CATALOG_EVIDENCE_REQUIRED"
-          ? send(res, 403, "SAFETY_EVIDENCE_REQUIRED") : send(res, 503, "EVIDENCE_UNAVAILABLE");
+        if (error instanceof CatalogEvidenceFailure) return send(res, error.code === "CATALOG_REVISION_CHANGED" ? 409 : 403, error.code);
+        return send(res, 503, "EVIDENCE_UNAVAILABLE");
       }
     }
     if (sharedPreflight && req.method === "GET") {
@@ -849,10 +857,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (req.url === "/oauth/devtest-config/start") {
         const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
         if (!valid() || !oauth?.beginDevtestConfig) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+        const state = oauth.devtestConfigState?.();
+        if (state === "PENDING" || state === "CONNECTED") return send(res, 409, state === "PENDING" ? "DEVTEST_CONFIG_PENDING" : "DEVTEST_CONFIG_ALREADY_CONNECTED");
         owner.devtestWebApproval = undefined; owner.recoveryContext = undefined;
         if (owner.sharedApproval?.targetId === "development-test") invalidateShared(owner);
         try { const url = await oauth.beginDevtestConfig(valid); if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID"); const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!; return send(res, 200, JSON.stringify({ authorizationUrl: url, projectId: target.projectId, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
-        catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
+        catch (error) { return send(res, 503, error instanceof Error && error.message === "CALLBACK_UNAVAILABLE" ? "CALLBACK_UNAVAILABLE" : "OAUTH_UNAVAILABLE"); }
       }
       if (req.url === "/web-only-oneclick/cancel") {
         const owner = session, review = owner.sharedOneClickReview, supplied = req.headers["x-update-manager-review"];
@@ -1128,7 +1138,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (req.url === "/oauth/devtest-config/status" && oauth?.devtestConfigState) {
       const state = oauth.devtestConfigState(), reason = oauth.devtestConfigDiagnostic?.();
       const diagnostic = reason && DEVTEST_GRANT_STATUSES.includes(reason) ? reason : null;
-      return send(res, 200, JSON.stringify({ state, diagnostic, authorizedToDeploy: false }), "application/json; charset=utf-8");
+      const failure = oauth.devtestConfigFailure?.();
+      const expiry = oauth.devtestConfigExpiresAt?.();
+      const expiresAt = expiry && Number.isFinite(expiry) && expiry > Date.now() ? new Date(Math.min(expiry, session.expires)).toISOString() : null;
+      return send(res, 200, JSON.stringify({ state, diagnostic, failure: failure && OAUTH_DIAGNOSTICS.includes(failure) ? failure : null, expiresAt, authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     if (req.url === "/oauth/devtest-config/check" && oauth?.devtestConfigState && (oauth.readWebSettings || oauth.readSavedDevtestConfiguration)) {
       const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth.state() === "CONNECTED" && oauth.devtestConfigState!() === "CONNECTED";

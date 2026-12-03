@@ -33,7 +33,7 @@
 <div id="oneclick-recovery" class="result" role="status" aria-live="polite" hidden></div>
 </section></main>
 <details id="advanced"><summary>Detalii tehnice și diagnostic</summary>
-<section><h2>Conexiuni și acces</h2><div class="connections" aria-live="polite"><span class="badge" id="primary-github-connection">GitHub: neverificat</span><span class="badge" id="primary-railway-connection">Railway: se verifică</span></div><div class="controls"><button id="connect" type="button">Conectează Railway</button><button id="connect-devtest-config" type="button">Autorizează configurația DevTest</button><button id="check-devtest-config" type="button" disabled>Verifică configurația DevTest</button><button id="logout" type="button">Închide sesiunea</button></div><p id="oauth-status" class="muted" role="status">Observațiile Railway necesită autentificare.</p><p id="devtest-config-status" class="muted" role="status">Railway cere acces de membru, care poate permite modificări în proiectele acordate. Această verificare inspectează numai Web DevTest și nu autorizează instalarea.</p><p id="devtest-config-evidence" class="muted" role="status" aria-live="polite"></p></section>
+<section><h2>Conexiuni și acces</h2><div class="connections" aria-live="polite"><span class="badge" id="primary-github-connection">GitHub: neverificat</span><span class="badge" id="primary-railway-connection">Railway: se verifică</span></div><div class="controls"><button id="connect" type="button">Conectează Railway</button><button id="connect-devtest-config" type="button" disabled>Autorizează configurația DevTest</button><button id="check-devtest-config" type="button" disabled>Verifică configurația DevTest</button><button id="logout" type="button">Închide sesiunea</button></div><p id="oauth-status" class="muted" role="status">Observațiile Railway necesită autentificare.</p><p id="devtest-config-status" class="muted" role="status">Railway cere acces de membru, care poate permite modificări în proiectele acordate. Această verificare inspectează numai Web DevTest și nu autorizează instalarea.</p><p id="devtest-config-evidence" class="muted" role="status" aria-live="polite"></p></section>
 <details id="workflow-details"><summary>Verificări și pregătire avansate</summary><button id="primary-verify" type="button" disabled>Verifică actualizarea</button><button id="primary-devtest-check" type="button" hidden disabled>Verifică sursa și pregătirea Web</button><div id="primary-result" class="result" role="status" aria-live="polite">Nicio verificare efectuată.</div></details>
 <section><h2>Ultima verificare și diagnostic</h2><div id="primary-diagnostics" aria-live="polite">UNKNOWN — nicio verificare curentă.</div><div id="result-diagnostics" aria-live="polite" hidden></div><div id="operation-diagnostics" hidden></div><p id="devtest-config-response-diagnostic" class="muted" aria-live="polite"></p></section><header><p class="warning">SIMULARE: date sintetice în secțiunea de simulare. NO DEPLOYMENT EXECUTED.</p><p>Instalarea DevTest necesită dovezi actuale și confirmare. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="check-oauth" type="button">Verifică sesiunea OAuth</button></header>
 <section id="devtest-session-controls" hidden><h2>Sesiunea Development/Test</h2><button id="devtest-session-revoke" type="button">Revocă sesiunea de verificare</button><p id="devtest-session-status" aria-live="polite"></p></section>
@@ -270,7 +270,32 @@
       migrationTimer=setTimeout(()=>{clearMigration();status.textContent=migrationReasons.REVIEW_EXPIRED;},Math.max(0,d.expiresAt-Date.now())+1);
     }catch(error){clearMigration();status.textContent=Object.values(migrationReasons).includes(error.message)?error.message:'Verificarea configurației nu a putut fi finalizată.';}finally{migrationBusy=false;document.getElementById('migration-review').disabled=false;}
   });
-  let devtestConfigPoll=0,savedConfigBusy=false;
+  let devtestConfigPoll=0,savedConfigBusy=false,devtestConfigStarting=false,devtestConfigExpiryTimer;
+  let devtestViewerState='UNKNOWN',devtestConfigState='DISCONNECTED';
+  const devtestAuthorize=document.getElementById('connect-devtest-config');
+  const devtestCheckConfig=document.getElementById('check-devtest-config');
+  const devtestConfigStatus=document.getElementById('devtest-config-status');
+  const devtestGrantMessages={
+    DEVTEST_NOT_GRANTED:'Proiectul Development/Test nu apare în acordul Railway.',
+    INSUFFICIENT_PERMISSION:'Railway a refuzat citirea proiectului Development/Test.',
+    TOKEN_UNAUTHENTICATED:'Railway nu a acceptat sesiunea de configurare.',
+    API_ERROR:'Railway nu a putut confirma grantul Development/Test.',
+    INVALID_RESPONSE:'Verificarea grantului Railway a primit un răspuns nevalid.',
+    CALLBACK_REJECTED:'Callbackul Railway a fost refuzat.',
+    CALLBACK_TIMED_OUT:'Autorizarea Railway a expirat înainte de verificarea callbackului.',
+    TOKEN_EXCHANGE_FAILED:'Schimbul codului Railway nu a fost confirmat.',
+    TOKEN_VALIDATION_FAILED:'Răspunsul de autentificare Railway este nevalid.',
+    TOKEN_MISSING:'Railway nu a furnizat un token de acces valid.',
+    TOKEN_TYPE_INVALID:'Tipul tokenului Railway nu este acceptat.',
+    TOKEN_SCOPE_INVALID:'Railway a returnat un scop diferit de cel cerut pentru configurare.',
+    TOKEN_EXPIRATION_INVALID:'Durata sesiunii Railway nu a putut fi validată.',
+  };
+  function syncDevtestConfigButtons(){
+    const connected=devtestViewerState==='CONNECTED';
+    devtestAuthorize.disabled=!connected||devtestConfigStarting||devtestConfigState==='PENDING'||devtestConfigState==='CONNECTED';
+    devtestCheckConfig.disabled=!connected||savedConfigBusy||devtestConfigState!=='CONNECTED';
+    window.dispatchEvent(new Event('update-manager-devtest-config-change'));
+  }
   function savedResponseDiagnostic(d){
     const fields=['$','errors','data','data.environment','data.environment.id','data.environment.projectId','data.service','data.service.id','data.service.projectId','data.apiService','data.apiService.id','data.apiService.projectId','data.environment.config','data.environment.config.services',
       ...['424378c4-f2a9-48b1-a95c-620871339aa8','c1bb2912-88df-49d1-9d47-d8de2338050c'].map(id=>'data.environment.config.services.'+id),
@@ -281,7 +306,11 @@
     const detail=d.diagnostic;
     return d.status==='UNKNOWN'&&d.reasons.some(r=>r==='INCOMPLETE_RESPONSE'||r==='IDENTITY_UNVERIFIED')&&detail&&typeof detail.field==='string'&&fields.includes(detail.field)&&typeof detail.reason==='string'&&Object.hasOwn(issues,detail.reason)?'Câmp respins: '+detail.field+'. Motiv: '+issues[detail.reason]:'';
   }
-  function clearDevtestConfig(){clearMigration();devtestConfigPoll++;document.getElementById('check-devtest-config').disabled=true;document.getElementById('devtest-config-status').textContent='Sesiunea de verificare DevTest a fost închisă.';document.getElementById('devtest-config-evidence').textContent='';document.getElementById('devtest-config-response-diagnostic').textContent='';}
+  function clearDevtestConfig(){
+    clearMigration();devtestConfigPoll++;devtestConfigState='DISCONNECTED';devtestConfigStarting=false;clearTimeout(devtestConfigExpiryTimer);
+    devtestConfigStatus.textContent=devtestViewerState==='EXPIRED'?'Sesiunea locală s-a închis. Repornește Update Manager.':'Conectează mai întâi sesiunea Railway obișnuită.';
+    document.getElementById('devtest-config-evidence').textContent='';document.getElementById('devtest-config-response-diagnostic').textContent='';syncDevtestConfigButtons();
+  }
   function showSavedDevtestConfiguration(d,generation){
     const status=document.getElementById('devtest-config-status'),area=document.getElementById('devtest-config-evidence'),technical=document.getElementById('devtest-config-response-diagnostic');technical.textContent='';
     const labels={READ_FAILED:'Railway nu a putut fi citit. Verifică sesiunea și conexiunea.',IDENTITY_UNVERIFIED:'Identitatea proiectului, mediului sau serviciului nu a fost confirmată.',INCOMPLETE_RESPONSE:'Railway nu a furnizat toate dovezile necesare.',BUILDER:'Builderul salvat nu este DOCKERFILE sau lipsește.',ROOT_DIRECTORY:'Directorul rădăcină trebuie să fie /.',DOCKERFILE_PATH:'Calea Dockerfile.web lipsește sau este diferită.',BUILD_COMMAND:'Comanda build suplimentară nu este confirmată ca fiind goală.',START_COMMAND:'Pornirea Caddy lipsește sau este diferită.',HEALTHCHECK_PATH:'Healthcheckul / lipsește sau este diferit.',HEALTHCHECK_TIMEOUT:'Timeoutul healthcheck trebuie să fie 60 secunde.',RESTART_POLICY:'Politica ON_FAILURE nu este confirmată explicit.',RESTART_RETRIES:'Numărul maxim de restarturi trebuie să fie 3.',PRE_DEPLOY_COMMAND:'Pre-deploy nu este confirmat ca fiind gol.',LEGACY_CONFIG_FILE:'Calea legacy nu este confirmată ca fiind eliminată.',STAGED_CHANGES:'Există schimbări staged; revizuiește-le înainte de instalare.'};
@@ -295,16 +324,19 @@
     };render();setTimeout(render,Math.max(0,end-Date.now())+1);setTimeout(render,Math.max(0,reviewEnd-Date.now())+1);
   }
   async function checkDevtestConfiguration(generation){
-    if(savedConfigBusy)return;savedConfigBusy=true;const button=document.getElementById('check-devtest-config'),status=document.getElementById('devtest-config-status');button.disabled=true;status.textContent='Se verifică read-only configurația salvată Web DevTest…';document.getElementById('devtest-config-evidence').textContent='';document.getElementById('devtest-config-response-diagnostic').textContent='';
-    try{const response=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'}),v=response.ok?await response.json():null;if(generation!==devtestConfigPoll)return;
+    if(savedConfigBusy||devtestViewerState!=='CONNECTED'||devtestConfigState!=='CONNECTED')return;
+    savedConfigBusy=true;const status=devtestConfigStatus;syncDevtestConfigButtons();status.textContent='Se verifică read-only configurația salvată Web DevTest…';document.getElementById('devtest-config-evidence').textContent='';document.getElementById('devtest-config-response-diagnostic').textContent='';
+    try{const response=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'});if(generation!==devtestConfigPoll)return;
+      if(response.status===401){window.dispatchEvent(new Event('update-manager-local-expired'));return;}
+      if(response.status===403){devtestConfigState='DISCONNECTED';void observeDevtestConfig(generation);return;}
+      const v=response.ok?await response.json():null;if(generation!==devtestConfigPoll)return;
       if(!v||v.authorizedToDeploy!==false)throw Error();
       if(Object.hasOwn(v,'savedConfiguration')){showSavedDevtestConfiguration(v.savedConfiguration,generation);return;}
       // Compatibility with older adapters; this is only Dockerfile selection.
       if(!['MATCH','UNKNOWN'].includes(v.status))throw Error();showDevtestConfigEvidence(v.diagnostic,generation);status.textContent=v.status==='MATCH'?'Selecția Dockerfile este confirmată; configurația salvată completă nu a fost verificată.':'Configurația salvată: UNKNOWN — sunt necesare dovezi complete.';
-    }catch{if(generation===devtestConfigPoll)status.textContent='Configurația salvată nu a putut fi verificată. Verifică sesiunea DevTest și conexiunea; nu relua migrarea.';}finally{savedConfigBusy=false;if(generation===devtestConfigPoll)button.disabled=false;}
+    }catch{if(generation===devtestConfigPoll)status.textContent='Configurația salvată nu a putut fi verificată. Verifică sesiunea DevTest și conexiunea; nu relua migrarea.';}finally{savedConfigBusy=false;syncDevtestConfigButtons();}
   }
-  document.getElementById('check-devtest-config').addEventListener('click',()=>{if(!savedConfigBusy)void checkDevtestConfiguration(++devtestConfigPoll);});
-  void(async()=>{const generation=devtestConfigPoll;try{const r=await fetch('/oauth/devtest-config/status',{credentials:'same-origin',cache:'no-store'}),d=r.ok?await r.json():null;if(generation===devtestConfigPoll&&d?.state==='CONNECTED'&&d.authorizedToDeploy===false)await checkDevtestConfiguration(generation);}catch{}})();
+  devtestCheckConfig.addEventListener('click',()=>{if(!devtestCheckConfig.disabled)void checkDevtestConfiguration(devtestConfigPoll);});
   function showDevtestConfigEvidence(d,generation){
     const area=document.getElementById('devtest-config-evidence'),now=Date.now(),start=Date.parse(d?.observedAt),end=Date.parse(d?.expiresAt),reviewEnd=Date.parse(d?.reviewExpiresAt);
     if(!d||d.source!=='RAILWAY_OAUTH'||d.targetId!=='development-test'||d.effectiveDeploymentConfiguration!=='UNKNOWN'||d.authorizedToDeploy!==false||!Number.isFinite(start)||!Number.isFinite(end)||!Number.isFinite(reviewEnd)||start>now||end<=now||end<=start||end-start>30000||reviewEnd<end||reviewEnd-start>300000){area.textContent='Diagnosticul configurației efective nu a putut fi citit în siguranță.';return;}
@@ -323,25 +355,99 @@
     };
     render();setTimeout(render,Math.max(0,end-Date.now())+1);setTimeout(render,Math.max(0,reviewEnd-Date.now())+1);
   }
-  window.addEventListener('update-manager-session-ended',clearDevtestConfig);
-  document.getElementById('connect-devtest-config').addEventListener('click',async()=>{
-    const status=document.getElementById('devtest-config-status'),popup=window.open('about:blank','_blank'),generation=++devtestConfigPoll;
-    document.getElementById('devtest-config-evidence').textContent='';document.getElementById('devtest-config-response-diagnostic').textContent='';
-    if(!popup){status.textContent='UNKNOWN — browserul a blocat fereastra de consimțământ.';return;}popup.opener=null;
+
+  async function readDevtestConfigState(generation){
+    const r=await fetch('/oauth/devtest-config/status',{credentials:'same-origin',cache:'no-store'});
+    if(generation!==devtestConfigPoll)return null;
+    if(r.status===401){window.dispatchEvent(new Event('update-manager-local-expired'));return null;}
+    const d=r.ok?await r.json():null;
+    if(generation!==devtestConfigPoll)return null;
+    if(!d||d.authorizedToDeploy!==false||!['DISCONNECTED','PENDING','CONNECTED','FAILED'].includes(d.state))throw Error();
+    const previous=devtestConfigState;
+    devtestConfigState=d.state;
+    syncDevtestConfigButtons();
+    clearTimeout(devtestConfigExpiryTimer);
+    const expires=Date.parse(d.expiresAt);
+    if(d.state==='CONNECTED'){
+      if(Number.isFinite(expires))devtestConfigExpiryTimer=setTimeout(()=>void observeDevtestConfig(generation),Math.max(0,expires-Date.now())+1);
+      if(previous!=='CONNECTED')await checkDevtestConfiguration(generation);
+    }else if(d.state==='FAILED'||d.state==='DISCONNECTED'){
+      const reasons=[d.diagnostic,d.failure];
+      const message=reasons.map(reason=>Object.hasOwn(devtestGrantMessages,reason)?devtestGrantMessages[reason]:'').find(Boolean);
+      devtestConfigStatus.textContent=message||(previous==='CONNECTED'?'Sesiunea de configurare DevTest a expirat. Autorizează din nou numai dacă ai nevoie de o verificare nouă.':d.state==='FAILED'?'Autorizarea configurației DevTest nu a fost confirmată.':'Configurația DevTest necesită consimțământ separat.');
+      document.getElementById('devtest-config-evidence').textContent='';
+    }
+    return d.state;
+  }
+  async function observeDevtestConfig(generation,deadline=0){
     try{
-      const response=await post('/oauth/devtest-config/start');if(!response.ok)throw Error();const data=await response.json(),url=new URL(data.authorizationUrl);
-      if(data.authorizedToDeploy!==false||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data.projectId)||url.origin!=='https://backboard.railway.com'||url.pathname!=='/oauth/auth'||url.searchParams.get('scope')!=='openid project:member'||url.searchParams.get('prompt')!=='consent'||url.searchParams.get('code_challenge_method')!=='S256'||url.searchParams.get('redirect_uri')!=='http://127.0.0.1:43187/oauth/callback')throw Error();
-      popup.location.replace(url.href);status.textContent='Verificarea folosește proiectul Development/Test '+data.projectId+'. Accesul de membru poate permite modificări în proiectele acordate.';
-      let remaining=180;const poll=async()=>{if(generation!==devtestConfigPoll)return;try{
-        const r=await fetch('/oauth/devtest-config/status',{credentials:'same-origin',cache:'no-store'}),d=r.ok?await r.json():null;
-        if(!d||d.authorizedToDeploy!==false||!['DISCONNECTED','PENDING','CONNECTED','FAILED'].includes(d.state))throw Error();
-        if(d.state==='CONNECTED'){
-          await checkDevtestConfiguration(generation);return;
+      const state=await readDevtestConfigState(generation);
+      if(generation!==devtestConfigPoll||state!=='PENDING')return;
+      devtestConfigStatus.textContent='Finalizează consimțământul pentru Development/Test în fila Railway deschisă.';
+      if(!deadline)deadline=Date.now()+300000;
+      if(Date.now()<deadline)setTimeout(()=>void observeDevtestConfig(generation,deadline),1000);
+      else devtestConfigStatus.textContent='Consimțământul este încă în așteptare. Verifică fila Railway și starea conexiunii.';
+    }catch{
+      if(generation!==devtestConfigPoll)return;
+      devtestConfigStatus.textContent='Starea sesiunii DevTest nu a putut fi citită. Verifică starea conexiunii.';
+    }
+  }
+  window.addEventListener('update-manager-viewer-status',event=>{
+    const state=event.detail;
+    if(state===devtestViewerState)return;
+    devtestViewerState=state;
+    if(state!=='CONNECTED'){clearDevtestConfig();return;}
+    devtestConfigState='DISCONNECTED';
+    syncDevtestConfigButtons();
+    void observeDevtestConfig(++devtestConfigPoll);
+  });
+  window.addEventListener('focus',()=>{
+    if(devtestViewerState==='CONNECTED'&&!devtestConfigStarting&&devtestConfigState!=='PENDING')void observeDevtestConfig(devtestConfigPoll);
+  });
+  window.addEventListener('update-manager-session-ended',()=>{devtestViewerState='EXPIRED';clearDevtestConfig();});
+  devtestAuthorize.addEventListener('click',async()=>{
+    if(devtestAuthorize.disabled)return;
+    const popup=window.open('about:blank','_blank'),generation=++devtestConfigPoll;
+    if(!popup){devtestConfigStatus.textContent='Browserul a blocat fereastra de consimțământ.';return;}
+    popup.opener=null;
+    devtestConfigStarting=true;
+    syncDevtestConfigButtons();
+    let observe=false;
+    try{
+      const response=await post('/oauth/devtest-config/start');
+      if(generation!==devtestConfigPoll){popup.close();return;}
+      if(!response.ok){
+        popup.close();
+        if(response.status===401){window.dispatchEvent(new Event('update-manager-local-expired'));return;}
+        const reason=await response.text();
+        if(generation!==devtestConfigPoll)return;
+        if(reason==='DEVTEST_CONFIG_ALREADY_CONNECTED'||reason==='DEVTEST_CONFIG_PENDING'){
+          observe=true;
+        }else if(reason==='RAILWAY_SESSION_REQUIRED'){
+          devtestViewerState='DISCONNECTED';
+          clearDevtestConfig();
+        }else{
+          devtestConfigStatus.textContent=reason==='CALLBACK_UNAVAILABLE'?'Listenerul local Railway nu a putut porni. Verifică dacă există o autorizare Railway concurentă.':'Autorizarea configurației DevTest nu a putut fi inițiată.';
         }
-        if(d.state==='FAILED'||d.state==='DISCONNECTED'){const messages={DEVTEST_NOT_GRANTED:'Proiectul DevTest nu apare în lista acordată.',INSUFFICIENT_PERMISSION:'Railway a refuzat permisiunea pentru verificarea proiectului.',TOKEN_UNAUTHENTICATED:'Sesiunea Railway nu mai este autentificată.',API_ERROR:'API-ul Railway sau conexiunea nu a putut fi verificată.',INVALID_RESPONSE:'Răspunsul Railway este incomplet sau invalid.'};status.textContent='UNKNOWN — '+(Object.prototype.hasOwnProperty.call(messages,d.diagnostic)?messages[d.diagnostic]:'autorizarea sau sesiunea nu a putut fi confirmată.');return;}
-        if(remaining-->0)setTimeout(poll,1000);else status.textContent='UNKNOWN — verificarea a expirat.';
-      }catch{if(generation===devtestConfigPoll)status.textContent='UNKNOWN — verificarea configurației nu a putut fi finalizată.';}};setTimeout(poll,500);
-    }catch{popup.close();status.textContent='UNKNOWN — conectează mai întâi sesiunea Railway obișnuită.';}
+        return;
+      }
+      const data=await response.json(),url=new URL(data.authorizationUrl);
+      if(generation!==devtestConfigPoll){popup.close();return;}
+      if(data.authorizedToDeploy!==false||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data.projectId)||url.origin!=='https://backboard.railway.com'||url.pathname!=='/oauth/auth'||url.searchParams.get('scope')!=='openid project:member'||url.searchParams.get('prompt')!=='consent'||url.searchParams.get('code_challenge_method')!=='S256'||url.searchParams.get('redirect_uri')!=='http://127.0.0.1:43187/oauth/callback')throw Error();
+      popup.location.replace(url.href);
+      devtestConfigState='PENDING';
+      devtestConfigStatus.textContent='Finalizează consimțământul numai pentru proiectul Development/Test.';
+      observe=true;
+    }catch{
+      popup.close();
+      if(generation===devtestConfigPoll)devtestConfigStatus.textContent='Autorizarea configurației DevTest nu a putut fi inițiată.';
+    }finally{
+      if(generation===devtestConfigPoll){
+        devtestConfigStarting=false;
+        syncDevtestConfigButtons();
+        if(observe)void observeDevtestConfig(generation);
+      }
+    }
   });
   document.getElementById('logout').addEventListener('click',clearDevtestConfig);
   document.getElementById('logout').addEventListener('click',async()=>{ clearPending(); clearLive(); clearRelease(); clearGithub(); clearSource(); if(channel)channel.postMessage('logout'); try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
@@ -386,9 +492,10 @@
     if(!localEnded)void loadRecovery();
   };
   const endLocalSession = () => {
+    if(localEnded)return;
     localEnded=true;pendingRevision++;pendingOperations=[];pendingState='UNKNOWN';oneRecovery.hidden=true;oneRecovery.replaceChildren();window.dispatchEvent(new Event('update-manager-session-ended'));connectionGeneration++;choicesGeneration++;reset();selected=null;target.disabled=true;updates.value='';updates.disabled=true;setButton();$('connect').disabled=true;
     $('devtest-project-credential-controls').hidden=true;
-    railwayBadge.textContent='Railway: neconectat';result.textContent='Sesiunea locală s-a închis. Repornește aplicația pentru a te autentifica.';empty.textContent='Sesiunea s-a închis. Repornește Update Manager pentru a continua.';syncOperatorControls();
+    railwayBadge.textContent='Railway: neconectat';$('oauth-status').textContent='Sesiunea locală s-a închis.';result.textContent='Sesiunea locală s-a închis. Repornește aplicația pentru a te autentifica.';empty.textContent='Sesiunea s-a închis. Repornește Update Manager pentru a continua.';syncOperatorControls();
   };
   const read = async (path, signal) => {
     try { const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal}); return response.ok ? await response.json() : null; } catch { return null; }
@@ -639,6 +746,7 @@
   target.addEventListener('change',()=>void refreshCredentialControls());
   void refreshCredentialControls();
   function updateRailwayBadge(state) {
+    window.dispatchEvent(new CustomEvent('update-manager-viewer-status',{detail:state}));
     const labels={CONNECTED:'Railway: conectat',PENDING:'Railway: conectare în curs',DISCONNECTED:'Railway: neconectat',FAILED:'Railway: conectare nereușită'};
     railwayBadge.textContent=labels[state] || 'Railway: stare necunoscută';
     $('connect').disabled=localEnded || state==='CONNECTED' || state==='PENDING';
@@ -819,6 +927,18 @@
   Object.assign(stopLabels,{WEB_BEHAVIOR_REQUEST_FORM_VERIFIED:'Profil verificat: crearea simplă a cererilor, inclusiv erori, permisiuni, idempotență și efecte PostgreSQL. Atribuirile, atașamentele și celelalte fluxuri rămân în afara profilului.',WEB_BEHAVIOR_CSS_CONTENT_UNVERIFIED:'Conținutul CSS nu este demonstrat pasiv: resursele externe, escape-urile, comentariile și cazurile ambigue sunt blocate.',WEB_BEHAVIOR_TEST_COVERAGE_MISSING:'Modificarea depășește profilurile testate: CSS pasiv și crearea simplă a cererilor în formularul existent. Celelalte pagini React, atribuirea, termenele și atașamentele necesită probe specifice.',WEB_BEHAVIOR_EVIDENCE_UNTRUSTED:'Rezultatul testelor nu provine din cititorul GitHub autentificat aprobat.',WEB_BEHAVIOR_EVIDENCE_EXPIRED:'Dovada de compatibilitate a expirat; verifică din nou actualizarea.',WEB_BEHAVIOR_CSS_COMPATIBILITY_VERIFIED:'Compatibilitate verificată pentru CSS pasiv, cu API-ul activ. Nu reprezintă dovadă de restore PostgreSQL.'});
   Object.assign(stopLabels,{WEB_BEHAVIOR_TEST_EVIDENCE_MISSING:'Lipsește un raport GitHub Actions valid pentru SHA-ul candidatului și API-ul activ. Workflow-ul aprobat trebuie activat și finalizat cu toate probele obligatorii; instalarea rămâne blocată.',WEB_BEHAVIOR_SENSITIVE_CHANGE:'Actualizarea modifică o zonă sensibilă de autentificare, autorizare, configurare sau date locale; sunt necesare dovezile și aprobările specifice.',WEB_BEHAVIOR_UNSUPPORTED_CHANGE:'Actualizarea include fișiere care nu intră în politica obișnuită Web; este necesară verificarea specifică.',WEB_BEHAVIOR_DIFF_UNVERIFIED:'Conținutul schimbărilor Web este incomplet sau nu poate fi clasificat.',WEB_BEHAVIOR_BINDING_MISMATCH:'Dovada nu corespunde exact SHA-ului candidatului sau identității API-ului activ.',WEB_BEHAVIOR_API_SOURCE_UNVERIFIED:'Sursele API și contractele candidatului nu coincid cu API-ul activ sau sunt neverificate.',WEB_BEHAVIOR_BUILD_INPUTS_UNVERIFIED:'Fișierele de build ale candidatului nu corespund configurației revizuite.',NATIVE_SAVED_CONFIGURATION_UNVERIFIED:'Configurația nativă Railway este absentă, expirată sau nu corespunde deploymenturilor curente.'});
   const oneErrors={CANDIDATE_ALREADY_ACTIVE:'SHA-ul ofertei este deja activ. Verifică rezultatul în jurnal.',CREDENTIAL_VALIDATION_UNAVAILABLE:projectCredentialErrors.CREDENTIAL_VALIDATION_UNAVAILABLE,CREDENTIAL_SAVE_FAILED:projectCredentialErrors.CREDENTIAL_SAVE_FAILED,RAILWAY_SESSION_REQUIRED:'Conectează Railway și reîncearcă.',GITHUB_EVIDENCE_REQUIRED:'Candidatul GitHub nu poate fi verificat.',SOURCE_NOT_APPROVED:'Ref-ul candidatului nu este aprobat.',JOURNAL_UNAVAILABLE:'Jurnalul local nu este disponibil.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',PREPARATION_REVIEW_REQUIRED:'Ținta, candidatul sau dovezile s-au schimbat; verifică din nou.',EVIDENCE_UNAVAILABLE:'Dovezile necesare nu sunt disponibile.',EVIDENCE_SUPERSEDED:'Sesiunea sau selecția s-a schimbat.',SAFETY_EVIDENCE_REQUIRED:'Dovezile de siguranță sunt insuficiente.',REAL_EXECUTOR_DISABLED:'Instalarea reală este dezactivată.',TERMINAL_UNAVAILABLE:'Terminalul interactiv al lansatorului nu este disponibil; repornește lansatorul într-un terminal.',CREDENTIAL_CANCELLED:'Introducerea tokenului a fost anulată.',CREDENTIAL_TIMEOUT:'Timpul de introducere a tokenului a expirat.',CREDENTIAL_REJECTED:'Railway a respins tokenul; configurează un token valid pentru instanța selectată.',CREDENTIAL_WRONG_TARGET:'Tokenul nu aparține proiectului și mediului instanței selectate.',CREDENTIAL_UNAVAILABLE:'Credențiala Railway nu a fost furnizată sau nu a putut fi verificată; nu s-a trimis deployment.',CONFIRMATION_BLOCKED:'Confirmarea nu a putut fi validată.',FRESH_REVIEW_REQUIRED:'Verificarea trebuie reluată.',OPERATION_IN_PROGRESS:'O operație este deja în curs.'};
+  Object.assign(oneErrors,{
+    CATALOG_REVISION_CHANGED:'Revizia sau manifestul catalogului s-a schimbat. Selectează din nou oferta.',
+    CATALOG_RAILWAY_EVIDENCE_UNVERIFIED:'Identitatea și prospețimea Web/API în Railway nu au fost confirmate.',
+    CATALOG_BASELINE_MISMATCH:'Web sau API-ul activ diferă de baseline-ul exact din manifest.',
+    CATALOG_WEB_DIFF_UNVERIFIED:'Diff-ul Web autentificat lipsește sau a expirat.',
+    CATALOG_WEB_DIFF_MISMATCH:'Diff-ul autentificat nu corespunde ref-ului, SHA-urilor sau limitei Web-only din manifest.',
+    CATALOG_API_PARITY_UNVERIFIED:'Paritatea surselor și contractelor candidatului cu API-ul activ nu este verificată.',
+    CATALOG_BUILD_INPUTS_UNVERIFIED:'Intrările de build ale candidatului nu corespund configurației revizuite.',
+    CATALOG_PASSIVE_CSS_UNVERIFIED:'Diff-ul nu verifică exclusiv modificarea CSS pasivă aprobată.',
+    CATALOG_CI_EVIDENCE_UNVERIFIED:'Raportul GitHub Actions pentru CSS pasiv lipsește, a expirat sau nu a putut fi autentificat.',
+    CATALOG_CI_EVIDENCE_MISMATCH:'Raportul GitHub Actions nu corespunde execuției, SHA-urilor sau acoperirii din manifest.',
+  });
   const sessionMessages={SESSION_NOT_ATTEMPTED:'Autentificarea aplicației nu a fost încercată. Verifică întâi dovezile Railway și disponibilitatea lansatorului, apoi reia verificarea.',SESSION_VAULT_UNAVAILABLE:'Seiful Windows al sesiunii DevTest nu este disponibil. Verifică accesul la profilul Windows și reia verificarea.',SESSION_DIALOG_UNAVAILABLE:'Fereastra de conectare DevTest nu a putut fi folosită sau a fost anulată. Reia verificarea și completeaz-o dacă apare.',SESSION_DIALOG_START_FAILED:'Fereastra de conectare DevTest nu a putut porni. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_PROCESS_FAILED:'Procesul ferestrei de conectare DevTest s-a încheiat cu eroare. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_CANCELLED:'Fereastra de conectare DevTest a fost închisă fără confirmare. Reia verificarea dacă dorești să te conectezi.',SESSION_DIALOG_TIMEOUT:'Fereastra de conectare DevTest nu a primit un răspuns în două minute. Reia verificarea.',SESSION_DIALOG_INVALID_RESPONSE:'Răspunsul ferestrei de conectare DevTest nu a putut fi validat. Reia verificarea.',SESSION_AUTH_UNAVAILABLE:'Autentificarea DevTest nu a putut fi confirmată. Verifică accesul la aplicație și datele de conectare, apoi reia verificarea.',SESSION_CANCELLED:'Verificarea sesiunii DevTest a fost întreruptă. Reia verificarea.',SESSION_AVAILABLE:'Sesiunea a fost obținută, dar accesul autentificat la aplicație nu a putut fi confirmat. Verifică aplicația DevTest și reia verificarea.'};
   const resultErrors={...sessionMessages,RESULT_CHECK_IN_PROGRESS:'O verificare a acestei operații este deja în curs. Așteaptă finalizarea ei.',APPLICATION_SMOKE_IN_PROGRESS:'O verificare a sesiunii aplicației este deja în curs. Așteaptă finalizarea ei.',SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat. Repornește Update Manager și conectează-te din nou.',RECONCILIATION_EVIDENCE_REQUIRED:'Lipsesc sesiunea sau datele locale necesare verificării. Conectează Railway și verifică operația existentă.',RECONCILIATION_UNAVAILABLE:'Dovezile pentru rezultat nu au putut fi citite. Verifică conexiunea Railway și reia verificarea.',RECONCILIATION_REVIEW_REQUIRED:'Revizuirea rezultatului nu mai este activă. Reia verificarea operației existente.',RECONCILIATION_BLOCKED:'Rezultatul nu a putut fi înregistrat. Verifică jurnalul și reia revizuirea.',EVIDENCE_SUPERSEDED:'Sesiunea sau dovezile s-au schimbat în timpul verificării. Reia verificarea.'};
   const oneRequest=async(path,post=false,reviewId)=>{
@@ -1569,6 +1689,8 @@
   $('connect').addEventListener('click',()=>{let remaining=60;const poll=async()=>{await refreshConnection();if(remaining-->0 && !railwayBadge.textContent.endsWith(': conectat'))setTimeout(poll,2000)};setTimeout(poll,500)});
   $('check-oauth').addEventListener('click',()=>void refreshConnection());
   $('logout').addEventListener('click',endLocalSession);
+  window.addEventListener('update-manager-local-expired',endLocalSession);
+  window.addEventListener('update-manager-devtest-config-change',syncOperatorControls);
   const primaryLogout=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
   if(primaryLogout)primaryLogout.onmessage=endLocalSession;
   window.addEventListener('focus',()=>void refreshConnection());

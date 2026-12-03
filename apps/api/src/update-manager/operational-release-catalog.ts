@@ -30,17 +30,25 @@ export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["r
 export type OperationalReleaseCatalog = ReturnType<typeof createOperationalReleaseCatalog>;
 
 /** Reuse the authenticated Web diff, including its collected Actions artifact. */
-export function matchesCatalogPassiveCss(offer: OperationalCatalogOffer, value: unknown): boolean {
+export function catalogCssEvidenceIssue(offer: OperationalCatalogOffer, value: unknown) {
   const diff = value as any;
   const manifest = offer.manifest;
-  if (!isTrustedWebOnlyDiff(diff) || diff.targetId !== catalogTarget || diff.ref !== manifest.ref ||
+  if (!isTrustedWebOnlyDiff(diff)) return "CATALOG_WEB_DIFF_UNVERIFIED";
+  if (diff.targetId !== catalogTarget || diff.ref !== manifest.ref ||
     diff.status !== "WEB_FILES_ONLY" || diff.baseSha !== manifest.baseline.webSha ||
-    diff.candidateSha !== manifest.candidate.webSha || diff.apiSourceParity !== "MATCH" ||
-    diff.apiSourceSha !== manifest.baseline.apiSha || diff.reviewedBuildInputs !== "MATCH" ||
-    diff.reviewedCiFiles !== 0 || diff.passiveCss !== "VERIFIED" || diff.webBehavior?.status !== "BEHAVIOR" ||
-    diff.webBehavior.categories.join() !== "CSS") return false;
+    diff.candidateSha !== manifest.candidate.webSha) return "CATALOG_WEB_DIFF_MISMATCH";
+  if (diff.apiSourceParity !== "MATCH" || diff.apiSourceSha !== manifest.baseline.apiSha) return "CATALOG_API_PARITY_UNVERIFIED";
+  if (diff.reviewedBuildInputs !== "MATCH") return "CATALOG_BUILD_INPUTS_UNVERIFIED";
+  if (diff.reviewedCiFiles !== 0 || diff.passiveCss !== "VERIFIED" || diff.webBehavior?.status !== "BEHAVIOR" ||
+    diff.webBehavior.categories.join() !== "CSS") return "CATALOG_PASSIVE_CSS_UNVERIFIED";
   const proof = diff.compatibility;
-  return isTrustedGitHubCompatibility(proof) && proof.status === "VERIFIED" &&
-    proof.candidateSha === manifest.candidate.webSha && proof.apiSha === manifest.baseline.apiSha &&
-    proof.coverage.includes("CSS_ONLY") && manifest.evidenceRefs.compatibility === "github-actions-" + proof.runId;
+  if (!isTrustedGitHubCompatibility(proof) || proof.status !== "VERIFIED") return "CATALOG_CI_EVIDENCE_UNVERIFIED";
+  if (proof.candidateSha !== manifest.candidate.webSha || proof.apiSha !== manifest.baseline.apiSha ||
+    !proof.coverage.includes("CSS_ONLY") || manifest.evidenceRefs.compatibility !== "github-actions-" + proof.runId)
+    return "CATALOG_CI_EVIDENCE_MISMATCH";
+  return null;
+}
+
+export function matchesCatalogPassiveCss(offer: OperationalCatalogOffer, value: unknown): boolean {
+  return catalogCssEvidenceIssue(offer, value) === null;
 }

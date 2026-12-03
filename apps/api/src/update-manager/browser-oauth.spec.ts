@@ -43,6 +43,7 @@ describe("operator-bound browser OAuth", () => {
     expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(503);
     const cb = `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`;
     const callback = await new Promise<string>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: cb, agent: false, headers: { host: "127.0.0.1:43187" } }, res => { let text = ""; res.on("data", c => text += c); res.on("end", () => done(text)); }).on("error", fail));
+    expect(callback).toContain('history.replaceState(null, "", "/oauth/callback")'); expect(callback).not.toContain(auth.searchParams.get("state")!);
     expect(callback).not.toContain("synthetic-secret-value"); expect(started.body).not.toContain("synthetic-secret-value");
     await vi.waitFor(() => expect(railway?.isAuthenticated()).toBe(true)); expect(exchange).toHaveBeenCalledOnce();
     await vi.waitFor(async () => expect(JSON.parse((await send("/oauth/status", "GET", fetchHeaders)).body)).toMatchObject({ state: "CONNECTED", authorizedToDeploy: false }));
@@ -52,10 +53,15 @@ describe("operator-bound browser OAuth", () => {
     expect((await send('/oauth/devtest-config/check','GET',fetchHeaders)).status).toBe(403);
     expect((await send('/oauth/devtest-config/start','POST',{...same,cookie,origin:'https://attacker.invalid'})).status).toBe(403);
     const configStart=await send('/oauth/devtest-config/start','POST',{...same,cookie});expect(configStart.status).toBe(200);
+    expect((await send('/oauth/devtest-config/start','POST',{...same,cookie})).body).toBe('DEVTEST_CONFIG_PENDING');
     const configUrl=new URL(JSON.parse(configStart.body).authorizationUrl);expect(configUrl.searchParams.get('scope')).toBe('openid project:member');expect(configUrl.searchParams.get('prompt')).toBe('consent');
     await new Promise<void>((done,fail)=>get({hostname:'127.0.0.1',port:43187,path:`/oauth/callback?code=synthetic&state=${configUrl.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`,agent:false,headers:{host:'127.0.0.1:43187'}},res=>{res.resume();res.on('end',done)}).on('error',fail));
     await vi.waitFor(()=>expect(configRailway?.isAuthenticated()).toBe(true));
     await vi.waitFor(async()=>expect(JSON.parse((await send('/oauth/devtest-config/status','GET',fetchHeaders)).body)).toMatchObject({state:'CONNECTED',diagnostic:'DEVTEST_GRANTED',authorizedToDeploy:false}));
+    expect((await send('/oauth/devtest-config/start','POST',{...same,cookie})).body).toBe('DEVTEST_CONFIG_ALREADY_CONNECTED');
+    const activeConfig=JSON.parse((await send('/oauth/devtest-config/status','GET',fetchHeaders)).body);
+    expect(Date.parse(activeConfig.expiresAt)).toBeGreaterThan(Date.now());
+    expect((await send('/oauth/devtest-config/start','POST',{...same,cookie: 'um_session='+'0'.repeat(64)})).status).toBe(401);
     for(const path of ['/oauth/devtest-config/check?projectId=11111111-1111-4111-8111-111111111111','/oauth/devtest-config/check?serviceId=11111111-1111-4111-8111-111111111111'])expect((await send(path,'GET',fetchHeaders)).status).toBe(404);
     expect(configSettings).not.toHaveBeenCalled();
     const configCheck=await send('/oauth/devtest-config/check','GET',fetchHeaders);expect(JSON.parse(configCheck.body)).toEqual({savedConfiguration:null,authorizedToDeploy:false});expect(configCheck.body).not.toContain('synthetic-config-secret');
@@ -96,9 +102,10 @@ describe("operator-bound browser OAuth", () => {
     const session = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, () => valid);
     try {
       const flow = await session.begin(); const auth = new URL(flow.authorizationUrl);
-      await new Promise<void>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`, agent: false, headers: { host: "127.0.0.1:43187" } }, r => { r.resume(); r.on("end", done); }).on("error", fail));
+      const response = new Promise<number>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`, agent: false, headers: { host: "127.0.0.1:43187" } }, r => { r.resume(); r.on("end", () => done(r.statusCode ?? 0)); }).on("error", fail));
       await vi.waitFor(() => expect(exchange).toHaveBeenCalledOnce()); valid = false;
       complete({ access_token: "synthetic-secret-value", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
+      expect(await response).toBe(400);
       expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
     } finally { await session.close(); }
   });

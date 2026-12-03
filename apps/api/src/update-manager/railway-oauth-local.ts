@@ -1,5 +1,6 @@
 import { readClientIphoneConfiguration } from "./railway-oauth-transport";
-import { createServer, type Server } from "node:http";
+import { createHash } from "node:crypto";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { COMMERCIAL_GRANT_STATUSES, DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type ConfigurationGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
@@ -9,6 +10,17 @@ import { MigrationFailure, type DevtestConfigMigration, type SavedConfigurationO
 // No function in this module reads or changes Railway CLI credentials.
 const REDIRECT = "http://127.0.0.1:43187/oauth/callback";
 const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
+const cleanCallbackAddress = 'history.replaceState(null, "", "/oauth/callback");';
+const callbackScriptHash = createHash("sha256").update(cleanCallbackAddress).digest("base64");
+
+function endCallback(res: ServerResponse, accepted: boolean) {
+  const message = accepted ? "Railway authorization verified. Return to Update Manager." : "Railway authorization could not be verified. Check Update Manager.";
+  res.writeHead(accepted ? 200 : 400, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; script-src 'sha256-" + callbackScriptHash + "'",
+  });
+  res.end("<!doctype html><meta charset=utf-8><title>Railway authorization</title><script>" + cleanCallbackAddress + "</script><p>" + message + "</p>");
+}
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
@@ -78,26 +90,30 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: configOnly ? "openid project:member" : persistentViewer ? "openid project:viewer offline_access" : "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256", ...(configOnly || persistentViewer ? { prompt: "consent" } : {}) });
     let resolveDone!: (value: boolean) => void;
     let settled = false;
+    let callbackResponse: ServerResponse | undefined;
     const completed = new Promise<boolean>(resolve => { resolveDone = resolve; });
     const finish = (value: boolean) => {
       if (settled) return;
       settled = true; cancelPending = undefined; clearTimeout(timer);
+      if (callbackResponse && !callbackResponse.destroyed) endCallback(callbackResponse, value);
+      callbackResponse = undefined;
       const current = server; server = undefined;
       closing = current?.listening ? new Promise<void>(resolve => current.close(() => resolve())) : Promise.resolve();
       void closing.then(() => resolveDone(value));
     };
     cancelPending = () => finish(false);
-    const timer = setTimeout(() => finish(false), 300_000);
+    const timer = setTimeout(() => { diagnostic = "CALLBACK_TIMED_OUT"; finish(false); }, 300_000);
     server = createServer((req, res) => {
       res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Security-Policy", "default-src 'none'");
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("Connection", "close");
-      if (!sessionValid()) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
       if (req.method !== "GET" || req.headers.host !== "127.0.0.1:43187" || typeof req.url !== "string" || !req.url.startsWith("/oauth/callback?")) { res.writeHead(400); res.end("Invalid request"); return; }
+      if (callbackResponse || settled) { endCallback(res, false); return; }
+      callbackResponse = res;
+      if (!sessionValid()) { diagnostic = "CALLBACK_REJECTED"; finish(false); return; }
       let code: string | undefined, verifier: string | undefined;
       const valid = flow.complete("http://127.0.0.1:43187" + req.url, clock(), value => { code = value.code; verifier = value.verifier; return true; });
-      if (!valid || !code || !verifier) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
+      if (!valid || !code || !verifier) { diagnostic = "CALLBACK_REJECTED"; finish(false); return; }
       const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
       // Start the privileged token lifetime no later than the token request,
       // so network and grant-check latency cannot lengthen expires_in.

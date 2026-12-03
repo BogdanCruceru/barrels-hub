@@ -235,7 +235,8 @@ describe("Catalog selection in the existing Web-only coordinator", () => {
     const s = await setup(false, "fake");
     let path = await listing(s);
     s.versioned.revision = "e".repeat(40);
-    expect((await s.get(path)).status).toBe(409);
+    const changed = await s.get(path);
+    expect(changed).toMatchObject({ status: 409, body: "CATALOG_REVISION_CHANGED" });
     path = await listing(s);
     const review = JSON.parse((await s.get(path)).body);
     expect(review.ready).toBe(true);
@@ -243,13 +244,21 @@ describe("Catalog selection in the existing Web-only coordinator", () => {
     expect((await s.send("/web-only-oneclick","POST",{ ...s.postHeaders, "x-update-manager-review": review.reviewId })).status).not.toBe(202);
     expect(s.laboratory?.readCatalogLaboratoryState().dispatches).toBe(0);
   });
-  it.each(["wrong-run", "other-profile", "other-baseline"])("blocks catalog offers with %s", async problem => {
+  it.each([
+    ["wrong-run", "CATALOG_CI_EVIDENCE_MISMATCH"],
+    ["other-profile", "CATALOG_PASSIVE_CSS_UNVERIFIED"],
+    ["other-baseline", "CATALOG_BASELINE_MISMATCH"],
+    ["api-parity", "CATALOG_API_PARITY_UNVERIFIED"],
+    ["build-inputs", "CATALOG_BUILD_INPUTS_UNVERIFIED"],
+  ])("blocks catalog offers with %s and reports only the failed stage", async (problem, code) => {
     const s = await setup(false, "fake");
     const path = await listing(s);
     if (problem === "wrong-run") fixture.compatibility.runId = 43;
     if (problem === "other-profile") fixture.diff.webBehavior.categories.push("REACT_UI");
     if (problem === "other-baseline") fixture.railway.services.web.sha = "d".repeat(40);
-    expect((await s.get(path)).body).toBe("SAFETY_EVIDENCE_REQUIRED");
+    if (problem === "api-parity") fixture.diff.apiSourceParity = "UNKNOWN";
+    if (problem === "build-inputs") fixture.diff.reviewedBuildInputs = "UNKNOWN";
+    expect((await s.get(path)).body).toBe(code);
     expect(s.laboratory?.readCatalogLaboratoryState().dispatches).toBe(0);
   });
   it("blocks an already active candidate and invalid offer IDs", async () => {

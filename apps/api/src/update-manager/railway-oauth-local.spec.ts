@@ -1,4 +1,5 @@
 import { createServer, get } from "node:http";
+import { chromium } from "playwright-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalOAuthSession } from "./railway-oauth-local";
 import type { DevtestGrantStatus } from "./railway-oauth-transport";
@@ -41,7 +42,7 @@ describe("local OAuth callback with synthetic transport", () => {
     try {const flow=await denied.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?error=access_denied&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);expect(await flow.completed).toBe(false);expect(exchange).not.toHaveBeenCalled();}
     finally {await denied.close();}
     const wrong=createLocalOAuthSession(clientId,exchange,Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:grant});
-    try {const flow=await wrong.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(false);expect(wrong.isAuthenticated()).toBe(false);expect(wrong.grantStatus()).toBe('DEVTEST_NOT_GRANTED');expect(wrong.diagnostic()).toBe('IDENTITY_MISMATCH');expect(await wrong.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled();}
+    try {const flow=await wrong.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);expect(await flow.completed).toBe(false);expect(wrong.isAuthenticated()).toBe(false);expect(wrong.grantStatus()).toBe('DEVTEST_NOT_GRANTED');expect(wrong.diagnostic()).toBe('IDENTITY_MISMATCH');expect(await wrong.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled();}
     finally {await wrong.close();}
   });
   it("drops the configuration session if the provider grant changes after consent", async () => {
@@ -56,12 +57,12 @@ describe("local OAuth callback with synthetic transport", () => {
     ['API_ERROR','GRAPHQL_FAILED'], ['INVALID_RESPONSE','INCOMPLETE_RESPONSE'],
   ] as const)("rejects %s without creating a configuration session", async (status, diagnostic) => {
     const settings=vi.fn(async()=>null as never), session=createLocalOAuthSession(clientId,async()=>({access_token:'synthetic-private',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:async()=>status});
-    try { const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(false);expect(session.isAuthenticated()).toBe(false);expect(session.grantStatus()).toBe(status);expect(session.diagnostic()).toBe(diagnostic);expect(await session.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled(); }
+    try { const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);expect(await flow.completed).toBe(false);expect(session.isAuthenticated()).toBe(false);expect(session.grantStatus()).toBe(status);expect(session.diagnostic()).toBe(diagnostic);expect(await session.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled(); }
     finally { await session.close(); }
   });
   it("fails closed for an invalid injected grant result", async () => {
     const settings=vi.fn(async()=>null as never),session=createLocalOAuthSession(clientId,async()=>({access_token:'synthetic-private',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:async()=>true as unknown as DevtestGrantStatus});
-    try {const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(false);expect(session.grantStatus()).toBe('INVALID_RESPONSE');expect(settings).not.toHaveBeenCalled();}
+    try {const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);expect(await flow.completed).toBe(false);expect(session.grantStatus()).toBe('INVALID_RESPONSE');expect(settings).not.toHaveBeenCalled();}
     finally {await session.close();}
   });
   it("binds settings reads to the current session and discards a result after logout", async () => {
@@ -113,12 +114,52 @@ describe("local OAuth callback with synthetic transport", () => {
     const session = createLocalOAuthSession(clientId, () => new Promise(resolve => { finishExchange = resolve; }));
     const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
     try {
-      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      const response = callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`).catch(() => 400);
+      await vi.waitFor(() => expect(finishExchange).toBeTypeOf("function"));
       await session.close();
+      expect(await response).toBe(400);
       finishExchange({ access_token: "synthetic", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
       expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
     } finally { await session.close(); }
   });
+  it("does not let a duplicate callback interrupt an in-flight grant", async () => {
+    let finishExchange!: (value: unknown) => void;
+    const exchange = vi.fn(() => new Promise(resolve => { finishExchange = resolve; }));
+    const session = createLocalOAuthSession(clientId, exchange);
+    try {
+      const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+      const path = `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`;
+      const first = callback(path);
+      await vi.waitFor(() => expect(exchange).toHaveBeenCalledOnce());
+      expect(session.isAuthenticated()).toBe(false);
+      expect(await callback(path)).toBe(400);
+      finishExchange({ access_token: "synthetic-token", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
+      expect(await first).toBe(200);
+      expect(await flow.completed).toBe(true);
+      expect(exchange).toHaveBeenCalledOnce();
+    } finally { await session.close(); }
+  });
+  it("removes callback parameters from the browser address on accepted and refused consent", async () => {
+    const browser = await chromium.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", chromiumSandbox: true, headless: true });
+    try {
+      const page = await browser.newPage();
+      for (const granted of [true, false]) {
+        const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-token", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
+        try {
+          const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+          const callback = new URL("http://127.0.0.1:43187/oauth/callback");
+          callback.searchParams.set(granted ? "code" : "error", granted ? "synthetic-code" : "access_denied");
+          callback.searchParams.set("state", auth.searchParams.get("state")!);
+          callback.searchParams.set("iss", "https://backboard.railway.com");
+          const response = await page.goto(callback.href);
+          expect(response?.status()).toBe(granted ? 200 : 400);
+          expect(await flow.completed).toBe(granted);
+          expect(new URL(page.url()).search).toBe("");
+          expect(await page.locator("body").innerText()).toContain(granted ? "authorization verified" : "could not be verified");
+        } finally { await session.close(); }
+      }
+    } finally { await browser.close(); }
+  }, 30_000);
   it("fails closed if the callback port is occupied", async () => {
     const first = createLocalOAuthSession(clientId, async () => ({}));
     const second = createLocalOAuthSession(clientId, async () => ({}));
@@ -138,7 +179,7 @@ describe("local OAuth callback with synthetic transport", () => {
     const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic", token_type: "Bearer", scope, expires_in: 60 }));
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
-      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);
       expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe("TOKEN_SCOPE_INVALID");
     } finally { await session.close(); }
   });
@@ -155,7 +196,7 @@ describe("local OAuth callback with synthetic transport", () => {
     const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, ...override }));
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
-      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);
       expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe(expected);
       expect(JSON.stringify(session)).not.toContain("synthetic-private");
     } finally { await session.close(); }
@@ -164,7 +205,7 @@ describe("local OAuth callback with synthetic transport", () => {
     const session = createLocalOAuthSession(clientId, async () => { throw new Error("synthetic-sensitive-error"); });
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
-      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);
       expect(await flow.completed).toBe(false); expect(session.diagnostic()).toBe("TOKEN_EXCHANGE_FAILED");
       expect(JSON.stringify(session)).not.toContain("synthetic-sensitive-error");
     } finally { await session.close(); }

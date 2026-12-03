@@ -1,7 +1,7 @@
 import { readCommercialIphoneConfiguration,isTrustedCommercialIphoneConfiguration } from './railway-oauth-transport';
 import { readClientIphoneConfiguration, isTrustedClientIphoneConfiguration } from "./railway-oauth-transport";
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
+import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
@@ -30,9 +30,10 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   let restoreAttempted = false, restoring: Promise<void> | undefined;
   let config: Session | undefined, configCompleted = false, configFailed = false, configGeneration = 0;
   let configDiagnostic: DevtestGrantStatus | null = null;
+  let configFailure: OAuthDiagnostic | null = null;
   let commercial:Session|undefined,commercialCompleted=false,commercialGeneration=0,commercialFailed=false;
   const closeCommercial=()=>{commercialGeneration++;const old=commercial;commercial=undefined;commercialCompleted=false;commercialFailed=false;if(old)void old.close();};
-  const closeConfig = () => { configGeneration++; const old = config; config = undefined; configCompleted = false; configFailed = false; configDiagnostic = null; if (old) void old.close(); };
+  const closeConfig = () => { configGeneration++; const old = config; config = undefined; configCompleted = false; configFailed = false; configDiagnostic = null; configFailure = null; if (old) void old.close(); };
   const close = () => { closeConfig(); closeCommercial(); generation++; const old = current; current = undefined; completed = false; failed = false; if (old) void old.close(); };
   const configState = () => {
     if (!current || !completed || !current.isAuthenticated()) { closeConfig(); return "DISCONNECTED" as const; }
@@ -130,16 +131,27 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
     state() { if (!current) return failed ? "FAILED" : "DISCONNECTED"; if (!completed) return "PENDING"; if (!current.isAuthenticated()) { close(); return "DISCONNECTED"; } return "CONNECTED"; },
     devtestConfigState: configState,
     devtestConfigDiagnostic: () => config?.grantStatus?.() as DevtestGrantStatus | null ?? configDiagnostic,
+    devtestConfigFailure: () => configFailure,
+    devtestConfigExpiresAt: () => configState() === "CONNECTED" ? config?.expiresAt() ?? null : null,
     async beginDevtestConfig(valid) {
       if (configState() === "CONNECTED" || config || !valid() || !current || !completed || !current.isAuthenticated() || commercial&&!commercialCompleted) throw new Error("OAUTH_UNAVAILABLE");
-      const seq = ++configGeneration; configFailed = false; configDiagnostic = null;
+      const seq = ++configGeneration; configFailed = false; configDiagnostic = null; configFailure = null;
       const candidate = configFactory(valid); config = candidate;
       try {
         const flow = await candidate.begin();
         if (seq !== configGeneration || !valid() || !current || !current.isAuthenticated()) throw new Error("OAUTH_UNAVAILABLE");
-        void flow.completed.then(ok => { if (config !== candidate) return; if (!ok || !valid() || !current || !current.isAuthenticated()) { const reason = candidate.grantStatus?.() as DevtestGrantStatus | null; closeConfig(); configFailed = true; configDiagnostic = reason; } else configCompleted = true; }).catch(() => { if (config === candidate) { closeConfig(); configFailed = true; } });
+        void flow.completed.then(ok => {
+          if (config !== candidate) return;
+          if (ok && valid() && current?.isAuthenticated()) { configCompleted = true; return; }
+          const reason = candidate.grantStatus?.() as DevtestGrantStatus | null;
+          const failure = candidate.diagnostic?.() ?? null;
+          closeConfig(); configFailed = true; configDiagnostic = reason; configFailure = failure;
+        }).catch(() => { if (config === candidate) { closeConfig(); configFailed = true; } });
         return flow.authorizationUrl;
-      } catch { if (config === candidate) closeConfig(); else void candidate.close(); throw new Error("OAUTH_UNAVAILABLE"); }
+      } catch (error) {
+        if (config === candidate) closeConfig(); else void candidate.close();
+        throw new Error(error instanceof Error && error.message === "CALLBACK_UNAVAILABLE" ? "CALLBACK_UNAVAILABLE" : "OAUTH_UNAVAILABLE");
+      }
     },
     async readWebHistory(valid, operatorExpiresAt, targetId = "development-test") {
       const candidate = current, seq = generation;

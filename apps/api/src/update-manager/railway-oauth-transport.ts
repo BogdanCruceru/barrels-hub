@@ -84,7 +84,7 @@ const sha = /^[a-f0-9]{40}$/;
 const clientWebDeploying = (targetId: string, status: unknown, commit: unknown) => status==='DEPLOYING' && (targetId==='client-production'&&commit===CLIENT_IPHONE.candidate||targetId==='commercial'&&commit===COMMERCIAL_IPHONE.candidate);
 type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
-export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
+export const OAUTH_DIAGNOSTICS = ["CALLBACK_REJECTED", "CALLBACK_TIMED_OUT", "TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
 export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
 export const DEVTEST_GRANT_STATUSES = ["DEVTEST_GRANTED", "DEVTEST_NOT_GRANTED", "INSUFFICIENT_PERMISSION", "TOKEN_UNAUTHENTICATED", "API_ERROR", "INVALID_RESPONSE"] as const;
 export type DevtestGrantStatus = typeof DEVTEST_GRANT_STATUSES[number];
