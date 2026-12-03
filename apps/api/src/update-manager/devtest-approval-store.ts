@@ -22,6 +22,8 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
 type WebBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
+export type DevtestWebConfirmation = Readonly<{ id: string; offerKey: string; sha: string; evidenceHash: string; confirmedAt: string }>;
+const confirmationKey = /^[a-z0-9][a-z0-9-]{0,80}(?::[a-z0-9][a-z0-9-]{0,80})?$/;
 type WebReconciliation = Omit<NonNullable<ReturnType<typeof consumeDevtestReconciliationReview>>, "isCurrent">;
 const catalogLaboratoryMode = Symbol("catalog-laboratory");
 const catalogLaboratoryApplicationId = 0x42484c42;
@@ -190,6 +192,66 @@ export class DevtestApprovalStore {
       return { eventId:id, state:review.outcome==="OBSERVED_UNCERTAIN"?"RECONCILIATION_REQUIRED" as const:review.outcome, provenance:"LOCAL_AUDIT_ONLY" as const, authorizedToDeploy:false as const, retry:"NEVER_AUTOMATIC" as const };
     } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("RECONCILIATION_BLOCKED"); }
   }
+  /** One retained DevTest confirmation in the same journal. The v5
+   * dispatch and result tables keep their original shape for Desktop rollback.
+   */
+  readDevtestWebConfirmation(): DevtestWebConfirmation | null {
+    if (this.version !== 5 || this.laboratory) throw Error("JOURNAL_UPGRADE_REQUIRED");
+    if (!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='devtest_web_confirmation'").get()) return null;
+    const row = this.db.prepare("SELECT id, offer_key, sha, evidence_hash, confirmed_at FROM devtest_web_confirmation WHERE slot=1").get();
+    if (!row) return null;
+    const { id, offer_key: offerKey, sha, evidence_hash: evidenceHash, confirmed_at: confirmedAt } = row;
+    if (typeof id !== "string" || !uuidPattern.test(id) || typeof offerKey !== "string" || !confirmationKey.test(offerKey) ||
+      typeof sha !== "string" || !shaPattern.test(sha) || typeof evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(evidenceHash) ||
+      typeof confirmedAt !== "string" || !Number.isFinite(Date.parse(confirmedAt)) || confirmedAt !== iso(Date.parse(confirmedAt)))
+      throw Error("JOURNAL_UNAVAILABLE");
+    return { id, offerKey, sha, evidenceHash, confirmedAt };
+  }
+
+  confirmDevtestWeb(offerKey: string, sha: string, evidenceHash: string): DevtestWebConfirmation {
+    if (!confirmationKey.test(offerKey) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash)) throw Error("INVALID_APPROVAL");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertNoPendingWeb(target.id);
+      if (this.readDevtestWebConfirmation()) throw Error("INTENT_BLOCKED");
+      this.db.exec("CREATE TABLE IF NOT EXISTS devtest_web_confirmation (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, offer_key TEXT NOT NULL, sha TEXT NOT NULL, evidence_hash TEXT NOT NULL, confirmed_at TEXT NOT NULL)");
+      const confirmation = { id: randomUUID(), offerKey, sha, evidenceHash, confirmedAt: iso(Date.now()) };
+      this.db.prepare("INSERT INTO devtest_web_confirmation VALUES (1,?,?,?,?,?)").run(
+        confirmation.id, offerKey, sha, evidenceHash, confirmation.confirmedAt);
+      this.db.exec("COMMIT");
+      return confirmation;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  cancelDevtestWebConfirmation(id: string) {
+    if (!uuidPattern.test(id) || this.readDevtestWebConfirmation()?.id !== id) return false;
+    return this.db.prepare("DELETE FROM devtest_web_confirmation WHERE slot=1 AND id=?").run(id).changes === 1;
+  }
+
+  /** Consume the exact confirmation and commit the existing dispatch fence
+   * atomically. The legacy expiry column is an archive field for this consumed
+   * approval. Its timestamp is dispatch time and it grants no timed authority.
+   */
+  claimConfirmedDevtestWeb(id: string, sha: string, evidenceHash: string, baseline: WebBaseline) {
+    if (!uuidPattern.test(id) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline)) throw Error("INTENT_BLOCKED");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertNoPendingWeb(target.id);
+      const confirmation = this.readDevtestWebConfirmation(), dispatchAt = iso(Date.now());
+      if (!confirmation || confirmation.id !== id || confirmation.sha !== sha || confirmation.evidenceHash !== evidenceHash ||
+        Date.parse(confirmation.confirmedAt) > Date.parse(dispatchAt)) throw Error("INTENT_BLOCKED");
+      this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "BogdanCruceru/barrels-hub", sha,
+        target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, sharedWebAction,
+        confirmation.confirmedAt, dispatchAt, evidenceHash);
+      this.db.prepare("INSERT INTO attempts VALUES (?,?,?,?,?)").run(id, id, `${target.id}:${sharedWebAction}:${sha}:${id}`,
+        "DISPATCH_RECORDED", confirmation.confirmedAt);
+      this.db.prepare("INSERT INTO web_baselines VALUES (?,?,?,?,?)").run(id, baseline.apiSha, baseline.apiDeploymentId, baseline.webSha, baseline.webDeploymentId);
+      this.db.prepare("INSERT INTO web_dispatches VALUES (?,?,NULL)").run(id, dispatchAt);
+      if (!this.cancelDevtestWebConfirmation(id)) throw Error("INTENT_BLOCKED");
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
   /** The shared executor uses v5 only. Older journals remain unchanged and block it. */
   supportsSharedWebOnly() { return this.version === 5; }
   private assertNoPendingWeb(targetId: unknown, exceptId = "") {
@@ -292,7 +354,7 @@ export class DevtestApprovalStore {
     const fixed = approvedWebOnlyTarget(review?.targetId);
     if (!fixed || !review || !uuidPattern.test(review.intentId) || !shaPattern.test(review.candidateSha) || !validBaseline(review.baseline) || !/^[a-f0-9]{64}$/.test(review.evidenceHash) || !["OBSERVED_UNCERTAIN", "VERIFIED_SUCCESS", "RECONCILED_FAILURE"].includes(review.outcome) || review.providerId !== null && !uuidPattern.test(review.providerId)) throw Error("RECONCILIATION_BLOCKED");
     const observed = Date.parse(review.observedAt);
-    if (!Number.isFinite(observed) || new Date(observed).toISOString() !== review.observedAt || observed > now || now - observed > 30000) throw Error("RECONCILIATION_BLOCKED");
+    if (!Number.isFinite(observed) || new Date(observed).toISOString() !== review.observedAt || observed > now || !review.operationScoped && now - observed > 30000) throw Error("RECONCILIATION_BLOCKED");
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const intent = this.inspectIntent(review.intentId), baseline = this.inspectWebBaseline(review.intentId), dispatch = this.db.prepare("SELECT dispatch_at,provider_deployment_id FROM web_dispatches WHERE attempt_id=?").get(review.intentId);

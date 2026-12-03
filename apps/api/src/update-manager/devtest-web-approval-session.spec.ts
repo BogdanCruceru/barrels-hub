@@ -14,7 +14,7 @@ import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { makeCatalogFixture } from "./release-catalog-fixtures";
 
-const fixture=vi.hoisted(()=>({github:null as any,railway:null as any,recovery:null as any,history:null as any,smoke:null as any,authSmoke:null as any,connected:true,storeCalls:0,githubReads:0,railwayReads:0,healthReads:0,credentialReads:0,appSessionReads:0,appSmokeReads:0,appSessionFailure:'',trustRecovery:true,diff:null as any,compatibility:null as any, dispatch: null as null | typeof import("./railway-exact-sha-http").dispatchWebOnlyExactSha,credentialWait:null as Promise<void>|null,credentialRelease:null as (()=>void)|null,railwayWait:null as Promise<void>|null,railwayRelease:null as (()=>void)|null}));
+const fixture=vi.hoisted(()=>({projectReads:0,projectCredentialFailure:'',projectSettingFailure:false,projectOutcomeUnknown:false,github:null as any,railway:null as any,recovery:null as any,history:null as any,smoke:null as any,authSmoke:null as any,connected:true,storeCalls:0,githubReads:0,railwayReads:0,healthReads:0,credentialReads:0,appSessionReads:0,appSmokeReads:0,appSessionFailure:'',trustRecovery:true,diff:null as any,compatibility:null as any, dispatch: null as null | typeof import("./railway-exact-sha-http").dispatchWebOnlyExactSha,credentialWait:null as Promise<void>|null,credentialRelease:null as (()=>void)|null,railwayWait:null as Promise<void>|null,railwayRelease:null as (()=>void)|null}));
 vi.mock("./github-candidate",()=>({readVerifiedGitHubCandidate:async()=>{fixture.githubReads++;return fixture.github},isTrustedGithubCandidate:(value:unknown)=>value===fixture.github,
   readVerifiedWebOnlyDiff:async()=>fixture.diff,isTrustedWebOnlyDiff:(value:unknown)=>!!value&&value===fixture.diff}));
 vi.mock("./railway-exact-sha-http", async importOriginal => {
@@ -26,7 +26,17 @@ vi.mock("./railway-exact-sha-http", async importOriginal => {
 });
 vi.mock("./github-compatibility-evidence",()=>({isTrustedGitHubCompatibility:(value:unknown)=>!!value&&value===fixture.compatibility}));
 vi.mock("./backup-recovery-evidence",()=>({collectKnownDevtestChecksum:async()=>null}));
-vi.mock("./browser-oauth",()=>({isTrustedBrowserObservation:(value:unknown)=>value===fixture.railway,isTrustedBrowserWebHistory:(value:unknown)=>!!value&&value===fixture.history}));
+vi.mock("./browser-oauth",()=>({
+  isTrustedBrowserObservation:(value:unknown)=>value===fixture.railway,
+  isTrustedBrowserWebHistory:(value:unknown)=>!!value&&value===fixture.history,
+  async collectDevtestProjectObservations(credential: string, purpose?: string) {
+    expect(credential).toBe("synthetic-project-token");
+    if (purpose !== "active") fixture.projectReads++;
+    return { railway: fixture.railway, history: fixture.history,
+      settings: fixture.projectSettingFailure ? null : { dockerfileOverride: "VERIFIED_EXPECTED" },
+      savedConfiguration: { status: "MATCH" } };
+  },
+}));
 vi.mock("./https-health-collector",()=>({collectHttpsHealth:async()=>{fixture.healthReads++;return {status:"UNKNOWN",reason:"WEB_CONTENT_UNAUTHENTICATED",provenance:"UNVERIFIED",source:"HTTPS_COLLECTION",authorizedToDeploy:false}},collectDevtestWebSmoke:async()=>fixture.smoke,collectWebOnlySmoke:async()=>fixture.smoke,collectAuthenticatedWebSmoke:async(id:string,credential:{token:string})=>{fixture.appSmokeReads++;if(id!=='development-test'||credential.token!=='synthetic-app-session')throw Error('INVALID_SYNTHETIC_SESSION');return fixture.authSmoke},isTrustedDevtestWebSmoke:(value:unknown)=>!!value&&value===fixture.smoke,isTrustedAuthenticatedWebSmoke:(value:unknown)=>!!value&&value===fixture.authSmoke}));
 // Only this test supplies a synthetic independent-recovery capability.
 vi.mock("./devtest-recovery-plan",()=>({createDevtestRecoveryPlan:()=>fixture.recovery,isTrustedDevtestRecovery:(value:unknown)=>fixture.trustRecovery&&value===fixture.recovery}));
@@ -34,8 +44,9 @@ const servers:ReturnType<typeof createLocalStatusServer>[]=[],pass="synthetic-lo
 const dirs:string[]=[];
 afterEach(async()=>{fixture.credentialRelease?.();fixture.railwayRelease?.();fixture.credentialRelease=null;fixture.railwayRelease=null;await Promise.all(servers.splice(0).map(server=>new Promise<void>(done=>server.close(()=>done()))));vi.useRealTimers();for(const dir of dirs.splice(0))if(dir.startsWith(resolve(process.cwd())+sep+'.web-approval-session-')||dir.startsWith(resolve(tmpdir())+sep+'barrels-catalog-lab-'))rmSync(dir,{recursive:true,force:true})});
 
-async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-journal" | "pilot", html = "synthetic", configurePilot?: (config: Record<string, unknown>) => void){
+async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-journal" | "pilot" | "project", html = "synthetic", configurePilot?: (config: Record<string, unknown>) => void, reuseProjectFile?: string, bootstrap = true){
   const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!,now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+25000).toISOString(),candidate="a".repeat(40);
+  fixture.projectReads=0;fixture.projectCredentialFailure='';fixture.projectSettingFailure=false;fixture.projectOutcomeUnknown=false;
   fixture.connected=true;fixture.storeCalls=0;fixture.githubReads=0;fixture.railwayReads=0;fixture.healthReads=0;fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.appSessionFailure='';fixture.trustRecovery=true;fixture.history=null;fixture.smoke=null;fixture.authSmoke=null;fixture.credentialWait=null;fixture.credentialRelease=null;fixture.railwayWait=null;fixture.railwayRelease=null;
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:"b".repeat(40),state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:"c".repeat(40),state:"SUCCESS"}}};
@@ -44,13 +55,13 @@ async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-
   const dir = catalogEnabled ? mkdtempSync(join(tmpdir(), "barrels-catalog-lab-")) :
     mkdtempSync(join(resolve(process.cwd()), ".web-approval-session-"));
   dirs.push(dir);
-  const file = join(dir, catalogEnabled ? "catalog-lab.sqlite" : "synthetic.sqlite");
+  const file = reuseProjectFile ?? join(dir, catalogEnabled ? "catalog-lab.sqlite" : "synthetic.sqlite");
   let laboratory: DevtestApprovalStore | undefined;
   let serverOwnsLaboratory = false;
   const useLaboratory = catalogMode === "fake" || catalogMode === "read-only";
   const getStore = () => {
     fixture.storeCalls++;
-    if (!useLaboratory) return new DevtestApprovalStore(file, catalogMode === "pilot" ? { newVersion: 5 } : undefined);
+    if (!useLaboratory) return new DevtestApprovalStore(file, catalogMode === "pilot" || catalogMode === "project" ? { newVersion: 5 } : undefined);
     serverOwnsLaboratory = true;
     return laboratory ??= DevtestApprovalStore.openCatalogLaboratory(file);
   };
@@ -107,19 +118,174 @@ async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-
     return { outcome: "UNKNOWN", reason: "PROVIDER_OUTCOME_NOT_VERIFIED",
       deploymentId: "33333333-3333-3333-3333-333333333333", authorizedToDeploy: false, retry: false };
   };
-  const options = catalogMode === "pilot"
+  if (catalogMode === "project") {
+    fixture.railway.source = "RAILWAY_PROJECT_TOKEN";
+    fixture.history = { prior: true, recent: [] };
+    fixture.recovery.webOnlyPolicy.healthMechanism = "PUBLIC_TLS_SHELL_ASSET";
+    fixture.dispatch = async (target, credential, authorize) => {
+      expect(await credential()).toBe("synthetic-project-token");
+      if (!await authorize()) return { outcome: "UNKNOWN", reason: "NOT_SENT", deploymentId: null, authorizedToDeploy: false, retry: false };
+      expect(readDevtestPendingOperations(file).operations).toMatchObject([{ state: "DISPATCH_RECORDED", sha: candidate }]);
+      sends.push(target);
+      return { outcome: "UNKNOWN", reason: fixture.projectOutcomeUnknown ? "TIMEOUT_UNKNOWN" : "ACCEPTED_UNVERIFIED",
+        deploymentId: fixture.projectOutcomeUnknown ? null : "33333333-3333-4333-8333-333333333333", authorizedToDeploy: false, retry: false };
+    };
+  }
+  const options = catalogMode === "project" ? { enabled: true, fake, postSmoke: async () => fixture.authSmoke, devtestProjectWeb: true as const, projectCredentials: {
+    acquire: async () => { throw Error("UNEXPECTED_DIALOG"); },
+    acquireExisting: async () => { if (fixture.projectCredentialFailure) throw Error(fixture.projectCredentialFailure); return credentials(); },
+    replace: async () => { throw Error("UNEXPECTED_REPLACEMENT"); }, remove: async () => { throw Error("UNEXPECTED_REMOVAL"); },
+  } } : catalogMode === "pilot"
     ? { enabled: true, catalogPilot: readDevtestCatalogPilot(JSON.stringify(config)), projectCredentialCheck: async () => {} }
     : catalogMode === "read-only" ? { enabled: true, projectCredentialCheck: async () => { throw Error("LIVE_TRANSPORT_FORBIDDEN"); } } :
     live || catalogMode ? { enabled: true, fake, postSmoke: async () => fixture.authSmoke } : undefined;
-  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,getStore,readPending,credentials,options,
+  const password = catalogMode === "project" ? "A".repeat(43) : pass;
+  const server=createLocalStatusServer(password,html,undefined,oauth,catalogMode === "project" ? { strong: true } : undefined,getStore,readPending,credentials,options,
     undefined,catalogEnabled ? catalog : undefined);
   server.once("close",()=>{ if (!serverOwnsLaboratory) laboratory?.close(); });servers.push(server);await new Promise<void>(done=>server.listen(0,"127.0.0.1",done));
   const address=server.address();if(!address||typeof address==="string")throw Error("BIND_INVALID");const host=`127.0.0.1:${address.port}`;
   const send=(path:string,method="GET",headers:Record<string,string>={})=>new Promise<{status:number;body:string;cookie:string}>((done,fail)=>{const req=request({hostname:"127.0.0.1",port:address.port,path,method,headers:{host,...headers}},res=>{let body="";res.on("data",chunk=>body+=chunk);res.on("end",()=>done({status:res.statusCode!,body,cookie:res.headers["set-cookie"]?.[0]?.split(";")[0]??""}))});req.on("error",fail);req.end()});
-  const nav={"sec-fetch-site":"none","sec-fetch-mode":"navigate","sec-fetch-dest":"document",authorization:"Basic "+Buffer.from("operator:"+pass).toString("base64")};const cookie=(await send("/","GET",nav)).cookie;fixture.connected=true;
+  const nav={"sec-fetch-site":"none","sec-fetch-mode":"navigate","sec-fetch-dest":"document",authorization:"Basic "+Buffer.from("operator:"+password).toString("base64")};const cookie=bootstrap ? (await send("/","GET",nav)).cookie : "";fixture.connected=catalogMode !== "project";
   const headers={"sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty",cookie},postHeaders={...headers,origin:`http://${host}`,"x-update-manager-request":"1","content-length":"0"};
-  return {candidate,now,file,fake,server,oauth,host,port:address.port,send,manifest,versioned,laboratory,sends,get:(path:string)=>send(path,"GET",headers),post:(path:string)=>send(path,"POST",postHeaders),headers,postHeaders};
+  return {candidate,now,file,fake,server,oauth,host,port:address.port,password,send,manifest,versioned,laboratory,sends,get:(path:string)=>send(path,"GET",headers),post:(path:string)=>send(path,"POST",postHeaders),headers,postHeaders};
 }
+
+describe("DevTest Web with a durable confirmation", () => {
+  async function review(s: Awaited<ReturnType<typeof setup>>) {
+    const catalog = await s.get("/release-catalog-operational");
+    expect(catalog.status, catalog.body).toBe(200);
+    const offer = JSON.parse(catalog.body).offers[0];
+    const reply = await s.get("/web-only-oneclick?offer=" + offer.id);
+    expect(reply.status, reply.body).toBe(200);
+    return JSON.parse(reply.body);
+  }
+  const postReview = (s: Awaited<ReturnType<typeof setup>>, id: string, suffix = "") =>
+    s.send("/web-only-oneclick" + suffix, "POST", { ...s.postHeaders, "x-update-manager-review": id });
+
+  it("runs two reviews without OAuth or a timed session and fences exactly one send", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = await setup(false, "project");
+    const reviewed = await review(s);
+    expect(reviewed).toMatchObject({ ready: true, durableConfirmation: true, candidateSha: s.candidate });
+    expect(fixture.githubReads).toBe(1);
+    expect(fixture.projectReads).toBe(1);
+    vi.setSystemTime(s.now + 50 * 60_000);
+    const sent = await postReview(s, reviewed.reviewId);
+    expect(sent.status, sent.body).toBe(200);
+    expect(JSON.parse(sent.body)).toMatchObject({ state: "DISPATCH_RECORDED", operationId: expect.any(String) });
+    expect(fixture.githubReads).toBe(2);
+    expect(fixture.projectReads).toBe(2);
+    expect(s.sends).toMatchObject([{ sha: s.candidate, serviceId: APPROVED_READ_ONLY_TARGETS[0]!.webServiceId }]);
+    expect((await postReview(s, reviewed.reviewId)).status).toBe(403);
+    expect(await review(s)).toMatchObject({ ready: false, stops: ["RECONCILIATION_REQUIRED"] });
+    expect(s.sends).toHaveLength(1);
+  });
+
+  it("preserves confirmation across restart after a definite pre-send block", async () => {
+    const s = await setup(false, "project");
+    const reviewed = await review(s);
+    fixture.projectCredentialFailure = "CREDENTIAL_VALIDATION_UNAVAILABLE";
+    expect(JSON.parse((await postReview(s, reviewed.reviewId)).body))
+      .toMatchObject({ state: "BLOCKED_BEFORE_SEND", confirmationRetained: true });
+    expect(s.sends).toHaveLength(0);
+    expect(readDevtestPendingOperations(s.file).operations).toHaveLength(0);
+    await new Promise<void>(done => s.server.close(() => done()));
+    const next = await setup(false, "project", undefined, undefined, s.file);
+    const resumed = await review(next);
+    expect(resumed).toMatchObject({ ready: true, alreadyConfirmed: true });
+    expect(fixture.githubReads).toBe(0);
+    expect(JSON.parse((await postReview(next, resumed.reviewId)).body)).toMatchObject({ state: "DISPATCH_RECORDED" });
+    expect(fixture.githubReads).toBe(1);
+    expect(next.sends).toHaveLength(1);
+  });
+
+  it("invalidates drift and allows an explicit cancellation of a retained confirmation", async () => {
+    const s = await setup(false, "project");
+    const reviewed = await review(s);
+    s.versioned.revision = "e".repeat(40);
+    expect(JSON.parse((await postReview(s, reviewed.reviewId)).body)).toMatchObject({ state: "BLOCKED_BEFORE_SEND", reason: "CONDITIONS_CHANGED" });
+    const updated = await review(s);
+    expect(updated).toMatchObject({ ready: true });
+    fixture.projectCredentialFailure = "CREDENTIAL_VALIDATION_UNAVAILABLE";
+    expect(JSON.parse((await postReview(s, updated.reviewId)).body)).toMatchObject({ confirmationRetained: true });
+    const retained = await review(s);
+    expect(JSON.parse((await postReview(s, retained.reviewId, "/cancel")).body)).toEqual(expect.objectContaining({ state: "CANCELLED" }));
+    expect(s.sends).toHaveLength(0);
+    expect(readDevtestPendingOperations(s.file).operations).toHaveLength(0);
+  });
+
+  it("reconciles an exact provider receipt without reopening OAuth or sending again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = await setup(false, "project"), baseline = { ...fixture.railway.services.web };
+    const reviewed = await review(s);
+    const sent = JSON.parse((await postReview(s, reviewed.reviewId)).body);
+    expect(sent).toMatchObject({ state: "DISPATCH_RECORDED" });
+    vi.setSystemTime(s.now + 2000);
+    const observedAt = new Date().toISOString();
+    const receipt = { id: "33333333-3333-4333-8333-333333333333", sha: s.candidate, status: "SUCCESS", createdAt: new Date(s.now + 1000).toISOString() };
+    Object.assign(fixture.railway, { observedAt });
+    Object.assign(fixture.railway.services.web, { id: receipt.id, sha: receipt.sha });
+    fixture.history = { targetId: "development-test", projectId: fixture.railway.projectId, environmentId: fixture.railway.environmentId,
+      serviceId: baseline.serviceId, source: "RAILWAY_PROJECT_TOKEN", provenance: "VERIFIED", observedAt, authorizedToDeploy: false,
+      current: receipt, historyCoverage: "ORDERED_PREFIX", recent: [receipt, {
+        id: baseline.id, sha: baseline.sha, status: "REMOVED", createdAt: new Date(s.now - 1000).toISOString(),
+      }] };
+    const expiresAt = new Date(Date.now() + 30_000).toISOString();
+    fixture.smoke = { targetId: "development-test", source: "FIXED_HTTPS_TLS", status: "PUBLIC_WEB_SMOKE_OK", observedAt, expiresAt, authorizedToDeploy: false };
+    fixture.authSmoke = { targetId: "development-test", source: "FIXED_HTTPS_APP_SESSION", status: "AUTHENTICATED_SMOKE_OK", observedAt, expiresAt, authorizedToDeploy: false };
+    const result = await s.get("/web-only-result?id=" + sent.operationId);
+    expect(result.status, result.body).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({ providerDisposition: "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED",
+      health: "SCOPED_CHECKS_VERIFIED", baselineProvenance: "PROVIDER_CORROBORATED" });
+    const recorded = await s.post("/web-only-reconcile?id=" + sent.operationId);
+    expect(recorded.status, recorded.body).toBe(200);
+    expect(JSON.parse(recorded.body).state).toBe("VERIFIED_SUCCESS");
+    expect(readDevtestPendingOperations(s.file).operations).toHaveLength(0);
+    expect(s.sends).toHaveLength(1);
+  });
+
+  it("uses one native confirmation and skips the credential route in Chrome", async () => {
+    const s = await setup(false, "project", readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8"), undefined, undefined, false);
+    const origin = "http://" + s.host;
+    const browser = await chromium.launch({ executablePath: resolve("C:/Program Files/Google/Chrome/Application/chrome.exe"),
+      chromiumSandbox: true, headless: true, timeout: 15_000 });
+    try {
+      const context = await browser.newContext({ httpCredentials: { username: "operator", password: s.password, origin }, serviceWorkers: "block" });
+      await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const page = await context.newPage(), requests: string[] = [], confirmations: string[] = [];
+      page.on("request", item => { if (item.method() === "POST") requests.push(new URL(item.url()).pathname); });
+      page.on("dialog", async dialog => { confirmations.push(dialog.message()); await dialog.accept(); });
+      await page.goto(origin + "/");
+      await page.locator("#primary-target").selectOption("development-test");
+      const option = page.locator("#primary-update option").filter({ hasText: s.manifest.title });
+      await option.waitFor({ state: "attached" });
+      await page.locator("#primary-update").selectOption(await option.getAttribute("value") ?? "");
+      await page.getByRole("button", { name: "Verifică oferta", exact: true }).click();
+      await page.getByRole("button", { name: "Verifică rezultatul", exact: true }).first().waitFor();
+      expect(confirmations).toHaveLength(1);
+      expect(confirmations[0]).toContain(s.candidate);
+      expect(requests.filter(path => path === "/web-only-oneclick")).toHaveLength(1);
+      expect(requests).not.toContain("/web-only-oneclick/credential");
+      expect(requests).not.toContain("/oauth/start");
+      expect(requests).not.toContain("/oauth/devtest-config/start");
+      expect(s.sends).toHaveLength(1);
+    } finally { await browser.close(); }
+  }, 30_000);
+
+  it("blocks missing project read scope and distinguishes a later uncertain send", async () => {
+    const s = await setup(false, "project");
+    fixture.projectSettingFailure = true;
+    expect(await review(s)).toMatchObject({ ready: false, reason: "PROJECT_DOCKERFILE_OVERRIDE_UNVERIFIED" });
+    expect(s.sends).toHaveLength(0);
+    fixture.projectSettingFailure = false;
+    const reviewed = await review(s);
+    fixture.projectOutcomeUnknown = true;
+    const sent = JSON.parse((await postReview(s, reviewed.reviewId)).body);
+    expect(sent).toMatchObject({ state: "RECONCILIATION_REQUIRED", reason: "TIMEOUT_UNKNOWN" });
+    expect(await review(s)).toMatchObject({ ready: false, reconcileId: sent.operationId });
+    expect(s.sends).toHaveLength(1);
+  });
+});
 
 describe("Catalog selection in the existing Web-only coordinator", () => {
   async function listing(s: Awaited<ReturnType<typeof setup>>) {

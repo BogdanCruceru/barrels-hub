@@ -139,12 +139,15 @@ const fixedFetch: Fetcher = (input, init) => fixedApiFetch(input, init, false);
 // adapter; the shared OAuth adapter remains Bearer-only.
 const fixedClientProjectFetch: Fetcher = (input, init) => fixedApiFetch(input, init, true);
 const fixedCommercialProjectFetch: Fetcher = (input,init)=>fixedApiFetch(input,init,'commercial');
-async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean|'commercial'): Promise<Response> {
+async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean|'commercial'|'devtest'): Promise<Response> {
   if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
   if (clientProject) {
     if (Object.keys(headers).sort().join(',') !== 'Project-Access-Token,content-type' || !/^[\x21-\x7e]{1,8192}$/.test(headers['Project-Access-Token'] ?? '') || headers['content-type'] !== 'application/json') throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
-    if (clientProject==='commercial'?!isCommercialConfigurationBody(init.body):!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) && !isClientEndpointBody(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
+    const allowed = clientProject === 'devtest' ? devtestProjectReadBodies().includes(init.body)
+      : clientProject === 'commercial' ? isCommercialConfigurationBody(init.body)
+      : CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) || isClientEndpointBody(init.body);
+    if (!allowed) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
@@ -342,6 +345,36 @@ export async function readSavedDevtestConfiguration(token: string, fetcher: Fetc
   catch { report = Object.freeze({ ...inspectSavedDevtestConfiguration(null, observedAt), diagnostic: null, reasons: Object.freeze(["READ_FAILED" as const]) }); }
   if (fetcher === fixedFetch) trustedSavedConfigurations.add(report);
   return report;
+}
+
+function devtestProjectReadBodies() {
+  const { projectId, environmentId, webServiceId: web, apiServiceId: api } = DEVTEST_MIGRATION_TARGET;
+  const webScope = { serviceId: web, environmentId };
+  const body = (query: string, variables: object) => JSON.stringify({ query, variables });
+  return [
+    body(QUERY, { serviceId: api, environmentId }),
+    body(QUERY, webScope),
+    body(WEB_SETTINGS_QUERY, webScope),
+    body(WEB_VARIABLE_VALUE_QUERY, { projectId, environmentId, serviceId: web }),
+    body(WEB_HISTORY_QUERY, { ...webScope, input: { projectId, environmentId, serviceId: web } }),
+    body(MIGRATION_SNAPSHOT, { environmentId, web, api, input: { projectId, environmentId } }),
+  ];
+}
+
+/** Collect the exact existing read-only evidence with the environment-bound token.
+ * The private adapter cannot send a mutation or a request for another target.
+ */
+export async function readDevtestProjectEvidence(token: string, purpose: "release" | "active" | "history" = "release") {
+  const fetcher: Fetcher = (input, init) => fixedApiFetch(input, {
+    ...init, headers: { "Project-Access-Token": token, "content-type": "application/json" },
+  }, "devtest");
+  const [active, history, settings, saved] = await Promise.all([
+    purpose !== "history" ? readActiveDeployments(token, "development-test", fetcher) : null,
+    purpose !== "active" ? readWebOnlyHistory(token, "development-test", fetcher) : null,
+    purpose === "release" ? readDevtestWebSettingsInternal(token, fetcher, true, true) : null,
+    purpose === "release" ? readSavedDevtestConfiguration(token, fetcher) : null,
+  ]);
+  return { active, history, settings, saved };
 }
 
 /** Inspect only the fixed DevTest Web deployment. Provider metadata binds a

@@ -6,7 +6,7 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
-import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration, readTrustedDevtestSelectionSettings } from "./railway-oauth-transport";
+import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration, readTrustedDevtestSelectionSettings, readDevtestProjectEvidence } from "./railway-oauth-transport";
 import { checkCommercialProjectGrant, createCommercialMigrationProvider, type CommercialGrantStatus } from './railway-oauth-transport';
 import { createCommercialConfigMigration } from './commercial-web-config-migration';
 
@@ -21,6 +21,31 @@ export const isTrustedBrowserSavedConfiguration = (value: unknown) => !!value &&
 export const isTrustedBrowserObservation = (value: unknown, instanceId: string) => !!value && typeof value === "object" && verifiedProjections.get(value) === instanceId;
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
+
+/** Project-token observations are issued only by the fixed DevTest read batch. */
+export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" = "release") {
+  const target = approvedWebOnlyTarget("development-test")!;
+  const { active, history, settings, saved } = await readDevtestProjectEvidence(token, purpose);
+  const scope = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId,
+    source: "RAILWAY_PROJECT_TOKEN" as const, provenance: "VERIFIED" as const, authorizedToDeploy: false as const };
+  const webScope = { ...scope, serviceId: target.webServiceId };
+  const railway = active?.services.api && active.services.web && active.diagnostics.length === 0 &&
+    Object.freeze({ ...scope, instanceId: target.id, observedAt: active.observedAt, status: "UNKNOWN" as const, services: Object.freeze({
+      api: Object.freeze({ ...active.services.api, serviceId: target.apiServiceId }),
+      web: Object.freeze({ ...active.services.web, serviceId: target.webServiceId }),
+    }) }) || null;
+  if (railway) verifiedProjections.set(railway, target.id);
+  const webHistory = history?.status === "OBSERVED" ? Object.freeze({ ...history, ...webScope,
+    current: history.current && Object.freeze(history.current), previous: history.previous && Object.freeze(history.previous),
+    recent: Object.freeze(history.recent.map(entry => Object.freeze(entry))), rollback: "PROVIDER_AVAILABILITY_ONLY" as const }) : null;
+  if (webHistory) verifiedWebHistory.add(webHistory);
+  const webSettings = settings?.status === "OBSERVED" ? Object.freeze({ ...settings, ...webScope,
+    scope: settings.dockerfileOverride === "VERIFIED_EXPECTED" ? "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" : "SERVICE_SETTINGS_ONLY" }) : null;
+  if (webSettings) verifiedWebSettings.add(webSettings);
+  const savedConfiguration = saved ? Object.freeze({ ...saved, ...webScope }) : null;
+  if (savedConfiguration) verifiedSavedConfigurations.add(savedConfiguration);
+  return { railway, history: webHistory, settings: webSettings, savedConfiguration };
+}
 
 export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestSelectionSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false, clientConfigurationReader?: () => ReturnType<typeof readClientIphoneConfiguration>,commercialConfigurationReader?:()=>ReturnType<typeof readCommercialIphoneConfiguration>,commercialFactory:(valid:()=>boolean)=>Session=valid=>createLocalOAuthSession(CLIENT_ID,createRailwayOAuthTransport(),Date.now,readTrustedActiveDeployments,valid,undefined,undefined,undefined,{target:'commercial',verifyGrant:checkCommercialProjectGrant,migration:(token,bound)=>createCommercialConfigMigration(createCommercialMigrationProvider(token,bound),bound)})): BrowserOAuthHooks {
   let current: Session | undefined;

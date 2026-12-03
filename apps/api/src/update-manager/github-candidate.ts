@@ -232,7 +232,8 @@ async function apiRequestForSource(apiSha: string, candidate: string, token: str
 }
 
 /** The only verified path uses the fixed credential helper and TLS transport above. */
-export async function readVerifiedGitHubCandidate(instanceId: string = "development-test", selection: string = "source"): Promise<Evidence> {
+export async function readVerifiedGitHubCandidate(instanceId: string = "development-test", selection: string = "source", operation = false): Promise<Evidence> {
+  operation = operation && instanceId === "development-test";
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return unknown(instanceId, null);
   const ref = approvedGitHubRef(instanceId, selection);
   if (!ref) return unknown(instanceId, null, "CONFIGURATION_REQUIRED");
@@ -253,30 +254,34 @@ export async function readVerifiedGitHubCandidate(instanceId: string = "developm
       if (!assessGitHubResponses(repository, sourceBefore, sourceBefore, sourceRef)) return unknown(instanceId, ref);
       try { await api(refPath, token); return unknown(instanceId, ref); } catch (second) { if (!(second instanceof GitHubNotFound)) return unknown(instanceId, ref); }
       const sourceAfter = await api(sourcePath, token), end = Date.now();
-      if (!assessGitHubResponses(repository, sourceBefore, sourceAfter, sourceRef) || end < start || end - start >= 30_000) return unknown(instanceId, ref);
-      const absent: Evidence = { status: "NOT_PUBLISHED", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start + 30_000).toISOString(), instanceId };
+      if (!assessGitHubResponses(repository, sourceBefore, sourceAfter, sourceRef) || end < start || (!operation && end - start >= 30_000)) return unknown(instanceId, ref);
+      const absent: Evidence = { status: "NOT_PUBLISHED", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: null, observedAt: new Date(start).toISOString(), expiresAt: operation ? null : new Date(start + 30_000).toISOString(), instanceId };
       verifiedCandidates.add(absent); return absent;
     }
     const first = assessGitHubResponses(repository, before, before, ref);
     if (!first) return unknown(instanceId, ref);
     const object = await api(`${REPO_PATH}/git/commits/${first}`, token), after = await api(refPath, token);
     const commit = assessGitHubResponses(repository, before, after, ref), end = Date.now();
-    if (!commit || !obj(object) || object.sha !== commit || end < start || end - start >= 30_000) return unknown(instanceId, ref);
-    const result: Evidence = { status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: commit, observedAt: new Date(start).toISOString(), expiresAt: new Date(start + 30_000).toISOString(), instanceId }; verifiedCandidates.add(result); return result;
+    if (!commit || !obj(object) || object.sha !== commit || end < start || (!operation && end - start >= 30_000)) return unknown(instanceId, ref);
+    const result: Evidence = { status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: commit, observedAt: new Date(start).toISOString(), expiresAt: operation ? null : new Date(start + 30_000).toISOString(), instanceId }; verifiedCandidates.add(result); return result;
   } catch { return unknown(instanceId, ref); } finally { token = undefined; }
 }
 
 /** Fixed target, current Railway Web SHA and allowlisted ref; never accepts JSON as proof. */
-async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number, validSession: () => boolean, commercialPreparation=false) {
+async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number | undefined, validSession: () => boolean, commercialPreparation=false) {
   const target = commercialPreparation && targetId==='commercial' ? APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='commercial') : approvedWebOnlyTarget(targetId), gh = candidateProof as Evidence | undefined, rail = railwayProof as Record<string, any> | undefined;
   if (!target) return { status: "UNKNOWN" as const, authorizedToDeploy: false as const };
   const ref = approvedGitHubRef(target.id, selection);
-  const now = Date.now(), fresh = (start: unknown, end: unknown) => typeof start === "string" && typeof end === "string" && Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end)) && Date.parse(start) <= now && Date.parse(end) > now && Date.parse(end) - Date.parse(start) <= 30000 && Date.parse(end) <= sessionExpiresAt;
+  const operation = target.id === "development-test" && rail?.source === "RAILWAY_PROJECT_TOKEN";
+  const now = Date.now(), fresh = (start: unknown, end: unknown) => typeof start === "string" && Number.isFinite(Date.parse(start)) && Date.parse(start) <= now &&
+    (operation || typeof end === "string" && Number.isFinite(Date.parse(end)) && Date.parse(end) > now && Date.parse(end) - Date.parse(start) <= 30000 && Date.parse(end) <= (sessionExpiresAt ?? 0));
   const unknown = () => ({ status: "UNKNOWN" as const, authorizedToDeploy: false as const });
-  if (!ref || !Number.isSafeInteger(sessionExpiresAt) || sessionExpiresAt <= now || !validSession() || !gh || !isTrustedGithubCandidate(gh) || gh.instanceId !== target.id || gh.repository !== REPO || gh.ref !== ref || gh.status !== "VERIFIED_SOURCE" || !sha(gh.sha) || gh.authorizedToDeploy !== false || gh.approvedForRelease !== false || !fresh(gh.observedAt, gh.expiresAt) || !rail || !isTrustedBrowserObservation(rail, target.id) || rail.instanceId !== target.id || rail.projectId !== target.projectId || rail.environmentId !== target.environmentId || rail.source !== "RAILWAY_OAUTH" || rail.provenance !== "VERIFIED" || rail.authorizedToDeploy !== false || rail.services?.web?.serviceId !== target.webServiceId || rail.services?.web?.state !== "SUCCESS" || !sha(rail.services?.web?.sha) || !fresh(rail.observedAt, rail.expiresAt)) return unknown();
+  if (!ref || !operation && (!Number.isSafeInteger(sessionExpiresAt) || (sessionExpiresAt ?? 0) <= now) || !validSession() || !gh || !isTrustedGithubCandidate(gh) || gh.instanceId !== target.id || gh.repository !== REPO || gh.ref !== ref || gh.status !== "VERIFIED_SOURCE" || !sha(gh.sha) || gh.authorizedToDeploy !== false || gh.approvedForRelease !== false || !fresh(gh.observedAt, gh.expiresAt) || !rail || !isTrustedBrowserObservation(rail, target.id) || rail.instanceId !== target.id || rail.projectId !== target.projectId || rail.environmentId !== target.environmentId || rail.source !== (operation ? "RAILWAY_PROJECT_TOKEN" : "RAILWAY_OAUTH") || rail.provenance !== "VERIFIED" || rail.authorizedToDeploy !== false || rail.services?.web?.serviceId !== target.webServiceId || rail.services?.web?.state !== "SUCCESS" || !sha(rail.services?.web?.sha) || !fresh(rail.observedAt, rail.expiresAt)) return unknown();
   const base = rail.services.web.sha as string, candidate = gh.sha, started = now;
   if(commercialPreparation && (candidate!==COMMERCIAL_IPHONE.candidate || base!==COMMERCIAL_IPHONE.baseline || rail.services?.api?.serviceId!==target.apiServiceId || rail.services.api.state!=='SUCCESS' || !uuid(rail.services.api.id) || rail.services.api.sha!==COMMERCIAL_IPHONE.baseline))return unknown();
   if (base === candidate) return unknown();
+  const expires = () => Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt ?? 0, started + 30000);
+  const valid = () => validSession() && (operation || Date.now() < expires());
   let token: string | undefined;
   try {
     token = await credential();
@@ -288,12 +293,11 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
       if (!obj(first) || !Number.isSafeInteger(first.total_commits) || (first.total_commits as number) < 1 || (first.total_commits as number) > MAX_DEVTEST_COMPARE_COMMITS || !Array.isArray(first.files) || first.files.length >= 300) return unknown();
       const pages: unknown[] = [first];
       for (let page = 2; page <= Math.ceil((first.total_commits as number) / COMPARE_PAGE_SIZE); page++) {
-        if (!validSession() || Date.now() >= Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000)) return unknown();
+        if (!valid()) return unknown();
         pages.push(await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100&page=${page}`, token, compareLimit));
       }
       compare = combineDevtestComparePages(pages, base, candidate);
     }
-    const valid = () => validSession() && Date.now() < Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     // The full provider inventory is validated before separating only exact-byte
     // approved CI inputs. API, contracts, manifests and arbitrary tools stay blocked.
     let reviewedCiFiles = 0;
@@ -340,17 +344,16 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
       }));
       if (css.length && css.every(Boolean)) passiveCss = 'VERIFIED';
     }
-    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, ref === devtestCssCatalogRef ? ref : undefined) : null;
+    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, ref === devtestCssCatalogRef ? ref : undefined, operation) : null;
     const after = await api(path, token);
-    const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
-    if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const proof = Object.freeze({ status, clientIphone: target.id === "client-production" && matchesClientIphoneDiff(compare, base, candidate), ...(commercialPreparation?{commercialIphone:matchesCommercialIphoneDiff(compare,base,candidate)}:{}), reviewedCiFiles, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior, passiveCss, compatibility, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound || commercialPreparation ? apiService.sha : null, apiSourceDeploymentId: apiBound || commercialPreparation ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    if (!valid() || Date.now() < started || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
+    const proof = Object.freeze({ status, clientIphone: target.id === "client-production" && matchesClientIphoneDiff(compare, base, candidate), ...(commercialPreparation?{commercialIphone:matchesCommercialIphoneDiff(compare,base,candidate)}:{}), reviewedCiFiles, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior, passiveCss, compatibility, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound || commercialPreparation ? apiService.sha : null, apiSourceDeploymentId: apiBound || commercialPreparation ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: operation ? null : new Date(expires()).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }
 
 /** Compatibility wrapper for the existing DevTest dashboard. */
-export function readVerifiedWebOnlyDiff(targetId: unknown,candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number,validSession:()=>boolean){
+export function readVerifiedWebOnlyDiff(targetId: unknown,candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number | undefined,validSession:()=>boolean){
   return collectVerifiedWebOnlyDiff(targetId,candidateProof,railwayProof,selection,sessionExpiresAt,validSession,targetId==='commercial');
 }
 /** Exact Commercial inventory proof; separate release and recovery gates remain mandatory. */

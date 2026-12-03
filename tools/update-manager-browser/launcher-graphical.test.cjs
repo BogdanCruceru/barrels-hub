@@ -23,7 +23,7 @@ function fixture(status = 200) {
   return {
     deps: {
       acquireLock: async () => ({ close: done => { userLockClosed = true; done(); } }), checkChrome: () => {}, html: 'synthetic',
-      startDashboard: async (value, html, oneUse, options) => { credential = value; assert.equal(html, 'synthetic'); assert.equal(oneUse.strong, true); assert.ok(oneUse.expiresAt > Date.now()); assert.deepEqual(options, { persistentViewer: true, persistentDevtestSession: true, persistentDevtestProjectCredential: true, persistentClientIphone: true, persistentCommercialIphone: true, persistentCommercialApi: true, apiExecutionEnabled: process.env.UPDATE_MANAGER_COMMERCIAL_API_LIVE === '1' }); return server; },
+      startDashboard: async (value, html, oneUse, options) => { credential = value; assert.equal(html, 'synthetic'); assert.equal(oneUse.strong, true); assert.equal(oneUse.expiresAt, undefined); assert.deepEqual(options, { persistentViewer: true, persistentDevtestSession: true, persistentDevtestProjectCredential: true, persistentClientIphone: true, persistentCommercialIphone: true, persistentCommercialApi: true, apiExecutionEnabled: process.env.UPDATE_MANAGER_COMMERCIAL_API_LIVE === '1' }); return server; },
       chromium: { launch: async options => { launch = options; return browser; } },
       shutdown: async (actualServer, lock) => { assert.equal(actualServer, server); assert.ok(lock); shut = true; },
     },

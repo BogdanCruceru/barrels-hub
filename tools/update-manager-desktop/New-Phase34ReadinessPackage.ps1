@@ -1,9 +1,11 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
     [switch]$OperationalCandidate,
-    [switch]$PilotCandidate
+    [switch]$PilotCandidate,
+    [switch]$DevtestWebCandidate
 )
 $ErrorActionPreference = 'Stop'
+if ($DevtestWebCandidate -and $PilotCandidate) { throw 'Select exactly one DevTest packaging mode' }
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $root = [IO.Path]::GetFullPath($PackagePath)
 $zip = "$root.zip"
@@ -31,9 +33,9 @@ $files = @(
     'docs/RELEASE-RECOVERY-PHASE3.4A.md'
 )
 $guide = 'docs/RELEASE-RECOVERY-PHASE3.4A.md'
-if ($PilotCandidate) { $OperationalCandidate = $true }
+if ($PilotCandidate -or $DevtestWebCandidate) { $OperationalCandidate = $true }
 if ($OperationalCandidate) {
-    $guide = if ($PilotCandidate) { 'docs/RELEASE-RECOVERY-PHASE3.4D.md' } else { 'docs/RELEASE-RECOVERY-PHASE3.4C.md' }
+    $guide = if ($DevtestWebCandidate) { 'docs/RELEASE-ROLLBACK.md' } elseif ($PilotCandidate) { 'docs/RELEASE-RECOVERY-PHASE3.4D.md' } else { 'docs/RELEASE-RECOVERY-PHASE3.4C.md' }
     $files += @('tools/update-manager-browser/launcher.cjs', 'tools/update-manager-browser/launcher-graphical.cjs', $guide)
 }
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -77,7 +79,8 @@ $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object Ful
 $metadata = [ordered]@{
     schema = 1
     commit = $commit
-    mode = if ($PilotCandidate) { 'CANDIDATE_CSS_PILOT_DISABLED_BY_DEFAULT' }
+    mode = if ($DevtestWebCandidate) { 'CANDIDATE_DEVTEST_WEB_SINGLE_CONFIRMATION' }
+        elseif ($PilotCandidate) { 'CANDIDATE_CSS_PILOT_DISABLED_BY_DEFAULT' }
         elseif ($OperationalCandidate) { 'CANDIDATE_OPERATIONAL_CATALOG_READ_ONLY' } else { 'CANDIDATE_PREVIEW_ONLY' }
     authorizedToDeploy = $false
     nodeVersion = $nodeVersion

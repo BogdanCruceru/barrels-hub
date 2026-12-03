@@ -56,9 +56,10 @@ describe("read-only GitHub catalog adapter", () => {
     expect(await createGitHubCatalogReader(fake(...replies))(catalogLocation)).toBeNull();
   });
 
-  it("blocks timeout and incomplete reads instead of promoting a cached candidate", async () => {
-    const now = vi.fn().mockReturnValueOnce(1).mockReturnValueOnce(30_001);
-    expect(await createGitHubCatalogReader(fake(...source), now)(catalogLocation)).toBeNull();
+  it("accepts a slow consistent read and blocks transport failure or incomplete evidence", async () => {
+    const now = vi.fn().mockReturnValueOnce(1).mockReturnValueOnce(90_001);
+    expect(await createGitHubCatalogReader(fake(...source), now)(catalogLocation)).toMatchObject({ revision: atRef.object.sha });
+    expect(await createGitHubCatalogReader(async () => { throw Error("TIMEOUT"); })(catalogLocation)).toBeNull();
     expect(await createGitHubCatalogReader(fake(metadata, atRef))(catalogLocation)).toBeNull();
   });
 });

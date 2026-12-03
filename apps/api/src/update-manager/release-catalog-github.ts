@@ -53,7 +53,7 @@ export function createGitHubCatalogReader(readJson: ReadJson, now = Date.now): S
       const after = await readJson(refPath);
       const end = now();
       return assessGitHubResponses(repository, before, after, catalogLocation.ref) === revision &&
-        end >= start && end - start < 30_000 ? { ...catalogLocation, revision, contents } : null;
+        end >= start ? { ...catalogLocation, revision, contents } : null;
     } catch { return null; }
   };
 }

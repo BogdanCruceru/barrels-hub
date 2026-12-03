@@ -19,7 +19,6 @@ import { resolve } from "node:path";
 import { createLocalStatusServer } from "./local-status-server";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { readLocalGitHubCatalog } from "./release-catalog-github";
-import { readDevtestCatalogPilot } from "./devtest-catalog-pilot";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
 import { createBrowserOAuth, createPersistentBrowserOAuth } from "./browser-oauth";
@@ -77,8 +76,8 @@ export async function requestDevtestApplicationSession(input: NodeJS.ReadStream 
 export type BrowserDashboardOptions = {persistentViewer?:boolean;persistentDevtestSession?:boolean;persistentDevtestProjectCredential?:boolean;
   persistentClientIphone?:boolean;persistentCommercialIphone?:boolean;persistentCommercialApi?:boolean;
   apiExecutionEnabled?:boolean;apiSsh?:ApiSshConfiguration;apiRecovery?:ApiRecoveryConfiguration};
-export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
-  const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true || process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1");
+export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt?: number; strong?: true }, options?: BrowserDashboardOptions) {
+  const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true);
   const clientCredentials = !process.env.VITEST && options?.persistentClientIphone ? createClientProjectCredentialControl(createWindowsClientProjectCredentialVault(), requestWindowsClientProjectToken) : undefined;
   const commercialCredentials=!process.env.VITEST&&(options?.persistentCommercialIphone||options?.persistentCommercialApi)?createCommercialProjectCredentialControl(createWindowsCommercialProjectCredentialVault(),requestWindowsCommercialProjectToken):undefined;
   const readCommercialConfiguration=commercialCredentials?async()=>readCommercialIphoneConfiguration(await commercialCredentials.acquireExisting().catch(()=>''),undefined,{baseline:COMMERCIAL_IPHONE.baseline,candidate:COMMERCIAL_IPHONE.candidate}):undefined;
@@ -87,7 +86,7 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
   const vault = options?.persistentDevtestSession ? createWindowsDevtestCredentialVault() : undefined;
   const appSession = vault ? (signal?: AbortSignal) => persistentDevtestApplicationSession(vault, requestWindowsDevtestCredentials, signal) : (signal?: AbortSignal) => requestDevtestApplicationSession(process.stdin, process.stderr, signal);
   const projectCredentials = live && options?.persistentDevtestProjectCredential ? createDevtestProjectCredentialControl(createWindowsDevtestProjectCredentialVault(), requestWindowsDevtestProjectToken) : undefined;
-  const projectProvider = projectCredentials ? projectCredentials.acquire : async (signal?: AbortSignal) => { const credential = await requestDevtestProjectToken(process.stdin, process.stderr, signal); await requireValidDevtestProjectCredential(credential, signal); return credential; };
+  const projectProvider = projectCredentials?.acquireExisting;
 
   const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => requestClientIphoneApplicationSession(requestWindowsClientCredentials, signal) } : undefined;
   const commercial=commercialCredentials?{enabled:true,commercialIphone:true as const,projectCredentials:commercialCredentials,projectCredentialCheck:requireValidCommercialProjectCredential,appSession:(signal?:AbortSignal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal)}:undefined;
@@ -96,10 +95,10 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
     credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
     recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
   const desktopPin = pin?.strong && apiRuntime && options?.apiExecutionEnabled ? { ...pin, nativeApiDesktop: true as const } : pin;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, catalogPilot: live ? readDevtestCatalogPilot(process.env.UPDATE_MANAGER_DEVTEST_CSS_PILOT) : null, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, projectProvider, { apiRuntime, enabled: live, appSession, client, commercial, ...(projectCredentials ? { devtestProjectWeb: true as const } : {}), ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) }, undefined,
     createOperationalReleaseCatalog(readLocalGitHubCatalog));
 }
-export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
+export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt?: number; strong?: true }, options?: BrowserDashboardOptions) {
   const server = createBrowserDashboard(passphrase, html, pin, options);
   await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => { server.removeListener("error", fail); ok(); }); });
   return server;

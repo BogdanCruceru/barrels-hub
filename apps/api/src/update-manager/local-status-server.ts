@@ -10,7 +10,7 @@ import { devtestCatalogPilotDeadline } from "./devtest-catalog-pilot";
 import { catalogCssEvidenceIssue, type OperationalCatalogOffer, type OperationalReleaseCatalog } from "./operational-release-catalog";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
-import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
+import { collectDevtestProjectObservations, isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
 import { DEVTEST_GRANT_STATUSES, OAUTH_DIAGNOSTICS, type OAuthDiagnostic, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, devtestCssCatalogSelection, namedReleaseCandidates } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
@@ -27,7 +27,8 @@ import { API_NATIVE_DESKTOP_SESSION_MS } from './api-maintenance-timing';
 import type { ApiRuntime } from './api-maintenance-runtime';
 import type { readApiReleaseOperations } from './api-release-journal';
 import { COMMERCIAL_API_BEGIN } from './api-release-profile';
-import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
+import { dispatchConfirmedDevtestWeb, bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
+import { collectDevtestWebReview, devtestOfferKey, devtestWebMode, devtestWebTarget, type DevtestWebOffer } from "./devtest-web-install";
 import type { DevtestProjectCredentialControl } from "./devtest-project-credential";
 import { MIGRATION_ERRORS, MigrationFailure, type MigrationReview, type MigrationSaved } from "./devtest-web-config-migration";
 
@@ -45,7 +46,8 @@ class CatalogEvidenceFailure extends Error {
 }
 
 type SharedSnapshot = { targetId: string; selection: string; sha: string; catalog?: OperationalCatalogOffer; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown; reviewedEvidenceHash?: string };
-type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
+type DevtestInstallReview = { id: string; offer: DevtestWebOffer; sha: string; evidenceHash: string; confirmationId?: string };
+type Session = { token: string; devtestInstallReview?: DevtestInstallReview; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
 export type CommercialMigrationHooks = {
   beginCommercialConfig?:(valid:()=>boolean)=>Promise<string>;
   commercialConfigState?:()=>"DISCONNECTED"|"PENDING"|"CONNECTED"|"FAILED";
@@ -60,12 +62,14 @@ export type DevtestMigrationHooks = {
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
   saveDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationSaved>;
 };
-export type LiveOptions = { catalogPilot?: object | null; apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
+export type LiveOptions = { devtestProjectWeb?: true; catalogPilot?: object | null; apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions, catalogPreview?: SyntheticReleaseCatalog & { lab?: SyntheticWebLab }, catalogIntegration?: OperationalReleaseCatalog) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt?: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions, catalogPreview?: SyntheticReleaseCatalog & { lab?: SyntheticWebLab }, catalogIntegration?: OperationalReleaseCatalog) {
   if (catalogPreview && (oauth || pin || writeCredentialProvider || liveOptions || catalogIntegration)) throw Error("SYNTHETIC_CATALOG_ONLY");
-  if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
+  const devtestWeb = liveOptions?.devtestProjectWeb === true && liveOptions.enabled && liveOptions.projectCredentials;
+  const processSession = !!devtestWeb && pin?.strong === true;
+  if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !processSession && (!Number.isFinite(pin.expiresAt) || (pin.expiresAt ?? 0) <= Date.now() || (pin.expiresAt ?? 0) > Date.now() + 120_000)) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   const lifetime = pin?.strong === true && pin.nativeApiDesktop === true && liveOptions?.apiRuntime
     ? API_NATIVE_DESKTOP_SESSION_MS : defaultSessionLifetime;
@@ -79,10 +83,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   const apiController = liveOptions?.apiRuntime ? new ApiReleaseController({runtime:liveOptions.apiRuntime,
     store:()=>store??=storeFactory(),read:readApiOperations}) : undefined;
   const catalogLab = catalogPreview?.lab;
+  let devtestReviewBusy = false;
+  const devtestExecutionMode = isExactShaHttpTestDouble(liveOptions?.fake) ? "OFFLINE_TEST_FAKE" : devtestWebMode;
   const dashboardHtml = catalogPreview ? html.replace('<html', '<html data-release-catalog-preview="true"' +
     (catalogLab ? ' data-release-catalog-lab="true"' : '')) :
     html.replace('<html', '<html' + (apiController ? ' data-api-release-supported="true"' : '') +
-      (catalogIntegration ? ' data-operational-catalog="true"' : ''));
+      (catalogIntegration ? ' data-operational-catalog="true"' : '') +
+      (devtestWeb ? ' data-devtest-project-web="true"' : ''));
   const catalogSelection = new WeakMap<Session, CatalogView>();
   const operationalOffers = new WeakMap<Session, Map<string, OperationalCatalogOffer>>();
   // A project credential is requested only for an explicit live review.
@@ -263,10 +270,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
     if (req.url === "/") {
       if (!(site === "none" || ((pin || catalogPreview) && site === "same-origin")) || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
-      if ((pin || catalogPreview) && session && Date.now() >= session.expires) invalidate();
+      if (!processSession && (pin || catalogPreview) && session && Date.now() >= session.expires) invalidate();
       const navigationCookie = /^um_session=([a-f0-9]{64})$/.exec(req.headers.cookie ?? "");
       if ((pin || catalogPreview) && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
-      if (pin && (pinConsumed || Date.now() >= pin.expiresAt)) return send(res, 403, "PIN_EXPIRED");
+      if (pin && (pinConsumed || !processSession && Date.now() >= (pin.expiresAt ?? 0))) return send(res, 403, "PIN_EXPIRED");
       if (pin && lockedUntil && Date.now() >= lockedUntil) { failures = 0; lockedUntil = 0; }
       if (failures >= 5) return send(res, 403, "LOGIN_RATE_LIMITED");
       const auth = req.headers.authorization;
@@ -279,14 +286,27 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         failures++; if (pin && failures >= 5) lockedUntil = Date.now() + 60_000; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "LOGIN_REQUIRED_OR_INVALID");
       }
       invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime, githubGeneration: 0, railwayGeneration: 0 };
-      expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
-      res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${lifetime / 1000}`);
+      if (!processSession) { expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref(); }
+      res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/${processSession ? "" : `; Max-Age=${lifetime / 1000}`}`);
       return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
     }
     if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "FETCH_METADATA_INVALID");
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
-    if (session && Date.now() >= session.expires) invalidate();
+    if (!processSession && session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const resultId = sharedResult?.[1] ?? sharedReview?.[1];
+    const devtestResult = !!(devtestWeb && resultId &&
+      pendingReader().operations.some(operation => operation.id === resultId && operation.targetId === "development-test"));
+    const devtestSelection = !!devtestWeb && (!!catalogPreflight || oneClickPreflight?.[1] === "development-test");
+    const devtestAction = !!devtestWeb && !!session.devtestInstallReview &&
+      (req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/cancel");
+    const devtestProjectRoute = !!devtestWeb && (devtestSelection || devtestAction || devtestResult ||
+      req.url === "/release-catalog-operational" || req.url === "/release-candidate-refs/development-test" ||
+      req.url === "/devtest-project-credential/status" || req.url === "/devtest-project-credential/replace" ||
+      req.url === "/devtest-project-credential/remove" || req.url === "/devtest-app-session/status" ||
+      req.url === "/devtest-app-session/revoke" || req.url === "/devtest-pending" || req.url === "/oauth/status" || req.url === "/logout");
+    if (processSession && Date.now() >= session.expires && !devtestProjectRoute)
+      return send(res, 403, "LEGACY_SESSION_EXPIRED");
 
     if (catalogPreview) {
       // This branch never reaches provider, credential, or real journal handlers.
@@ -503,7 +523,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         if(session!==owner||Date.now()>=owner.expires)return send(res,401,'SESSION_REQUIRED_OR_INVALID');
         const github=verifiedGithubProof(owner,id,selection,webOnly[3]!);
         const current=valid()&&railwayValid(rail,id,owner)&&rail===owner.releaseRailway?.[id]?rail:null;
-        const exact=!!(selection===COMMERCIAL_IPHONE.selection&&webOnly[3]===COMMERCIAL_IPHONE.candidate&&github&&current&&current.services.api.sha===COMMERCIAL_IPHONE.baseline&&current.services.web.sha===COMMERCIAL_IPHONE.baseline&&diff&&isTrustedWebOnlyDiff(diff)&&diff.status==='WEB_FILES_ONLY'&&'commercialIphone' in diff&&diff.commercialIphone===true&&diff.targetId===id&&diff.projectId===plan.target.projectId&&diff.environmentId===plan.target.environmentId&&diff.webServiceId===plan.target.webServiceId&&diff.apiServiceId===plan.target.apiServiceId&&diff.baseSha===current.services.web.sha&&diff.candidateSha===github.sha&&diff.ref===github.ref&&diff.apiSourceSha===current.services.api.sha&&diff.apiSourceDeploymentId===current.services.api.id&&Date.now()<Date.parse(diff.expiresAt));
+        const exact=!!(selection===COMMERCIAL_IPHONE.selection&&webOnly[3]===COMMERCIAL_IPHONE.candidate&&github&&current&&current.services.api.sha===COMMERCIAL_IPHONE.baseline&&current.services.web.sha===COMMERCIAL_IPHONE.baseline&&diff&&isTrustedWebOnlyDiff(diff)&&diff.status==='WEB_FILES_ONLY'&&'commercialIphone' in diff&&diff.commercialIphone===true&&diff.targetId===id&&diff.projectId===plan.target.projectId&&diff.environmentId===plan.target.environmentId&&diff.webServiceId===plan.target.webServiceId&&diff.apiServiceId===plan.target.apiServiceId&&diff.baseSha===current.services.web.sha&&diff.candidateSha===github.sha&&diff.ref===github.ref&&diff.apiSourceSha===current.services.api.sha&&diff.apiSourceDeploymentId===current.services.api.id&&Date.now()<Date.parse(diff.expiresAt ?? ""));
         const stops=[...(!github?['TARGET_SPECIFIC_CANDIDATE_UNVERIFIED']:[]),...(!current?['CURRENT_TARGET_UNVERIFIED']:[]),...(!exact?['PATCH_INCLUSION_UNVERIFIED']:[]),'INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED','WEB_CONFIGURATION_UNVERIFIED','RELEASE_APPROVAL_MISSING'];
         return send(res,200,JSON.stringify({...plan,selection,preparationOnly:true,patchInTargetCandidate:exact?'VERIFIED_EXACT_CSS_TEST_PATCH':'UNKNOWN',targetCandidateProvenance:github?'VERIFIED_SOURCE':'LOCAL_UNVERIFIED',github:github?{ref:github.ref,sha:github.sha,observedAt:github.observedAt,expiresAt:github.expiresAt}:null,railway:current?{source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:current.observedAt,expiresAt:current.expiresAt}:{provenance:'UNKNOWN',observedAt:null,expiresAt:null},services:{api:{...plan.services.api,currentSha:current?.services.api.sha??null},web:{...plan.services.web,currentSha:current?.services.web.sha??null}},stops}),'application/json; charset=utf-8');
       }
@@ -519,15 +539,61 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const owner = session;
       try {
         const offers = await catalogIntegration.list();
-        if (!offers || session !== owner || Date.now() >= owner.expires) return send(res, 503, "EVIDENCE_UNAVAILABLE");
+        if (!offers || session !== owner || !devtestWeb && Date.now() >= owner.expires) return send(res, 503, "EVIDENCE_UNAVAILABLE");
         const bindings = new Map(offers.map(offer => ["catalog-" + randomBytes(16).toString("hex"), offer]));
         operationalOffers.set(owner, bindings);
         return send(res, 200, JSON.stringify({ instanceId: catalogTarget, authorizedToDeploy: false,
           offers: [...bindings].map(([id, offer]) => ({ id, title: offer.manifest.title })) }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "EVIDENCE_UNAVAILABLE"); }
     }
+    if (devtestWeb && devtestSelection && req.method === "GET") {
+      const owner = session, catalog = catalogPreflight ? operationalOffers.get(owner)?.get(catalogPreflight[1]!) : undefined;
+      const selection = catalog ? devtestCssCatalogSelection : oneClickPreflight?.[2];
+      if (!selection || catalogPreflight && !catalog || !catalog && selection === devtestCssCatalogSelection ||
+        !approvedGitHubRef(devtestWebTarget.id, selection)) return send(res, 404, "SOURCE_NOT_APPROVED");
+      if (devtestReviewBusy || owner.sharedOneClickBusy || projectCredentialsBusy || configMigrationBusy ||
+        apiController?.busy()) return send(res, 409, "OPERATION_IN_PROGRESS");
+      const reply = (data: object) => send(res, 200, JSON.stringify({ ...data, target: devtestWebTarget,
+        executionMode: devtestExecutionMode, durableConfirmation: true, api: "UNCHANGED", authorizedToDeploy: false }), "application/json; charset=utf-8");
+      const pending = pendingReader();
+      if (pending.status === "UNKNOWN") return send(res, 503, "JOURNAL_UNAVAILABLE");
+      const unresolved = pending.operations.filter(item => !item.targetId || item.targetId === devtestWebTarget.id);
+      if (unresolved.length) {
+        const original = unresolved[0]!;
+        return reply({ ready: false, candidateSha: original.sha, stops: ["RECONCILIATION_REQUIRED"],
+          ...(unresolved.length === 1 && original.dispatchAt ? { reconcileId: original.id } : {}) });
+      }
+      owner.devtestInstallReview = undefined;
+      const offer = { selection, catalog }, valid = () => session === owner && !req.aborted && !res.destroyed;
+      devtestReviewBusy = true;
+      try {
+        const journal = store ??= storeFactory(), previous = journal.readDevtestWebConfirmation();
+        const id = randomBytes(32).toString("hex");
+        if (previous) {
+          owner.devtestInstallReview = { id, offer, sha: previous.sha, evidenceHash: previous.evidenceHash, confirmationId: previous.id };
+          return reply({ ready: previous.offerKey === devtestOfferKey(offer), candidateSha: previous.sha,
+            reviewId: id, alreadyConfirmed: true, stops: previous.offerKey === devtestOfferKey(offer) ? [] : ["OTHER_OFFER_ALREADY_CONFIRMED"] });
+        }
+        let credential: string;
+        try { credential = await devtestWeb.acquireExisting(); } catch (error) {
+          return send(res, 403, credentialError(error));
+        }
+        const check = await collectDevtestWebReview(offer, catalogIntegration, credential, valid);
+        if (!valid()) return;
+        if (!check.ready) return reply({ candidateSha: catalog?.manifest.candidate.webSha ?? "0".repeat(40),
+          ready: false, stops: "stops" in check && check.stops.length ? check.stops : [check.reason],
+          recovery: "recovery" in check ? check.recovery : null, reason: check.reason });
+        owner.devtestInstallReview = { id, offer, sha: check.candidateSha, evidenceHash: check.evidenceHash };
+        return reply({ ready: true, reviewId: id, candidateSha: check.candidateSha, stops: [], recovery: check.recovery,
+          currentWebSha: check.baseline.webSha, currentApiSha: check.baseline.apiSha, deployments: check.baseline });
+      } catch {
+        if (valid()) return send(res, 503, "EVIDENCE_UNAVAILABLE");
+      } finally { devtestReviewBusy = false; }
+      return;
+    }
     if ((oneClickPreflight || catalogPreflight) && req.method === "GET") {
       const owner = session, catalog = catalogPreflight ? operationalOffers.get(owner)?.get(catalogPreflight[1]!) : undefined;
+      owner.devtestInstallReview = undefined;
       if (catalogPreflight && !catalog) return send(res, 404, "SOURCE_NOT_APPROVED");
       const targetId = catalog ? catalogTarget : oneClickPreflight![1]!;
       const selection = catalog ? devtestCssCatalogSelection : oneClickPreflight![2]!;
@@ -581,6 +647,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       }
     }
     if (sharedPreflight && req.method === "GET") {
+      if (devtestWeb && sharedPreflight[1] === "development-test") return send(res, 403, "USE_DEVTEST_ONECLICK");
       const owner = session, targetId = sharedPreflight[1]!, selection = sharedPreflight[2]!, candidateSha = sharedPreflight[3]!;
       if (selection === devtestCssCatalogSelection) return send(res, 404, "SOURCE_NOT_APPROVED");
       clearOneClickReview(owner);
@@ -620,7 +687,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       } catch { if (review) return send(res, 503, "EVIDENCE_UNAVAILABLE"); return send(res, 200, JSON.stringify({ scope: "WEB_ONLY", targetId, candidateSha, evidence: { github: "UNKNOWN", railway: "UNKNOWN", recovery: "UNKNOWN" }, stops: ["EVIDENCE_UNAVAILABLE"], confirmationAvailable: false, executionMode: "OFFLINE_ONLY", liveConfigured: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     if (sharedResult && req.method === "GET") {
-      const owner = session, valid = () => session === owner && !req.aborted && !res.destroyed && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
+      const owner = session, valid = () => session === owner && !req.aborted && !res.destroyed &&
+        (devtestResult || Date.now() < owner.expires && oauth?.state() === "CONNECTED");
       const id = sharedResult[1]!;
       if (resultChecks.has(id)) return send(res, 409, "RESULT_CHECK_IN_PROGRESS");
       const controller = new AbortController(), abort = () => controller.abort();
@@ -632,20 +700,29 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       let appAuthDiagnostic: ApplicationAuthDiagnostic | null = null;
       try {
         const snapshot = pendingReader(), operation = snapshot.status === "AVAILABLE" ? snapshot.operations.find(item => item.id === sharedResult[1]) : undefined, fixed = approvedWebOnlyTarget(operation?.targetId);
-        if (!fixed || !operation?.baseline || !operation.dispatchAt || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state) || !valid() || !oauth) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
+        if (!fixed || !operation?.baseline || !operation.dispatchAt || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state) || !valid() || !oauth && !devtestResult) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
         const liveOptions = liveForTarget(fixed.id);
+        const credential = devtestResult ? await devtestWeb!.acquireExisting(controller.signal) : null;
+        const readActive = async () => credential
+          ? (await collectDevtestProjectObservations(credential, "active")).railway
+          : oauth!.read(fixed.id, valid, owner.expires);
+        const readHistory = async () => {
+          if (!operation.providerDeploymentId) return null;
+          return credential ? (await collectDevtestProjectObservations(credential, "history")).history
+            : oauth?.readWebHistory?.(valid, owner.expires, fixed.id).catch(() => null);
+        };
         const previous = owner.sharedOperation, baseline = { apiSha: operation.baseline.apiSha, apiDeploymentId: operation.baseline.apiDeploymentId, webSha: operation.baseline.webSha, webDeploymentId: operation.baseline.webDeploymentId };
         const sessionBound = !!(previous && previous.targetId === fixed.id && previous.intentId === operation.id && previous.sha === operation.sha && previous.apiSha === baseline.apiSha && previous.apiId === baseline.apiDeploymentId && previous.webSha === baseline.webSha && previous.webId === baseline.webDeploymentId);
-        let before = await oauth.read(fixed.id, valid, owner.expires);
+        let before = await readActive();
         if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
-        let history = operation.providerDeploymentId && oauth.readWebHistory ? await oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : null;
+        let history = await readHistory();
         const baselineWeb = { id: baseline.webDeploymentId, sha: baseline.webSha };
         const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb });
         const initial = preliminary();
         if (initial.providerDisposition === 'IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED') {
           // Reuse the bounded result loop without spending its fresh provider
           // evidence on public/authenticated smoke before Web has succeeded.
-          return send(res, 200, JSON.stringify({ ...initial, reviewId: operation.id, targetId: fixed.id, baselineProvenance: sessionBound ? 'SESSION_BOUND' : initial.baselineEvidence, appSessionDiagnostic, executionMode: executionMode(fixed.id) }), 'application/json; charset=utf-8');
+          return send(res, 200, JSON.stringify({ ...initial, reviewId: operation.id, targetId: fixed.id, baselineProvenance: sessionBound ? 'SESSION_BOUND' : initial.baselineEvidence, appSessionDiagnostic, executionMode: devtestResult ? devtestExecutionMode : executionMode(fixed.id) }), 'application/json; charset=utf-8');
         }
         if ((sessionBound || initial.baselineEvidence === "PROVIDER_CORROBORATED") && liveOptions?.appSession && initial.providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" && initial.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED") {
           if (appSessionInProgress) return send(res, 409, "APPLICATION_SMOKE_IN_PROGRESS");
@@ -659,20 +736,20 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           } finally { appSessionInProgress = false; }
           if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
           // The operator may take time at the terminal; renew provider evidence.
-          before = await oauth.read(fixed.id, valid, owner.expires);
-          history = oauth.readWebHistory ? await oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : null;
+          before = await readActive();
+          history = await readHistory();
           const renewed = preliminary();
           if (!valid() || (!sessionBound && renewed.baselineEvidence !== "PROVIDER_CORROBORATED") || renewed.providerDisposition !== "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" || renewed.api !== "MATCHES_DECLARED_BASELINE_UNVERIFIED") return send(res, 409, "EVIDENCE_SUPERSEDED");
         }
         let [smoke, authenticatedSmoke] = await Promise.all([collectWebOnlySmoke(fixed.id).catch(() => null), isExactShaHttpTestDouble(liveOptions?.fake) && liveOptions?.postSmoke ? liveOptions.postSmoke(fixed.id).catch(() => null) : appSession ? collectAuthenticatedWebSmoke(fixed.id, appSession).catch(() => null) : Promise.resolve(null)]);
         if (appSession?.dispose && !await appSession.dispose().catch(() => false)) authenticatedSmoke = null;
         appSession = null;
-        const after = await oauth.read(fixed.id, valid, owner.expires), current = pendingReader(), unchanged = current.status === "AVAILABLE" ? current.operations.find(item => item.id === operation.id) : undefined;
+        const after = await readActive(), current = pendingReader(), unchanged = current.status === "AVAILABLE" ? current.operations.find(item => item.id === operation.id) : undefined;
         if (!valid() || !unchanged || JSON.stringify(unchanged) !== JSON.stringify(operation)) return send(res, 409, "EVIDENCE_SUPERSEDED");
         const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, before, null, { connected: true, expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb, afterRailwayProof: after, smoke, authenticatedSmoke });
         owner.sharedReview = { intentId: operation.id, targetId: fixed.id, report, baseline, sessionBound };
         const reviewedBaseline = sessionBound ? "SESSION_BOUND" : report.baselineEvidence;
-        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: reviewedBaseline, reviewBlocker: reviewedBaseline === "LOCAL_UNVERIFIED" ? "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED" : null, appSessionDiagnostic, ...(['client-production','commercial'].includes(fixed.id) ? { appAuthDiagnostic } : {}), executionMode: executionMode(fixed.id) }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: reviewedBaseline, reviewBlocker: reviewedBaseline === "LOCAL_UNVERIFIED" ? "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED" : null, appSessionDiagnostic, ...(['client-production','commercial'].includes(fixed.id) ? { appAuthDiagnostic } : {}), executionMode: devtestResult ? devtestExecutionMode : executionMode(fixed.id) }), "application/json; charset=utf-8");
       } catch { return send(res, 503, appSessionFailures.has(appSessionDiagnostic) ? appSessionDiagnostic : "RECONCILIATION_UNAVAILABLE"); }
       finally { if (appSession?.dispose) await appSession.dispose().catch(() => false); req.removeListener("aborted", abort); res.removeListener("close", abort); resultChecks.delete(id); }
     }
@@ -793,6 +870,57 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
+      if (devtestWeb && devtestAction) {
+        const owner = session, review = owner.devtestInstallReview!, supplied = req.headers["x-update-manager-review"];
+        if (typeof supplied !== "string" || !/^[a-f0-9]{64}$/.test(supplied) ||
+          req.rawHeaders.filter((entry, index) => index % 2 === 0 && entry.toLowerCase() === "x-update-manager-review").length !== 1 ||
+          !equal(Buffer.from(supplied), Buffer.from(review.id))) return send(res, 403, "FRESH_REVIEW_REQUIRED");
+        if (devtestReviewBusy || owner.sharedOneClickBusy || projectCredentialsBusy || configMigrationBusy ||
+          apiController?.busy()) return send(res, 409, "OPERATION_IN_PROGRESS");
+        const reply = (data: object) => send(res, 200, JSON.stringify({ ...data, executionMode: devtestExecutionMode, authorizedToDeploy: false }));
+        const valid = () => session === owner && owner.devtestInstallReview === review && !req.aborted && !res.destroyed;
+        devtestReviewBusy = true;
+        try {
+          const journal = store ??= storeFactory();
+          const previous = journal.readDevtestWebConfirmation();
+          if (req.url === "/web-only-oneclick/cancel") {
+            if (review.confirmationId && (!previous || previous.id !== review.confirmationId ||
+              !journal.cancelDevtestWebConfirmation(review.confirmationId))) return send(res, 409, "FRESH_REVIEW_REQUIRED");
+            owner.devtestInstallReview = undefined;
+            return reply({ state: "CANCELLED" });
+          }
+          const offerKey = devtestOfferKey(review.offer);
+          const confirmed = review.confirmationId ? previous?.id === review.confirmationId ? previous : null
+            : journal.confirmDevtestWeb(offerKey, review.sha, review.evidenceHash);
+          if (!confirmed || confirmed.offerKey !== offerKey || confirmed.sha !== review.sha || confirmed.evidenceHash !== review.evidenceHash)
+            return reply({ state: "BLOCKED_BEFORE_SEND", reason: "OTHER_OFFER_ALREADY_CONFIRMED" });
+          let credential: string;
+          try { credential = await devtestWeb.acquireExisting(); } catch (error) {
+            return reply({ state: "BLOCKED_BEFORE_SEND", reason: credentialError(error), confirmationRetained: true });
+          }
+          const check = await collectDevtestWebReview(review.offer, catalogIntegration, credential, valid, confirmed.sha);
+          if (!valid()) return;
+          const changed = check.ready ? check.evidenceHash !== confirmed.evidenceHash : check.conditionsChanged;
+          if (changed) {
+            journal.cancelDevtestWebConfirmation(confirmed.id);
+            return reply({ state: "BLOCKED_BEFORE_SEND", reason: "CONDITIONS_CHANGED" });
+          }
+          if (!check.ready) return reply({ state: "BLOCKED_BEFORE_SEND", reason: check.reason, confirmationRetained: true });
+          const sent = await dispatchConfirmedDevtestWeb(journal, confirmed.id, confirmed.sha, confirmed.evidenceHash,
+            check.baseline, credential, valid, isExactShaHttpTestDouble(rootLive?.fake) ? rootLive.fake : undefined);
+          if (valid()) return reply(sent.state === "BLOCKED_BEFORE_SEND" ? { ...sent, confirmationRetained: true } : sent);
+        } catch {
+          if (valid()) return reply({ state: "BLOCKED_BEFORE_SEND", reason: "JOURNAL_OR_EVIDENCE_UNAVAILABLE" });
+        } finally {
+          if (session === owner && owner.devtestInstallReview === review) owner.devtestInstallReview = undefined;
+          devtestReviewBusy = false;
+        }
+        return;
+      }
+      if (devtestWeb && (req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" ||
+        devtestWebApprovalAction || approvalAction || intentAction || configMigration || req.url === "/oauth/devtest-config/start" ||
+        session.sharedSnapshot?.targetId === "development-test" && ["/web-only-approval", "/web-only-install", "/web-only-confirm", "/web-only-oneclick/credential", "/web-only-oneclick"].includes(req.url ?? "")))
+        return send(res, 403, "USE_DEVTEST_ONECLICK");
       if(apiAction){
         if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
         if(oauth?.state()!=='CONNECTED')return send(res,403,'API_RAILWAY_SESSION_REQUIRED');
@@ -824,12 +952,17 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove") {
         const owner = session, control = liveForTarget(req.url?.startsWith("/commercial-")?"commercial":req.url?.startsWith("/client-") ? "client-production" : "development-test")?.projectCredentials;
         if (!control) return send(res, 403, "CREDENTIAL_UNAVAILABLE");
-        if (projectCredentialsBusy || owner.sharedOneClickBusy || resultChecks.size > 0) return send(res, 409, "OPERATION_IN_PROGRESS");
+        if (projectCredentialsBusy || devtestReviewBusy || owner.sharedOneClickBusy || resultChecks.size > 0) return send(res, 409, "OPERATION_IN_PROGRESS");
         projectCredentialsBusy = true; invalidateCredentialConfirmations(owner);
         const abort = new AbortController(), onClose = () => abort.abort(); projectCredentialAbort = abort; res.once("close", onClose);
         try {
           if (req.url.endsWith("/replace")) await control.replace(abort.signal); else await control.remove();
-          if (session !== owner || Date.now() >= owner.expires || req.aborted || res.destroyed) return;
+          if (session !== owner || !devtestProjectRoute && Date.now() >= owner.expires || req.aborted || res.destroyed) return;
+          if (devtestWeb && req.url.startsWith("/devtest-project-credential/")) {
+            owner.devtestInstallReview = undefined;
+            const journal = store ??= storeFactory(), confirmed = journal.readDevtestWebConfirmation();
+            if (confirmed) journal.cancelDevtestWebConfirmation(confirmed.id);
+          }
           invalidateCredentialConfirmations(owner);
           return send(res, 200, JSON.stringify({ state: req.url.endsWith("/replace") ? "REPLACED" : "REMOVED", authorizedToDeploy: false }), "application/json; charset=utf-8");
         } catch (error) { if (!req.aborted && !res.destroyed) return send(res, 403, credentialError(error)); }
@@ -1014,13 +1147,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (sharedReview) {
         const owner = session, review = owner.sharedReview, previous = owner.sharedOperation;
         if (resultChecks.has(sharedReview[1]!)) return send(res, 409, "RESULT_CHECK_IN_PROGRESS");
-        if (!review || review.intentId !== sharedReview[1] || !oauth || oauth.state() !== "CONNECTED") return send(res, 403, "RECONCILIATION_REVIEW_REQUIRED");
+        if (!review || review.intentId !== sharedReview[1] || !devtestResult && (!oauth || oauth.state() !== "CONNECTED")) return send(res, 403, "RECONCILIATION_REVIEW_REQUIRED");
         const snapshot = pendingReader(), operation = snapshot.status === "AVAILABLE" ? snapshot.operations.find(item => item.id === review.intentId) : undefined;
         if (!operation || operation.targetId !== review.targetId || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state)) return send(res, 409, "RECONCILIATION_REQUIRED");
         const sessionBound = !!(review.sessionBound && previous && previous.intentId === operation.id && previous.targetId === review.targetId && previous.sha === operation.sha);
         try {
           store ??= storeFactory(); if (!store.supportsSharedWebOnly()) return send(res, 409, "JOURNAL_UPGRADE_REQUIRED");
-          const current = () => session === owner && owner.sharedReview === review && Date.now() < owner.expires && oauth.state() === "CONNECTED";
+          const current = () => session === owner && owner.sharedReview === review && (devtestResult || Date.now() < owner.expires && oauth?.state() === "CONNECTED");
           const capability = bindDevtestReconciliationReview(review.report, review.intentId, review.baseline, current, sessionBound);
           if (!capability || !current()) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
           const result = store.recordWebOnlyReconciliation(capability); owner.sharedReview = undefined;
@@ -1126,8 +1259,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
     if (req.url === "/oauth/status" && oauth) {
-      const owner = session, valid = () => session === owner && Date.now() < owner.expires;
-      if (oauth.ensure) await oauth.ensure(valid).catch(() => {});
+      const owner = session, legacyValid = () => session === owner && Date.now() < owner.expires;
+      const valid = () => session === owner && (processSession || legacyValid());
+      if (oauth.ensure && legacyValid()) await oauth.ensure(legacyValid).catch(() => {});
       if (!valid() || req.aborted || res.destroyed) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
       return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
