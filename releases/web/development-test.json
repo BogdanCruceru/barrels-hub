@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "offers": [
+    {
+      "id": "devtest-inbox-accent-css",
+      "manifest": {
+        "version": 2,
+        "releaseId": "devtest-inbox-accent-css",
+        "title": "Accentul cardului Conversații",
+        "description": "Accentul vizual din Inbox trece de la 4 la 6 pixeli.",
+        "repository": "BogdanCruceru/barrels-hub",
+        "ref": "refs/heads/codex/devtest-css-pilot",
+        "sourceSha": "b2c6db1010b51fa8b1475f59a22beaae7b8c0be9",
+        "targetId": "development-test",
+        "baseline": {
+          "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+          "webSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+          "schema": {
+            "origin": "LEGACY",
+            "version": 23
+          }
+        },
+        "candidate": {
+          "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+          "webSha": "b2c6db1010b51fa8b1475f59a22beaae7b8c0be9",
+          "schema": {
+            "origin": "LEGACY",
+            "version": 23
+          }
+        },
+        "affectedServices": [
+          "WEB"
+        ],
+        "migration": null,
+        "updateClass": "WEB_ONLY",
+        "compatibilityProfile": "WEB_REVIEW_V1",
+        "evidenceRefs": {
+          "compatibility": "github-actions-47088800093"
+        },
+        "recoveryProfile": "WEB_IMAGE_V1",
+        "rollback": {
+          "apiSha": "66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023",
+          "webSha": "6ae21fb154db5c7036dc28fcc461cc0152683ed1",
+          "schema": {
+            "origin": "LEGACY",
+            "version": 23
+          }
+        },
+        "postChecks": [
+          "WEB_ASSETS",
+          "API_READY",
+          "PROXIED_READY",
+          "SCHEMA_LEDGER",
+          "PWA"
+        ]
+      }
+    }
+  ]
+}
