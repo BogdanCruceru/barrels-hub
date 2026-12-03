@@ -88,6 +88,19 @@ describe("DevTest Web service settings", () => {
     const predeploy=payload();predeploy.data.serviceInstance.preDeployCommand=['synthetic-private-command'];const unsafe=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(predeploy)));expect(unsafe.preDeploy).toBe('PRESENT');expect(JSON.stringify(unsafe)).not.toContain('synthetic-private-command');
     const missing=payload();delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).preDeployCommand;expect((await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(missing)))).preDeploy).toBe('UNKNOWN');
   });
+  it.each([
+    { railwayConfigFile: null, classification: "UNSET" },
+    { railwayConfigFile: "", classification: "UNSET" },
+    { railwayConfigFile: "apps/web/railway.toml", classification: "EXPECTED_SERVICE_FILE" },
+    { railwayConfigFile: "/apps/web/railway.toml", classification: "EXPECTED_SERVICE_FILE" },
+    { railwayConfigFile: " ", classification: "OTHER_SERVICE_FILE" },
+    { railwayConfigFile: "/unreviewed.toml", classification: "OTHER_SERVICE_FILE" },
+  ])("classifies Railway config file $railwayConfigFile as $classification", async ({ railwayConfigFile, classification }) => {
+    const raw = payload();
+    raw.data.serviceInstance.railwayConfigFile = railwayConfigFile;
+    const result = await readDevtestWebSettings("synthetic-token", async () => response(raw));
+    expect(result).toMatchObject({ configFile: classification, effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  });
   it("observes supported service settings without claiming an effective deployment configuration", async () => {
     const configured=payload();
     Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,builder:'RAILPACK',dockerfilePath:'Dockerfile.web',railwayConfigFile:null});
@@ -100,12 +113,19 @@ describe("DevTest Web service settings", () => {
       if(request.query.includes('DevtestWebVariableNames'))return response(names);
       expect(request.query).toContain('DevtestSupportedWebSettings');return response(value);
     }));
-    expect(await read(detailed())).toMatchObject({supportedServiceSettings:'MATCH',supportedDeploymentId:active.id,supportedDeploymentSha:active.meta.commitHash,stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+    for (const [summaryFile, detailFile] of [[null, null], ["", ""], ["", null], [null, ""]] as const) {
+      configured.data.serviceInstance.railwayConfigFile = summaryFile;
+      expect(await read(detailed({ railwayConfigFile: detailFile }))).toMatchObject({
+        configFile: "UNSET", supportedServiceSettings: "MATCH", supportedDeploymentId: active.id,
+        supportedDeploymentSha: active.meta.commitHash, stagedChanges: "NONE",
+        effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false,
+      });
+    }
     const staged=detailed();(staged.data as Record<string,unknown>).environmentStagedChanges={variable:'synthetic-private-value'};
     const stagedReport=await read(staged);expect(stagedReport.stagedChanges).toBe('PRESENT');expect(JSON.stringify(stagedReport)).not.toContain('synthetic-private-value');
     const missing=detailed();delete (missing.data as Partial<typeof missing.data>).environmentStagedChanges;
     expect((await read(missing)).stagedChanges).toBe('UNKNOWN');
-    for(const value of [detailed({healthcheckTimeout:61}),detailed({restartPolicyMaxRetries:4}),detailed({startCommand:'unexpected'}),detailed({builder:'DOCKERFILE'}),detailed({dockerfilePath:null}),detailed({activeDeployments:[]}),detailed({serviceId:target.apiServiceId}),{errors:[{message:'synthetic-private'}]}]) {
+    for(const value of [detailed({healthcheckTimeout:61}),detailed({restartPolicyMaxRetries:4}),detailed({startCommand:'unexpected'}),detailed({builder:'DOCKERFILE'}),detailed({dockerfilePath:null}),detailed({railwayConfigFile:'/unreviewed.toml'}),detailed({railwayConfigFile:undefined}),detailed({activeDeployments:[]}),detailed({serviceId:target.apiServiceId}),{errors:[{message:'synthetic-private'}]}]) {
       const report=await read(value);expect(report.supportedServiceSettings).toBe('UNKNOWN');expect(report.effectiveDeploymentConfiguration).toBe('UNKNOWN');expect(JSON.stringify(report)).not.toContain('synthetic-private');
     }
   });

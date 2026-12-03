@@ -497,6 +497,16 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
   return report;
 }
 
+const normalizeRailwayConfigFile = (value: unknown) => value === "" ? null : value;
+
+function sameDevtestWebSettings(first: Record<string, unknown>, second: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every(key => {
+    if (!Object.hasOwn(first, key) || !Object.hasOwn(second, key)) return false;
+    if (key === "railwayConfigFile") return normalizeRailwayConfigFile(first[key]) === normalizeRailwayConfigFile(second[key]);
+    return JSON.stringify(first[key]) === JSON.stringify(second[key]);
+  });
+}
+
 /** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
 async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, configOnly: boolean, selectionOnly = false): Promise<WebSettings> {
   const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", preDeploy: "UNKNOWN", root: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", dockerfileOverride: "UNKNOWN", overrideDeploymentId: null, overrideDeploymentSha: null, configFile: "UNKNOWN", supportedServiceSettings: "UNKNOWN", supportedDeploymentId: null, supportedDeploymentSha: null, stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
@@ -510,7 +520,7 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
     if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId) return unknown();
     for (const key of ["buildCommand", "startCommand", "rootDirectory", "healthcheckPath", "dockerfilePath", "railwayConfigFile"]) if (!Object.hasOwn(instance, key) || !(instance[key] === null || typeof instance[key] === "string" && (instance[key] as string).length <= 8192)) return unknown();
     if (typeof instance.builder !== "string" || instance.builder.length > 80) return unknown();
-    const path = instance.dockerfilePath, config = instance.railwayConfigFile;
+    const path = instance.dockerfilePath, config = normalizeRailwayConfigFile(instance.railwayConfigFile);
     let dockerfileOverride: WebSettings["dockerfileOverride"] = "UNKNOWN";
     let overrideDeploymentId: string | null = null, overrideDeploymentSha: string | null = null;
     if (!configOnly) try {
@@ -530,7 +540,7 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
           const { service: s, environment: e, serviceInstance: i, variablesForServiceDeployment: rendered } = value.data;
           if (!object(s) || !object(e) || !object(i) || !object(rendered) || s.id !== target.webServiceId || s.projectId !== target.projectId || e.id !== target.environmentId || e.projectId !== target.projectId || i.serviceId !== target.webServiceId || i.environmentId !== target.environmentId) return null;
           const keys = ["buildCommand", "startCommand", "preDeployCommand", "rootDirectory", "healthcheckPath", "builder", "dockerfilePath", "railwayConfigFile"];
-          if (keys.some(key => !Object.hasOwn(instance, key) || !Object.hasOwn(i, key) || JSON.stringify(instance[key]) !== JSON.stringify(i[key]))) return null;
+          if (!sameDevtestWebSettings(instance, i, keys)) return null;
           if (!Object.hasOwn(rendered, "RAILWAY_DOCKERFILE_PATH") || rendered.RAILWAY_DOCKERFILE_PATH !== "Dockerfile.web" || !Array.isArray(i.activeDeployments) || i.activeDeployments.length !== 1) return null;
           const deployment = i.activeDeployments[0];
           if (!object(deployment) || typeof deployment.id !== "string" || !uuid.test(deployment.id) || deployment.status !== "SUCCESS" || !object(deployment.meta) || typeof deployment.meta.commitHash !== "string" || !sha.test(deployment.meta.commitHash)) return null;
@@ -548,7 +558,7 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
         // The scalar can contain staged variable values. Never return them.
         const staged: WebSettings["stagedChanges"] = !Object.hasOwn(value.data,"environmentStagedChanges") ? "UNKNOWN" : value.data.environmentStagedChanges === null ? "NONE" : "PRESENT";
         const keys = ["buildCommand", "startCommand", "preDeployCommand", "rootDirectory", "healthcheckPath", "healthcheckTimeout", "restartPolicyType", "restartPolicyMaxRetries", "builder", "dockerfilePath", "railwayConfigFile"];
-        if (keys.every(key => Object.hasOwn(instance,key) && Object.hasOwn(i,key) && JSON.stringify(instance[key]) === JSON.stringify(i[key])) && i.buildCommand === null && i.startCommand === "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" && (i.preDeployCommand === null || Array.isArray(i.preDeployCommand) && i.preDeployCommand.length === 0) && (i.rootDirectory === null || i.rootDirectory === "/") && i.healthcheckPath === "/" && i.healthcheckTimeout === 60 && i.restartPolicyType === "ON_FAILURE" && i.restartPolicyMaxRetries === 3 && i.builder === "RAILPACK" && i.railwayConfigFile === null && Array.isArray(i.activeDeployments) && i.activeDeployments.length === 1) {
+        if (sameDevtestWebSettings(instance, i, keys) && i.buildCommand === null && i.startCommand === "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" && (i.preDeployCommand === null || Array.isArray(i.preDeployCommand) && i.preDeployCommand.length === 0) && (i.rootDirectory === null || i.rootDirectory === "/") && i.healthcheckPath === "/" && i.healthcheckTimeout === 60 && i.restartPolicyType === "ON_FAILURE" && i.restartPolicyMaxRetries === 3 && i.builder === "RAILPACK" && normalizeRailwayConfigFile(i.railwayConfigFile) === null && Array.isArray(i.activeDeployments) && i.activeDeployments.length === 1) {
           const active = i.activeDeployments[0];
           if (object(active) && typeof active.id === "string" && uuid.test(active.id) && active.status === "SUCCESS" && object(active.meta) && typeof active.meta.commitHash === "string" && sha.test(active.meta.commitHash)) {
             // RAILPACK is a provider service enum, not proof of the builder
