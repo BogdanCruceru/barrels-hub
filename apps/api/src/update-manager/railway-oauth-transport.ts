@@ -338,10 +338,10 @@ export function createCommercialMigrationProvider(token:string,valid:()=>boolean
 }
 
 /** Uses only the existing fixed snapshot query; never stage/commit or CLI credentials. */
-export async function readSavedDevtestConfiguration(token: string, fetcher: Fetcher = fixedFetch): Promise<SavedConfigurationObservation> {
+export async function readSavedDevtestConfiguration(token: string, fetcher: Fetcher = fixedFetch, checkDeployments = false): Promise<SavedConfigurationObservation> {
   const observedAt = new Date().toISOString();
   let report: SavedConfigurationObservation;
-  try { report = inspectSavedDevtestConfiguration(await createDevtestMigrationProvider(token, () => true, fetcher).read(), observedAt); }
+  try { report = inspectSavedDevtestConfiguration(await createDevtestMigrationProvider(token, () => true, fetcher).read(), observedAt, checkDeployments); }
   catch { report = Object.freeze({ ...inspectSavedDevtestConfiguration(null, observedAt), diagnostic: null, reasons: Object.freeze(["READ_FAILED" as const]) }); }
   if (fetcher === fixedFetch) trustedSavedConfigurations.add(report);
   return report;
@@ -364,7 +364,7 @@ function devtestProjectReadBodies() {
 /** Collect the exact existing read-only evidence with the environment-bound token.
  * The private adapter cannot send a mutation or a request for another target.
  */
-export async function readDevtestProjectEvidence(token: string, purpose: "release" | "active" | "history" = "release") {
+export async function readDevtestProjectEvidence(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release", checkDeployments = false) {
   const fetcher: Fetcher = (input, init) => fixedApiFetch(input, {
     ...init, headers: { "Project-Access-Token": token, "content-type": "application/json" },
   }, "devtest");
@@ -372,7 +372,8 @@ export async function readDevtestProjectEvidence(token: string, purpose: "releas
     purpose !== "history" ? readActiveDeployments(token, "development-test", fetcher) : null,
     purpose !== "active" ? readWebOnlyHistory(token, "development-test", fetcher) : null,
     purpose === "release" ? readDevtestWebSettingsInternal(token, fetcher, true, true) : null,
-    purpose === "release" ? readSavedDevtestConfiguration(token, fetcher) : null,
+    purpose === "release" || purpose === "reconciliation"
+      ? readSavedDevtestConfiguration(token, fetcher, purpose === "reconciliation" || checkDeployments) : null,
   ]);
   return { active, history, settings, saved };
 }

@@ -27,7 +27,7 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 export const SAVED_CONFIGURATION_REASONS = ["READ_FAILED", "IDENTITY_UNVERIFIED", "INCOMPLETE_RESPONSE", "BUILDER", "ROOT_DIRECTORY", "DOCKERFILE_PATH", "BUILD_COMMAND", "START_COMMAND", "HEALTHCHECK_PATH", "HEALTHCHECK_TIMEOUT", "RESTART_POLICY", "RESTART_RETRIES", "PRE_DEPLOY_COMMAND", "LEGACY_CONFIG_FILE", "STAGED_CHANGES"] as const;
 export const SAVED_CONFIGURATION_FIELDS: readonly string[] = Object.freeze([
   "$", "errors", "data", "data.environment", "data.environment.id", "data.environment.projectId", "data.service", "data.service.id", "data.service.projectId", "data.apiService", "data.apiService.id", "data.apiService.projectId",
-  "data.environment.config", "data.environment.config.services",
+  "data.environment.config", "data.environment.config.services", "data.deployments",
   ...[DEVTEST_MIGRATION_TARGET.webServiceId, DEVTEST_MIGRATION_TARGET.apiServiceId].map(id => `data.environment.config.services.${id}`),
   `data.environment.config.services.${DEVTEST_MIGRATION_TARGET.webServiceId}.deploy`,
   ...["api", "web"].flatMap(key => [`data.${key}`, `data.${key}.serviceId`, `data.${key}.environmentId`, `data.${key}.activeDeployments`, `data.${key}.activeDeployments[0]`, `data.${key}.activeDeployments[0].id`, `data.${key}.activeDeployments[0].status`, `data.${key}.activeDeployments[0].meta`, `data.${key}.activeDeployments[0].meta.commitHash`]),
@@ -41,7 +41,7 @@ export function sanitizeSavedConfigurationDiagnostic(value: unknown): SavedConfi
   return object(value) && SAVED_CONFIGURATION_FIELDS.includes(value.field) && SAVED_CONFIGURATION_ISSUES.includes(value.reason)
     ? Object.freeze({ field: value.field, reason: value.reason }) : null;
 }
-export type SavedConfigurationObservation = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; reasons: readonly typeof SAVED_CONFIGURATION_REASONS[number][]; diagnostic: SavedConfigurationDiagnostic | null; observedAt: string; staged: "EMPTY" | "PRESENT" | "UNKNOWN"; webDeploymentId: string | null; webSha: string | null; apiDeploymentId: string | null; apiSha: string | null; authorizedToDeploy: false; effectiveDeploymentConfiguration: "UNKNOWN" }>;
+export type SavedConfigurationObservation = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; reasons: readonly typeof SAVED_CONFIGURATION_REASONS[number][]; diagnostic: SavedConfigurationDiagnostic | null; observedAt: string; staged: "EMPTY" | "PRESENT" | "UNKNOWN"; deploymentsSettled?: true; webDeploymentId: string | null; webSha: string | null; apiDeploymentId: string | null; apiSha: string | null; authorizedToDeploy: false; effectiveDeploymentConfiguration: "UNKNOWN" }>;
 type ResponseReject = (code: MigrationError, field: string, reason: SavedConfigurationIssue) => never;
 class SavedResponseFailure extends MigrationFailure {
   readonly diagnostic: SavedConfigurationDiagnostic;
@@ -121,10 +121,8 @@ export function inspectReadonlyStagedChanges(data: Record<string, any>, environm
   if (p.status === 'COMMITTED' && staged !== 'EMPTY') return rejectSavedResponse('INVALID_RESPONSE', `${path}.patch`, 'COMMITTED_PATCH_NOT_EMPTY');
   return staged;
 }
-function snapshot(raw: unknown, allowApplying = false): Snapshot {
-  const t = DEVTEST_MIGRATION_TARGET, { d, api, web } = configurationScope(raw);
-  if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
-  if (web.id !== webId || web.sha !== webSha) return fail("DEPLOYMENT_CHANGED");
+function settledDeployments(d: Record<string, any>, api: { id: string }, web: { id: string }) {
+  const t = DEVTEST_MIGRATION_TARGET;
   if (!object(d.deployments) || !Array.isArray(d.deployments.edges) || !d.deployments.edges.length || d.deployments.edges.length > 50) return fail("INVALID_RESPONSE");
   let previousTime = Infinity;
   const deployments = d.deployments.edges.map((edge: unknown) => {
@@ -135,6 +133,13 @@ function snapshot(raw: unknown, allowApplying = false): Snapshot {
     return edge.node.id as string;
   }).sort();
   if (new Set(deployments).size !== deployments.length || !deployments.includes(web.id) || !deployments.includes(api.id)) return fail("INVALID_RESPONSE");
+  return deployments;
+}
+function snapshot(raw: unknown, allowApplying = false): Snapshot {
+  const t = DEVTEST_MIGRATION_TARGET, { d, api, web } = configurationScope(raw);
+  if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
+  if (web.id !== webId || web.sha !== webSha) return fail("DEPLOYMENT_CHANGED");
+  const deployments = settledDeployments(d, api, web);
   if (!Object.hasOwn(d, "environmentStagedChanges")) return fail("INVALID_RESPONSE");
   let patch: Record<string, any> = {}, patchId: string | null = null;
   if (d.environmentStagedChanges !== null) {
@@ -196,7 +201,7 @@ function migratedWebIssues(config: Record<string, any>, resolvedRestart: unknown
   return (Object.keys(checks) as (keyof typeof checks)[]).filter(key => !checks[key]);
 }
 /** Saved settings only. No historical SHA pin, migration review, mutation or release authority. */
-export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new Date().toISOString()): SavedConfigurationObservation {
+export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new Date().toISOString(), checkDeployments = false): SavedConfigurationObservation {
   const unknown = (reason: typeof SAVED_CONFIGURATION_REASONS[number], diagnostic: SavedConfigurationDiagnostic): SavedConfigurationObservation => Object.freeze({ status: "UNKNOWN", reasons: Object.freeze([reason]), diagnostic: sanitizeSavedConfigurationDiagnostic(diagnostic), observedAt, staged: "UNKNOWN", webDeploymentId: null, webSha: null, apiDeploymentId: null, apiSha: null, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
   let evaluatingField = "$";
   try {
@@ -209,7 +214,11 @@ export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new 
     // Locate that rejection without changing the missing/null setting policy.
     if (deploy && typeof deploy !== "object") return rejectSavedResponse("INVALID_RESPONSE", `data.environment.config.services.${DEVTEST_MIGRATION_TARGET.webServiceId}.deploy`, "EXPECTED_OBJECT");
     const reasons = [...migratedWebIssues(d.environment.config, d.web.restartPolicyType), ...(staged === "PRESENT" ? ["STAGED_CHANGES" as const] : [])];
-    return Object.freeze({ status: reasons.length ? "MISMATCH" : "MATCH", reasons: Object.freeze(reasons), diagnostic: null, observedAt, staged, webDeploymentId: web.id, webSha: web.sha, apiDeploymentId: api.id, apiSha: api.sha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+    if (checkDeployments) {
+      evaluatingField = 'data.deployments';
+      settledDeployments(d, api, web);
+    }
+    return Object.freeze({ status: reasons.length ? "MISMATCH" : "MATCH", reasons: Object.freeze(reasons), diagnostic: null, observedAt, staged, ...(checkDeployments ? { deploymentsSettled: true as const } : {}), webDeploymentId: web.id, webSha: web.sha, apiDeploymentId: api.id, apiSha: api.sha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
   } catch (error) { return unknown(error instanceof MigrationFailure && error.code === "WRONG_TARGET" ? "IDENTITY_UNVERIFIED" : "INCOMPLETE_RESPONSE", error instanceof SavedResponseFailure ? error.diagnostic : { field: evaluatingField, reason: "VALIDATION_FAILED" }); }
 }
 function savedConfigurationMatches(expected: Record<string, any>, after: Snapshot): boolean {

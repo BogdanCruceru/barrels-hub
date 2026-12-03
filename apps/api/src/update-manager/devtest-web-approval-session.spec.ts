@@ -14,7 +14,7 @@ import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { makeCatalogFixture } from "./release-catalog-fixtures";
 
-const fixture=vi.hoisted(()=>({projectReads:0,projectCredentialFailure:'',projectSettingFailure:false,projectOutcomeUnknown:false,github:null as any,railway:null as any,recovery:null as any,history:null as any,smoke:null as any,authSmoke:null as any,connected:true,storeCalls:0,githubReads:0,railwayReads:0,healthReads:0,credentialReads:0,appSessionReads:0,appSmokeReads:0,appSessionFailure:'',trustRecovery:true,diff:null as any,compatibility:null as any, dispatch: null as null | typeof import("./railway-exact-sha-http").dispatchWebOnlyExactSha,credentialWait:null as Promise<void>|null,credentialRelease:null as (()=>void)|null,railwayWait:null as Promise<void>|null,railwayRelease:null as (()=>void)|null}));
+const fixture=vi.hoisted(()=>({projectReads:0,projectCredentialFailure:'',projectSettingFailure:false,projectOutcomeUnknown:false,projectSaved:null as any,github:null as any,railway:null as any,recovery:null as any,history:null as any,smoke:null as any,authSmoke:null as any,connected:true,storeCalls:0,githubReads:0,railwayReads:0,healthReads:0,credentialReads:0,appSessionReads:0,appSmokeReads:0,appSessionFailure:'',trustRecovery:true,diff:null as any,compatibility:null as any, dispatch: null as null | typeof import("./railway-exact-sha-http").dispatchWebOnlyExactSha,credentialWait:null as Promise<void>|null,credentialRelease:null as (()=>void)|null,railwayWait:null as Promise<void>|null,railwayRelease:null as (()=>void)|null}));
 vi.mock("./github-candidate",()=>({readVerifiedGitHubCandidate:async()=>{fixture.githubReads++;return fixture.github},isTrustedGithubCandidate:(value:unknown)=>value===fixture.github,
   readVerifiedWebOnlyDiff:async()=>fixture.diff,isTrustedWebOnlyDiff:(value:unknown)=>!!value&&value===fixture.diff}));
 vi.mock("./railway-exact-sha-http", async importOriginal => {
@@ -29,12 +29,13 @@ vi.mock("./backup-recovery-evidence",()=>({collectKnownDevtestChecksum:async()=>
 vi.mock("./browser-oauth",()=>({
   isTrustedBrowserObservation:(value:unknown)=>value===fixture.railway,
   isTrustedBrowserWebHistory:(value:unknown)=>!!value&&value===fixture.history,
+  isTrustedBrowserSavedConfiguration:(value:unknown)=>!!value&&value===fixture.projectSaved,
   async collectDevtestProjectObservations(credential: string, purpose?: string) {
     expect(credential).toBe("synthetic-project-token");
     if (purpose !== "active") fixture.projectReads++;
     return { railway: fixture.railway, history: fixture.history,
       settings: fixture.projectSettingFailure ? null : { dockerfileOverride: "VERIFIED_EXPECTED" },
-      savedConfiguration: { status: "MATCH" } };
+      savedConfiguration: fixture.projectSaved ?? { status: "MATCH" } };
   },
 }));
 vi.mock("./https-health-collector",()=>({collectHttpsHealth:async()=>{fixture.healthReads++;return {status:"UNKNOWN",reason:"WEB_CONTENT_UNAUTHENTICATED",provenance:"UNVERIFIED",source:"HTTPS_COLLECTION",authorizedToDeploy:false}},collectDevtestWebSmoke:async()=>fixture.smoke,collectWebOnlySmoke:async()=>fixture.smoke,collectAuthenticatedWebSmoke:async(id:string,credential:{token:string})=>{fixture.appSmokeReads++;if(id!=='development-test'||credential.token!=='synthetic-app-session')throw Error('INVALID_SYNTHETIC_SESSION');return fixture.authSmoke},isTrustedDevtestWebSmoke:(value:unknown)=>!!value&&value===fixture.smoke,isTrustedAuthenticatedWebSmoke:(value:unknown)=>!!value&&value===fixture.authSmoke}));
@@ -46,7 +47,7 @@ afterEach(async()=>{fixture.credentialRelease?.();fixture.railwayRelease?.();fix
 
 async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-journal" | "pilot" | "project", html = "synthetic", configurePilot?: (config: Record<string, unknown>) => void, reuseProjectFile?: string, bootstrap = true){
   const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!,now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+25000).toISOString(),candidate="a".repeat(40);
-  fixture.projectReads=0;fixture.projectCredentialFailure='';fixture.projectSettingFailure=false;fixture.projectOutcomeUnknown=false;
+  fixture.projectReads=0;fixture.projectCredentialFailure='';fixture.projectSettingFailure=false;fixture.projectOutcomeUnknown=false;fixture.projectSaved=null;
   fixture.connected=true;fixture.storeCalls=0;fixture.githubReads=0;fixture.railwayReads=0;fixture.healthReads=0;fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.appSessionFailure='';fixture.trustRecovery=true;fixture.history=null;fixture.smoke=null;fixture.authSmoke=null;fixture.credentialWait=null;fixture.credentialRelease=null;fixture.railwayWait=null;fixture.railwayRelease=null;
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:"b".repeat(40),state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:"c".repeat(40),state:"SUCCESS"}}};
@@ -244,7 +245,131 @@ describe("DevTest Web with a durable confirmation", () => {
     expect(s.sends).toHaveLength(1);
   });
 
-  it("uses one native confirmation and skips the credential route in Chrome", async () => {
+  function setClosureBaseline(now: number) {
+    const { api, web } = fixture.railway.services;
+    fixture.history = { current: { id: web.id, sha: web.sha }, historyCoverage: "ORDERED_PREFIX",
+      recent: [{ id: web.id, sha: web.sha, status: "SUCCESS", createdAt: new Date(now - 60_000).toISOString() }] };
+    fixture.projectSaved = { status: "MATCH", staged: "EMPTY", deploymentsSettled: true,
+      apiDeploymentId: api.id, apiSha: api.sha, webDeploymentId: web.id, webSha: web.sha };
+  }
+
+  async function createUncertain(s: Awaited<ReturnType<typeof setup>>) {
+    const reviewed = await review(s);
+    fixture.projectOutcomeUnknown = true;
+    const sent = JSON.parse((await postReview(s, reviewed.reviewId)).body);
+    expect(sent).toMatchObject({ state: "RECONCILIATION_REQUIRED", reason: "TIMEOUT_UNKNOWN" });
+    setClosureBaseline(s.now);
+    return sent.operationId as string;
+  }
+
+  function archiveRows(file: string) {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return ["approvals", "attempts", "web_dispatches", "web_baselines", "web_reconciliation_events"]
+        .map(table => db.prepare("SELECT * FROM " + table).all());
+    } finally { db.close(); }
+  }
+
+  const closurePath = (id: string) => "/web-only-supersede?id=" + id;
+  const inspectClosure = async (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+    const response = await s.get("/web-only-result?id=" + id);
+    expect(response.status, response.body).toBe(200);
+    return JSON.parse(response.body);
+  };
+  const submitClosure = (s: Awaited<ReturnType<typeof setup>>, id: string, reviewId: string) =>
+    s.send(closurePath(id), "POST", { ...s.postHeaders, "x-update-manager-review": reviewId });
+
+  it("appends an audited closure with no timed confirmation, preserves every historical row and fences late evidence", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const first = await setup(false, "project"), id = await createUncertain(first);
+    const original = archiveRows(first.file);
+    expect((await first.post(closurePath(id))).status).toBe(403);
+    const { administrativeReview } = await inspectClosure(first, id);
+    expect(administrativeReview).toMatchObject({ webSha: "c".repeat(40), apiSha: "b".repeat(40) });
+    expect(archiveRows(first.file)).toEqual(original);
+    const beforeCloseReads = fixture.credentialReads;
+    vi.setSystemTime(first.now + 50 * 60_000);
+    const closed = await submitClosure(first, id, administrativeReview.reviewId);
+    expect(closed.status, closed.body).toBe(200);
+    expect(JSON.parse(closed.body)).toEqual({ state: "UNKNOWN_SUPERSEDED", operationId: id,
+      installation: "NOT_STARTED", authorizedToDeploy: false });
+    expect(fixture.credentialReads).toBe(beforeCloseReads + 1);
+    expect(first.sends).toHaveLength(1);
+    expect((await submitClosure(first, id, administrativeReview.reviewId)).status).toBe(403);
+    expect(archiveRows(first.file)).toEqual(original);
+    const db = new DatabaseSync(first.file, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT * FROM devtest_web_supersessions").get();
+      expect(row).toMatchObject({ attempt_id: id, disposition: "UNKNOWN_SUPERSEDED" });
+      expect(JSON.parse(String(row?.proof_json))).toMatchObject({ candidateSha: first.candidate,
+        source: "RAILWAY_PROJECT_TOKEN", operationId: id });
+    } finally { db.close(); }
+
+    await new Promise<void>(done => first.server.close(() => done()));
+    const next = await setup(false, "project", undefined, undefined, first.file);
+    setClosureBaseline(first.now);
+    expect(readDevtestPendingOperations(next.file, true)).toMatchObject({
+      status: "AVAILABLE", operations: [], confirmed: [],
+    });
+    const ready = await review(next);
+    expect(ready).toMatchObject({ ready: true, candidateSha: next.candidate });
+    fixture.history.recent.unshift({ id: "77777777-7777-7777-7777-777777777777", sha: next.candidate,
+      status: "FAILED", createdAt: new Date(next.now).toISOString() });
+    expect(JSON.parse((await postReview(next, ready.reviewId)).body)).toMatchObject({
+      state: "BLOCKED_BEFORE_SEND", reason: "RAILWAY_HISTORY_CHANGED_AFTER_CLOSURE",
+    });
+    expect(next.sends).toHaveLength(0);
+    expect(archiveRows(next.file)).toEqual(original);
+  });
+
+  it.each([
+    ["historicul nu acoperă tentativa", () => { fixture.history.historyCoverage = "UNKNOWN"; }],
+    ["există o instalare nouă", () => { fixture.history.recent.unshift({ status: "FAILED" }); }],
+    ["există o operațiune Railway în curs", () => { fixture.projectSaved.deploymentsSettled = false; }],
+    ["există modificări staged", () => { fixture.projectSaved.staged = "PRESENT"; }],
+    ["API-ul nu mai este la baseline", () => { fixture.railway.services.api.sha = "d".repeat(40); }],
+  ])("nu propune închiderea dacă %s", async (_reason, change) => {
+    const s = await setup(false, "project"), id = await createUncertain(s);
+    change();
+    expect(await inspectClosure(s, id)).toMatchObject({ state: "RECONCILIATION_REQUIRED", administrativeReview: null });
+    expect((await submitClosure(s, id, "0".repeat(64))).status).toBe(403);
+    expect(s.sends).toHaveLength(1);
+  });
+
+  it("refuses a stale closure after explicit consent if Railway changed", async () => {
+    const s = await setup(false, "project"), id = await createUncertain(s);
+    const original = archiveRows(s.file), { administrativeReview } = await inspectClosure(s, id);
+    const wrongOrigin = await s.send(closurePath(id), "POST", { ...s.postHeaders,
+      origin: "http://example.invalid", "x-update-manager-review": administrativeReview.reviewId });
+    expect(wrongOrigin.status).toBe(403);
+    fixture.projectSaved.staged = "PRESENT";
+    const blocked = await submitClosure(s, id, administrativeReview.reviewId);
+    expect(blocked).toMatchObject({ status: 409, body: "DEVTEST_CLOSURE_CONDITIONS_CHANGED" });
+    expect(archiveRows(s.file)).toEqual(original);
+    expect(readDevtestPendingOperations(s.file).operations).toMatchObject([{ id, state: "RECONCILIATION_REQUIRED" }]);
+    expect(s.sends).toHaveLength(1);
+  });
+
+  it("has no administrative closure for a Client Production Web attempt", async () => {
+    const s = await setup(false, "project");
+    setClosureBaseline(s.now);
+    const { api, web } = fixture.railway.services;
+    const baseline = { apiSha: api.sha, apiDeploymentId: api.id, webSha: web.sha, webDeploymentId: web.id };
+    const storage = new DevtestApprovalStore(s.file, { newVersion: 5 });
+    const sha = s.candidate, expires = Date.now() + 60_000, hash = "d".repeat(64);
+    try {
+      const { intentId, approvalId } = storage.recordWebOnlyOperation("client-production", sha, expires, hash, baseline);
+      storage.claimWebOnlyIntent("client-production", intentId, approvalId, sha, hash, expires);
+      storage.markWebOnlyUncertain("client-production", intentId);
+      expect((await submitClosure(s, intentId, "0".repeat(64))).status).toBe(403);
+      expect(readDevtestPendingOperations(s.file).operations).toMatchObject([
+        { id: intentId, targetId: "client-production", state: "RECONCILIATION_REQUIRED" },
+      ]);
+      expect(s.sends).toHaveLength(0);
+    } finally { storage.close(); }
+  });
+
+  it("uses one native confirmation per action and closes an uncertain operation from Chrome", async () => {
     const s = await setup(false, "project", readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8"), undefined, undefined, false);
     const origin = "http://" + s.host;
     const browser = await chromium.launch({ executablePath: resolve("C:/Program Files/Google/Chrome/Application/chrome.exe"),
@@ -260,6 +385,8 @@ describe("DevTest Web with a durable confirmation", () => {
       const option = page.locator("#primary-update option").filter({ hasText: s.manifest.title });
       await option.waitFor({ state: "attached" });
       await page.locator("#primary-update").selectOption(await option.getAttribute("value") ?? "");
+      fixture.projectOutcomeUnknown = true;
+      setClosureBaseline(s.now);
       await page.getByRole("button", { name: "Verifică oferta", exact: true }).click();
       await page.getByRole("button", { name: "Verifică rezultatul", exact: true }).first().waitFor();
       expect(confirmations).toHaveLength(1);
@@ -268,6 +395,16 @@ describe("DevTest Web with a durable confirmation", () => {
       expect(requests).not.toContain("/web-only-oneclick/credential");
       expect(requests).not.toContain("/oauth/start");
       expect(requests).not.toContain("/oauth/devtest-config/start");
+      expect(s.sends).toHaveLength(1);
+      await page.getByRole("button", { name: "Verifică rezultatul", exact: true }).first().click({ timeout: 6000 });
+      const close = page.getByRole("button", { name: "Închide operațiunea", exact: true });
+      await close.click({ timeout: 6000 });
+      await page.getByText("Operațiunea a fost închisă administrativ.", { exact: false }).first().waitFor({ timeout: 6000 });
+      expect(confirmations).toHaveLength(2);
+      expect(confirmations[1]).toContain("Rezultatul rămâne necunoscut");
+      expect(requests.filter(path => path === "/web-only-supersede")).toHaveLength(1);
+      expect(requests.filter(path => path === "/web-only-oneclick")).toHaveLength(1);
+      expect(readDevtestPendingOperations(s.file, true)).toMatchObject({ operations: [], confirmed: [] });
       expect(s.sends).toHaveLength(1);
     } finally { await browser.close(); }
   }, 30_000);

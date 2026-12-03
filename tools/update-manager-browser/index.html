@@ -935,7 +935,7 @@
   const evidenceLabels={WORKFLOW_NOT_ACTIVATED:'Workflow-ul GitHub Actions aprobat nu este activat.',WORKFLOW_EVIDENCE_MISSING:'Nu există încă o execuție a workflow-ului pentru acest SHA.',WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL:'Workflow-ul nu este cel aprobat sau nu s-a încheiat cu SUCCESS.',REQUIRED_JOB_INCOMPLETE:'Jobul obligatoriu de verificare este incomplet.',REQUIRED_STEPS_INCOMPLETE:'Lipsesc pași obligatorii finalizați cu succes.',ARTIFACT_UNVERIFIED:'Artefactul GitHub este absent, expirat sau nu corespunde execuției.',REPORT_BINDING_OR_DIGEST_MISMATCH:'Raportul nu corespunde candidatului/API-ului activ sau digestului.',ARTIFACT_DIGEST_MISMATCH:'Digestul artefactului nu corespunde celui publicat de GitHub.',EVIDENCE_EXPIRED_OR_INVALID_TIME:'Raportul a expirat sau are date temporale nevalide.',REQUIRED_TEST_COVERAGE_MISSING:'Raportul nu conține toate testele și acoperirea obligatorii.',VERIFIER_VERSION_UNAPPROVED:'Definiția workflow-ului sau a verificatorului diferă de versiunea aprobată.',EVIDENCE_CHANGED_OR_SESSION_EXPIRED:'Execuția sau sesiunea s-a schimbat în timpul verificării.',GITHUB_COMPATIBILITY_READ_FAILED:'Raportul nu a putut fi citit prin accesul GitHub existent; este necesar acces de citire Actions.'};
   Object.assign(stopLabels,{WEB_BEHAVIOR_REQUEST_FORM_VERIFIED:'Profil verificat: crearea simplă a cererilor, inclusiv erori, permisiuni, idempotență și efecte PostgreSQL. Atribuirile, atașamentele și celelalte fluxuri rămân în afara profilului.',WEB_BEHAVIOR_CSS_CONTENT_UNVERIFIED:'Conținutul CSS nu este demonstrat pasiv: resursele externe, escape-urile, comentariile și cazurile ambigue sunt blocate.',WEB_BEHAVIOR_TEST_COVERAGE_MISSING:'Modificarea depășește profilurile testate: CSS pasiv și crearea simplă a cererilor în formularul existent. Celelalte pagini React, atribuirea, termenele și atașamentele necesită probe specifice.',WEB_BEHAVIOR_EVIDENCE_UNTRUSTED:'Rezultatul testelor nu provine din cititorul GitHub autentificat aprobat.',WEB_BEHAVIOR_EVIDENCE_EXPIRED:'Dovada de compatibilitate a expirat; verifică din nou actualizarea.',WEB_BEHAVIOR_CSS_COMPATIBILITY_VERIFIED:'Compatibilitate verificată pentru CSS pasiv, cu API-ul activ. Nu reprezintă dovadă de restore PostgreSQL.'});
   Object.assign(stopLabels,{WEB_BEHAVIOR_TEST_EVIDENCE_MISSING:'Lipsește un raport GitHub Actions valid pentru SHA-ul candidatului și API-ul activ. Workflow-ul aprobat trebuie activat și finalizat cu toate probele obligatorii; instalarea rămâne blocată.',WEB_BEHAVIOR_SENSITIVE_CHANGE:'Actualizarea modifică o zonă sensibilă de autentificare, autorizare, configurare sau date locale; sunt necesare dovezile și aprobările specifice.',WEB_BEHAVIOR_UNSUPPORTED_CHANGE:'Actualizarea include fișiere care nu intră în politica obișnuită Web; este necesară verificarea specifică.',WEB_BEHAVIOR_DIFF_UNVERIFIED:'Conținutul schimbărilor Web este incomplet sau nu poate fi clasificat.',WEB_BEHAVIOR_BINDING_MISMATCH:'Dovada nu corespunde exact SHA-ului candidatului sau identității API-ului activ.',WEB_BEHAVIOR_API_SOURCE_UNVERIFIED:'Sursele API și contractele candidatului nu coincid cu API-ul activ sau sunt neverificate.',WEB_BEHAVIOR_BUILD_INPUTS_UNVERIFIED:'Fișierele de build ale candidatului nu corespund configurației revizuite.',NATIVE_SAVED_CONFIGURATION_UNVERIFIED:'Configurația nativă Railway este absentă, expirată sau nu corespunde deploymenturilor curente.'});
-  const oneErrors={CANDIDATE_ALREADY_ACTIVE:'SHA-ul ofertei este deja activ. Verifică rezultatul în jurnal.',CREDENTIAL_VALIDATION_UNAVAILABLE:projectCredentialErrors.CREDENTIAL_VALIDATION_UNAVAILABLE,CREDENTIAL_SAVE_FAILED:projectCredentialErrors.CREDENTIAL_SAVE_FAILED,RAILWAY_SESSION_REQUIRED:'Conectează Railway și reîncearcă.',GITHUB_EVIDENCE_REQUIRED:'Candidatul GitHub nu poate fi verificat.',SOURCE_NOT_APPROVED:'Ref-ul candidatului nu este aprobat.',JOURNAL_UNAVAILABLE:'Jurnalul local nu este disponibil.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',PREPARATION_REVIEW_REQUIRED:'Ținta, candidatul sau dovezile s-au schimbat; verifică din nou.',EVIDENCE_UNAVAILABLE:'Dovezile necesare nu sunt disponibile.',EVIDENCE_SUPERSEDED:'Sesiunea sau selecția s-a schimbat.',SAFETY_EVIDENCE_REQUIRED:'Dovezile de siguranță sunt insuficiente.',REAL_EXECUTOR_DISABLED:'Instalarea reală este dezactivată.',TERMINAL_UNAVAILABLE:'Terminalul interactiv al lansatorului nu este disponibil; repornește lansatorul într-un terminal.',CREDENTIAL_CANCELLED:'Introducerea tokenului a fost anulată.',CREDENTIAL_TIMEOUT:'Timpul de introducere a tokenului a expirat.',CREDENTIAL_REJECTED:'Railway a respins tokenul; configurează un token valid pentru instanța selectată.',CREDENTIAL_WRONG_TARGET:'Tokenul nu aparține proiectului și mediului instanței selectate.',CREDENTIAL_UNAVAILABLE:'Credențiala Railway nu a fost furnizată sau nu a putut fi verificată; nu s-a trimis deployment.',CONFIRMATION_BLOCKED:'Confirmarea nu a putut fi validată.',FRESH_REVIEW_REQUIRED:'Verificarea trebuie reluată.',OPERATION_IN_PROGRESS:'O operație este deja în curs.'};
+  const oneErrors={RAILWAY_HISTORY_CHANGED_AFTER_CLOSURE:'Istoricul Railway s-a schimbat după închiderea administrativă. Verifică tentativa veche înainte de a instala.',CANDIDATE_ALREADY_ACTIVE:'SHA-ul ofertei este deja activ. Verifică rezultatul în jurnal.',CREDENTIAL_VALIDATION_UNAVAILABLE:projectCredentialErrors.CREDENTIAL_VALIDATION_UNAVAILABLE,CREDENTIAL_SAVE_FAILED:projectCredentialErrors.CREDENTIAL_SAVE_FAILED,RAILWAY_SESSION_REQUIRED:'Conectează Railway și reîncearcă.',GITHUB_EVIDENCE_REQUIRED:'Candidatul GitHub nu poate fi verificat.',SOURCE_NOT_APPROVED:'Ref-ul candidatului nu este aprobat.',JOURNAL_UNAVAILABLE:'Jurnalul local nu este disponibil.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',PREPARATION_REVIEW_REQUIRED:'Ținta, candidatul sau dovezile s-au schimbat; verifică din nou.',EVIDENCE_UNAVAILABLE:'Dovezile necesare nu sunt disponibile.',EVIDENCE_SUPERSEDED:'Sesiunea sau selecția s-a schimbat.',SAFETY_EVIDENCE_REQUIRED:'Dovezile de siguranță sunt insuficiente.',REAL_EXECUTOR_DISABLED:'Instalarea reală este dezactivată.',TERMINAL_UNAVAILABLE:'Terminalul interactiv al lansatorului nu este disponibil; repornește lansatorul într-un terminal.',CREDENTIAL_CANCELLED:'Introducerea tokenului a fost anulată.',CREDENTIAL_TIMEOUT:'Timpul de introducere a tokenului a expirat.',CREDENTIAL_REJECTED:'Railway a respins tokenul; configurează un token valid pentru instanța selectată.',CREDENTIAL_WRONG_TARGET:'Tokenul nu aparține proiectului și mediului instanței selectate.',CREDENTIAL_UNAVAILABLE:'Credențiala Railway nu a fost furnizată sau nu a putut fi verificată; nu s-a trimis deployment.',CONFIRMATION_BLOCKED:'Confirmarea nu a putut fi validată.',FRESH_REVIEW_REQUIRED:'Verificarea trebuie reluată.',OPERATION_IN_PROGRESS:'O operație este deja în curs.'};
   Object.assign(oneErrors,{
     CATALOG_REVISION_CHANGED:'Revizia sau manifestul catalogului s-a schimbat. Selectează din nou oferta.',
     CATALOG_RAILWAY_EVIDENCE_UNVERIFIED:'Identitatea și prospețimea Web/API în Railway nu au fost confirmate.',
@@ -965,6 +965,11 @@
   });
   const sessionMessages={SESSION_NOT_ATTEMPTED:'Autentificarea aplicației nu a fost încercată. Verifică întâi dovezile Railway și disponibilitatea lansatorului, apoi reia verificarea.',SESSION_VAULT_UNAVAILABLE:'Seiful Windows al sesiunii DevTest nu este disponibil. Verifică accesul la profilul Windows și reia verificarea.',SESSION_DIALOG_UNAVAILABLE:'Fereastra de conectare DevTest nu a putut fi folosită sau a fost anulată. Reia verificarea și completeaz-o dacă apare.',SESSION_DIALOG_START_FAILED:'Fereastra de conectare DevTest nu a putut porni. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_PROCESS_FAILED:'Procesul ferestrei de conectare DevTest s-a încheiat cu eroare. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_CANCELLED:'Fereastra de conectare DevTest a fost închisă fără confirmare. Reia verificarea dacă dorești să te conectezi.',SESSION_DIALOG_TIMEOUT:'Fereastra de conectare DevTest nu a primit un răspuns în două minute. Reia verificarea.',SESSION_DIALOG_INVALID_RESPONSE:'Răspunsul ferestrei de conectare DevTest nu a putut fi validat. Reia verificarea.',SESSION_AUTH_UNAVAILABLE:'Autentificarea DevTest nu a putut fi confirmată. Verifică accesul la aplicație și datele de conectare, apoi reia verificarea.',SESSION_CANCELLED:'Verificarea sesiunii DevTest a fost întreruptă. Reia verificarea.',SESSION_AVAILABLE:'Sesiunea a fost obținută, dar accesul autentificat la aplicație nu a putut fi confirmat. Verifică aplicația DevTest și reia verificarea.'};
   const resultErrors={...sessionMessages,RESULT_CHECK_IN_PROGRESS:'O verificare a acestei operații este deja în curs. Așteaptă finalizarea ei.',APPLICATION_SMOKE_IN_PROGRESS:'O verificare a sesiunii aplicației este deja în curs. Așteaptă finalizarea ei.',SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat. Repornește Update Manager și conectează-te din nou.',RECONCILIATION_EVIDENCE_REQUIRED:'Lipsesc sesiunea sau datele locale necesare verificării. Conectează Railway și verifică operația existentă.',RECONCILIATION_UNAVAILABLE:'Dovezile pentru rezultat nu au putut fi citite. Verifică conexiunea Railway și reia verificarea.',RECONCILIATION_REVIEW_REQUIRED:'Revizuirea rezultatului nu mai este activă. Reia verificarea operației existente.',RECONCILIATION_BLOCKED:'Rezultatul nu a putut fi înregistrat. Verifică jurnalul și reia revizuirea.',EVIDENCE_SUPERSEDED:'Sesiunea sau dovezile s-au schimbat în timpul verificării. Reia verificarea.'};
+  Object.assign(resultErrors,{
+    DEVTEST_CLOSURE_REVIEW_REQUIRED:'Reia verificarea operațiunii înainte de închidere.',
+    DEVTEST_CLOSURE_CONDITIONS_CHANGED:'Starea Railway sau operațiunea din jurnal s-a schimbat. Verifică din nou.',
+    DEVTEST_CLOSURE_BLOCKED:'Închiderea nu a putut fi înregistrată. Operațiunea rămâne blocantă.',
+  });
   const oneRequest=async(path,post=false,reviewId)=>{
     const response=await fetch(path,{method:post?'POST':'GET',headers:post?{'X-Update-Manager-Request':'1',...(reviewId?{'X-Update-Manager-Review':reviewId}:{})}:{},credentials:'same-origin',cache:'no-store'});
     if(!response.ok){const raw=(await response.text()).trim();throw Error(Object.prototype.hasOwnProperty.call(oneErrors,raw)||Object.prototype.hasOwnProperty.call(resultErrors,raw)?raw:'UNKNOWN');}
@@ -1109,7 +1114,7 @@
     pauseProgress(progress?.outcome==='BLOCKED'?'BLOCKED':'UNKNOWN');progressStep('result','attention','Necesită verificare');
     if(details.length)add(oneResult,'p',operatorText(details[0]));
     showResultDiagnostic(message+' Fără retry automat.',details);
-    const action=add(oneRecovery,'button','Verifică rezultatul');action.type='button';action.disabled=localEnded||oneBusy||resultBusy;action.addEventListener('click',()=>void verifyExisting(context));
+    const action=add(oneRecovery,'button','Verifică rezultatul');action.type='button';action.disabled=localEnded||(!usesDevtestProject(context.id)&&(oneBusy||resultBusy));action.addEventListener('click',()=>void verifyExisting(context));
   }
   const authResponseMessages=Object.freeze({
     PROBE_NO_STORE_MISSING:'Sondarea sesiunii nu confirmă protecția no-store.',PROBE_CONTENT_TYPE_INVALID:'Sondarea sesiunii nu a returnat tipul JSON cerut.',PROBE_JSON_INVALID:'Sondarea sesiunii a returnat JSON invalid.',PROBE_BODY_INVALID:'Structura răspunsului de sondare este invalidă.',PROBE_MODE_UNVERIFIED:'Răspunsul de sondare nu confirmă modul de autentificare acceptat.',
@@ -1146,6 +1151,39 @@
     if(targetId==='commercial')return reasons.map(message=>message.replaceAll('DevTest','Commercial').replaceAll('Client Production','Commercial').replaceAll('Autentificare Client —','Autentificare Commercial —'));
     return targetId==='client-production' ? reasons.map(message=>message.replaceAll('DevTest','Client Production')) : reasons;
   }
+  function showDevtestClosure(context, review){
+    const eligible=review&&/^[a-f0-9]{64}$/.test(review.reviewId)&&sha(review.webSha)&&sha(review.apiSha);
+    const message=eligible?'Railway arată aceleași versiuni Web și API și nicio instalare nouă pentru această tentativă. Rezultatul cererii rămâne necunoscut.'
+      :'Datele Railway disponibile nu permit închiderea operațiunii. Instalările rămân blocate.';
+    showReconcile(context,message);
+    if(!eligible)return;
+    const close=add(oneRecovery,'button','Închide operațiunea');close.type='button';
+    close.addEventListener('click',async()=>{
+      if(localEnded||oneBusy||resultBusy)return;
+      if(!confirm('Închizi operațiunea Development/Test '+context.operationId+
+        '?\nCandidat Web: '+context.candidate+'\nWeb activ: '+review.webSha+'\nAPI activ: '+review.apiSha+
+        '\nAccepți riscul ca Railway să fi primit cererea veche, deși istoricul nu arată o instalare nouă. Rezultatul rămâne necunoscut. Închiderea se înregistrează doar local.'))return;
+      resultBusy=true;close.disabled=true;target.disabled=true;updates.disabled=true;setButton();
+      try{
+        const result=await oneRequest('/web-only-supersede?id='+encodeURIComponent(context.operationId),true,review.reviewId);
+        if(localEnded)return;
+        if(result?.state!=='UNKNOWN_SUPERSEDED'||result.operationId!==context.operationId||
+          result.installation!=='NOT_STARTED'||result.authorizedToDeploy!==false)throw Error('DEVTEST_CLOSURE_BLOCKED');
+        oneLocked=false;stopProgressWatch();progress=null;renderProgress();
+        await loadRecovery();
+        if(target.value===context.id)await loadChoices(context.id,false,true);
+        oneMessage('Operațiunea a fost închisă administrativ. Rezultatul rămâne necunoscut. Orice instalare viitoare cere confirmare separată.');
+      }catch(error){
+        if(!localEnded){
+          showReconcile(context,Object.prototype.hasOwnProperty.call(resultErrors,error?.message)?resultErrors[error.message]:resultErrors.DEVTEST_CLOSURE_BLOCKED);
+        }
+      }finally{
+        resultBusy=false;
+        if(!localEnded){target.disabled=oneBusy;updates.disabled=oneBusy||!configuration||!(configuration.candidates.length||configuration.devRefs.length);}
+        setButton();
+      }
+    });
+  }
   async function inspectOneResult(context,automatic){
     if(localEnded)return;
     const revision=generation;progressStep('result','active','Se citește rezultatul');
@@ -1161,6 +1199,9 @@
         const report=await oneRequest('/web-only-result?id='+encodeURIComponent(context.operationId));if(localEnded||revision!==generation)return;
         if(report?.authorizedToDeploy!==false||report.targetId!==context.id)throw Error('UNKNOWN');
         progressObserved();
+        if(context.id==='development-test'&&usesDevtestProject(context.id)&&report.state==='RECONCILIATION_REQUIRED'&&Object.hasOwn(report,'administrativeReview')){
+          return showDevtestClosure(context,report.administrativeReview);
+        }
         if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(automatic||['client-production','commercial'].includes(context.id))){
           const install=progress?.steps.install;
           if(install?.state!=='done'&&!Object.values(providerMessages).includes(install?.text))progressStep('install','active','Instalare în curs la Railway');

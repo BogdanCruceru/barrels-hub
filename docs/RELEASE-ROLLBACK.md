@@ -29,7 +29,15 @@ The operator confirms the displayed candidate and baseline exactly once. The exi
 
 The dispatch fence is committed at the transport boundary before the mutation. A missing provider receipt after claiming still blocks a new dispatch and stays open for reconciliation. The original journal is the rollback source for both desktop versions. The candidate adds one confirmation table to v5 and preserves the existing dispatch and result tables. Before switching to the older shortcut, cancel any unconsumed confirmation in the candidate. Keep already-claimed operations and use result-only reconciliation. Web rollback remains a separate exact-target authorization.
 
-The existing DevTest operation `6abaf686-f7e7-4005-a7a4-bfad8003adb5` remains `RECONCILIATION_REQUIRED`. It has no provider deployment ID. The candidate preserves the existing result-only path and keeps new DevTest installs blocked until authoritative provider evidence supports a separately approved resolution.
+### Development/Test Web-only administrative closure
+
+Open **Verifică rezultatul** for the existing operation. For a Development/Test Web-only attempt with a recorded dispatch fence, an unknown result and no provider deployment ID, Update Manager reads Railway using the saved Project Token. **Închide operațiunea** is available only when the exact original Web and API deployments are still active, the ordered Web history covers the attempt without a newer deployment, and there is no unfinished deployment or staged change. Incomplete or contradictory evidence leaves the operation blocking. A known provider receipt stays on the normal result-verification path.
+
+The dialog identifies the attempt, candidate and baseline and asks the operator to accept that Railway could have received the original request. After one confirmation, the app rereads the same conditions. The confirmation has no local expiry. With matching evidence it appends one `UNKNOWN_SUPERSEDED` administrative record in the same SQLite v5 journal. The original state, approvals, dispatch fence and result history are retained. The closure never grants installation or rollback authority. A later installation requires the usual checks and a separate confirmation. The next preflight and final checks also reread Railway for late changes before dispatch.
+
+A rollback to the prior Desktop launcher keeps the current journal. That launcher still treats the original uncertain attempt as blocking. Keep the Desktop checkpoint for evidence. Railway Support remains available if the provider data are incomplete or contradictory.
+
+Operation `6abaf686-f7e7-4005-a7a4-bfad8003adb5` remains `RECONCILIATION_REQUIRED`. A separate operational action through a qualified Desktop build is required to record the operator's acceptance.
 
 ## Approved Client iPhone Web exception — 2026-11-13
 

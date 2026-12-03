@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { approvedWebOnlyTarget, devtestCssCatalogSelection, namedReleaseCandidates } from "./approved-read-only-targets";
 import { collectDevtestProjectObservations } from "./browser-oauth";
+import { unchangedDevtestWebBaseline, type DevtestWebSupersession } from "./devtest-web-supersession";
 import { inspectDevtestWebOnly } from "./devtest-execution-coordinator";
 import { isTrustedGithubCandidate, readVerifiedGitHubCandidate, readVerifiedWebOnlyDiff } from "./github-candidate";
 import { collectWebOnlySmoke } from "./https-health-collector";
@@ -17,15 +18,17 @@ const approvalStops = new Set(["REAL_EXECUTOR_DISABLED", "OPERATOR_APPROVAL_REQU
 
 export async function collectDevtestWebReview(
   offer: DevtestWebOffer, catalogReader: OperationalReleaseCatalog | undefined,
-  credential: string, valid: () => boolean, approvedSha?: string,
+  credential: string, valid: () => boolean, approvedSha?: string, supersession?: DevtestWebSupersession | null,
 ) {
   const { selection, catalog } = offer;
   if (selection === devtestCssCatalogSelection && !catalog) return beforeSend("SOURCE_NOT_APPROVED");
   const [github, railway] = await Promise.all([
     readVerifiedGitHubCandidate(devtestWebTarget.id, selection, true),
-    collectDevtestProjectObservations(credential),
+    collectDevtestProjectObservations(credential, "release", !!supersession),
   ]);
   if (!valid()) return beforeSend("FRESH_REVIEW_REQUIRED");
+  if (supersession && unchangedDevtestWebBaseline(railway, supersession.baseline, supersession.dispatchAt) !== supersession.webCreatedAt)
+    return beforeSend("RAILWAY_HISTORY_CHANGED_AFTER_CLOSURE");
   if (!railway.railway) return beforeSend("PROJECT_DEPLOYMENTS_UNVERIFIED");
   if (!railway.history) return beforeSend("PROJECT_ROLLBACK_HISTORY_UNVERIFIED");
   if (railway.history.recent.some(item => ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "BUILDING", "DEPLOYING"].includes(item.status)))
@@ -77,5 +80,5 @@ export async function collectDevtestWebReview(
   }
   const baseline = { apiSha: api.sha, apiDeploymentId: api.id, webSha: web.sha, webDeploymentId: web.id };
   return { ready: true as const, candidateSha: github.sha, baseline, recovery: check.webOnlyPolicy,
-    evidenceHash: createHash("sha256").update(JSON.stringify({ policy: check.evidenceHash, catalog: catalog?.revision })).digest("hex") };
+    evidenceHash: createHash("sha256").update(JSON.stringify({ policy: check.evidenceHash, catalog: catalog?.revision, superseded: supersession?.operationId })).digest("hex") };
 }

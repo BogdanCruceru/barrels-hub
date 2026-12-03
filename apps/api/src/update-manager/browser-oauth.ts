@@ -23,9 +23,9 @@ export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
 /** Project-token observations are issued only by the fixed DevTest read batch. */
-export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" = "release") {
+export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release", checkDeployments = false) {
   const target = approvedWebOnlyTarget("development-test")!;
-  const { active, history, settings, saved } = await readDevtestProjectEvidence(token, purpose);
+  const { active, history, settings, saved } = await readDevtestProjectEvidence(token, purpose, checkDeployments);
   const scope = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId,
     source: "RAILWAY_PROJECT_TOKEN" as const, provenance: "VERIFIED" as const, authorizedToDeploy: false as const };
   const webScope = { ...scope, serviceId: target.webServiceId };

@@ -70,6 +70,17 @@ function savedFixture(): any {
 }
 
 describe("read-only recognition of saved DevTest configuration", () => {
+  it("can establish that the exact scoped Web and API deployment list is settled", () => {
+    const raw = savedFixture();
+    expect(inspectSavedDevtestConfiguration(raw, new Date().toISOString(), true)).toMatchObject({
+      deploymentsSettled: true, staged: "EMPTY",
+    });
+    raw.data.deployments.edges[1].node.status = "QUEUED";
+    expect(inspectSavedDevtestConfiguration(raw, new Date().toISOString(), true)).toMatchObject({
+      status: "UNKNOWN", staged: "UNKNOWN", diagnostic: { field: "data.deployments" },
+    });
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MATCH", staged: "EMPTY" });
+  });
   it.each(["STAGED", "COMMITTED"])("recognizes verified empty %s patches as zero changes", status => {
     for (const patch of [{}, { services: {} }, { sharedVariables: {}, volumes: {} }, { services: {}, sharedVariables: {}, volumes: {}, buckets: {}, groups: {} }]) {
       const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, status, patch };

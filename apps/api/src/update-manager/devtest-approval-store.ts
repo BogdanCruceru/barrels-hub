@@ -8,6 +8,7 @@ import { basename, dirname, join, parse, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { consumeDevtestReconciliationReview } from "./devtest-execution-coordinator";
+import type { DevtestWebSupersession } from "./devtest-web-supersession";
 
 const target = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const clientTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "client-production")!;
@@ -21,13 +22,53 @@ const renewalAction = (intentId: string) => `REAUTHORIZE_WEB_ONLY:${intentId}`;
 const shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
-type WebBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
+export type WebBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
 export type DevtestWebConfirmation = Readonly<{ id: string; offerKey: string; sha: string; evidenceHash: string; confirmedAt: string }>;
 const confirmationKey = /^[a-z0-9][a-z0-9-]{0,80}(?::[a-z0-9][a-z0-9-]{0,80})?$/;
 type WebReconciliation = Omit<NonNullable<ReturnType<typeof consumeDevtestReconciliationReview>>, "isCurrent">;
 const catalogLaboratoryMode = Symbol("catalog-laboratory");
 const catalogLaboratoryApplicationId = 0x42484c42;
 const validBaseline = (b: WebBaseline) => !!b && shaPattern.test(b.apiSha) && shaPattern.test(b.webSha) && uuidPattern.test(b.apiDeploymentId) && uuidPattern.test(b.webDeploymentId) && b.apiDeploymentId !== b.webDeploymentId;
+
+const supersessionSql = "CREATE TABLE devtest_web_supersessions (attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts(id), disposition TEXT NOT NULL CHECK(disposition='UNKNOWN_SUPERSEDED'), proof_json TEXT NOT NULL, approved_at TEXT NOT NULL)";
+const devtestScope = [target.projectId, target.environmentId, target.apiServiceId, target.webServiceId];
+const canonicalDate = (value: string) => Number.isFinite(Date.parse(value)) && iso(Date.parse(value)) === value;
+
+function hasDevtestWebSupersessions(db: DatabaseSync) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='devtest_web_supersessions'").get();
+  if (!table) return false;
+  if (table.sql !== supersessionSql || db.prepare("PRAGMA foreign_key_check(devtest_web_supersessions)").get())
+    throw Error("DEVTEST_WEB_SUPERSESSION_UNVERIFIED");
+  return true;
+}
+
+function readDevtestWebSupersession(db: DatabaseSync, id: string): DevtestWebSupersession | null {
+  if (!hasDevtestWebSupersessions(db)) return null;
+  const receipt = db.prepare("SELECT * FROM devtest_web_supersessions WHERE attempt_id=?").get(id);
+  if (!receipt) return null;
+  const proof = JSON.parse(String(receipt.proof_json)) as DevtestWebSupersession;
+  const baseline = proof?.baseline, approvedAt = String(receipt.approved_at);
+  if (receipt.disposition !== "UNKNOWN_SUPERSEDED" || proof?.operationId !== id ||
+      proof.source !== "RAILWAY_PROJECT_TOKEN" || proof.historyCoverage !== "ORDERED_PREFIX" ||
+      proof.staged !== "EMPTY" || proof.deploymentsSettled !== true || !validBaseline(baseline) ||
+      !uuidPattern.test(id) || !shaPattern.test(proof.candidateSha) || proof.candidateSha === baseline.webSha ||
+      ![proof.webCreatedAt, proof.dispatchAt, proof.observedAt, approvedAt].every(canonicalDate) ||
+      !(proof.webCreatedAt < proof.dispatchAt && proof.dispatchAt <= proof.observedAt &&
+        proof.observedAt <= approvedAt && approvedAt <= iso(Date.now())))
+    throw Error("DEVTEST_WEB_SUPERSESSION_UNVERIFIED");
+
+  const original = db.prepare(`
+    SELECT a.id FROM attempts a JOIN approvals p ON p.id=a.approval_id
+    JOIN web_dispatches d ON d.attempt_id=a.id JOIN web_baselines b ON b.attempt_id=a.id
+    WHERE a.id=? AND a.state='RECONCILIATION_REQUIRED' AND p.repository='BogdanCruceru/barrels-hub'
+      AND p.action=? AND p.sha=? AND p.project_id=? AND p.environment_id=? AND p.api_service_id=? AND p.web_service_id=?
+      AND d.dispatch_at=? AND d.provider_deployment_id IS NULL
+      AND b.api_sha=? AND b.api_deployment_id=? AND b.web_sha=? AND b.web_deployment_id=?
+  `).get(id, sharedWebAction, proof.candidateSha, ...devtestScope, proof.dispatchAt,
+    baseline.apiSha, baseline.apiDeploymentId, baseline.webSha, baseline.webDeploymentId);
+  if (!original) throw Error("DEVTEST_WEB_SUPERSESSION_UNVERIFIED");
+  return proof;
+}
 
 /** Local operator declarations only: never supplies release authority. */
 export class DevtestApprovalStore {
@@ -212,7 +253,7 @@ export class DevtestApprovalStore {
     if (!confirmationKey.test(offerKey) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash)) throw Error("INVALID_APPROVAL");
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.assertNoPendingWeb(target.id);
+      this.assertNoPendingWeb(target.id, "", true);
       if (this.readDevtestWebConfirmation()) throw Error("INTENT_BLOCKED");
       this.db.exec("CREATE TABLE IF NOT EXISTS devtest_web_confirmation (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, offer_key TEXT NOT NULL, sha TEXT NOT NULL, evidence_hash TEXT NOT NULL, confirmed_at TEXT NOT NULL)");
       const confirmation = { id: randomUUID(), offerKey, sha, evidenceHash, confirmedAt: iso(Date.now()) };
@@ -236,7 +277,7 @@ export class DevtestApprovalStore {
     if (!uuidPattern.test(id) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline)) throw Error("INTENT_BLOCKED");
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.assertNoPendingWeb(target.id);
+      this.assertNoPendingWeb(target.id, "", true);
       const confirmation = this.readDevtestWebConfirmation(), dispatchAt = iso(Date.now());
       if (!confirmation || confirmation.id !== id || confirmation.sha !== sha || confirmation.evidenceHash !== evidenceHash ||
         Date.parse(confirmation.confirmedAt) > Date.parse(dispatchAt)) throw Error("INTENT_BLOCKED");
@@ -254,12 +295,52 @@ export class DevtestApprovalStore {
 
   /** The shared executor uses v5 only. Older journals remain unchanged and block it. */
   supportsSharedWebOnly() { return this.version === 5; }
-  private assertNoPendingWeb(targetId: unknown, exceptId = "") {
+  private assertNoPendingWeb(targetId: unknown, exceptId = "", allowDevtestSupersession = false) {
     const fixed = approvedWebOnlyTarget(targetId);
     if (!fixed || this.version !== 5) throw Error("JOURNAL_UPGRADE_REQUIRED");
     const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND a.id<>? AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) ").all(fixed.projectId, fixed.environmentId, fixed.webServiceId, exceptId);
-    if (pending.some(row => !isCompletedApiOperation(this.db, String(row.id))&&!isSupersededApiOperation(this.db,String(row.id)))) throw Error("INTENT_BLOCKED");
+    if (pending.some(row => !isCompletedApiOperation(this.db, String(row.id)) && !isSupersededApiOperation(this.db, String(row.id)) &&
+      !(allowDevtestSupersession && fixed.id === target.id && readDevtestWebSupersession(this.db, String(row.id))))) throw Error("INTENT_BLOCKED");
   }
+
+  /** Append only. The original Web attempt and dispatch fence stay intact. */
+  supersedeDevtestWeb(proof: DevtestWebSupersession) {
+    if (this.version !== 5 || this.laboratory) throw Error("DEVTEST_WEB_SUPERSESSION_BLOCKED");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!hasDevtestWebSupersessions(this.db)) this.db.exec(supersessionSql);
+      this.assertNoPendingWeb(target.id, proof.operationId, true);
+      if (this.readDevtestWebConfirmation()) throw Error("DEVTEST_WEB_SUPERSESSION_BLOCKED");
+      this.db.prepare("INSERT INTO devtest_web_supersessions VALUES (?, 'UNKNOWN_SUPERSEDED', ?, ?)")
+        .run(proof.operationId, JSON.stringify(proof), iso(Date.now()));
+      if (!readDevtestWebSupersession(this.db, proof.operationId)) throw Error("DEVTEST_WEB_SUPERSESSION_UNVERIFIED");
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Recheck a closed uncertainty on the next install until a later Web result is verified. */
+  devtestWebSupersessionForNextDispatch() {
+    if (this.version !== 5 || !hasDevtestWebSupersessions(this.db)) return null;
+    const latest = this.db.prepare("SELECT attempt_id, approved_at FROM devtest_web_supersessions ORDER BY approved_at DESC LIMIT 1").get();
+    if (!latest) return null;
+    const closure = readDevtestWebSupersession(this.db, String(latest.attempt_id));
+    const subsequent = this.db.prepare(`
+      SELECT a.id FROM attempts a JOIN approvals p ON p.id=a.approval_id
+      JOIN web_dispatches d ON d.attempt_id=a.id
+      JOIN web_reconciliation_events e ON e.attempt_id=a.id AND e.outcome=a.state
+      WHERE p.action=? AND p.project_id=? AND p.environment_id=? AND p.api_service_id=? AND p.web_service_id=?
+        AND d.dispatch_at>? AND a.state IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE')
+        AND e.provider_deployment_id=d.provider_deployment_id AND e.observed_at>=d.dispatch_at
+        AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*'
+        AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id
+          AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1 LIMIT 1
+    `).get(sharedWebAction, ...devtestScope, latest.approved_at as string);
+    return subsequent ? null : closure;
+  }
+
   /** One transaction creates a target-bound approval and a new durable operation. */
   recordWebOnlyOperation(targetId: unknown, sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {
     if(targetId==='commercial'&&(sha!==COMMERCIAL_IPHONE.candidate||baseline.apiSha!==COMMERCIAL_IPHONE.baseline||baseline.webSha!==COMMERCIAL_IPHONE.baseline))throw Error('INVALID_APPROVAL');
@@ -533,6 +614,7 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
         continue;
       }
       if (row.state === "DISPATCH_RECORDED" && (!sharedTarget || !row.dispatch_at)) return result("UNKNOWN");
+      if (sharedTarget?.id === target.id && readDevtestWebSupersession(db, row.id)) continue;
       let reapprovalAvailableAt: string | undefined;
       if (sharedTarget?.id === "development-test" && row.state === "PREPARED_NOT_EXECUTED") {
         const approvals = db.prepare("SELECT created_at,expires_at FROM approvals WHERE action=? LIMIT 101").all(renewalAction(row.id));
