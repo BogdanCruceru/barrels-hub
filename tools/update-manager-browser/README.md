@@ -12,7 +12,7 @@ The native Desktop delivery is recorded in [the installation history](../../docs
 
 ### Development/Test compatibility evidence
 
-The local candidate reads reviewed verifier profiles and optional archived GitHub Actions evidence from a dedicated protected metadata branch. The exact GitHub repository can be private or public. The repository identity, verified source SHAs and effective branch rules apply in both modes. A compatible verifier revision needs a reviewed policy update and the existing CI workflow, without a new Desktop build. An archived report remains valid for the exact Web/API pair while its producer and run are approved. Follow the [trust policy, archival and rollback procedure](../../docs/RELEASE-ROLLBACK.md#developmenttest-compatibility-policy-and-durable-evidence) before switching the Desktop shortcut.
+Desktop `85d323c1480ef1928216892fa427e626af4f6a34` is installed. It reads reviewed verifier profiles and archived GitHub Actions evidence from the dedicated protected metadata branch in the public repository. The exact GitHub repository can be private or public. The repository identity, verified source SHAs and effective branch rules apply in both modes. A compatible verifier revision needs a reviewed policy update and the existing CI workflow, without a new Desktop build. An archived report remains valid for the exact Web/API pair while its producer and run are approved. Follow the [trust policy, archival and rollback procedure](../../docs/RELEASE-ROLLBACK.md#developmenttest-compatibility-policy-and-durable-evidence) for the publication receipt, current shortcut and rollback limits.
 
 ### Update selection and operation progress
 
