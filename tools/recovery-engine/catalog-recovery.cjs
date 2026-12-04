@@ -3,7 +3,7 @@
 const { run, verifyCatalogCheckpoint } = require("./engine.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
 const { canonical, check } = require("./local-files.cjs");
-const { createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy } = require("./drive-copy.cjs");
+const { createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy, createAssistedDevtestDriveCopy } = require("./drive-copy.cjs");
 
 /** Bridges a claimed catalog phase to the existing protected Recovery Engine. */
 function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody, devtestQualification }) {
@@ -14,7 +14,11 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody,
   const profile = profileFor(approved.targetId);
   const evidence = new WeakSet();
   async function recoveryDrive() {
-    if (devtestQualification) return createSyncedDevtestDriveCopy(devtestQualification.drive);
+    if (devtestQualification) {
+      const connectedDrive = devtestQualification.drive;
+      return connectedDrive.handoffDirectory ? createAssistedDevtestDriveCopy(connectedDrive) :
+        createSyncedDevtestDriveCopy(connectedDrive);
+    }
     if (drive) return drive;
     check(approved.targetId === "development-test", "LAB_DRIVE_GRANT_REQUIRED");
     const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");

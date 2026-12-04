@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { check, canonical, fileProof, pinDirectory, publish, readyId, regular, safeDirectory } = require("./local-files.cjs");
+const { check, canonical, fileProof, pinDirectory, privatePaths, publish, readJson, readyId, regular, safeDirectory } = require("./local-files.cjs");
 
 const api = "https://www.googleapis.com";
 const archiveType = "application/x-7z-compressed";
@@ -147,9 +147,10 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
   });
 }
 
+const devtestSyncFolder = "G:\\My Drive\\Report & Track Development Test Backups";
+
 /** Upload through the existing desktop mount, and read bytes through the connected Drive session. */
-function createSyncedDevtestDriveCopy({ folderId, session,
-  synchronizedFolder = "G:\\My Drive\\Report & Track Development Test Backups" }) {
+function createSyncedDevtestDriveCopy({ folderId, session, synchronizedFolder = devtestSyncFolder }) {
   const name = "Report & Track Development Test Backups";
   check(idPattern.test(folderId) && path.basename(synchronizedFolder) === name, "LAB_DRIVE_FOLDER_UNVERIFIED");
   check(["folder", "findFile", "download"].every(method => typeof session?.[method] === "function"),
@@ -201,4 +202,55 @@ function createSyncedDevtestDriveCopy({ folderId, session,
   });
 }
 
-module.exports = { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy };
+/** Reuses the synced upload. The operator's connected Drive readback is a qualification input. */
+function createAssistedDevtestDriveCopy({ folderId, synchronizedFolder = devtestSyncFolder, handoffDirectory }) {
+  const local = safeDirectory(handoffDirectory);
+  const localDrive = path.parse(local).root.toLowerCase();
+  const syncDrive = path.parse(path.resolve(synchronizedFolder)).root.toLowerCase();
+  check(localDrive !== syncDrive, "LAB_DRIVE_HANDOFF_MUST_BE_OUTSIDE_SYNC");
+  privatePaths(local);
+  const pin = pinDirectory(local);
+  const soleOwner = permissions => Array.isArray(permissions) && permissions.length === 1 &&
+    permissions[0]?.type === "user" && permissions[0].role === "owner" && permissions[0].deleted !== true;
+  const readPrivate = (name, read) => {
+    const file = path.join(local, name);
+    pin();
+    privatePaths(local, [file]);
+    const value = read(file);
+    pin();
+    return value;
+  };
+  const lookup = (name, read) => {
+    const stem = readyId(name.replace(/\.7z$/, ""));
+    return readPrivate(stem + ".drive.json", file => {
+      const result = readJson(file, 64 * 1024);
+      check(result?.source === "CONNECTED_GOOGLE_DRIVE" && result.folderId === folderId &&
+        result.before?.name === stem + ".7z" && soleOwner(result.before.permissions) &&
+        canonical(result.before) === canonical(result.after),
+        "LAB_DRIVE_HANDOFF_METADATA_MISMATCH");
+      return read(result.before, stem);
+    });
+  };
+  let resolved;
+  const drive = createSyncedDevtestDriveCopy({ folderId, synchronizedFolder, session: {
+    async folder() {
+      const folder = readPrivate("folder.json", file => readJson(file, 64 * 1024));
+      check(soleOwner(folder?.permissions), "LAB_DRIVE_FOLDER_UNVERIFIED");
+      return folder;
+    },
+    async findFile(_folder, name) {
+      if (!fs.existsSync(path.join(local, readyId(name.replace(/\.7z$/, "")) + ".drive.json"))) return [];
+      return lookup(name, (file, stem) => {
+        resolved = { file, stem };
+        return [file];
+      });
+    },
+    async download(fileId, bytes) {
+      check(resolved?.file.id === fileId, "LAB_DRIVE_HANDOFF_METADATA_MISMATCH");
+      return readPrivate(resolved.stem + ".7z", file => regular(file, bytes));
+    },
+  } });
+  return Object.freeze({ ...drive, assisted: true });
+}
+
+module.exports = { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy, createAssistedDevtestDriveCopy };

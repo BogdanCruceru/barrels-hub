@@ -40,7 +40,9 @@ function prepareOperation(input, lab, integration) {
   const descriptor = { format: 1, id, profile, origin: "LEGACY", version: input.version, purpose: input.purpose,
     releaseDigest, laboratory: lab.isolationDigest,
     ...(integration?.devtestSource ? { captureSource: "DEVTEST_HOSTED_SOURCE", writerFenceId: integration.devtestSource.writerFenceId } : {}),
-    ...(integration ? { configurationHash: integration.configurationHash, driveFolder: integration.drive.folderId } : {}) };
+    ...(integration ? { configurationHash: integration.configurationHash, driveFolder: integration.drive.folderId } : {}),
+    ...(integration?.drive?.assisted ? { assistedDrive: true } : {}) };
+  check(!descriptor.assistedDrive || !!descriptor.captureSource, "LAB_DEVTEST_BACKUP_QUALIFICATION_REQUIRED");
   const pin = pinDirectory(directory);
   const verifyDirectory = (targets = []) => { pin(); lab.privateFiles([directory, ...targets]); pin(); };
   verifyDirectory();
@@ -323,7 +325,7 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     const facts = { checkpointDigest: captured.proof.manifestDigest, archiveSha256: sealed.proof.sha256,
       consistency: checkpoint.consistency, independentCopy: copy.proof,
       ...(integration ? { configurationHash: operation.configurationHash, writerFenceId: preflight.guard?.revision } : {}),
-      restore: integration ? { ...restored.proof, driveIndependentDownload: "VERIFIED" } : restored.proof,
+      restore: integration ? { ...restored.proof, driveIndependentDownload: copy.proof.driveDownload } : restored.proof,
       footprint: { payloadBytes: captured.proof.payloadBytes, databaseDumpBytes: checkpoint.files["database.dump"].bytes,
         databaseDataSqlBytes: checkpoint.databaseSqlBytes, storageObjectBytes: restored.proof.storageBytes,
         checkpointJsonBytes: captured.proof.members["checkpoint.json"].bytes, hostPeakRssKiB: process.resourceUsage().maxRSS } };

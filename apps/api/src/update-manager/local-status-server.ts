@@ -8,7 +8,7 @@ import { catalogTarget, validOfferId, type CatalogBindings, type SyntheticReleas
 import type { SyntheticWebLab } from "./release-catalog-lab";
 import { devtestCatalogPilotDeadline } from "./devtest-catalog-pilot";
 import { catalogCssEvidenceIssue, type OperationalCatalogOffer, type OperationalReleaseCatalog } from "./operational-release-catalog";
-import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
+import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff, readVerifiedGitHubPairedCompatibility } from "./github-candidate";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { collectDevtestProjectObservations, isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
 import { DEVTEST_GRANT_STATUSES, OAUTH_DIAGNOSTICS, type OAuthDiagnostic, type DevtestGrantStatus } from "./railway-oauth-transport";
@@ -584,7 +584,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const prepared = await catalogIntegration.prepareApi("development-test", selectedCatalog.manifest.releaseId);
         if (!prepared || prepared.revision !== selectedCatalog.revision ||
             prepared.offer.manifestDigest !== selectedCatalog.digest) return send(res, 409, "CATALOG_CHANGED");
-        const report = await CatalogReleaseCoordinator.reviewDevtest(prepared.offer, reviewCredential.acquireExisting);
+        const report = await CatalogReleaseCoordinator.reviewDevtest(prepared.offer, reviewCredential.acquireExisting,
+          isExactShaHttpTestDouble(liveOptions?.fake) ? undefined :
+            () => readVerifiedGitHubPairedCompatibility(prepared.offer, prepared.revision, current),
+          liveOptions?.appAccess?.existingDevtestAccess, current);
         if (!current() || !await catalogIntegration.isCurrent(selectedCatalog) || !current())
           return send(res, 409, "CATALOG_CHANGED");
         return send(res, 200, JSON.stringify({ ...report, scope: "CATALOG_API_REVIEW",

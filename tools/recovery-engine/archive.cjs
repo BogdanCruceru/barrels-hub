@@ -162,7 +162,8 @@ async function readDriveCopy(operation, sealed, drive, create = false) {
   operation.verifyDirectory([identityPath, paths.independent]);
   check(canonical(fileProof(regular(paths.independent, maxArchive))) === canonical(proof), "LAB_INDEPENDENT_CIPHER_MISMATCH");
   return { ...proof, checkpointId: operation.id, copyId: operation.id + "-drive-copy",
-    provenance: "VERIFIED_DRIVE_DOWNLOAD", driveDownload: "VERIFIED", fileId: providerFileId, revision,
+    provenance: drive.assisted ? "ASSISTED_DRIVE_DOWNLOAD" : "VERIFIED_DRIVE_DOWNLOAD",
+    driveDownload: drive.assisted ? "OPERATOR_ATTESTED" : "VERIFIED", fileId: providerFileId, revision,
     synthetic: !operation.captureSource };
 }
 function openCopy(lab, operation, proof, expected, password) {
@@ -170,7 +171,8 @@ function openCopy(lab, operation, proof, expected, password) {
   const before = fileProof(regular(paths.independent, maxArchive));
   check(canonical(before) === canonical({ bytes: proof.bytes, sha256: proof.sha256 }) &&
     proof.checkpointId === operation.id && proof.provenance ===
-    (operation.driveFolder ? "VERIFIED_DRIVE_DOWNLOAD" : "SEPARATE_LOCAL_LAB_COPY"), "LAB_INDEPENDENT_CIPHER_MISMATCH");
+    (operation.driveFolder ? operation.assistedDrive ? "ASSISTED_DRIVE_DOWNLOAD" : "VERIFIED_DRIVE_DOWNLOAD" :
+      "SEPARATE_LOCAL_LAB_COPY"), "LAB_INDEPENDENT_CIPHER_MISMATCH");
   const inventory = listVerified(lab, paths.copy, password, expected);
   const extracted = Object.create(null);
   for (const [member] of inventory) {

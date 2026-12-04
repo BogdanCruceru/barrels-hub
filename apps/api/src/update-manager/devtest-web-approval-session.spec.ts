@@ -249,7 +249,7 @@ describe("DevTest Web with a durable confirmation", () => {
   it("manages only the application credential of the selected instance on the protected local route", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const createAccess = () => ({
-      status: vi.fn(async () => "SAVED" as const), forgetSession: vi.fn(),
+      status: vi.fn(async () => "SAVED" as const), forgetSession: vi.fn(), existingDevtestAccess: vi.fn(() => null),
       replace: vi.fn(async () => {}), remove: vi.fn(async () => {}), acquire: vi.fn(),
     });
     const devtest = createAccess(), client = createAccess(), commercial = createAccess();

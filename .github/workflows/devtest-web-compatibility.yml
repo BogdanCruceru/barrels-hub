@@ -1,5 +1,5 @@
 name: DevTest Web compatibility
-run-name: 'DevTest Web compatibility: ${{ inputs.candidate_sha }}'
+run-name: "${{ inputs.paired_catalog_offer != '' && format('DevTest API+Web: {0} {1}', inputs.paired_catalog_offer, inputs.candidate_sha) || format('DevTest Web compatibility: {0}', inputs.candidate_sha) }}"
 on:
   workflow_dispatch:
     inputs:
@@ -129,10 +129,10 @@ jobs:
           PAIRED_API_SHA: ${{ inputs.candidate_sha }}
           PAIRED_VERIFIER_SHA: ${{ vars.DEVTEST_CATALOG_VERIFIER_SHA }}
         run: node tools/devtest-web-evidence/paired-review.mjs
-      - name: Retain review-only evidence
+      - name: Publish paired compatibility report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: devtest-paired-review
+          name: devtest-paired-compatibility-v1
           path: paired-review-evidence/report.json
           if-no-files-found: error
           retention-days: 7

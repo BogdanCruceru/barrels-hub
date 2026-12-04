@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { request } from 'node:https';
 import { inflateRawSync } from 'node:zlib';
 import { passiveCatalogSource } from './approved-read-only-targets';
+import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release';
 import { readGitHubApiJson as get } from './github-candidate';
 import {
   evidenceArchivePath, isApprovedEvidenceRef, legacyDevtestCandidateRef as CANDIDATE_REF, readPolicyData, readVerifierPolicy,
@@ -64,8 +65,8 @@ async function newestCandidateRun(read: GitHubJsonReader, path: string, candidat
   return latest;
 }
 
-function availableArtifact(artifact: any, run: any, now: number) {
-  return object(artifact) && integer(artifact.id) && artifact.name === 'devtest-web-compatibility-v1' &&
+function availableArtifact(artifact: any, run: any, now: number, name = 'devtest-web-compatibility-v1') {
+  return object(artifact) && integer(artifact.id) && artifact.name === name &&
     artifact.expired === false && artifact.workflow_run?.id === run.id &&
     artifact.workflow_run?.repository_id === ID && artifact.workflow_run?.head_repository_id === ID &&
     artifact.workflow_run?.head_sha === run.head_sha && /^sha256:[a-f0-9]{64}$/.test(artifact.digest) &&
@@ -132,6 +133,21 @@ function confirmedRun(value: any, expected: any, workflowId: number, candidate: 
 function checkedReport(bytes: Buffer, artifact: any) {
   if (bytes.length !== artifact?.size_in_bytes || `sha256:${hash(bytes)}` !== artifact.digest) throw Error('ARTIFACT_DIGEST_MISMATCH');
   return readCompatibilityArchive(bytes) as any;
+}
+
+async function verifiedGitHubInputs(read: GitHubJsonReader, revision: string,
+  files: Readonly<Record<string, string>>, trees: Readonly<Record<string, string>>) {
+  const commit: any = await read(`${ROOT}/git/commits/${revision}`);
+  if (commit?.sha !== revision || !sha(commit.tree?.sha)) return false;
+  const tree: any = await read(`${ROOT}/git/trees/${commit.tree.sha}?recursive=1`, 2 * 1024 * 1024);
+  if (tree?.sha !== commit.tree.sha || tree.truncated !== false || !Array.isArray(tree.tree) ||
+      !Object.entries(trees).every(([path, expected]) => tree.tree.filter((entry: any) =>
+        entry.path === path && entry.type === 'tree' && entry.mode === '040000' && entry.sha === expected).length === 1)) return false;
+  return (await Promise.all(Object.entries(files).map(async ([path, expected]) => {
+    const file: any = await read(`${ROOT}/contents/${path}?ref=${revision}`, 2 * 1024 * 1024);
+    return file?.type === 'file' && file.path === path && file.encoding === 'base64' && typeof file.content === 'string' &&
+      hash(Buffer.from(file.content.replace(/\r?\n/g, ''), 'base64')) === expected;
+  }))).every(Boolean);
 }
 
 function sanitizeReceipt(run: any, jobs: any, artifact: any, bytes: Buffer, now: number) {
@@ -247,4 +263,169 @@ export async function collectGitHubCompatibility(candidate: string, apiSha: stri
     archive?.save(sanitizeReceipt(run, jobs, artifact, bytes, checkedAt));
     return result('VERIFIED', 'COMPATIBILITY_CSS_ONLY_VERIFIED', report.digest);
   } catch { return result('BLOCKED', 'GITHUB_COMPATIBILITY_READ_FAILED'); }
+}
+
+const PAIRED_BRANCH = 'codex/consolidated-release-recovery';
+const PAIRED_ARTIFACT = 'devtest-paired-compatibility-v1';
+const pairedProofs = new WeakSet<object>();
+export const isTrustedPairedCompatibility = (value: unknown) =>
+  value !== null && typeof value === 'object' && pairedProofs.has(value);
+export type PairedObservation = Readonly<{
+  status: 'VERIFIED' | 'BLOCKED'; reason: string; manifestDigest: string; catalogRevision: string;
+  runId: number | null; reportDigest: string | null; authorizedToDeploy: false;
+}>;
+
+function pairedTitle(offer: CatalogApiRelease) {
+  return 'DevTest API+Web: ' + offer.manifest.releaseId + ' ' + offer.candidate;
+}
+function pairedRun(run: any, workflow: number, title: string) {
+  return object(run) && integer(run.id) && run.workflow_id === workflow && run.repository?.id === ID &&
+    run.repository?.full_name === REPO && run.head_repository?.id === ID && run.head_repository?.full_name === REPO &&
+    sha(run.head_sha) && run.head_branch === PAIRED_BRANCH && run.path === WORKFLOW &&
+    run.event === 'workflow_dispatch' && run.display_title === title && integer(run.run_attempt) &&
+    run.status === 'completed' && run.conclusion === 'success';
+}
+function samePairedRun(actual: any, expected: any, workflow: number, title: string) {
+  return pairedRun(actual, workflow, title) && actual.id === expected.id &&
+    actual.run_attempt === expected.run_attempt && actual.head_sha === expected.head_sha;
+}
+
+export function pairedReportIssue(report: any, run: any, jobs: any, artifact: any, offer: CatalogApiRelease,
+  catalogRevision: string, workflow: number, checkedAt: number): string | null {
+  if (!pairedRun(run, workflow, pairedTitle(offer))) return 'PAIRED_RUN_UNVERIFIED';
+  if (!Array.isArray(jobs?.jobs) || jobs.total_count !== jobs.jobs.length || jobs.jobs.length < 1 || jobs.jobs.length > 2)
+    return 'PAIRED_JOB_UNVERIFIED';
+  const [job, ...duplicates] = jobs.jobs.filter((item: any) => item?.name === 'verify-paired-review');
+  if (!job || duplicates.length || jobs.jobs.some((item: any) => item !== job &&
+      (item?.name !== 'verify' || item?.conclusion !== 'skipped' || item?.run_id !== run.id || item?.head_sha !== run.head_sha)) ||
+    job.run_id !== run.id || job.head_sha !== run.head_sha || job.status !== 'completed' || job.conclusion !== 'success' ||
+    !['Review both catalog runtime pairs in Docker', 'Publish paired compatibility report'].every(name =>
+      Array.isArray(job.steps) && job.steps.filter((step: any) =>
+        step?.name === name && step.status === 'completed' && step.conclusion === 'success').length === 1))
+    return 'PAIRED_JOB_UNVERIFIED';
+  if (!availableArtifact(artifact, run, checkedAt, PAIRED_ARTIFACT)) return 'PAIRED_ARTIFACT_UNVERIFIED';
+  const p = report?.payload;
+  const fields = 'authorizedToDeploy,catalogRevision,generatedAt,manifestDigest,policyRevision,purpose,repository,repositoryId,' +
+    'reviews,runAttempt,runId,targetId,verifierSha,webCiRevision,workflowSha,workflowSha256';
+  if (!object(p) || Object.keys(p).sort().join(',') !== fields || report.digest !== hash(JSON.stringify(p)) ||
+    p.purpose !== 'DEVTEST_API_WEB_COMPATIBILITY_V1' || p.authorizedToDeploy !== false ||
+    p.repository !== REPO || p.repositoryId !== ID || p.targetId !== 'development-test' ||
+    p.catalogRevision !== catalogRevision || p.manifestDigest !== offer.manifestDigest ||
+    p.runId !== run.id || p.runAttempt !== run.run_attempt || p.workflowSha !== run.head_sha ||
+    ![p.policyRevision, p.verifierSha, p.webCiRevision].every(sha) || !/^[a-f0-9]{64}$/.test(p.workflowSha256))
+    return 'PAIRED_REPORT_BINDING_MISMATCH';
+  const times = [run.created_at, run.run_started_at, p.generatedAt, job.completed_at].map(Date.parse);
+  if (!times.every((value, i) => Number.isFinite(value) && value <= checkedAt && (i === 0 || times[i - 1]! <= value)))
+    return 'PAIRED_REPORT_TIMELINE_UNVERIFIED';
+  if (!Array.isArray(p.reviews) || p.reviews.length !== offer.compatibilityPairs.length ||
+    !offer.compatibilityPairs.every((pair, i) => {
+      const review = p.reviews[i];
+      return object(review) && Object.keys(review).sort().join(',') === 'apiSha,tests,webSha' &&
+        review.apiSha === pair.apiSha && review.webSha === pair.webSha &&
+        Array.isArray(review.tests) && review.tests.length === TESTS.length &&
+        TESTS.every(group => review.tests.filter((test: any) => object(test) &&
+          Object.keys(test).sort().join(',') === 'group,passed' && test.group === group && integer(test.passed)).length === 1);
+    })) return 'PAIRED_COMPATIBILITY_MATRIX_INCOMPLETE';
+  return null;
+}
+
+/** Binds a hosted Actions run to the current catalog manifest and approved producer. */
+export async function collectGitHubPairedCompatibility(offer: CatalogApiRelease, catalogRevision: string, token: string,
+  valid: () => boolean): Promise<PairedObservation> {
+  let runId: number | null = null;
+  const result = (status: PairedObservation['status'], reason: string, reportDigest: string | null = null) => {
+    const value = Object.freeze({ status, reason, manifestDigest: offer.manifestDigest, catalogRevision,
+      runId, reportDigest, authorizedToDeploy: false as const });
+    if (status === 'VERIFIED') pairedProofs.add(value);
+    return value;
+  };
+  const binding = catalogApiRelease(offer.manifest);
+  if (!valid() || !binding || binding.manifestDigest !== offer.manifestDigest || binding.targetId !== 'development-test' ||
+    binding.protectedMigration || binding.installOrder.length !== 2 || !sha(catalogRevision))
+    return result('BLOCKED', 'PAIRED_CATALOG_UNVERIFIED');
+  const read: GitHubJsonReader = (path, limit, missing) => get(path, token, limit, missing);
+  try {
+    const policy = await readVerifierPolicy(read);
+    if (!policy) return result('BLOCKED', 'VERIFIER_POLICY_UNAVAILABLE');
+    const workflow = await get(ROOT + '/actions/workflows/devtest-web-compatibility.yml', token);
+    if (!integer(workflow?.id) || workflow?.path !== WORKFLOW || workflow.state !== 'active')
+      return result('BLOCKED', 'WORKFLOW_NOT_ACTIVATED');
+    const archive: any = await readPolicyData(read, 'devtest-web-evidence/archive/api-web/' + binding.manifestDigest + '.json',
+      policy.revision, 384 * 1024, true);
+    const archiveCreated = archive === null ? null : Date.parse(archive.run?.created_at);
+    if (archiveCreated !== null && !Number.isFinite(archiveCreated)) return result('BLOCKED', 'PAIRED_ARCHIVE_UNVERIFIED');
+    const title = pairedTitle(binding);
+    const listed = async () => {
+      const filter = archiveCreated === null ? '' : '&created=' + encodeURIComponent('>=' + new Date(archiveCreated).toISOString());
+      const page = await get(ROOT + '/actions/workflows/' + workflow.id + '/runs?branch=' +
+        encodeURIComponent(PAIRED_BRANCH) + '&event=workflow_dispatch&per_page=100' + filter, token, 2 * 1024 * 1024);
+      if (!Array.isArray(page?.workflow_runs) || page.workflow_runs.length > 100 ||
+        page.total_count !== page.workflow_runs.length || page.workflow_runs.some((run: any) => !integer(run?.id) ||
+          typeof run.display_title !== 'string')) throw Error('PAIRED_RUN_INVENTORY_UNVERIFIED');
+      return page.workflow_runs.filter((run: any) => run.display_title === title)
+        .reduce((latest: any, run: any) => !latest || run.id > latest.id ? run : latest, null);
+    };
+    const recent = await listed();
+    const archived = archive !== null && (!recent || recent.id === archive.run?.id);
+    const run = archived ? archive.run : recent;
+    if (!run) return result('BLOCKED', 'PAIRED_RUN_MISSING');
+    runId = run.id;
+    if (!pairedRun(run, workflow.id, title) || (recent && !samePairedRun(recent, run, workflow.id, title)) ||
+      policy.revokedRuns.has(run.id)) return result('BLOCKED', 'PAIRED_RUN_UNVERIFIED');
+
+    let jobs: any, artifact: any, bytes: Buffer, checkedAt: number;
+    if (archived) {
+      checkedAt = Date.parse(archive.archivedAt);
+      if (archive.schemaVersion !== 1 || !Number.isFinite(checkedAt) || checkedAt > Date.now() ||
+        typeof archive.zip !== 'string') return result('BLOCKED', 'PAIRED_ARCHIVE_UNVERIFIED');
+      bytes = Buffer.from(archive.zip, 'base64');
+      if (bytes.toString('base64') !== archive.zip) return result('BLOCKED', 'PAIRED_ARCHIVE_UNVERIFIED');
+      jobs = archive.jobs;
+      artifact = archive.artifact;
+    } else {
+      const path = ROOT + '/actions/runs/' + run.id;
+      const [attemptJobs, artifacts] = await Promise.all([
+        get(path + '/attempts/' + run.run_attempt + '/jobs?per_page=100', token),
+        get(path + '/artifacts?per_page=100', token),
+      ]);
+      jobs = attemptJobs;
+      if (!Array.isArray(artifacts?.artifacts) || artifacts.total_count !== artifacts.artifacts.length)
+        return result('BLOCKED', 'PAIRED_ARTIFACT_UNVERIFIED');
+      const [match, ...duplicates] = artifacts.artifacts.filter((item: any) => item?.name === PAIRED_ARTIFACT);
+      if (duplicates.length || !availableArtifact(match, run, Date.now(), PAIRED_ARTIFACT) || !valid())
+        return result('BLOCKED', 'PAIRED_ARTIFACT_UNVERIFIED');
+      artifact = match;
+      bytes = await downloadArtifact(artifact.id, token);
+      checkedAt = Date.now();
+    }
+    const report = checkedReport(bytes, artifact);
+    const issue = pairedReportIssue(report, run, jobs, artifact, binding, catalogRevision, workflow.id, checkedAt);
+    if (issue) return result('BLOCKED', issue);
+    const p = report.payload;
+    const pins = policy.pairedPinsFor(p.workflowSha256);
+    if (!pins || !await verifiedGitHubInputs(read, run.head_sha, {
+      [WORKFLOW]: pins.workflowSha256, 'tools/devtest-web-evidence/paired-review.mjs': pins.runnerSha256,
+    }, { 'apps/api/src/update-manager': pins.checkoutTree })) return result('BLOCKED', 'PAIRED_PRODUCER_UNAPPROVED');
+    const webWorkflow: any = await read(ROOT + '/contents/' + WORKFLOW + '?ref=' + p.webCiRevision, 2 * 1024 * 1024);
+    if (webWorkflow?.type !== 'file' || webWorkflow.encoding !== 'base64' || typeof webWorkflow.content !== 'string')
+      return result('BLOCKED', 'PAIRED_WEB_VERIFIER_UNAPPROVED');
+    const webPins = policy.pinsFor(binding.manifest.serviceRefs!.WEB!, hash(Buffer.from(webWorkflow.content, 'base64')));
+    if (!webPins || !await verifiedGitHubInputs(read, p.verifierSha, webPins.files, webPins.trees))
+      return result('BLOCKED', 'PAIRED_WEB_VERIFIER_UNAPPROVED');
+    const sourceStillCurrent = async (ref: string, revision: string) => {
+      const proof: any = await read(ROOT + '/git/ref/' + ref.slice('refs/'.length));
+      return proof?.ref === ref && proof.object?.type === 'commit' && proof.object.sha === revision;
+    };
+    const [after, latest, samePolicy, apiRef, webRef] = await Promise.all([
+      get(ROOT + '/actions/runs/' + run.id, token, undefined, archived && !recent),
+      listed(), policy.isCurrent(),
+      sourceStillCurrent(binding.manifest.ref, binding.candidate),
+      sourceStillCurrent(binding.manifest.serviceRefs!.WEB!, binding.manifest.candidate.webSha),
+    ]);
+    if (!valid() || !samePolicy || !apiRef || !webRef ||
+      ((after !== null || !archived || recent) && !samePairedRun(after, run, workflow.id, title)) ||
+      ((latest || recent) && !samePairedRun(latest, run, workflow.id, title)))
+      return result('BLOCKED', 'PAIRED_EVIDENCE_CHANGED');
+    return result('VERIFIED', 'PAIRED_COMPATIBILITY_VERIFIED', report.digest);
+  } catch { return result('BLOCKED', 'PAIRED_GITHUB_READ_FAILED'); }
 }

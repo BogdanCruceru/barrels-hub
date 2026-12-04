@@ -9,6 +9,9 @@ import { createLocalStatusServer, type LiveOptions } from "./local-status-server
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { makeCatalogFixture } from "./release-catalog-fixtures";
 import * as lifecycle from "./api-railway-observation";
+import { catalogApiRelease } from "./catalog-api-release";
+import { createDevtestCatalogApiTransport, isTrustedDevtestCatalogVerification } from "./api-native-pilot-runtime";
+import * as readiness from "./https-health-collector";
 import type { ReleaseManifest } from "./release-manifest";
 
 it.each(["commercial", "client-production"])("distinguishes an empty catalog from inaccessible or invalid data for %s", async target => {
@@ -29,6 +32,7 @@ vi.mock("./github-candidate", () => ({
   isTrustedGithubCandidate: (value: object) => f.trusted.has(value), isTrustedDevtestWebDiff: (value: object) => f.trusted.has(value),
   isTrustedWebOnlyDiff: (value: object) => f.trusted.has(value), readVerifiedGitHubCandidate: async () => f.github,
   readVerifiedWebOnlyDiff: async () => f.diff,
+  readVerifiedGitHubPairedCompatibility: async () => null,
 }));
 vi.mock("./backup-recovery-evidence", async original => ({
   ...await original<typeof import("./backup-recovery-evidence")>(), collectKnownDevtestChecksum: async () => null,
@@ -190,6 +194,35 @@ it("exposes the approved DevTest API + Web offer for provider-backed review with
       stops: expect.arrayContaining(["API_OPERATIONAL_TRANSPORT_REQUIRED", "API_NATIVE_CONFIGURATION_REQUIRED"]) });
     expect(reviewed.data.stops).not.toContain("API_BASELINE_UNVERIFIED");
     expect(provider).toHaveBeenCalledExactlyOnceWith("synthetic-development-test");
+
+    const initial = (await provider.mock.results[0]!.value)!;
+    const native = { ...initial.lifecycle.saved, builder: "DOCKERFILE" as const, approvedDockerfile: true };
+    const exact = { ...initial, api: { id: server.apiId, sha: manifest.candidate.apiSha },
+      running: settings, lifecycle: { ...initial.lifecycle, saved: native, running: native } };
+    provider.mockResolvedValue(exact);
+    const unavailable = await server.send("/web-only-oneclick?offer=" + id);
+    expect(unavailable.data).toMatchObject({ verification: null,
+      stops: expect.arrayContaining(["API_VERIFICATION_BEARER_UNAVAILABLE"]) });
+
+    const apiProbe = vi.spyOn(readiness, "collectDevtestVerificationReadiness")
+      .mockResolvedValue({ direct: true, proxy: true, observedAt: Date.now() });
+    const trustReadiness = vi.spyOn(readiness, "isTrustedApiReadiness").mockReturnValue(true);
+    try {
+      f.authenticated = sealed({ status: "AUTHENTICATED_SMOKE_OK" });
+      Object.assign(f.smoke, { status: "PUBLIC_WEB_SMOKE_OK" });
+      const transport = createDevtestCatalogApiTransport(catalogApiRelease(manifest)!, async () => "synthetic-development-test");
+      const input = { apiDeploymentId: server.apiId, webDeploymentId: server.webId,
+        phase: "INTERMEDIATE" as const, access: { userId: server.apiId, token: "synthetic-bearer" } };
+      const proof = await transport.verifyCandidate(input, () => true);
+      expect(isTrustedDevtestCatalogVerification(proof)).toBe(true);
+      expect(proof).toMatchObject({ apiDeploymentId: server.apiId, webDeploymentId: server.webId,
+        authenticated: true, candidateWritersPaused: true, authorizedToDeploy: false });
+      provider.mockResolvedValueOnce(exact).mockResolvedValueOnce({
+        ...exact, api: { ...exact.api, id: "77777777-7777-4777-8777-777777777777" },
+      });
+      expect(await transport.verifyCandidate(input, () => true)).toBeNull();
+    } finally { apiProbe.mockRestore(); trustReadiness.mockRestore(); }
+
     expect((await server.send("/web-only-oneclick", "POST", {"x-update-manager-review":"a".repeat(64)})).status).toBeGreaterThanOrEqual(400);
     expect(readDevtestPendingOperations(file).operations).toEqual([]);
     expect(f.sends).toBe(sendsBefore);

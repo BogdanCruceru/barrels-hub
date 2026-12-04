@@ -102,7 +102,11 @@ async function main() {
   const policy = await readVerifierPolicy(readGitHub);
   const webCiRevision = ref(webCiRef);
   const approved = policy?.pinsFor(manifest.serviceRefs.WEB, sha256(file(webCiRevision, workflow).binary));
-  if (!approved || policy.revokedRuns.has(Number(env.GITHUB_RUN_ID))) throw Error('PAIRED_VERIFIER_POLICY');
+  const workflowSha256 = sha256(readFileSync(workflow));
+  const paired = policy?.pairedPinsFor(workflowSha256);
+  if (!approved || !paired || paired.checkoutTree !== git(checkout, 'rev-parse', 'HEAD:apps/api/src/update-manager') ||
+    paired.runnerSha256 !== sha256(readFileSync('tools/devtest-web-evidence/paired-review.mjs')) ||
+    policy.revokedRuns.has(Number(env.GITHUB_RUN_ID))) throw Error('PAIRED_VERIFIER_POLICY');
   const root = mkdtempSync(join(env.RUNNER_TEMP, 'paired-api-web-'));
   git(root, 'init', '--quiet');
   git(root, 'remote', 'add', 'origin', origin);
@@ -178,10 +182,10 @@ async function main() {
   verifyRefs();
   if (ref(webCiRef) !== webCiRevision || !await policy.isCurrent()) throw Error('PAIRED_VERIFIER_POLICY_CHANGED');
   const payload = {
-    purpose: 'REVIEW_ONLY', targetId: binding.targetId, repository, repositoryId, catalogRevision,
+    purpose: 'DEVTEST_API_WEB_COMPATIBILITY_V1', targetId: binding.targetId, repository, repositoryId, catalogRevision,
     manifestDigest: binding.manifestDigest, verifierSha: env.PAIRED_VERIFIER_SHA, policyRevision: policy.revision, webCiRevision,
-    workflowSha: env.GITHUB_WORKFLOW_SHA, workflowSha256: sha256(readFileSync(workflow)), runId: env.GITHUB_RUN_ID,
-    runAttempt: env.GITHUB_RUN_ATTEMPT, reviews, authorizedToDeploy: false,
+    workflowSha: env.GITHUB_WORKFLOW_SHA, workflowSha256, runId: Number(env.GITHUB_RUN_ID),
+    runAttempt: Number(env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), reviews, authorizedToDeploy: false,
   };
   mkdirSync('paired-review-evidence');
   writeFileSync('paired-review-evidence/report.json', JSON.stringify({ payload, digest: sha256(JSON.stringify(payload)) }) + '\n', { flag: 'wx' });

@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy } = require("./drive-copy.cjs");
+const { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy, createAssistedDevtestDriveCopy } = require("./drive-copy.cjs");
 const { readDriveCopy } = require("./archive.cjs");
 const { fileProof } = require("./local-files.cjs");
 
@@ -143,6 +143,16 @@ test("stages one synced ciphertext and accepts only a matching independent cloud
   remote.push({ ...remote[0], id: fileId + "_duplicate" });
   await assert.rejects(() => readDriveCopy(operation, seal, makeDrive()), /LAB_DRIVE_SYNC_PENDING_OR_AMBIGUOUS/);
   assert.equal(downloads, 1);
+});
+
+test("rejects an assisted download on the synchronization drive before using any metadata", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "recovery-assisted-drive-test-"));
+  try {
+    assert.throws(() => createAssistedDevtestDriveCopy({ folderId, handoffDirectory: root,
+      synchronizedFolder: path.join(root, "Report & Track Development Test Backups") }),
+    /LAB_DRIVE_HANDOFF_MUST_BE_OUTSIDE_SYNC/);
+    assert.deepEqual(fs.readdirSync(root), []);
+  } finally { fs.rmdirSync(root); }
 });
 
 test("refuses a broadly shared folder before uploading ciphertext", async () => {

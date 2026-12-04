@@ -5,7 +5,8 @@ import { COMMERCIAL_IPHONE, matchesCommercialIphoneDiff } from './commercial-iph
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
 import { classifyDevtestWebBehavior, isDevtestCatalogAccentDelta, isPassiveCandidateCss, isPassiveCssValueDelta } from "./devtest-web-behavior";
-import { collectGitHubCompatibility } from "./github-compatibility-evidence";
+import { collectGitHubCompatibility, collectGitHubPairedCompatibility } from "./github-compatibility-evidence";
+import type { CatalogApiRelease } from "./catalog-api-release";
 import { evidenceArchivePath, legacyDevtestCandidateRef, readVerifierPolicy } from './github-verifier-policy';
 import { matchesClientIphoneDiff } from './client-iphone-policy';
 import { createHash } from 'node:crypto';
@@ -224,6 +225,13 @@ export async function withLocalGitHubReader<T>(read: (get: (path: string, limit?
   const token = await credential();
   return read((path, limit) => readGitHubApiJson(path, token, limit));
 }
+export async function readVerifiedGitHubPairedCompatibility(offer: CatalogApiRelease, catalogRevision: string, valid: () => boolean) {
+  try {
+    if (!valid()) return null;
+    return await collectGitHubPairedCompatibility(offer, catalogRevision, await credential(), valid);
+  } catch { return null; }
+}
+
 /** Exports a local receipt only through the same authenticated CI reader used by Desktop. */
 export async function exportDevtestCompatibilityReceipt(candidate: string, apiSha: string, runId: number, profile: string,
   sourceRef?: string, webBaselineSha?: string) {

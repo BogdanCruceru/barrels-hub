@@ -55,6 +55,6 @@ test('paired Actions job stays manual and restricted to the review branch', () =
   assert.match(workflow, /^on:\r?\n  workflow_dispatch:/m);
   assert.doesNotMatch(workflow, /^  (?:push|make|pull_request|schedule|workflow_run):/m);
   assert.match(workflow, /verify-paired-review:[\s\S]*refs\/heads\/codex\/consolidated-release-recovery/);
-  assert.match(workflow, /name: devtest-paired-review\r?\n          path: paired-review-evidence\/report\.json/);
+  assert.match(workflow, /name: devtest-paired-compatibility-v1\r?\n          path: paired-review-evidence\/report\.json/);
   assert.match(workflow, /^permissions:\r?\n  contents: read$/m);
 });

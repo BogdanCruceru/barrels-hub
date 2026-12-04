@@ -20,6 +20,7 @@ const digest = /^[a-f0-9]{64}$/;
 export type GitHubJsonReader = (path: string, limit?: number, allowMissing?: boolean) => Promise<unknown>;
 type Pins = Record<string, string>;
 type Profile = { candidateRef: string; workflowSha256: string; files: Pins; trees: Pins };
+type PairedProfile = { workflowSha256: string; checkoutTree: string; runnerSha256: string };
 const testRoot = 'tools/devtest-web-evidence/';
 const testFiles = ['check-vitest.mjs', 'container-runner.mjs', 'Dockerfile', 'local-run.mjs', 'policy.json',
   'probe.mjs', 'run.mjs', 'sandbox.sh', 'server.spec.ts'].map(name => testRoot + name);
@@ -33,7 +34,8 @@ const pinMap = (value: unknown, pattern: RegExp): value is Pins => obj(value) &&
 const sameProfile = (profile: Profile) => profile.candidateRef + ':' + profile.workflowSha256;
 
 export function parseVerifierPolicy(value: unknown) {
-  if (!obj(value) || !keys(value, 'legacySourceFiles,profiles,revokedRuns,schemaVersion') || value.schemaVersion !== 1 ||
+  if (!obj(value) || !keys(value, Object.hasOwn(value, 'pairedProfiles') ?
+    'legacySourceFiles,pairedProfiles,profiles,revokedRuns,schemaVersion' : 'legacySourceFiles,profiles,revokedRuns,schemaVersion') || value.schemaVersion !== 1 ||
       !Array.isArray(value.profiles) || value.profiles.length > 64 ||
       !Array.isArray(value.revokedRuns) ||
       !value.revokedRuns.every((id: unknown) => typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ||
@@ -56,8 +58,20 @@ export function parseVerifierPolicy(value: unknown) {
     if (profiles.has(key)) return null;
     profiles.set(key, parsed);
   }
+  const pairedProfiles = new Map<string, PairedProfile>();
+  const paired = Object.hasOwn(value, 'pairedProfiles') ? value.pairedProfiles : [];
+  if (!Array.isArray(paired) || paired.length > 32) return null;
+  for (const profile of paired) {
+    if (!obj(profile) || !keys(profile, 'checkoutTree,runnerSha256,workflowSha256') ||
+      !text(profile.workflowSha256, digest) || !text(profile.checkoutTree, sha) || !text(profile.runnerSha256, digest) ||
+      pairedProfiles.has(profile.workflowSha256)) return null;
+    pairedProfiles.set(profile.workflowSha256, {
+      workflowSha256: profile.workflowSha256, checkoutTree: profile.checkoutTree, runnerSha256: profile.runnerSha256,
+    });
+  }
   return {
     legacySourceFiles: value.legacySourceFiles,
+    pairedPinsFor: (workflowSha256: string) => pairedProfiles.get(workflowSha256),
     revokedRuns: new Set<number>(value.revokedRuns),
     pinsFor: (ref: string, digest: unknown) => {
       if (typeof digest !== 'string') return undefined;

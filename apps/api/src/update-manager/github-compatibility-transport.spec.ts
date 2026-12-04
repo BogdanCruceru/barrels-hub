@@ -6,7 +6,9 @@ const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), privateRepo:
 vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 
-import { collectGitHubCompatibility, isTrustedGitHubCompatibility } from './github-compatibility-evidence';
+import { collectGitHubCompatibility, isTrustedGitHubCompatibility,
+  collectGitHubPairedCompatibility, isTrustedPairedCompatibility } from './github-compatibility-evidence';
+import { catalogApiRelease } from './catalog-api-release';
 import { passiveCatalogSource, devtestCssCatalogRef } from './approved-read-only-targets';
 import { evidenceArchivePath, legacyDevtestCandidateRef } from './github-verifier-policy';
 
@@ -268,4 +270,104 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     expect(save).not.toHaveBeenCalled();
   });
   it('rejects a successful CI report for a different active API', async () => { expect((await collectGitHubCompatibility(fixture.candidate, 'e'.repeat(40), 'fixture-only', () => true)).reason).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH'); });
+});
+
+it.each([
+  ['approved', 'VERIFIED', 'PAIRED_COMPATIBILITY_VERIFIED'],
+  ['review-only', 'BLOCKED', 'PAIRED_REPORT_BINDING_MISMATCH'],
+  ['wrong-producer', 'BLOCKED', 'PAIRED_PRODUCER_UNAPPROVED'],
+  ['newer-failure', 'BLOCKED', 'PAIRED_RUN_UNVERIFIED'],
+  ['ref-drift', 'BLOCKED', 'PAIRED_EVIDENCE_CHANGED'],
+] as const)('checks the protected independent paired evidence path (%s)', async (mode, status, reason) => {
+  const sha = (c: string) => c.repeat(40);
+  const baseline = { apiSha: sha('a'), webSha: sha('b'), schema: { origin: 'LEGACY', version: 23 } };
+  const candidate = { ...baseline, apiSha: sha('c'), webSha: sha('d') };
+  const offer = catalogApiRelease({
+    version: 2, releaseId: 'paired-offer', title: 'Release for verification', description: 'Exercise authentic receipt checks',
+    repository: 'BogdanCruceru/barrels-hub', ref: 'refs/heads/candidate/api/development-test/paired-offer',
+    serviceRefs: { WEB: 'refs/heads/candidate/web/development-test/paired-offer' }, sourceSha: candidate.apiSha,
+    targetId: 'development-test', baseline, candidate, rollback: baseline, affectedServices: ['API', 'WEB'],
+    migration: null, updateClass: 'API_AND_WEB', compatibilityProfile: 'API_WEB_REVIEW_V1', recoveryProfile: 'CODE_ROLLBACK_V1',
+    evidenceRefs: { compatibility: 'paired-compatibility', recovery: 'paired-checkpoint' }, postChecks: ['API_READY', 'WEB_ASSETS'],
+  })!;
+  const catalogRevision = sha('e'), verifier = sha('f'), workflow = sha('1'), webCi = sha('2'), policyRev = sha('3');
+  const appTree = sha('4'), sharedTree = sha('5'), codeTree = sha('6'), verifierTree = sha('7');
+  const workflowBytes = 'paired workflow fixture';
+  const webBytes = 'web workflow fixture', runnerBytes = 'paired runner fixture', verifierFile = 'verifier source fixture';
+  const workflowPath = '.github/workflows/devtest-web-compatibility.yml';
+  const runnerPath = 'tools/devtest-web-evidence/paired-review.mjs';
+  const repo = { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub', private: false };
+  const at = (delta: number) => new Date(Date.now() + delta).toISOString();
+  const run = { id: 1, workflow_id: 2, repository: repo, head_repository: repo, head_sha: workflow,
+    head_branch: 'codex/consolidated-release-recovery', path: workflowPath, event: 'workflow_dispatch',
+    display_title: 'DevTest API+Web: paired-offer ' + candidate.apiSha,
+    status: 'completed', conclusion: 'success', run_attempt: 1, created_at: at(-90000), run_started_at: at(-80000) };
+  const job = { name: 'verify-paired-review', run_id: 1, head_sha: workflow, status: 'completed', conclusion: 'success',
+    completed_at: at(-10000), steps: ['Review both catalog runtime pairs in Docker', 'Publish paired compatibility report']
+      .map(name => ({ name, status: 'completed', conclusion: 'success' })) };
+  const payload = {
+    purpose: mode === 'review-only' ? 'REVIEW_ONLY' : 'DEVTEST_API_WEB_COMPATIBILITY_V1',
+    targetId: offer.targetId, repository: offer.repository, repositoryId: repo.id, catalogRevision,
+    manifestDigest: offer.manifestDigest, verifierSha: verifier, policyRevision: policyRev, webCiRevision: webCi,
+    workflowSha: workflow, workflowSha256: hash(workflowBytes), runId: run.id, runAttempt: run.run_attempt,
+    generatedAt: at(-20000),
+    reviews: offer.compatibilityPairs.map(pair => ({ ...pair,
+      tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions']
+        .map(group => ({ group, passed: 3 })) })),
+    authorizedToDeploy: false,
+  };
+  const bytes = zip({ payload, digest: hash(JSON.stringify(payload)) });
+  const archived = { schemaVersion: 1, archivedAt: at(-1000), run, jobs: { total_count: 1, jobs: [job] },
+    artifact: { id: 42, name: 'devtest-paired-compatibility-v1', expired: false, size_in_bytes: bytes.length,
+      digest: 'sha256:' + hash(bytes), expires_at: at(20000), workflow_run: { id: 1, repository_id: repo.id,
+        head_repository_id: repo.id, head_sha: workflow } }, zip: bytes.toString('base64') };
+  const files = Object.fromEntries(Object.keys(seed.profiles[0].files).map(path => [path, hash(verifierFile)]));
+  const policy = { schemaVersion: 1, legacySourceFiles: {}, revokedRuns: [], profiles: [{
+    candidateRef: 'refs/heads/candidate/web/development-test/*', workflowSha256: hash(webBytes),
+    files, trees: { 'apps/web': appTree, 'packages/contracts': sharedTree },
+  }], pairedProfiles: [{ workflowSha256: hash(workflowBytes), runnerSha256: hash(runnerBytes), checkoutTree: codeTree }] };
+  const root = '/repos/' + offer.repository;
+  fixture.get.mockImplementation(async (path: string) => {
+    const suffix = path.slice(root.length);
+    if (!suffix) return repo;
+    if (suffix.startsWith('/rules/branches/')) return ['update', 'deletion', 'non_fast_forward'].map(type => ({ type }));
+    if (suffix.startsWith('/branches/')) return { name: 'codex/devtest-web-verifier-policy', protected: true, commit: { sha: policyRev } };
+    if (suffix.startsWith('/contents/devtest-web-evidence/')) {
+      const file = suffix.slice('/contents/'.length).split('?')[0]!;
+      return gitFile(file, file.endsWith('/policy.json') ? policy : archived);
+    }
+    if (suffix.startsWith('/actions/workflows/2/runs?')) {
+      return mode === 'newer-failure' ? { total_count: 2, workflow_runs: [run, { ...run, id: 2, conclusion: 'failure' }] }
+        : { total_count: 1, workflow_runs: [run] };
+    }
+    if (suffix === '/actions/workflows/devtest-web-compatibility.yml') return { id: 2, path: workflowPath, state: 'active' };
+    if (suffix === '/actions/runs/1') return run;
+    if (suffix.startsWith('/git/commits/')) {
+      const revision = suffix.split('/').at(-1);
+      return { sha: revision, tree: { sha: revision === workflow ? sha('8') : verifierTree } };
+    }
+    if (suffix.startsWith('/git/trees/')) {
+      const revision = suffix.split('/').at(-1)?.split('?')[0];
+      const tree = revision === sha('8') ? { 'apps/api/src/update-manager': mode === 'wrong-producer' ? sha('9') : codeTree }
+        : { 'apps/web': appTree, 'packages/contracts': sharedTree };
+      return { sha: revision, truncated: false, tree: Object.entries(tree)
+        .map(([path, value]) => ({ path, sha: value, type: 'tree', mode: '040000' })) };
+    }
+    if (suffix.startsWith('/git/ref/')) {
+      const ref = 'refs/' + suffix.slice('/git/ref/'.length);
+      return { ref, object: { type: 'commit', sha: ref === offer.manifest.ref ?
+        mode === 'ref-drift' ? baseline.apiSha : candidate.apiSha : candidate.webSha } };
+    }
+    if (suffix.startsWith('/contents/')) {
+      const [path, ref] = suffix.slice('/contents/'.length).split('?ref=');
+      const content = ref === webCi ? webBytes : ref === verifier ? verifierFile : path === runnerPath ? runnerBytes : workflowBytes;
+      return { type: 'file', path, encoding: 'base64', content: Buffer.from(content).toString('base64') };
+    }
+    throw Error('Unexpected mocked endpoint');
+  });
+  const result = await collectGitHubPairedCompatibility(offer, catalogRevision, 'synthetic', () => true);
+  expect(result).toMatchObject({ status, reason, authorizedToDeploy: false });
+  expect(isTrustedPairedCompatibility(result)).toBe(status === 'VERIFIED');
+  expect(isTrustedPairedCompatibility(payload)).toBe(false);
+  expect(fixture.request).not.toHaveBeenCalled();
 });

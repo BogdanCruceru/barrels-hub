@@ -5,7 +5,8 @@ import { apiDigest, apiUuid } from "./api-release-profile";
 import { catalogApiRelease, type CatalogApiRelease } from "./catalog-api-release";
 import { releaseDigest, type Revision } from "./release-manifest";
 import { schemaMatches } from "./release-operational-evidence";
-import { createDevtestCatalogApiTransport } from "./api-native-pilot-runtime";
+import { createDevtestCatalogApiTransport, isTrustedDevtestCatalogVerification } from "./api-native-pilot-runtime";
+import { isTrustedPairedCompatibility, type PairedObservation } from "./github-compatibility-evidence";
 
 type Phase = Readonly<{
   operationId: string; claimId: string; step: CatalogStep; targetId: string; manifestDigest: string;
@@ -38,10 +39,15 @@ export class CatalogReleaseCoordinator {
   private readonly offer: CatalogApiRelease;
 
   /** The operational reader cannot submit, create a claim, or open the journal. */
-  static async reviewDevtest(offer: CatalogApiRelease, acquireExisting: () => Promise<string>) {
+  static async reviewDevtest(offer: CatalogApiRelease, acquireExisting: () => Promise<string>,
+    collectCompatibility?: () => Promise<PairedObservation | null>,
+    readExistingAccess?: () => { token: string; userId: string } | null,
+    valid: () => boolean = () => true) {
     const transport = createDevtestCatalogApiTransport(offer, acquireExisting);
-    const observed = await transport.observe();
-    const stops = ["API_OPERATIONAL_TRANSPORT_REQUIRED", "API_COMPATIBILITY_REQUIRED", "API_WRITER_FENCE_UNVERIFIED",
+    const [observed, compatibility] = await Promise.all([transport.observe(), collectCompatibility?.()]);
+    const verified = !!compatibility && isTrustedPairedCompatibility(compatibility) &&
+      compatibility.status === "VERIFIED" && compatibility.manifestDigest === offer.manifestDigest;
+    const stops = ["API_OPERATIONAL_TRANSPORT_REQUIRED", ...(verified ? [] : ["API_COMPATIBILITY_REQUIRED"]), "API_WRITER_FENCE_UNVERIFIED",
       "API_OPERATIONAL_RECOVERY_REQUIRED", ...(offer.protectedMigration ? ["API_MIGRATION_TRANSPORT_REQUIRED"] : [])];
     if (!observed || observed.api.sha !== offer.baseline || observed.web.sha !== offer.web)
       stops.push("API_BASELINE_UNVERIFIED");
@@ -49,7 +55,18 @@ export class CatalogReleaseCoordinator {
         !Object.values(observed.saved).every(Boolean) || !Object.values(observed.running).every(Boolean)))
       stops.push("API_NATIVE_CONFIGURATION_REQUIRED");
     if (observed && !observed.rollbackAvailable) stops.push("API_ROLLBACK_REQUIRED");
-    return { observed, stops, ready: false as const, authorizedToDeploy: false as const };
+    const candidateRunning = observed?.api.sha === offer.candidate && offer.installOrder.length === 2;
+    const access = candidateRunning ? readExistingAccess?.() : null;
+    const phase = observed?.web.sha === offer.manifest.candidate.webSha ? "FINAL" : "INTERMEDIATE";
+    const proof = observed && candidateRunning && access ? await transport.verifyCandidate({
+      apiDeploymentId: observed.api.id, webDeploymentId: observed.web.id, phase, access,
+    }, valid) : null;
+    const verification = isTrustedDevtestCatalogVerification(proof) ? proof : null;
+    if (candidateRunning && !verification)
+      stops.push(access ? "API_CANDIDATE_VERIFICATION_UNPROVEN" : "API_VERIFICATION_BEARER_UNAVAILABLE");
+    return { observed, stops, verification, compatibility: verified ? compatibility : {
+      status: "BLOCKED", reason: compatibility?.reason ?? "PAIRED_EVIDENCE_UNAVAILABLE",
+    }, ready: false as const, authorizedToDeploy: false as const };
   }
 
   constructor(private readonly journal: ApiReleaseJournal, runtime: ApiRuntime, offer: CatalogApiRelease,

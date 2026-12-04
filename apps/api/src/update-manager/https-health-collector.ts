@@ -335,8 +335,15 @@ export function createSavedApplicationAccess(
     authenticateApplication(credentials, signal, undefined, target, target === "development-test"
       ? "PROBE_RENEWABLE" : target === "client-production" ? "CLIENT_IPHONE_NORMAL_LOGIN" : "COMMERCIAL_IPHONE_NORMAL_LOGIN");
   let ordinarySession: { binding: string; session: DevtestAppSession } | undefined;
+  let lastDevtestAccess: DevtestAppSession | undefined;
+  const forgetSession = () => { ordinarySession = undefined; lastDevtestAccess = undefined; };
   return {
-    forgetSession() { ordinarySession = undefined; },
+    forgetSession,
+    existingDevtestAccess() {
+      const session = lastDevtestAccess;
+      return target === "development-test" && session && tokenExpiry(session.token) > Date.now()
+        ? { token: session.token, userId: session.userId } : null;
+    },
     async status() {
       const stored = await login.load();
       return stored === rejectedLogin ? "REJECTED" as const : savedCredentials(stored) ? "SAVED" as const : "NOT_CONFIGURED" as const;
@@ -353,14 +360,17 @@ export function createSavedApplicationAccess(
         };
         try {
           if (signal?.aborted) throw appSessionFailure("SESSION_CANCELLED");
-          if (renewable && target === "development-test")
-            return await persistentDevtestApplicationSession(renewable, credentials, signal);
+          if (renewable && target === "development-test") {
+            lastDevtestAccess = await persistentDevtestApplicationSession(renewable, credentials, signal);
+            return lastDevtestAccess;
+          }
           const saved = await credentials();
           const binding = createHash("sha256").update(JSON.stringify(saved)).digest("hex");
           if (ordinarySession?.binding === binding && tokenExpiry(ordinarySession.session.token) > Date.now())
             return ordinarySession.session;
           const session = await signIn(saved, signal);
           ordinarySession = { binding, session };
+          if (target === "development-test") lastDevtestAccess = session;
           return session;
         } catch (error) {
           if (missing) throw appSessionFailure(missing);
@@ -384,7 +394,7 @@ export function createSavedApplicationAccess(
           if (smoke.status !== "AUTHENTICATED_SMOKE_OK" || signal?.aborted) throw Error("APPLICATION_LOGIN_NOT_VERIFIED");
           if (renewable) await renewable.withLock(() => renewable.clear());
           await login.save(savedLoginPrefix + Buffer.from(JSON.stringify(credentials)).toString("base64url"));
-          ordinarySession = undefined;
+          forgetSession();
         } finally { await verified.dispose?.(); }
       });
     },
@@ -392,7 +402,7 @@ export function createSavedApplicationAccess(
       return login.withLock(async () => {
         if (renewable) await renewable.withLock(() => renewable.clear());
         await login.clear();
-        ordinarySession = undefined;
+        forgetSession();
       });
     },
   };
@@ -410,14 +420,27 @@ export const isTrustedAuthenticatedWebSmoke = (value: unknown): value is Authent
 const apiReadyProofs = new WeakSet<object>();
 export const isTrustedApiReadiness = (v: unknown) => !!v && typeof v === 'object' && apiReadyProofs.has(v);
 /** Public readiness is collected separately from authenticated /me acceptance. */
-export async function collectCommercialApiReadiness() {
+export function collectCommercialApiReadiness() {
+  return collectFixedApiReadiness("commercial");
+}
+export function collectDevtestVerificationReadiness() {
+  return collectFixedApiReadiness("development-test", true);
+}
+async function collectFixedApiReadiness(target: "commercial" | "development-test", verificationOnly = false) {
   const started = Date.now(), controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const replies = await Promise.all([HOSTS.commercial!.api, HOSTS.commercial!.web].map(host => read(host, '/api/v1/health/ready', controller.signal)));
+    const fixed = HOSTS[target]!;
+    const replies = await Promise.all([fixed.api, fixed.web].map(host => read(host, '/api/v1/health/ready', controller.signal)));
     const ready = replies.map(reply => {
       if (reply.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(reply.contentType)) return false;
-      try { const body = JSON.parse(reply.body); return body.status === 'ready' && body.protocols?.reassignment === 'reassign-v19-uuid-v1' && body.protocols?.reconciliation === 'reassignment-terminal-v1'; } catch { return false; }
+      try {
+        const body = JSON.parse(reply.body);
+        return body.status === 'ready' && body.protocols?.reassignment === 'reassign-v19-uuid-v1' &&
+          body.protocols?.reconciliation === 'reassignment-terminal-v1' &&
+          (!verificationOnly || (/\bno-store\b/i.test(reply.cacheControl ?? "") && body.releaseMode === 'verification' &&
+            body.writesPaused === true && body.protocols?.communicationWrites === false));
+      } catch { return false; }
     });
     const proof = Object.freeze({ observedAt: started, direct: ready[0] === true, proxy: ready[1] === true });
     apiReadyProofs.add(proof); return proof;

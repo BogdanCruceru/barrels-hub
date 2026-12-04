@@ -9,7 +9,8 @@ import { buildApiProcessCommand } from './api-process-transport';
 import { API_ASSISTED_COMMAND_MS, API_ASSISTED_DRAIN_MS } from './api-maintenance-timing';
 import { inspectCommercialDatabase, isApiDatabaseInspection } from './api-commercial-inspection';
 import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate';
-import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
+import { collectCommercialApiReadiness, collectDevtestVerificationReadiness, isTrustedApiReadiness,
+  collectAuthenticatedWebSmoke, collectWebOnlySmoke, isTrustedDevtestWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
 import { collectApiRecovery } from './api-recovery-profile';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, apiConfigurationHash, inspectNativePilotConfiguration, apiOperatorEnvironment,
   apiOldIdentity, apiProviderRetired, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration,
@@ -47,6 +48,14 @@ function nativeApiEffects(credentials: () => Promise<string>, release: typeof pr
   };
 }
 
+type DevtestVerificationInput = Readonly<{
+  apiDeploymentId: string; webDeploymentId: string; phase: "INTERMEDIATE" | "FINAL";
+  access: { token: string; userId: string };
+}>;
+const devtestVerificationProofs = new WeakSet<object>();
+export const isTrustedDevtestCatalogVerification = (value: unknown) =>
+  !!value && typeof value === "object" && devtestVerificationProofs.has(value);
+
 /** Construct the real provider transport from an exact, resolved DevTest manifest. Laboratory claims cannot authorize it. */
 export function createDevtestCatalogApiTransport(offer: CatalogApiRelease, acquireExisting: () => Promise<string>) {
   const binding = catalogApiRelease(offer.manifest);
@@ -57,6 +66,36 @@ export function createDevtestCatalogApiTransport(offer: CatalogApiRelease, acqui
     if (operation.targetId !== binding.targetId || operation.manifestDigest !== binding.manifestDigest ||
         operation.baseline.apiSha !== binding.baseline || operation.candidate !== binding.candidate) throw Error('CATALOG_CHANGED');
     return await readApiDrain(acquireExisting, operation);
+  }, async verifyCandidate(input: DevtestVerificationInput, valid: () => boolean) {
+    if (binding.protectedMigration || binding.installOrder.length !== 2 ||
+      !apiUuid(input.apiDeploymentId) || !apiUuid(input.webDeploymentId) || !valid()) return null;
+    const final = input.phase === "FINAL";
+    if (!final && input.phase !== "INTERMEDIATE") return null;
+    const expectedWeb = final ? binding.manifest.candidate.webSha : binding.web;
+    const scoped = (value: Awaited<ReturnType<typeof collectDevtestApiLifecycle>>) =>
+      !!value && value.api.id === input.apiDeploymentId && value.api.sha === binding.candidate &&
+      value.web.id === input.webDeploymentId && value.web.sha === expectedWeb &&
+      value.stagedEmpty && value.singleReplica && value.lifecycle.sameBuilder &&
+      value.lifecycle.running.builder === "DOCKERFILE" && Object.values(value.saved).every(Boolean) &&
+      Object.values(value.running).every(Boolean);
+    try {
+      if (!scoped(await collectDevtestApiLifecycle(await acquireExisting())) || !valid()) return null;
+      const [ready, smoke, assets] = await Promise.all([
+        collectDevtestVerificationReadiness(),
+        // The caller supplies an already issued bearer. Neither this check nor a retry signs in.
+        collectAuthenticatedWebSmoke("development-test", input.access),
+        collectWebOnlySmoke("development-test"),
+      ]);
+      if (!ready || !isTrustedApiReadiness(ready) || !ready.direct || !ready.proxy ||
+        !isTrustedAuthenticatedWebSmoke(smoke) || smoke.status !== "AUTHENTICATED_SMOKE_OK" ||
+        !isTrustedDevtestWebSmoke(assets) || assets.status !== "PUBLIC_WEB_SMOKE_OK" ||
+        !scoped(await collectDevtestApiLifecycle(await acquireExisting())) || !valid()) return null;
+      const proof = Object.freeze({ manifestDigest: binding.manifestDigest, apiDeploymentId: input.apiDeploymentId,
+        webDeploymentId: input.webDeploymentId, phase: input.phase, authenticated: true as const,
+        candidateWritersPaused: true as const, authorizedToDeploy: false as const });
+      devtestVerificationProofs.add(proof);
+      return proof;
+    } catch { return null; }
   } };
 }
 /** Constructing this fixed pilot adapter performs no I/O; no SSH/WSS implementation is used. */
