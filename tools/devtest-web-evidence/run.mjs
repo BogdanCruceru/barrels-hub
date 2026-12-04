@@ -18,10 +18,10 @@ export function isolatedFailurePhase(error) {
 export function approvedCandidateRef(policy, env) {
   const ref = env.EXPECTED_CANDIDATE_REF ?? policy.candidateRef;
   const target = env.CATALOG_TARGET ?? 'development-test';
-  const allowed = target === 'development-test' ? [policy.candidateRef, pilotRef]
-    : target === 'commercial' ? ['refs/heads/candidate/commercial-web-ios-1b91a58']
-    : target === 'client-production' ? ['refs/heads/candidate/client-web-ios-2bdd6989'] : [];
-  if (!allowed.includes(ref)) throw Error('UNAPPROVED_SOURCE');
+  if (env.EXPECTED_WEB_BASELINE_SHA) {
+    const scope = /^refs\/heads\/candidate\/web\/(development-test|commercial|client-production)\/[a-z0-9][a-z0-9-]{0,80}$/.exec(ref);
+    if (!scope || scope[1] !== target || !sha(env.EXPECTED_WEB_BASELINE_SHA)) throw Error('UNAPPROVED_SOURCE');
+  } else if (target !== 'development-test' || ![policy.candidateRef, pilotRef].includes(ref)) throw Error('UNAPPROVED_SOURCE');
   return ref;
 }
 
@@ -51,7 +51,16 @@ export async function main() {
   const candidateRef = approvedCandidateRef(policy, process.env);
   const candidateRefSha = command('git', ['-C', candidate, 'rev-parse', `refs/remotes/origin/${candidateRef.slice('refs/heads/'.length)}`]);
   assertSourceBinding(policy, { webSha, apiSha, verifierSha, workflowSha, candidateRefSha }, process.env);
-  for (const [path, blob] of Object.entries(policy.apiInputBlobs)) {
+  const webBaselineSha = process.env.EXPECTED_WEB_BASELINE_SHA;
+  if (webBaselineSha) {
+    const ancestor = command('git', ['-C', candidate, 'merge-base', webBaselineSha, webSha]);
+    const changes = command('git', ['-C', candidate, 'diff', '--name-status', '--no-renames', webBaselineSha, webSha]);
+    if (ancestor !== webBaselineSha || !changes ||
+        changes.split('\n').length >= 300 ||
+        changes.split('\n').some(line => !/^M\tapps\/web\/src\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.css$/.test(line))) throw Error('PASSIVE_SOURCE_REQUIRED');
+  }
+  const apiPins = { ...policy.apiInputBlobs, ...(webBaselineSha ? policy.catalogApiInputBlobs?.[process.env.CATALOG_TARGET] : {}) };
+  for (const [path, blob] of Object.entries(apiPins)) {
     if (command('git', ['-C', api, 'rev-parse', `HEAD:${path}`]) !== blob) throw Error('API_TOOLCHAIN_REVIEW_REQUIRED');
   }
   for (const path of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'apps/api/package.json', 'apps/web/package.json', 'packages/contracts']) {
@@ -75,7 +84,7 @@ export async function main() {
   const { runContainers } = await import('./container-runner.mjs');
   try {
     const counts = await runContainers({ root, trusted, postgresImage });
-    const payload = { version: policy.version, repository: policy.repository, repositoryId: policy.repositoryId, candidateSha: webSha, candidateRef, apiSha, verifierSha, workflowSha, workflowPath: policy.workflow, workflowSha256: createHash('sha256').update(readFileSync(join(workflow, policy.workflow))).digest('hex'), runId: Number(process.env.GITHUB_RUN_ID), runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), coverage: policy.coverage, tests: policy.requiredTests.map(id => ({ id, ...counts[id] })), restore: 'NOT_TESTED' };
+    const payload = { version: webBaselineSha ? 'WEB_CATALOG_V1' : policy.version, ...(webBaselineSha && { webBaselineSha }), repository: policy.repository, repositoryId: policy.repositoryId, candidateSha: webSha, candidateRef, apiSha, verifierSha, workflowSha, workflowPath: policy.workflow, workflowSha256: createHash('sha256').update(readFileSync(join(workflow, policy.workflow))).digest('hex'), runId: Number(process.env.GITHUB_RUN_ID), runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), coverage: policy.coverage, tests: policy.requiredTests.map(id => ({ id, ...counts[id] })), restore: 'NOT_TESTED' };
     const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     mkdirSync('evidence', { recursive: true });
     writeFileSync('evidence/report.json', JSON.stringify({ payload, digest }) + '\n', { flag: 'wx' });

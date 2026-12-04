@@ -12,6 +12,11 @@
     "pnpm-lock.yaml": "7f0e0ec09d258d7da2666872023ef84ca240876b",
     "apps/api/package.json": "fc2590dad03df664beaeaf0347c6694396bcf9d4"
   },
+  "catalogApiInputBlobs": {
+    "commercial": {
+      "apps/api/package.json": "71a3cee882e40492ea85841f3fc6f4e444ac86c4"
+    }
+  },
   "requiredTests": [
     "web-vitest",
     "api-contracts",
