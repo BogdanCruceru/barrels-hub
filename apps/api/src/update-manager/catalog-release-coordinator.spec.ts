@@ -55,26 +55,30 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
   const calls: string[] = [];
   const suppressed = new Set<string>();
   let badConfig = false;
+  let newData = false;
   let current = true;
   let active: Revision = baseline;
   let latestJournal: ApiReleaseJournal;
   const transport: CatalogReleaseTransport = {
-    async submit(phase, allowed) {
+    async submit(phase, allowed, restoreAdmission) {
       expect(allowed()).toBe(true);
       expect(active).toEqual(phase.expectedBefore);
       calls.push(phase.step);
       if (phase.step === "RECOVERY") {
-        receipts.set(phase.claimId, { ...phase, evidence: { archiveSha256: "7".repeat(64), downloadSha256: "7".repeat(64), restored: true } });
+        receipts.set(phase.claimId, { ...phase, evidence: { archiveSha256: "7".repeat(64), downloadSha256: "7".repeat(64),
+          checkpointDataDigest: "8".repeat(64), restored: true } });
         return;
       }
       if (phase.step === "MIGRATE" || phase.step === "RESTORE_SCHEMA") {
         expect(phase.checkpointReceipt).toMatch(/^[a-f0-9]{64}$/);
         const api = latestJournal.inspect(phase.operationId)!;
         if (phase.step === "MIGRATE") expect(api.steps.map(step => [step.kind, step.outcome])).toEqual([["REMOVE", "CONFIRMED"]]);
+        if (phase.step === "RESTORE_SCHEMA") expect(restoreAdmission?.observedDataDigest).toBe(phase.checkpointDataDigest);
         active = phase.revision;
         receipts.set(phase.claimId, { ...phase, evidence: { schemaObservation: { schema: active.schema,
           ledger: Array.from({ length: active.schema.version }, (_, i) => i + 1) },
-          checkpointReceipt: phase.checkpointReceipt!, writersFenced: true } });
+          checkpointReceipt: phase.checkpointReceipt!, writersFenced: true,
+          ...(phase.step === "RESTORE_SCHEMA" ? { restoredDataDigest: phase.checkpointDataDigest } : {}) } });
         if (suppressed.has(phase.step)) throw Error("Simulated loss of commit acknowledgement");
         return;
       }
@@ -91,6 +95,14 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
       active = phase.revision;
       receipts.set(phase.claimId, { ...phase, evidence: { deploymentId: id, authenticated: true } });
       if (suppressed.has(phase.step)) throw Error("Simulated response lost after provider accepted the request");
+    },
+    async assessRestore(phase) {
+      const { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt } = phase;
+      const proof = { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt: checkpointReceipt!,
+        observedDataDigest: (newData ? "9" : "8").repeat(64), writerFenceId: randomUUID(),
+        scope: "POSTGRES_AND_PRIVATE_STORAGE" as const, exclusive: true as const };
+      seen.add(proof);
+      return proof;
     },
     async observe(phase) {
       if (suppressed.has(phase.step)) return null;
@@ -117,7 +129,8 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
     const coordinator = new CatalogReleaseCoordinator(journal, runtime.runtime, offer, transport, transport, async () => current);
     return { store, journal, runtime, coordinator };
   };
-  return { open, calls, suppressed, manifest, drift: () => { badConfig = true; }, catalogChanged: () => { current = false; } };
+  return { open, calls, suppressed, manifest, addPostCheckpointWrite: () => { newData = true; },
+    drift: () => { badConfig = true; }, catalogChanged: () => { current = false; } };
 }
 async function install(coordinator: CatalogReleaseCoordinator) {
   const review = await coordinator.prepare(valid);
@@ -211,4 +224,18 @@ it.each(["PAIRED", "API_ONLY"] as const)("reconciles an uncertain migration comm
   expect(fixture.calls).toEqual(scope === "PAIRED"
     ? ["RECOVERY", "MIGRATE", "WEB", "WEB_ROLLBACK", "RESTORE_SCHEMA", "API_ROLLBACK"]
     : ["RECOVERY", "MIGRATE", "RESTORE_SCHEMA", "API_ROLLBACK"]);
+});
+
+it.each(["PAIRED", "API_ONLY"] as const)("fences post-checkpoint data before submitting a restore for %s", async scope => {
+  const fixture = setup("development-test", scope);
+  const first = fixture.open();
+  const installed = await install(first.coordinator);
+  expect(installed).toMatchObject({ state: "VERIFIED_SUCCESS" });
+  fixture.addPostCheckpointWrite();
+  expect(await first.coordinator.confirmRollback(installed.id!, "CATALOG_ROLLBACK_CONFIRMED", valid))
+    .toMatchObject({ state: "RECONCILIATION_REQUIRED", reason: "SCHEMA_RESTORE_UNVERIFIED" });
+  first.store.close();
+  expect(await fixture.open().coordinator.resumePending(valid)).toMatchObject([{ reason: "SCHEMA_RESTORE_UNVERIFIED" }]);
+  expect(fixture.calls).not.toContain("RESTORE_SCHEMA");
+  expect(fixture.calls).not.toContain("API_ROLLBACK");
 });

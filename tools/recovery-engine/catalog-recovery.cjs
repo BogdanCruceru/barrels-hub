@@ -24,10 +24,11 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
     check(report.status === "PASS" && report.mode === "SYNTHETIC_RECOVERY_LAB" &&
         report.configurationHash === phase.configurationHash && report.restore?.isolation === "DOCKER_INTERNAL" &&
         report.restore.driveIndependentDownload === "VERIFIED" && report.restore.privateStorage === true &&
-        report.independentCopy?.sha256 === report.archiveSha256,
+        report.independentCopy?.sha256 === report.archiveSha256 && /^[a-f0-9]{64}$/.test(report.restore.inventorySha256),
     report.checks.find(item => item.status !== "PASS")?.code ?? "LAB_CATALOG_RESTORE_UNVERIFIED");
     const observation = Object.freeze({ ...phase, evidence: Object.freeze({
-      archiveSha256: report.archiveSha256, downloadSha256: report.independentCopy.sha256, restored: true,
+      archiveSha256: report.archiveSha256, downloadSha256: report.independentCopy.sha256,
+      checkpointDataDigest: report.restore.inventorySha256, restored: true,
     }) });
     evidence.add(observation);
     return observation;

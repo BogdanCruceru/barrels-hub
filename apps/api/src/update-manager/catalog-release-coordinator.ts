@@ -8,15 +8,22 @@ import { schemaMatches } from "./release-operational-evidence";
 
 type Phase = Readonly<{
   operationId: string; claimId: string; step: CatalogStep; targetId: string; manifestDigest: string;
-  configurationHash: string; expectedBefore: Revision; revision: Revision; checkpointReceipt?: string;
+  configurationHash: string; expectedBefore: Revision; revision: Revision; checkpointReceipt?: string; checkpointDataDigest?: string;
+}>;
+type RestoreAdmission = Readonly<{
+  operationId: string; claimId: string; targetId: string; manifestDigest: string; configurationHash: string;
+  checkpointReceipt: string; observedDataDigest: string; writerFenceId: string;
+  scope: "POSTGRES_AND_PRIVATE_STORAGE"; exclusive: true;
 }>;
 export type CatalogPhaseObservation = Phase & Readonly<{
-  evidence: { archiveSha256: string; downloadSha256: string; restored: true } |
+  evidence: { archiveSha256: string; downloadSha256: string; checkpointDataDigest: string; restored: true } |
     { deploymentId: string; authenticated: true } |
-    { schemaObservation: Parameters<typeof schemaMatches>[0]; writersFenced: true; checkpointReceipt: string };
+    { schemaObservation: Parameters<typeof schemaMatches>[0]; writersFenced: true; checkpointReceipt: string; restoredDataDigest?: string };
 }>;
 export type CatalogReleaseTransport = Readonly<{
-  submit(phase: Phase, valid: () => boolean): Promise<CatalogPhaseObservation | null | void>;
+  /** A restore submits only under the same exclusive writer fence assessed below. */
+  submit(phase: Phase, valid: () => boolean, restoreAdmission?: RestoreAdmission): Promise<CatalogPhaseObservation | null | void>;
+  assessRestore?(phase: Phase): Promise<RestoreAdmission | null>;
   observe(phase: Phase): Promise<CatalogPhaseObservation | null>;
   trusted(observation: unknown): boolean;
 }>;
@@ -61,11 +68,11 @@ export class CatalogReleaseCoordinator {
     const expectedBefore = row.step === "WEB_ROLLBACK" ? candidate :
       row.step === "WEB" || row.step === "RESTORE_SCHEMA" ? intermediate :
       row.step === "API_ROLLBACK" ? schemaRestored : baseline;
-    const checkpointReceipt = row.step === "MIGRATE" || row.step === "RESTORE_SCHEMA"
-      ? this.journal.catalogSteps(operation.id).find(item => item.step === "RECOVERY")?.receiptHash : null;
+    const checkpoint = row.step === "MIGRATE" || row.step === "RESTORE_SCHEMA"
+      ? this.journal.catalogSteps(operation.id).find(item => item.step === "RECOVERY") : null;
     return { operationId: operation.id, claimId: row.claimId, step: row.step, targetId: this.offer.targetId,
       manifestDigest: this.offer.manifestDigest, configurationHash: operation.baseline.configurationHash, expectedBefore, revision,
-      ...(checkpointReceipt ? { checkpointReceipt } : {}) };
+      ...(checkpoint?.receiptHash ? { checkpointReceipt: checkpoint.receiptHash, checkpointDataDigest: checkpoint.checkpointDataDigest } : {}) };
   }
   private async advance(operation: ApiOperation, step: CatalogStep, valid: () => boolean) {
     const existing = this.journal.catalogSteps(operation.id).find(row => row.step === step);
@@ -78,7 +85,16 @@ export class CatalogReleaseCoordinator {
     const transport = step === "RECOVERY" ? this.recovery : this.transport;
     let submitted: CatalogPhaseObservation | null | void = undefined;
     try {
-      if (fresh && valid()) submitted = await transport.submit(phase, valid);
+      if (fresh && valid()) {
+        const admission = step === "RESTORE_SCHEMA" ? await transport.assessRestore?.(phase) : undefined;
+        if (step === "RESTORE_SCHEMA" && (!admission || !transport.trusted(admission) ||
+            admission.operationId !== phase.operationId || admission.claimId !== phase.claimId ||
+            admission.targetId !== phase.targetId || admission.manifestDigest !== phase.manifestDigest ||
+            admission.configurationHash !== phase.configurationHash || admission.checkpointReceipt !== phase.checkpointReceipt ||
+            admission.scope !== "POSTGRES_AND_PRIVATE_STORAGE" || admission.exclusive !== true || !apiUuid(admission.writerFenceId) ||
+            !apiDigest(phase.checkpointDataDigest) || admission.observedDataDigest !== phase.checkpointDataDigest)) return false;
+        if (valid()) submitted = await transport.submit(phase, valid, admission ?? undefined);
+      }
     } catch { /* An uncertain send permits only exact readback. */ }
     try {
       const observed = submitted ?? await transport.observe(phase);
@@ -86,13 +102,15 @@ export class CatalogReleaseCoordinator {
       const { evidence, ...binding } = observed;
       if (releaseDigest(binding) !== releaseDigest(phase)) return false;
       const verified = step === "RECOVERY" ? "archiveSha256" in evidence && apiDigest(evidence.archiveSha256) &&
-          evidence.archiveSha256 === evidence.downloadSha256 && evidence.restored === true :
+          evidence.archiveSha256 === evidence.downloadSha256 && apiDigest(evidence.checkpointDataDigest) && evidence.restored === true :
         step === "MIGRATE" || step === "RESTORE_SCHEMA" ?
           "schemaObservation" in evidence && evidence.writersFenced === true && apiDigest(phase.checkpointReceipt) &&
-          evidence.checkpointReceipt === phase.checkpointReceipt && schemaMatches(evidence.schemaObservation, phase.revision.schema) :
+          evidence.checkpointReceipt === phase.checkpointReceipt && schemaMatches(evidence.schemaObservation, phase.revision.schema) &&
+          (step !== "RESTORE_SCHEMA" || apiDigest(phase.checkpointDataDigest) && evidence.restoredDataDigest === phase.checkpointDataDigest) :
           "deploymentId" in evidence && apiUuid(evidence.deploymentId) && evidence.authenticated === true;
       if (!verified) return false;
-      this.journal.verifyCatalogStep(operation.id, step, row.claimId, releaseDigest(observed));
+      this.journal.verifyCatalogStep(operation.id, step, row.claimId, releaseDigest(observed),
+        step === "RECOVERY" && "checkpointDataDigest" in evidence ? evidence.checkpointDataDigest : undefined);
       return true;
     } catch { return false; }
   }

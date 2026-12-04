@@ -2,6 +2,8 @@
 
 ## Recovery Engine consolidat — calificare locală
 
+[Planul de calificare Development/Test](DEVTEST-INTEGRATED-QUALIFICATION.md) descrie proba Drive reală cu arhivă sintetică și poarta care blochează restaurarea când există date apărute după checkpoint.
+
 Candidatul Desktop include sursa și documentația [Phase 2.1](RECOVERY-ENGINE-PHASE2.md) de la `893ac77a117e427e50d51303a16f6915188f9a1e`. Motorul existent a trecut 31 de probe, inclusiv restaurarea într-un PostgreSQL și un Storage separate. Verificarea v22 a comparat 33 de seturi de date și zero obiecte private. Verificarea v23 a comparat 37 de seturi și cinci obiecte private, cu hash verificat pentru fiecare obiect. Proba a confirmat și rolurile, apartenențele, secvențele, structura, drepturile, caracterul privat al bucketului și reluarea după întrerupere. Arhiva criptată și recipisele sintetice sunt în afara Git.
 
 Pentru Web pasiv verifică diff-ul integral și disponibilitatea imaginii de revenire. Pentru API sau API și Web fără migrații, folosește profilul de recuperare al release-ului și cere dovada checkpointului exact înainte de execuție. O schimbare care poate afecta date, schema ori Storage păstrează checkpointul protejat, PostgreSQL, obiectele private, configurația necesară, copia independentă și restaurarea izolată. Excepțiile istorice de recovery sunt limitate la release-urile aprobate.

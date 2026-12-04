@@ -23,8 +23,14 @@ function provider(options = {}) {
     const url = new URL(target);
     assert.equal(url.origin, "https://www.googleapis.com");
     assert.equal(input.redirect, "error");
-    const reader = url.pathname.endsWith("/" + fileId);
+    const reader = url.pathname.endsWith("/" + fileId) || url.pathname.endsWith("/" + fileId + "/permissions");
     assert.equal(input.headers.authorization, reader ? "Bearer synthetic-reader" : "Bearer synthetic-writer");
+    if (url.pathname.endsWith("/permissions")) return Response.json({ permissions: [
+      { type: options.publicFolder && !reader ? "anyone" : "user", role: "owner" },
+    ] });
+    if (url.pathname.endsWith("/" + folderId)) return Response.json({
+      id: folderId, mimeType: "application/vnd.google-apps.folder", trashed: false, capabilities: { canAddChildren: true },
+    });
     if (url.pathname.endsWith("/generateIds")) {
       calls.push("reserve");
       return Response.json({ ids: [fileId] });
@@ -99,6 +105,12 @@ test("rejects the wrong parent and never sends an upload to a foreign session UR
   moved.state.folder = "unapproved_folder";
   await assert.rejects(() => moved.drive.download(fileId, fileProof(fixture)), /LAB_DRIVE_FILE_UNVERIFIED/);
   assert.equal(moved.calls.includes("download"), false);
+});
+
+test("refuses a broadly shared folder before uploading ciphertext", async () => {
+  const { drive, calls } = provider({ publicFolder: true });
+  await assert.rejects(() => drive.upload(fileId, "fixture_id", Buffer.from("synthetic")), /LAB_DRIVE_PRIVATE_ACCESS_UNVERIFIED/);
+  assert.deepEqual(calls, []);
 });
 
 for (const migration of [false, true]) test(
@@ -178,12 +190,20 @@ for (const migration of [false, true]) test(
   const target = approvedWebOnlyTarget(targetId);
   let webReceipt;
   const transport = {
+    async assessRestore(phase) {
+      const { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt } = phase;
+      const observed = { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt,
+        observedDataDigest: phase.checkpointDataDigest, writerFenceId: randomUUID(), scope: "POSTGRES_AND_PRIVATE_STORAGE", exclusive: true };
+      observations.set("restore-admission", observed);
+      return observed;
+    },
     async submit(phase) {
       webCalls.push(phase.step);
       if (phase.step === "MIGRATE" || phase.step === "RESTORE_SCHEMA") {
         observations.set(phase.claimId, { ...phase, evidence: { schemaObservation: { schema: phase.revision.schema,
           ledger: Array.from({ length: phase.revision.schema.version }, (_, index) => index + 1) },
-          checkpointReceipt: phase.checkpointReceipt, writersFenced: true } });
+          checkpointReceipt: phase.checkpointReceipt, writersFenced: true,
+          ...(phase.step === "RESTORE_SCHEMA" ? { restoredDataDigest: phase.checkpointDataDigest } : {}) } });
         return;
       }
       const deploymentId = randomUUID();

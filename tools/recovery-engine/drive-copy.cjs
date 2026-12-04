@@ -34,6 +34,14 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
     check(response.ok, "LAB_DRIVE_REQUEST_FAILED");
     return JSON.parse((await bytes(response, maxJsonBytes)).toString("utf8"));
   }
+  async function requirePrivate(id, credential) {
+    const fields = encodeURIComponent("nextPageToken,permissions(type,role,deleted)");
+    const sharing = await json(await send(`${api}/drive/v3/files/${id}/permissions?fields=${fields}&supportsAllDrives=true&pageSize=100`, credential));
+    check(!sharing.nextPageToken && Array.isArray(sharing.permissions) && sharing.permissions.length > 0 &&
+      sharing.permissions.every(permission => permission.type === "user" && permission.deleted !== true &&
+        ["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"].includes(permission.role)),
+    "LAB_DRIVE_PRIVATE_ACCESS_UNVERIFIED");
+  }
   async function describe(fileId, expected) {
     const details = await json(await send(`${api}/drive/v3/files/${fileId}?fields=${encodeURIComponent(meta)}&supportsAllDrives=true`, readCredential));
     check(details.id === fileId && details.trashed === false && details.parents?.length === 1 &&
@@ -51,6 +59,11 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
     },
     async upload(fileId, operationId, archive) {
       check(idPattern.test(fileId) && /^[a-z][a-z0-9_]{2,29}$/.test(operationId), "LAB_DRIVE_FILE_UNVERIFIED");
+      const fields = encodeURIComponent("id,mimeType,trashed,capabilities(canAddChildren)");
+      const folder = await json(await send(`${api}/drive/v3/files/${folderId}?fields=${fields}&supportsAllDrives=true`, writeCredential));
+      check(folder.id === folderId && folder.trashed === false && folder.mimeType === "application/vnd.google-apps.folder" &&
+        folder.capabilities?.canAddChildren === true, "LAB_DRIVE_FOLDER_UNVERIFIED");
+      await requirePrivate(folderId, writeCredential);
       const headers = { "content-type": "application/json", "x-upload-content-type": archiveType, "x-upload-content-length": String(archive.length) };
       const init = await send(`${api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id`, writeCredential, {
         method: "POST", headers, body: JSON.stringify({ id: fileId, name: operationId + ".7z", mimeType: archiveType, parents: [folderId] }),
@@ -67,11 +80,13 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
     async download(fileId, expected) {
       check(idPattern.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
       const before = await describe(fileId, expected);
+      await requirePrivate(fileId, readCredential);
       const response = await send(`${api}/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, readCredential);
       check(response.ok, "LAB_DRIVE_REQUEST_FAILED");
       const archive = await bytes(response, expected.bytes);
       const proof = fileProof(archive);
       const after = await describe(fileId, expected);
+      await requirePrivate(fileId, readCredential);
       check(proof.bytes === expected.bytes && proof.sha256 === expected.sha256 &&
         after.headRevisionId === before.headRevisionId, "LAB_INDEPENDENT_CIPHER_MISMATCH");
       return { archive, revision: after.headRevisionId };

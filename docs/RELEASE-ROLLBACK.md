@@ -10,6 +10,8 @@ Do not retry or roll back an uncertain operation automatically. Preserve the sam
 
 ## Update Manager standard distribution workflow
 
+[Calificarea integrată și planul operațional Development/Test](DEVTEST-INTEGRATED-QUALIFICATION.md) documentează dovezile și condițiile de activare pentru API, Web, Recovery și migrații.
+
 ### Catalog Web-only pe instanțe
 
 Catalogul folosește repository-ul fix și ref-ul de metadate `codex/update-manager-web-catalog`. Același selector citește `releases/web/development-test.json`, `releases/web/commercial.json` sau `releases/web/client-production.json`. Browserul transmite ID-ul opac al ofertei. Backendul verifică instanța, ref-ul exact din catalog, manifestul v2 și digestul, SHA-urile Web/API, configurația Railway, rollbackul și dovada CI înainte de confirmare și imediat înainte de dispatch.
