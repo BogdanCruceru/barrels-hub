@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken, requestWindowsCommercialCredentials, requestWindowsCommercialProjectToken } from "./windows-devtest-prompt";
+import { requestWindowsDevtestArchivePassword, requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken, requestWindowsCommercialCredentials, requestWindowsCommercialProjectToken } from "./windows-devtest-prompt";
 
 function child() { const process = new EventEmitter() as any; process.stdout = new PassThrough(); process.kill = vi.fn(); return process; }
 afterEach(()=>vi.useRealTimers());
@@ -66,6 +66,23 @@ $form.Add_Shown({ if ([UpdateManagerVisibilityProbe]::IsWindowVisible($form.Hand
     const timeout=setTimeout(()=>controller.abort(),15000);timeout.unref();
     try{await expect(request(controller.signal,start as never)).rejects.toThrow(_name==='application'?'APPLICATION_DIALOG_CANCELLED':'CREDENTIAL_CANCELLED');expect(captured.includes('SYNTHETIC_NATIVE_VISIBLE')).toBe(true);}finally{clearTimeout(timeout);}
   },20000);
+  it("accepts the archive password only after matching masked confirmation", async () => {
+    const secret = randomBytes(24).toString("base64url");
+    const fake = child(), start = vi.fn(() => fake);
+    const entered = requestWindowsDevtestArchivePassword(undefined, start as never);
+    const args = start.mock.calls[0] as unknown as [string, string[]];
+    const script = Buffer.from(args[1].at(-1)!, "base64").toString("utf16le");
+    expect(script.match(/UseSystemPasswordChar/g)).toHaveLength(2);
+    expect(script.includes(secret)).toBe(false);
+    fake.stdout.write(JSON.stringify({ password: secret, confirmation: secret }));
+    fake.emit("close", 0);
+    expect(await entered === secret).toBe(true);
+    const mismatch = child();
+    const rejected = requestWindowsDevtestArchivePassword(undefined, (() => mismatch) as never);
+    mismatch.stdout.write(JSON.stringify({ password: secret, confirmation: secret + "x" }));
+    mismatch.emit("close", 0);
+    await expect(rejected).rejects.toThrow("ARCHIVE_PASSWORD_INVALID");
+  });
   it("accepts one masked project credential without putting it in process arguments",async()=>{
     const value=randomBytes(24).toString('base64url'),fake=child(),start=vi.fn(()=>fake),result=requestWindowsDevtestProjectToken(undefined,start as never);
     fake.stdout.write(JSON.stringify({credential:value}));fake.emit('close',0);expect(await result===value).toBe(true);expect(JSON.stringify(start.mock.calls).includes(value)).toBe(false);

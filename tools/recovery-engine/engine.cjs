@@ -18,6 +18,34 @@ const hex = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 class Uncertain extends Error {}
 
+// The operator can describe exactly how to reconnect to the recovered instance.
+// Free-form config and secret values never enter the checkpoint.
+const devtestCustody = Object.freeze({
+  postgres: "RAILWAY_DATABASE_URL",
+  storage: "RAILWAY_SUPABASE_STORAGE_S3_CREDENTIALS",
+  application: "WINDOWS_DPAPI_DEVTEST_APP_LOGIN",
+  railway: "WINDOWS_DPAPI_DEVTEST_PROJECT_TOKEN",
+  archive: "WINDOWS_DPAPI_DEVTEST_RECOVERY_ARCHIVE",
+});
+function devtestConfiguration(value) {
+  function shape(v, keys) {
+    return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).sort().join(",") === keys;
+  }
+  function service(v, api) {
+    return shape(v, "deploymentId,dockerfile,health,sha") && uuid.test(v.deploymentId) &&
+      typeof v.sha === "string" && /^[a-f0-9]{40}$/.test(v.sha) &&
+      v.dockerfile === (api ? "Dockerfile.api" : "Dockerfile.web") && (api ? ["LIVENESS", "READINESS"].includes(v.health) : v.health === "WEB");
+  }
+  check(shape(value, "api,custody,environmentId,projectId,storageBucket,supabaseProjectId,web") &&
+    value.projectId === "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941" &&
+    value.environmentId === "d1e67287-4880-47c7-aae5-f98f48141298" &&
+    value.supabaseProjectId === "ogjorcenpvkrknjvarve" && value.storageBucket === "barrels-hub-attachments" &&
+    service(value.api, true) && service(value.web, false) && value.api.deploymentId !== value.web.deploymentId &&
+    canonical(value.custody) === canonical(devtestCustody),
+  "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
+  return value;
+}
+
 function prepareOperation(input, lab, integration) {
   check(input && Object.keys(input).every(key => allowedInputs.includes(key)), "LAB_OPERATION_FIELDS");
   const id = readyId(input.id);
@@ -35,7 +63,8 @@ function prepareOperation(input, lab, integration) {
     typeof integration.drive?.folderId === "string" && /^[A-Za-z0-9_-]{10,160}$/.test(integration.drive.folderId),
     "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
   if (integration?.devtestSource) check(profile.id === "development-test" && input.version === 23 &&
-    uuid.test(integration.devtestSource.writerFenceId) && typeof integration.devtestSource.verifyWriters === "function",
+    uuid.test(integration.devtestSource.writerFenceId) && typeof integration.devtestSource.verifyWriters === "function" &&
+    typeof integration.readRecoveryConfiguration === "function",
     "LAB_DEVTEST_BACKUP_QUALIFICATION_REQUIRED");
   const descriptor = { format: 1, id, profile, origin: "LEGACY", version: input.version, purpose: input.purpose,
     releaseDigest, laboratory: lab.isolationDigest,
@@ -131,6 +160,8 @@ function validateCheckpoint(operation, proof, manifest) {
     manifest.operationDigest === operation.operationDigest && digest(manifest) === proof.manifestDigest &&
     canonical(manifest.guard) === canonical(proof.guard) && canonical(manifest.source) === canonical({ origin: "LEGACY", version: operation.version }),
     "LAB_CHECKPOINT_IDENTITY");
+  if (operation.captureSource) check(digest(devtestConfiguration(manifest.recoveryConfiguration)) === operation.configurationHash,
+    "LAB_RECOVERY_CONFIGURATION_DRIFT");
   const { ["checkpoint.json"]: checkpoint, ...files } = proof.members;
   check(checkpoint && canonical(files) === canonical(manifest.files) &&
     canonical(Object.keys(files).sort()) === canonical(["database.dump", ...manifest.objects.map(item => item.file)].sort()),
@@ -139,7 +170,7 @@ function validateCheckpoint(operation, proof, manifest) {
   return manifest;
 }
 
-async function createPayload(lab, operation, verifiers, preflight, devtestSource, verifyExternalFence) {
+async function createPayload(lab, operation, verifiers, preflight, devtestSource, verifyExternalFence, recoveryConfiguration) {
   const directory = safeDirectory(path.join(operation.directory, "payload"), true);
   operation.verifyDirectory([directory]);
   const pin = pinDirectory(directory);
@@ -164,6 +195,7 @@ async function createPayload(lab, operation, verifiers, preflight, devtestSource
     consistency: devtestSource ? "DEVTEST_PROTECTED_CAPTURE" :
       preflight.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW",
     ...(operation.configurationHash ? { configurationHash: operation.configurationHash } : {}),
+    ...(recoveryConfiguration ? { recoveryConfiguration } : {}),
     ...capture, files: members };
   const bytes = Buffer.from(canonical(manifest) + "\n");
   pg.ensurePayloadBound(length + bytes.length);
@@ -244,7 +276,13 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     const preflight = await pg.preflight(lab, operation, verifiers, previousCapture?.proof.guard ?? null, copyReady, verifyExternalFence);
     checks.push({ id: "preflight", status: "PASS", proof: preflight });
     const checkConfiguration = async () => {
-      if (integration) check(await integration.inspectConfiguration() === operation.configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
+      if (!integration) return;
+      if (devtestSource) {
+        const configuration = devtestConfiguration(await integration.readRecoveryConfiguration());
+        check(digest(configuration) === operation.configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
+        return configuration;
+      }
+      check(await integration.inspectConfiguration() === operation.configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
     };
     const guarded = async work => {
       check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
@@ -267,7 +305,9 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     activeStage = "capture";
     const captured = await stage(operation, "capture", operation.operationDigest,
       () => guarded(async () => {
-        const proof = verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight, devtestSource, verifyExternalFence));
+        const configuration = devtestSource ? await checkConfiguration() : undefined;
+        const proof = verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight,
+          devtestSource, verifyExternalFence, configuration));
         if (!devtestSource) await registerCapture(lab, operation, proof);
         return proof;
       }),
@@ -419,4 +459,4 @@ function savePhase1Input(operation, manifest, evidence) {
   return { ...result, artifact: filename };
 }
 
-module.exports = { run, report, errorCode, phase1Input, savePhase1Input, verifyCatalogCheckpoint };
+module.exports = { devtestConfiguration, devtestCustody, run, report, errorCode, phase1Input, savePhase1Input, verifyCatalogCheckpoint };

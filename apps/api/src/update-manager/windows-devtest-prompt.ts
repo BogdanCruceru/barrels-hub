@@ -112,6 +112,26 @@ function requestWindowsMaskedCredential(script: string, signal?: AbortSignal, st
   }, signal, start);
 }
 
+export function requestWindowsDevtestArchivePassword(signal?: AbortSignal, start: Start = defaultStart) {
+  const script = projectScript.replace("Conectare Railway Development/Test", "Arhivă Recovery Development/Test")
+    .replace("$ErrorActionPreference='Stop'", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)")
+    .replace("Credențială de proiect Development/Test", "Parola arhivei Recovery și confirmarea sa")
+    .replace("$form.Height=180", "$form.Height=215")
+    .replace("$inputBox.MaxLength=8192", "$inputBox.MaxLength=255")
+    .replace("$ok=New-Object Windows.Forms.Button", "$confirm=New-Object Windows.Forms.TextBox; $confirm.MaxLength=255; $confirm.UseSystemPasswordChar=$true; $confirm.SetBounds(18,77,410,25); $form.Controls.Add($confirm); $ok=New-Object Windows.Forms.Button")
+    .replace("246,80", "246,115").replace("340,80", "340,115")
+    .replace("$ok.Text='Conectează'", "$ok.Text='Confirmă'")
+    .replace("@{credential=$inputBox.Text}", "@{password=$inputBox.Text;confirmation=$confirm.Text}")
+    .replace("$inputBox.Clear(); $form.Dispose()", "$inputBox.Clear(); $confirm.Clear(); $form.Dispose()");
+  return requestDialog(script, 4096,
+    { start: "ARCHIVE_PASSWORD_UNAVAILABLE", process: "ARCHIVE_PASSWORD_UNAVAILABLE", cancelled: "ARCHIVE_PASSWORD_CANCELLED", invalid: "ARCHIVE_PASSWORD_INVALID" }, parsed => {
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      const { password, confirmation } = parsed as Record<string, unknown>;
+      if (typeof password === "string" && password === confirmation && Buffer.byteLength(password) >= 1 &&
+          Buffer.byteLength(password) <= 255 && !/[\u0000-\u001f\u007f]/.test(password)) return password;
+    }, signal, start);
+}
+
 export function requestWindowsClientCredentials(signal?: AbortSignal, start: Start = defaultStart) { return requestWindowsDevtestCredentials(signal, start, true); }
 export function requestWindowsClientProjectToken(signal?: AbortSignal, start: Start = defaultStart) { return requestWindowsDevtestProjectToken(signal, start, true); }
 

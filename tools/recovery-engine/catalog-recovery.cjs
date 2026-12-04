@@ -1,9 +1,88 @@
 "use strict";
 
-const { run, verifyCatalogCheckpoint } = require("./engine.cjs");
+const { run, verifyCatalogCheckpoint, devtestConfiguration, devtestCustody } = require("./engine.cjs");
+const { devtestArchiveCustody } = require("./archive.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
-const { canonical, check } = require("./local-files.cjs");
+const { canonical, check, digest } = require("./local-files.cjs");
 const { createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy, createAssistedDevtestDriveCopy } = require("./drive-copy.cjs");
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const sha = /^[a-f0-9]{40}$/;
+const hash = /^[a-f0-9]{64}$/;
+
+/** Projection for archive recovery. Provider secrets never enter this record. */
+async function readDevtestRecoveryConfiguration(acquireExisting, baseline) {
+  const { approvedReleaseTarget } = releaseModule("release-operational-evidence");
+  const { devtestNativeApiRequest } = releaseModule("api-railway-observation");
+  const target = approvedReleaseTarget("development-test");
+  check(target && [baseline?.apiDeploymentId, baseline?.webDeploymentId].every(value => uuid.test(value)) &&
+    baseline.apiDeploymentId !== baseline.webDeploymentId && [baseline.apiSha, baseline.webSha].every(value => sha.test(value)),
+  "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
+  const fields = "id projectId environmentId serviceId meta";
+  const data = await devtestNativeApiRequest(acquireExisting,
+    "query DevTestRecoveryConfiguration($api:String!,$web:String!){api:deployment(id:$api){" + fields +
+    "} web:deployment(id:$web){" + fields + "}}",
+    { api: baseline.apiDeploymentId, web: baseline.webDeploymentId });
+  function project(entry, serviceId, deploymentId, expectedSha, kind) {
+    check(entry?.id === deploymentId && entry.projectId === target.projectId && entry.environmentId === target.environmentId &&
+      entry.serviceId === serviceId && entry.meta?.commitHash === expectedSha, "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
+    const manifest = entry.meta.serviceManifest;
+    const health = manifest?.deploy?.healthcheckPath;
+    return { deploymentId, sha: expectedSha, dockerfile: manifest?.build?.dockerfilePath,
+      health: kind === "web" ? "WEB" : health === "/api/v1/health/ready" ? "READINESS" :
+        health === "/api/v1/health/live" ? "LIVENESS" : null };
+  }
+  return devtestConfiguration({ projectId: target.projectId, environmentId: target.environmentId,
+    supabaseProjectId: target.supabaseProjectId, storageBucket: "barrels-hub-attachments", custody: devtestCustody,
+    api: project(data.api, target.apiServiceId, baseline.apiDeploymentId, baseline.apiSha, "api"),
+    web: project(data.web, target.webServiceId, baseline.webDeploymentId, baseline.webSha, "web") });
+}
+
+/** Run only during authorized provisioning, before the writer cut. Reuses DPAPI afterwards. */
+async function prepareDevtestArchiveCustody(signal) {
+  const { createWindowsDevtestRecoveryArchiveVault } = releaseModule("windows-credential-vault");
+  const { requestWindowsDevtestArchivePassword } = releaseModule("windows-devtest-prompt");
+  await devtestArchiveCustody(createWindowsDevtestRecoveryArchiveVault(), () => requestWindowsDevtestArchivePassword(signal));
+  return { status: "SAVED", targetId: "development-test" };
+}
+
+/** A checkpoint-only qualification can use the same engine without a deployable offer. */
+async function qualifyDevtestBackup({ id, approvalDigest, baseline, drive, writerFenceId, verifyWriters, configurationHash }) {
+  check(hash.test(approvalDigest) && hash.test(configurationHash) && uuid.test(writerFenceId) &&
+    typeof verifyWriters === "function", "LAB_DEVTEST_BACKUP_QUALIFICATION_REQUIRED");
+  check(await verifyWriters(writerFenceId) === writerFenceId, "LAB_WRITER_GUARD_INVALIDATED");
+  const { createWindowsDevtestRecoveryArchiveVault, createWindowsDevtestProjectCredentialVault } = releaseModule("windows-credential-vault");
+  const { devtestNativeApiRequest } = releaseModule("api-railway-observation");
+  const { approvedReleaseTarget } = releaseModule("release-operational-evidence");
+  const target = approvedReleaseTarget("development-test");
+  const projectVault = createWindowsDevtestProjectCredentialVault();
+  const acquireExisting = async () => {
+    const saved = await projectVault.load();
+    check(saved, "LAB_DEVTEST_PROJECT_TOKEN_REQUIRED");
+    return saved;
+  };
+  const readRecoveryConfiguration = () => readDevtestRecoveryConfiguration(acquireExisting, baseline);
+  check(digest(await readRecoveryConfiguration()) === configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
+  const confirmation = await devtestArchiveCustody(createWindowsDevtestRecoveryArchiveVault());
+  const assisted = createAssistedDevtestDriveCopy(drive);
+  const scope = { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.apiServiceId };
+  const profile = await devtestNativeApiRequest(acquireExisting,
+    "query DevTestBackupCustody($projectId:String!,$environmentId:String!,$serviceId:String!){" +
+    "serviceInstance(serviceId:$serviceId,environmentId:$environmentId){serviceId environmentId} " +
+    "variables(projectId:$projectId,environmentId:$environmentId,serviceId:$serviceId)}", scope);
+  const values = profile.variables;
+  check(profile.serviceInstance?.serviceId === scope.serviceId && profile.serviceInstance.environmentId === scope.environmentId &&
+    typeof values?.DATABASE_URL === "string" && values.SUPABASE_STORAGE_S3_ENDPOINT ===
+      "https://" + target.supabaseProjectId + ".storage.supabase.co/storage/v1/s3", "LAB_DEVTEST_BACKUP_CUSTODY");
+  const source = { writerFenceId, verifyWriters, databaseUrl: values.DATABASE_URL,
+    caFile: "C:/Backups/BarrelHub/Development-Test/Certificates/prod-ca-2021.crt",
+    s3: { project: target.supabaseProjectId, region: values.SUPABASE_STORAGE_S3_REGION, credentials: {
+      accessKeyId: values.SUPABASE_STORAGE_S3_ACCESS_KEY_ID, secretAccessKey: values.SUPABASE_STORAGE_S3_SECRET_ACCESS_KEY,
+    } } };
+  return run({ id, profile: "development-test", version: 23, purpose: "protected", releaseDigest: approvalDigest },
+    confirmation, null, null, { drive: assisted, inspectConfiguration: async () => digest(await readRecoveryConfiguration()),
+      configurationHash, readRecoveryConfiguration, devtestSource: source });
+}
 
 /** Bridges a claimed catalog phase to the existing protected Recovery Engine. */
 function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody, devtestQualification }) {
@@ -24,7 +103,6 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody,
     const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
     return createSavedDevtestDriveCopy({ vault: createWindowsDevtestDriveRecoveryVault() });
   }
-  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
   function verifyPhase(phase) {
     check(phase?.step === "RECOVERY" && phase.targetId === profile.id && phase.manifestDigest === manifestDigest &&
       canonical(phase.revision) === canonical(approved.baseline) && /^[a-f0-9]{64}$/.test(phase.configurationHash) &&
@@ -41,7 +119,9 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody,
       manifestDigest, configurationHash: phase.configurationHash, writerFenceId: expected,
     })) };
     return { drive: await recoveryDrive(), inspectConfiguration: () => inspectConfiguration(profile.id),
-      configurationHash: phase.configurationHash, ...(devtestSource ? { devtestSource } : {}) };
+      configurationHash: phase.configurationHash, ...(devtestSource ? {
+        devtestSource, readRecoveryConfiguration: devtestQualification.readRecoveryConfiguration,
+      } : {}) };
   }
   async function recover(phase, verifyOnly) {
     verifyPhase(phase);
@@ -88,4 +168,4 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody,
   };
 }
 
-module.exports = { createCatalogRecovery };
+module.exports = { createCatalogRecovery, readDevtestRecoveryConfiguration, prepareDevtestArchiveCustody, qualifyDevtestBackup };

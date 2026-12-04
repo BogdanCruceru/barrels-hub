@@ -24,6 +24,32 @@ function custody(input) {
   return Buffer.from(input.password, "utf8");
 }
 
+async function devtestArchiveCustody(vault, initialize) {
+  return vault.withLock(async () => {
+    const saved = await vault.load();
+    let password;
+    if (saved !== null) {
+      const match = /^archive-v1:([A-Za-z0-9_-]+)$/.exec(saved);
+      check(match, "LAB_CUSTODY_UNCONFIRMED");
+      const bytes = Buffer.from(match[1], "base64url");
+      try {
+        check(bytes.toString("base64url") === match[1], "LAB_CUSTODY_UNCONFIRMED");
+        password = bytes.toString("utf8");
+        check(Buffer.from(password).equals(bytes), "LAB_CUSTODY_UNCONFIRMED");
+      } finally { bytes.fill(0); }
+    } else {
+      check(typeof initialize === "function", "LAB_CUSTODY_UNCONFIRMED");
+      password = await initialize();
+    }
+    const confirmation = { state: "CONFIRMED", password, confirmation: password };
+    const bytes = custody(confirmation);
+    try {
+      if (saved === null) await vault.save("archive-v1:" + bytes.toString("base64url"));
+    } finally { bytes.fill(0); }
+    return confirmation;
+  });
+}
+
 function safeNames(names) {
   check(Array.isArray(names) && names.length >= 2 && names.length <= 2048 &&
     names.every(name => typeof name === "string" && memberName.test(name)) &&
@@ -186,5 +212,5 @@ function openCopy(lab, operation, proof, expected, password) {
 }
 
 module.exports = {
-  custody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, readDriveCopy, verifyDriveArchive, openCopy, safeNames, maxPayload,
+  custody, devtestArchiveCustody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, readDriveCopy, verifyDriveArchive, openCopy, safeNames, maxPayload,
 };

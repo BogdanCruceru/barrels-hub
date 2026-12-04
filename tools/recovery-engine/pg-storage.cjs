@@ -18,6 +18,10 @@ const { devtestCheckpointObjects } = require("./helpers/s3.cjs");
 const { releaseModule } = require("./profiles.cjs");
 const app = createRequire(path.resolve(__dirname, "../../apps/api/package.json"));
 const run = promisify(execFile);
+const devtestManagedRelations = new Set([
+  "auth.schema_migrations", "realtime.schema_migrations", "storage.buckets_vectors",
+  "storage.migrations", "storage.vector_indexes",
+]);
 
 function selectSchema(origins, ledger, expected, verifiers) {
   const version = ledger.length;
@@ -40,15 +44,31 @@ function validLockedRelations(relations) {
 }
 
 // Release B's fail-fast PostgreSQL fence. It owns relation locks, not API, cron or Storage admission.
-async function openCheckpointFence(holder, observer) {
+async function openCheckpointFence(holder, observer, { allowDevtestManagedRelations = false } = {}) {
   const identity = "SELECT pid, backend_start::text AS boot, xact_start::text AS xact " +
     "FROM pg_stat_activity WHERE pid=$1 AND datname=current_database() AND xact_start IS NOT NULL";
-  const inventory = async client => (await client.query(C.tablelist)).rows
-    .map(({ schema, name, oid }) => ({ schema, name, oid }));
+  const inventory = async client => {
+    const sql = allowDevtestManagedRelations
+      ? "SELECT relations.*, has_table_privilege(oid::oid,'MAINTAIN,UPDATE,DELETE,TRUNCATE') AS can_share FROM (" +
+        C.tablelist + ") relations ORDER BY schema COLLATE \"C\", name COLLATE \"C\""
+      : C.tablelist;
+    return (await client.query(sql)).rows.map(({ schema, name, oid, can_share }) => ({
+      schema, name, oid, ...(allowDevtestManagedRelations ? { can_share } : {}),
+    }));
+  };
   await holder.query("BEGIN");
   try {
     const expected = await inventory(holder);
-    const statement = "LOCK TABLE " + validLockedRelations(expected).join(",") + " IN SHARE MODE NOWAIT";
+    validLockedRelations(expected);
+    const managed = allowDevtestManagedRelations ? expected.filter(row => row.can_share !== true) : [];
+    check(managed.every(row => row.can_share === false && devtestManagedRelations.has(row.schema + "." + row.name)),
+      "LAB_CHECKPOINT_LOCK_PERMISSION");
+    const lockable = expected.filter(row => !managed.includes(row));
+    // Release B checks provider-owned relations separately under the external
+    // writer exclusion. All other relations still require a held SHARE lock.
+    const readManaged = async () => managed.length ? (await observer.query(C.rowSQL(managed))).rows : [];
+    const originalManaged = await readManaged();
+    const statement = "LOCK TABLE " + validLockedRelations(lockable).join(",") + " IN SHARE MODE NOWAIT";
     try { await holder.query(statement); }
     catch (error) {
       if (error?.code === "55P03") throw Error("LAB_CHECKPOINT_RELATION_BUSY");
@@ -60,7 +80,8 @@ async function openCheckpointFence(holder, observer) {
     check(Number.isSafeInteger(pid) && pid > 0, "LAB_CHECKPOINT_FENCE_LOST");
     const { rows: [original] } = await observer.query(identity, [pid]);
     check(original?.boot && original.xact, "LAB_CHECKPOINT_FENCE_LOST");
-    const oids = expected.map(row => row.oid).sort();
+    const oids = lockable.map(row => row.oid).sort();
+    const allOids = expected.map(row => row.oid);
     const verify = async () => {
       const current = (await observer.query(identity, [pid])).rows;
       check(current.length === 1 && canonical(original) === canonical(current[0]), "LAB_CHECKPOINT_FENCE_LOST");
@@ -72,8 +93,11 @@ async function openCheckpointFence(holder, observer) {
         locks.every(row => row.transaction === locks[0]?.transaction && row.transaction),
         "LAB_CHECKPOINT_FENCE_LOST");
       const queued = (await observer.query("SELECT EXISTS (SELECT FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) " +
-        "AND NOT granted AND relation=ANY($1::oid[])) AS waiting", [oids])).rows[0];
+        "AND relation=ANY($1::oid[]) AND (NOT granted OR (relation=ANY($2::oid[]) " +
+        "AND mode NOT IN ('AccessShareLock','RowShareLock','ShareLock')))) AS waiting",
+        [allOids, managed.map(row => row.oid)])).rows[0];
       check(queued?.waiting === false, "LAB_CHECKPOINT_WRITER_WAITING");
+      check(canonical(await readManaged()) === canonical(originalManaged), "LAB_CHECKPOINT_MANAGED_RELATION_CHANGED");
     };
     await verify();
     return { verify, close: () => holder.query("ROLLBACK") };
@@ -197,15 +221,20 @@ async function captureSnapshot({ session, store, version, verifiers, exportDump,
 
 function devtestDatabaseSettings(databaseUrl) {
   const { supabaseProjectId } = releaseModule("release-operational-evidence").approvedReleaseTarget("development-test");
-  const host = "db." + supabaseProjectId + ".supabase.co";
-  let source;
-  try { source = new URL(databaseUrl); } catch { throw Error("LAB_DEVTEST_DATABASE_BINDING"); }
-  check(["postgres:", "postgresql:"].includes(source.protocol) && source.hostname === host &&
-    (!source.port || source.port === "5432") && source.pathname === "/postgres" && source.username === "postgres" &&
-    source.password && !source.hash && [...source.searchParams.keys()].every(key => key === "sslmode") &&
+  let source, user, password;
+  try {
+    source = new URL(databaseUrl);
+    user = decodeURIComponent(source.username);
+    password = decodeURIComponent(source.password);
+  } catch { throw Error("LAB_DEVTEST_DATABASE_BINDING"); }
+  const exactPooler = source.hostname === "aws-1-eu-west-1.pooler.supabase.com" && user === "postgres." + supabaseProjectId;
+  const exactDirect = source.hostname === "db." + supabaseProjectId + ".supabase.co" && user === "postgres";
+  check(["postgres:", "postgresql:"].includes(source.protocol) && (exactPooler || exactDirect) &&
+    (!source.port || source.port === "5432") && source.pathname === "/postgres" &&
+    password && !/[\u0000\r\n]/.test(password) && !source.hash &&
+    [...source.searchParams.keys()].every(key => key === "sslmode") &&
     source.searchParams.getAll("sslmode").length <= 1, "LAB_DEVTEST_DATABASE_BINDING");
-  return { host, user: source.username, password: decodeURIComponent(source.password),
-    port: 5432, database: "postgres" };
+  return { host: source.hostname, user, password, port: 5432, database: "postgres" };
 }
 
 async function inspectDevtestWriterSurface(observer, owned) {
@@ -217,6 +246,17 @@ async function inspectDevtestWriterSurface(observer, owned) {
     "EXISTS (SELECT FROM pg_extension WHERE extname='pg_cron') AS cron, " +
     "EXISTS (SELECT FROM storage.s3_multipart_uploads) AS multipart, " +
     "EXISTS (SELECT FROM storage.s3_multipart_uploads_parts) AS multipart_parts, " +
+    "EXISTS (SELECT FROM pg_publication_tables WHERE pubname='supabase_realtime') AS published, " +
+    "EXISTS (SELECT FROM realtime.subscription) AS realtime_subscriptions, " +
+    "EXISTS (SELECT FROM auth.sessions) AS provider_auth_sessions, " +
+    "EXISTS (SELECT FROM storage.buckets_vectors) AS vector_buckets, " +
+    "EXISTS (SELECT FROM storage.vector_indexes) AS vector_indexes, " +
+    "EXISTS (SELECT FROM storage.buckets_analytics) AS analytics_buckets, " +
+    "EXISTS (SELECT FROM storage.bucket_lifecycle_states) AS lifecycle_states, " +
+    "EXISTS (SELECT FROM storage.lifecycle_abandoned_artifacts) AS lifecycle_artifacts, " +
+    "EXISTS (SELECT FROM storage.buckets WHERE lifecycle_configuration IS NOT NULL " +
+    "AND lifecycle_configuration::jsonb NOT IN ('null'::jsonb,'{}'::jsonb,'[]'::jsonb)) AS lifecycle_rules, " +
+    "EXISTS (SELECT FROM public.attachments WHERE status NOT IN ('AVAILABLE','REJECTED','CANCELLED','FAILED','DELETED')) AS uploads_open, " +
     "EXISTS (SELECT FROM public.push_deliveries WHERE status IN ('PENDING','PROCESSING')) AS push_pending", [owned]);
   check(surface && Object.values(surface).every(value => value === false), "LAB_DEVTEST_DATABASE_WRITERS_PRESENT");
 }
@@ -249,13 +289,16 @@ async function captureDevtestCheckpoint({ databaseUrl, s3, caFile, lab, verifier
     await client.connect();
     check(client.connection.stream.authorized === true && client.connection.stream.servername === settings.host,
       "LAB_DEVTEST_TLS_UNVERIFIED");
+    const { rows: [identity] } = await client.query("SELECT current_user='postgres' AND session_user='postgres' " +
+      "AND current_database()='postgres' AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999 AS expected");
+    check(identity?.expected === true, "LAB_DEVTEST_DATABASE_BINDING");
     return client;
   };
   try {
     await ensureWriters();
     const holder = await connect("barrelhub_checkpoint_guard");
     observer = await connect("barrelhub_checkpoint_observer");
-    fence = await openCheckpointFence(holder, observer);
+    fence = await openCheckpointFence(holder, observer, { allowDevtestManagedRelations: true });
     const session = await connect("barrelhub_checkpoint_reader");
     store = devtestCheckpointObjects(app("@aws-sdk/client-s3"), s3);
     return await captureSnapshot({ session, store, version: 23, verifiers, verifyWriters: ensureWriters, save,
@@ -351,5 +394,5 @@ async function verifyRestore(lab, operation, manifest, extracted, verifiers, rev
     driveIndependentDownload: "NOT_EXECUTED", isolation: "DOCKER_INTERNAL", synthetic: !revalidateCheckpoint };
 }
 
-module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, captureDevtestCheckpoint,
+module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, captureDevtestCheckpoint, devtestDatabaseSettings,
   openCheckpointFence, restore, verifyRestore, verifyStoragePlan, ensurePayloadBound };

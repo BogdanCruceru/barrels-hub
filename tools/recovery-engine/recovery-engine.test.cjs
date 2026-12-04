@@ -550,3 +550,74 @@ test("the SQL checkpoint fence checks live holder identity and rolls back on loc
   await assert.rejects(() => openCheckpointFence(holder, observer), /LAB_CHECKPOINT_RELATION_BUSY/);
   assert.equal(calls.at(-1), "ROLLBACK");
 });
+
+test("binds the Session Pooler to the exact DevTest role and rejects other hosts, refs and ports", () => {
+  const credential = randomBytes(12).toString("hex");
+  const user = "postgres.ogjorcenpvkrknjvarve", host = "aws-1-eu-west-1.pooler.supabase.com";
+  const uri = "postgresql://" + user + ":" + credential + "@" + host + ":5432/postgres";
+  const settings = pg.devtestDatabaseSettings(uri);
+  assert.equal(settings.host, host);
+  assert.equal(settings.user, user);
+  assert.equal(settings.port, 5432);
+  assert.equal(settings.password === credential, true);
+  for (const foreign of [uri.replace(":5432", ":6543"), uri.replace(host, "foreign.invalid"),
+    uri.replace(user, "postgres.other-instance"), uri + "?options=unsafe", uri.replace("/postgres", "/other")]) {
+    assert.throws(() => pg.devtestDatabaseSettings(foreign), /LAB_DEVTEST_DATABASE_BINDING/);
+  }
+});
+
+test("DevTest locks application relations and rejects drift or an unknown un-lockable relation", async () => {
+  const app = { schema: "public", name: "checkpoint_fixture", oid: "81234", can_share: true };
+  const managed = { schema: "auth", name: "schema_migrations", oid: "90001", can_share: false };
+  let owned = managed, changed = false;
+  const calls = [];
+  const holder = { query: async sql => {
+    calls.push(sql);
+    return { rows: sql.includes("pg_backend_pid") ? [{ pid: 1234 }] : [app, owned] };
+  }};
+  const observer = { query: async sql => {
+    if (sql.includes("FROM pg_stat_activity")) return { rows: [{ pid: 1234, boot: "same", xact: "same" }] };
+    if (sql.includes("FROM pg_class")) return { rows: [app, owned] };
+    if (sql.includes("AS waiting")) return { rows: [{ waiting: false }] };
+    if (sql.includes('FROM ONLY "auth"."schema_migrations"')) return { rows: [{ rows: 1, sha256: (changed ? "c" : "b").repeat(64) }] };
+    return { rows: [{ oid: app.oid, transaction: "444/99" }] };
+  }};
+  const fence = await pg.openCheckpointFence(holder, observer, { allowDevtestManagedRelations: true });
+  assert.equal(calls.find(sql => sql.startsWith("LOCK")), 'LOCK TABLE ONLY "public"."checkpoint_fixture" IN SHARE MODE NOWAIT');
+  changed = true;
+  await assert.rejects(() => fence.verify(), /LAB_CHECKPOINT_MANAGED_RELATION_CHANGED/);
+  await fence.close();
+  assert.equal(calls.at(-1), "ROLLBACK");
+  owned = { ...managed, schema: "public", name: "unrelated" };
+  await assert.rejects(() => pg.openCheckpointFence(holder, observer, { allowDevtestManagedRelations: true }), /LAB_CHECKPOINT_LOCK_PERMISSION/);
+  assert.equal(calls.at(-1), "ROLLBACK");
+});
+
+test("archive custody reuses the saved DPAPI entry and refuses malformed entries", async () => {
+  let saved = null, prompts = 0;
+  const password = randomBytes(18).toString("base64url");
+  const vault = { load: async () => saved, save: async value => { saved = value; }, withLock: async action => action() };
+  await assert.rejects(() => archive.devtestArchiveCustody(vault), /LAB_CUSTODY_UNCONFIRMED/);
+  const credentials = await archive.devtestArchiveCustody(vault, async () => { prompts++; return password; });
+  assert.equal(credentials.password === password, true);
+  assert.equal(saved.startsWith("archive-v1:"), true);
+  assert.equal(saved.includes(password), false);
+  assert.equal((await archive.devtestArchiveCustody(vault)).confirmation === password, true);
+  assert.equal(prompts, 1);
+  saved = "archive-v1:not.canonical";
+  await assert.rejects(() => archive.devtestArchiveCustody(vault), /LAB_CUSTODY_UNCONFIRMED/);
+});
+
+test("the DevTest configuration projection rejects a foreign target or embedded credentials", () => {
+  const { devtestConfiguration, devtestCustody } = require("./engine.cjs");
+  const approved = { projectId: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941", environmentId: "d1e67287-4880-47c7-aae5-f98f48141298",
+    supabaseProjectId: "ogjorcenpvkrknjvarve", storageBucket: "barrels-hub-attachments", custody: devtestCustody,
+    api: { deploymentId: randomUUID(), sha: "a".repeat(40), dockerfile: "Dockerfile.api", health: "LIVENESS" },
+    web: { deploymentId: randomUUID(), sha: "b".repeat(40), dockerfile: "Dockerfile.web", health: "WEB" } };
+  assert.deepEqual(devtestConfiguration(approved), approved);
+  for (const supplied of [{ ...approved, supabaseProjectId: "other-project" },
+    { ...approved, custody: { ...devtestCustody, postgres: "postgresql://unexpected.invalid" } },
+    { ...approved, api: { ...approved.api, credential: "synthetic" } }]) {
+    assert.throws(() => devtestConfiguration(supplied), /LAB_RECOVERY_CONFIGURATION_UNVERIFIED/);
+  }
+});
