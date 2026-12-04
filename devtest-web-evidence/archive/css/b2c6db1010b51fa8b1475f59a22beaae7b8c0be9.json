@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "archivedAt": "2026-12-04T09:28:05.014Z",
+  "run": {
+    "id": 47088800093,
+    "workflow_id": 417408759,
+    "head_sha": "ec2234c943e78e99a138ecc190f597836f509dce",
+    "head_branch": "codex/devtest-web-compatibility-ci",
+    "path": ".github/workflows/devtest-web-compatibility.yml",
+    "event": "workflow_dispatch",
+    "display_title": "DevTest Web compatibility: b2c6db1010b51fa8b1475f59a22beaae7b8c0be9",
+    "run_attempt": 1,
+    "run_started_at": "2026-12-03T10:42:56Z",
+    "created_at": "2026-12-03T10:42:56Z",
+    "status": "completed",
+    "conclusion": "success",
+    "repository": {
+      "id": 1332089315,
+      "full_name": "BogdanCruceru/barrels-hub"
+    },
+    "head_repository": {
+      "id": 1332089315,
+      "full_name": "BogdanCruceru/barrels-hub"
+    }
+  },
+  "jobs": {
+    "total_count": 1,
+    "jobs": [
+      {
+        "name": "verify",
+        "run_id": 47088800093,
+        "head_sha": "ec2234c943e78e99a138ecc190f597836f509dce",
+        "status": "completed",
+        "conclusion": "success",
+        "completed_at": "2026-12-03T10:47:56Z",
+        "steps": [
+          {
+            "name": "Check nonsecret approved revisions",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Validate verifier bundle",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run isolated compatibility checks",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Publish trusted report",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "artifact": {
+    "id": 15708234559,
+    "name": "devtest-web-compatibility-v1",
+    "expired": false,
+    "digest": "sha256:ec34051f206a568c3d8816a35ec237a7aaa64511c2769be774ca073b44db56b1",
+    "size_in_bytes": 1238,
+    "expires_at": "2026-12-07T10:47:52Z",
+    "workflow_run": {
+      "id": 47088800093,
+      "repository_id": 1332089315,
+      "head_repository_id": 1332089315,
+      "head_sha": "ec2234c943e78e99a138ecc190f597836f509dce"
+    }
+  },
+  "zip": "UEsDBBQACAAAAPlVg10AAAAAAAAAAAAAAAALAAAAcmVwb3J0Lmpzb257InBheWxvYWQiOnsidmVyc2lvbiI6IkRFVlRFU1RfV0VCX0FQSV9WMyIsInJlcG9zaXRvcnkiOiJCb2dkYW5DcnVjZXJ1L2JhcnJlbHMtaHViIiwicmVwb3NpdG9yeUlkIjoxMzMyMDg5MzE1LCJjYW5kaWRhdGVTaGEiOiJiMmM2ZGIxMDEwYjUxZmE4YjE0NzVmNTlhMjJiZWFhZTdiOGMwYmU5IiwiY2FuZGlkYXRlUmVmIjoicmVmcy9oZWFkcy9jb2RleC9kZXZ0ZXN0LWNzcy1waWxvdCIsImFwaVNoYSI6IjY2ZjZmNDVmYjYyNDAyODhiMWM0M2U0ZjhhMWQ3NmE5YTBhOGQwMjMiLCJ2ZXJpZmllclNoYSI6ImVjMjIzNGM5NDNlNzhlOTlhMTM4ZWNjMTkwZjU5NzgzNmY1MDlkY2UiLCJ3b3JrZmxvd1NoYSI6ImVjMjIzNGM5NDNlNzhlOTlhMTM4ZWNjMTkwZjU5NzgzNmY1MDlkY2UiLCJ3b3JrZmxvd1BhdGgiOiIuZ2l0aHViL3dvcmtmbG93cy9kZXZ0ZXN0LXdlYi1jb21wYXRpYmlsaXR5LnltbCIsIndvcmtmbG93U2hhMjU2IjoiODlkZWI2NDA2NzBkYWZmOWQ5MmMxNWVkNDE0ZDRjOWJmYzZiNDEzMjZhYTVkOTQ3OWM4ZTBkM2RkZmJmMzhhOSIsInJ1bklkIjo0NzA4ODgwMDA5MywicnVuQXR0ZW1wdCI6MSwiZ2VuZXJhdGVkQXQiOiIyMDI2LTEyLTAzVDEwOjQ3OjUxLjkxOVoiLCJjb3ZlcmFnZSI6WyJDU1NfT05MWSIsIlJFUVVFU1RfQ1JFQVRJT05fQkFTSUNfVjEiXSwidGVzdHMiOlt7ImlkIjoid2ViLXZpdGVzdCIsInBhc3NlZCI6MTEwLCJmYWlsZWQiOjAsInNraXBwZWQiOjB9LHsiaWQiOiJhcGktY29udHJhY3RzIiwicGFzc2VkIjoxMSwiZmFpbGVkIjowLCJza2lwcGVkIjowfSx7ImlkIjoicG9zdGdyZXMtZmlyc3QtYWRtaW5pc3RyYXRvciIsInBhc3NlZCI6NzMsImZhaWxlZCI6MCwic2tpcHBlZCI6MH0seyJpZCI6InJlYWwtd2ViLWFwaS1yZWFkLW9ubHkiLCJwYXNzZWQiOjIsImZhaWxlZCI6MCwic2tpcHBlZCI6MH0seyJpZCI6InJlYWwtd2ViLWFwaS13cml0ZS1wZXJtaXNzaW9ucyIsInBhc3NlZCI6MTQsImZhaWxlZCI6MCwic2tpcHBlZCI6MH1dLCJyZXN0b3JlIjoiTk9UX1RFU1RFRCJ9LCJkaWdlc3QiOiJmMzBjZTAzMWI1NGE4ZjhhYTUwMzdlNDMwYmM3MTZjZTRkMDRlMWQxY2JjMWFkOTNiOGY2NDliMGQ2ZmE3OTM0In0KUEsHCA1fE9hOBAAATgQAAFBLAQItAxQACAAAAPlVg10NXxPYTgQAAE4EAAALAAAAAAAAAAAAIACkgQAAAAByZXBvcnQuanNvblBLBQYAAAAAAQABADkAAACHBAAAAAA="
+}
