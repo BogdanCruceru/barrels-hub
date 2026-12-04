@@ -222,3 +222,17 @@ jobs:
           if-no-files-found: error
           retention-days: 4
           compression-level: 0
+  qualify-review:
+    name: Isolated catalog and verifier qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/consolidated-ci-qualification' && github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the review subject, producers, archive and empty catalogs
+        env:
+          REVIEW_SUBJECT: ${{ inputs.candidate_sha }}
+        run: node --test tools/devtest-web-evidence/catalog-workflow.test.mjs tools/devtest-web-evidence/qualification.test.mjs
