@@ -94,7 +94,17 @@ export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: St
 
 /** One-time project-token entry; the dashboard never receives the value. */
 export function requestWindowsDevtestProjectToken(signal?: AbortSignal, start: Start = defaultStart, client: boolean|'commercial' = false): Promise<string> {
-  return requestDialog(client==='commercial' ? projectScript.replaceAll("Development/Test","Report & Track Commercial").replaceAll("DevTest","Commercial") : client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
+  return requestWindowsMaskedCredential(client==='commercial' ? projectScript.replaceAll("Development/Test","Report & Track Commercial").replaceAll("DevTest","Commercial") : client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, signal, start);
+}
+
+export function requestWindowsDevtestDriveGrant(signal?: AbortSignal, start: Start = defaultStart): Promise<string> {
+  const script = projectScript.replace("Conectare Railway Development/Test", "Google Drive Recovery Development/Test")
+    .replace("Credențială de proiect Development/Test", "Configurație OAuth Drive autorizată (JSON compact)");
+  return requestWindowsMaskedCredential(script, signal, start);
+}
+
+function requestWindowsMaskedCredential(script: string, signal?: AbortSignal, start: Start = defaultStart) {
+  return requestDialog(script, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
     const item = parsed as Record<string, unknown>, credential = item.credential;
     if (Object.keys(item).join(",") !== "credential" || typeof credential !== "string" || credential.length < 1 || credential.length > 8192 || !/^[\x21-\x7e]+$/.test(credential)) return;

@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createDriveCopy } = require("./drive-copy.cjs");
+const { createDriveCopy, createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
 const { readDriveCopy } = require("./archive.cjs");
 const { fileProof } = require("./local-files.cjs");
 
@@ -274,4 +274,47 @@ for (const migration of [false, true]) test(
   assert.deepEqual(webCalls, migration
     ? ["MIGRATE", "WEB", "WEB_ROLLBACK", "RESTORE_SCHEMA", "API_ROLLBACK"]
     : ["WEB", "WEB_ROLLBACK", "API_ROLLBACK"]);
+});
+
+test("uses a saved Drive grant after process recreation and refreshes only on provider expiry", async () => {
+  const grant = { folderId, clientId:"synthetic.apps.googleusercontent.com", clientSecret:"synthetic-client-secret",
+    refreshToken:"synthetic-refresh-token" };
+  let saved, now = 1000, refreshes = 0, allow = true, scope = "https://www.googleapis.com/auth/drive.file";
+  const vault = { load: async () => saved, save: async value => { saved = value; }, withLock: async action => action() };
+  const request = async (target, options) => {
+    const url = new URL(target);
+    assert.equal(options.redirect, "error");
+    if (url.origin === "https://oauth2.googleapis.com") {
+      assert.equal(url.pathname, "/token");
+      assert.equal(options.body.get("grant_type"), "refresh_token");
+      assert.equal(options.body.get("refresh_token"), grant.refreshToken);
+      refreshes++;
+      return Response.json({ access_token: "fixture-" + refreshes, expires_in: 30, token_type: "Bearer", scope });
+    }
+    assert.equal(url.origin, "https://www.googleapis.com");
+    assert.equal(options.headers.authorization, "Bearer fixture-" + refreshes);
+    if (url.pathname.endsWith("/permissions")) return Response.json({ permissions: [{ type: "user", role: "owner" }] });
+    return Response.json({ id: folderId, name: "Report & Track Development Test Backups", trashed: false,
+      mimeType: "application/vnd.google-apps.folder", capabilities: { canAddChildren: allow } });
+  };
+  const options = { vault, request, now: () => now };
+  await assert.rejects(() => createSavedDevtestDriveCopy(options), /LAB_DRIVE_GRANT_REQUIRED/);
+  assert.equal(refreshes, 0);
+  const first = await createSavedDevtestDriveCopy({ ...options, grantInput: JSON.stringify(grant) });
+  await Promise.all([first.checkFolder(), first.checkFolder()]);
+  assert.equal(refreshes, 1);
+  const restarted = await createSavedDevtestDriveCopy(options);
+  await restarted.checkFolder();
+  assert.equal(refreshes, 2);
+  now += 30_000;
+  await restarted.checkFolder();
+  assert.equal(refreshes, 3);
+
+  allow = false;
+  const previous = saved, replacement = { ...grant, clientSecret: "replacement" };
+  await assert.rejects(() => createSavedDevtestDriveCopy({ ...options, grantInput: JSON.stringify(replacement) }), /LAB_DRIVE_FOLDER_UNVERIFIED/);
+  assert.equal(saved, previous);
+  scope = "https://www.googleapis.com/auth/drive";
+  const broad = await createSavedDevtestDriveCopy(options);
+  await assert.rejects(() => broad.checkFolder(), /LAB_DRIVE_GRANT_UNAVAILABLE/);
 });

@@ -5,6 +5,7 @@ import { apiDigest, apiUuid } from "./api-release-profile";
 import { catalogApiRelease, type CatalogApiRelease } from "./catalog-api-release";
 import { releaseDigest, type Revision } from "./release-manifest";
 import { schemaMatches } from "./release-operational-evidence";
+import { collectDevtestApiLifecycle } from "./api-railway-observation";
 
 type Phase = Readonly<{
   operationId: string; claimId: string; step: CatalogStep; targetId: string; manifestDigest: string;
@@ -32,6 +33,23 @@ export type CatalogReleaseTransport = Readonly<{
 export class CatalogReleaseCoordinator {
   private readonly api: ApiExecutionCoordinator;
   private readonly offer: CatalogApiRelease;
+
+  /** The operational reader cannot submit, create a claim, or open the journal. */
+  static async reviewDevtest(offer: CatalogApiRelease, acquireExisting: () => Promise<string>) {
+    const binding = catalogApiRelease(offer.manifest);
+    if (binding?.targetId !== "development-test" || binding.manifestDigest !== offer.manifestDigest)
+      throw Error("CATALOG_CHANGED");
+    const observed = await acquireExisting().then(collectDevtestApiLifecycle).catch(() => null);
+    const stops = ["API_OPERATIONAL_TRANSPORT_REQUIRED", "API_COMPATIBILITY_REQUIRED", "API_WRITER_FENCE_UNVERIFIED",
+      "API_OPERATIONAL_RECOVERY_REQUIRED", ...(binding.protectedMigration ? ["API_MIGRATION_TRANSPORT_REQUIRED"] : [])];
+    if (!observed || observed.api.sha !== binding.baseline || observed.web.sha !== binding.web)
+      stops.push("API_BASELINE_UNVERIFIED");
+    if (observed && (!observed.stagedEmpty || !observed.singleReplica ||
+        !Object.values(observed.saved).every(Boolean) || !Object.values(observed.running).every(Boolean)))
+      stops.push("API_NATIVE_CONFIGURATION_REQUIRED");
+    if (observed && !observed.rollbackAvailable) stops.push("API_ROLLBACK_REQUIRED");
+    return { observed, stops, ready: false as const, authorizedToDeploy: false as const };
+  }
 
   constructor(private readonly journal: ApiReleaseJournal, runtime: ApiRuntime, offer: CatalogApiRelease,
     private readonly transport: CatalogReleaseTransport, private readonly recovery: CatalogReleaseTransport,

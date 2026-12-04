@@ -15,14 +15,15 @@ export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["r
   };
 
   return {
-    async list(targetId: string = catalogTarget): Promise<OperationalCatalogOffer[] | null> {
+    async list(targetId: string = catalogTarget, includeDevtestApi = false): Promise<OperationalCatalogOffer[] | null> {
       const current = await snapshot(targetId);
-    if (!current) return null;
-      return [...current.entries.values()].filter((manifest): manifest is ReleaseManifest =>
-        !!manifest && manifest.targetId === targetId && !!catalogSourceForTarget(targetId, manifest.ref) &&
-        webManifest(manifest, manifest.ref) &&
-        /^github-actions-[1-9][0-9]{0,15}$/.test(manifest.evidenceRefs.compatibility ?? "")).map(manifest =>
-        ({ revision: current.revision, digest: releaseDigest(manifest), manifest }));
+      if (!current) return null;
+      return [...current.entries.values()].filter((manifest): manifest is ReleaseManifest => {
+        if (!manifest || manifest.targetId !== targetId) return false;
+        if (includeDevtestApi && targetId === "development-test" && catalogApiRelease(manifest)) return true;
+        return !!catalogSourceForTarget(targetId, manifest.ref) && webManifest(manifest, manifest.ref) &&
+          /^github-actions-[1-9][0-9]{0,15}$/.test(manifest.evidenceRefs.compatibility ?? "");
+      }).map(manifest => ({ revision: current.revision, digest: releaseDigest(manifest), manifest }));
     },
     async prepareApi(targetId: string, offerId: string) {
       const current = await snapshot(targetId);

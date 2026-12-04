@@ -23,6 +23,16 @@ function readStdin(limit) {
 }
 
 async function main([command, ...args]) {
+  if (args.length === 0 && (command === "drive-connect-devtest" || command === "drive-check-devtest")) {
+    const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
+    const { createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
+    const vault = createWindowsDevtestDriveRecoveryVault();
+    if (command === "drive-connect-devtest") {
+      const { requestWindowsDevtestDriveGrant } = releaseModule("windows-devtest-prompt");
+      await createSavedDevtestDriveCopy({ vault, grantInput: await requestWindowsDevtestDriveGrant() });
+    } else await (await createSavedDevtestDriveCopy({ vault })).checkFolder();
+    return report("PASS", [{ id: "drive-folder-access", status: "PASS" }]);
+  }
   if (command === "prepare" && args.length === 0)
     return report("PASS", [{ id: "prepare", status: "PASS", proof: await R.prepare() }]);
   if (command === "seed" && args.length === 1 && ["22", "23"].includes(args[0]))

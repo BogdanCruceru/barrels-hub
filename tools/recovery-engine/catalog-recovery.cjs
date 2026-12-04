@@ -3,6 +3,7 @@
 const { run } = require("./engine.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
 const { canonical, check } = require("./local-files.cjs");
+const { createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
 
 /** Bridges a claimed catalog phase to the existing protected Recovery Engine. */
 function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody }) {
@@ -12,6 +13,12 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
   const manifestDigest = releaseDigest(approved);
   const profile = profileFor(approved.targetId);
   const evidence = new WeakSet();
+  async function recoveryDrive() {
+    if (drive) return drive;
+    check(approved.targetId === "development-test", "LAB_DRIVE_GRANT_REQUIRED");
+    const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
+    return createSavedDevtestDriveCopy({ vault: createWindowsDevtestDriveRecoveryVault() });
+  }
   async function recover(phase, verifyOnly) {
     check(phase?.step === "RECOVERY" && phase.targetId === profile.id && phase.manifestDigest === manifestDigest &&
       canonical(phase.revision) === canonical(approved.baseline) && /^[a-f0-9]{64}$/.test(phase.configurationHash) &&
@@ -20,7 +27,7 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
     const configuration = () => inspectConfiguration(profile.id);
     const report = await run({ id, profile: profile.id, version: approved.baseline.schema.version,
       purpose: "protected", releaseDigest: manifestDigest }, await custody(profile.id), null, approved,
-    { drive, verifyOnly, inspectConfiguration: configuration, configurationHash: phase.configurationHash });
+    { drive: await recoveryDrive(), verifyOnly, inspectConfiguration: configuration, configurationHash: phase.configurationHash });
     check(report.status === "PASS" && report.mode === "SYNTHETIC_RECOVERY_LAB" &&
         report.configurationHash === phase.configurationHash && report.restore?.isolation === "DOCKER_INTERNAL" &&
         report.restore.driveIndependentDownload === "VERIFIED" && report.restore.privateStorage === true &&

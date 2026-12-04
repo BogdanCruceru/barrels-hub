@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { fixedHttps } from './railway-exact-sha-http';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, nativeProcess, matchesCommercialPendingRetirement, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, apiSha, consoleProcess, nativeProcess, matchesCommercialPendingRetirement, type ApiBaseline } from './api-release-profile';
 import type { ApiOperation } from './api-release-journal';
 
 const target = approvedWebOnlyTarget(profile.targetId)!;
@@ -25,6 +25,13 @@ const observationQuery = `query ApiReleaseObservation($projectId:String!,$enviro
 
 /** Existing TLS/project-token boundary; values stay private to this collector. */
 export async function apiRailwayRequest(credentials: () => Promise<string>, query: string, variables: Record<string, unknown>, revalidate?:()=>boolean) {
+  return await scopedApiRailwayRequest(target, credentials, query, variables, revalidate);
+}
+
+async function scopedApiRailwayRequest(
+  fixed: typeof target, credentials: () => Promise<string>, query: string,
+  variables: Record<string, unknown>, revalidate?: () => boolean,
+) {
   let token = '';
   const request = (q: string, v: Record<string, unknown>) => ({ url: 'https://backboard.railway.com/graphql/v2', method: 'POST' as const,
     contentType: 'application/json' as const, body: JSON.stringify({ query: q, variables: v }) });
@@ -34,7 +41,7 @@ export async function apiRailwayRequest(credentials: () => Promise<string>, quer
     const identity = await fixedHttps(request('query { projectToken { projectId environmentId } }', {}), token, undefined, 'project');
     if (identity.kind !== 'response' || identity.status !== 200) throw Error('API_PROJECT_IDENTITY_UNVERIFIED');
     const identityBody = JSON.parse(identity.body);
-    if (identityBody.errors || identityBody.data?.projectToken?.projectId !== target.projectId || identityBody.data?.projectToken?.environmentId !== target.environmentId)
+    if (identityBody.errors || identityBody.data?.projectToken?.projectId !== fixed.projectId || identityBody.data?.projectToken?.environmentId !== fixed.environmentId)
       throw Error('API_PROJECT_IDENTITY_UNVERIFIED');
     if(revalidate&&!revalidate())throw Error('API_AUTHORIZATION_EXPIRED');
     const reply = await fixedHttps(request(query, variables), token, undefined, 'project');
@@ -43,6 +50,68 @@ export async function apiRailwayRequest(credentials: () => Promise<string>, quer
     return body.data;
   } catch { throw Error('API_PROVIDER_UNCERTAIN'); } finally { token = ''; }
 }
+const devtest = approvedWebOnlyTarget("development-test")!;
+const nativeReadinessPath = "/api/v1/health/ready";
+const nativeNodeCommand = "node apps/api/dist/main.js";
+
+/** Provider read only. The saved API settings do not attest the running process or the writer fence. */
+export async function collectDevtestApiLifecycle(credential: string) {
+  const query = `query DevTestNativeLifecycle($environmentId:String!,$api:String!,$web:String!){
+    environment(id:$environmentId){id projectId}
+    environmentStagedChanges(environmentId:$environmentId){id environmentId status variablesRedacted patch(decryptVariables:false)}
+    api:serviceInstance(serviceId:$api,environmentId:$environmentId){
+      serviceId environmentId builder startCommand healthcheckPath healthcheckTimeout drainingSeconds overlapSeconds numReplicas
+      activeDeployments{id projectId environmentId serviceId status deploymentStopped meta canRollback canRedeploy instances{id status}}
+    }
+    web:serviceInstance(serviceId:$web,environmentId:$environmentId){
+      serviceId environmentId activeDeployments{id projectId environmentId serviceId status meta}
+    }
+  }`;
+  const input = { environmentId: devtest.environmentId, api: devtest.apiServiceId, web: devtest.webServiceId };
+  const data = await scopedApiRailwayRequest(devtest, async () => credential, query, input);
+  return inspectDevtestApiLifecycle(data);
+}
+
+export function inspectDevtestApiLifecycle(data: any) {
+  const matches = (entry: any, serviceId: string) => entry?.serviceId === serviceId && entry.environmentId === devtest.environmentId;
+  const active = (service: any, serviceId: string) => {
+    if (!matches(service, serviceId) || !Array.isArray(service.activeDeployments) || service.activeDeployments.length !== 1) return null;
+    const [item] = service.activeDeployments;
+    return matches(item, serviceId) && item.projectId === devtest.projectId && item.status === "SUCCESS" &&
+      apiUuid(item.id) && apiSha(item.meta?.commitHash) ? item : null;
+  };
+  if (data.environment?.id !== devtest.environmentId || data.environment.projectId !== devtest.projectId) return null;
+  const api = active(data.api, devtest.apiServiceId), web = active(data.web, devtest.webServiceId);
+  if (!api || !web || api.id === web.id || api.deploymentStopped !== false ||
+      api.instances?.length !== 1 || !apiUuid(api.instances[0].id) || api.instances[0].status !== "RUNNING") return null;
+  const staged = data.environmentStagedChanges;
+  const stagedEmpty = staged === null || (staged?.environmentId === devtest.environmentId && staged.status === "STAGED" &&
+    staged.variablesRedacted === false && object(staged.patch) && Object.keys(staged.patch).length === 0);
+  const profile = (builder: unknown, deploy: any) => ({
+    railpack: builder === "RAILPACK", directNode: deploy?.startCommand === nativeNodeCommand,
+    readiness: deploy?.healthcheckPath === nativeReadinessPath && deploy.healthcheckTimeout === 300,
+    drain60: deploy?.drainingSeconds === 60, zeroOverlap: deploy?.overlapSeconds === 0,
+  });
+  const knownInteger = (value: unknown) => Number.isSafeInteger(value) ? Number(value) : null;
+  const lifecycleValues = (builder: unknown, deploy: any) => ({
+    builder: typeof builder === "string" && /^[A-Z0-9_]{1,24}$/.test(builder) ? builder : null,
+    start: deploy?.startCommand === nativeNodeCommand ? "NODE_DIRECT" :
+      typeof deploy?.startCommand === "string" && /^(pnpm|npm|yarn)( |$)/.test(deploy.startCommand) ? "PACKAGE_SCRIPT" : null,
+    health: deploy?.healthcheckPath === nativeReadinessPath ? "READINESS" :
+      deploy?.healthcheckPath === "/api/v1/health/live" ? "LIVENESS" : null,
+    healthcheckTimeout: knownInteger(deploy?.healthcheckTimeout),
+    drainingSeconds: knownInteger(deploy?.drainingSeconds), overlapSeconds: knownInteger(deploy?.overlapSeconds),
+  });
+  const manifest = api.meta.serviceManifest;
+  return {
+    api: { id: api.id, sha: api.meta.commitHash }, web: { id: web.id, sha: web.meta.commitHash },
+    stagedEmpty, singleReplica: data.api.numReplicas === 1, rollbackAvailable: api.canRollback === true && api.canRedeploy === true,
+    saved: profile(data.api.builder, data.api), running: profile(manifest?.build?.builder, manifest?.deploy),
+    lifecycle: { configuredReplicas: knownInteger(data.api.numReplicas),
+      saved: lifecycleValues(data.api.builder, data.api), running: lifecycleValues(manifest?.build?.builder, manifest?.deploy) },
+  };
+}
+
 export async function readApiRailway(credentials: () => Promise<string>, oldId?: string) {
   const data = await apiRailwayRequest(credentials, observationQuery, { projectId: target.projectId, environmentId: target.environmentId,
     api: target.apiServiceId, web: target.webServiceId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.apiServiceId } });

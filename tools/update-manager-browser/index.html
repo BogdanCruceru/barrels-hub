@@ -1679,6 +1679,12 @@
       for(;;){
         review=await oneRequest(preflightUrl);
         if(n!==generation||localEnded)return;
+        if(review?.scope==='CATALOG_API_REVIEW'&&catalogChoice&&id==='development-test'&&sameTarget(review.target,expected)&&sha(review.candidateSha)&&review.ready===false&&review.authorizedToDeploy===false&&Array.isArray(review.stops)){
+          progressObserved();pauseProgress();
+          const labels={API_OPERATIONAL_TRANSPORT_REQUIRED:'Executorul API + Web necesită calificare operațională.',API_COMPATIBILITY_REQUIRED:'Lipsește dovada CI pentru perechile API/Web.',API_WRITER_FENCE_UNVERIFIED:'Oprirea scriitorilor nu este verificată.',API_OPERATIONAL_RECOVERY_REQUIRED:'Backupul și restaurarea nu sunt calificate pentru această ofertă.',API_MIGRATION_TRANSPORT_REQUIRED:'Execuția migrării necesită calificare.',API_BASELINE_UNVERIFIED:'Deploymenturile active nu confirmă baseline-ul aprobat.',API_NATIVE_CONFIGURATION_REQUIRED:'Configurația Railway salvată și cea activă trebuie să confirme readiness, drain și overlap.',API_ROLLBACK_REQUIRED:'Calea de revenire API nu este verificată.'};
+          oneMessage(review.stops.map(code=>labels[code]).filter(Boolean).join(' '));
+          return;
+        }
         if(!review||!sameTarget(review.target,expected)||!sha(review.candidateSha)||review.api!=='UNCHANGED'||review.authorizedToDeploy!==false||!Array.isArray(review.stops))throw Error('UNKNOWN');
         progressObserved();
         if(uuid(review.reconcileId)){context.candidate=review.candidateSha;context.operationId=review.reconcileId;context.projectWeb=review.durableConfirmation===true;context.simulated=review.executionMode==='OFFLINE_TEST_FAKE';return showReconcile(context,'RECONCILIATION_REQUIRED — există o operație anterioară de verificat.');}

@@ -23,6 +23,7 @@ import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collec
 import { isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations, readDefaultApiPendingOperations } from "./devtest-approval-store";
 import { ApiReleaseController } from './api-release-controller';
+import { CatalogReleaseCoordinator } from './catalog-release-coordinator';
 import { API_NATIVE_DESKTOP_SESSION_MS } from './api-maintenance-timing';
 import type { ApiRuntime } from './api-maintenance-runtime';
 import type { readApiReleaseOperations } from './api-release-journal';
@@ -564,7 +565,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (catalogIntegration && catalogList && req.method === "GET") {
       const owner = session, targetId = catalogList[1] ?? catalogTarget;
       try {
-        const offers = await catalogIntegration.list(targetId);
+        const offers = await catalogIntegration.list(targetId, targetId === "development-test" && !!devtestWeb);
         if (!offers || session !== owner || !processSession && Date.now() >= owner.expires) return send(res, 503, "EVIDENCE_UNAVAILABLE");
         const bindings = new Map(offers.map(offer => ["catalog-" + randomBytes(16).toString("hex"), offer]));
         const previous = operationalOffers.get(owner) ?? new Map<string, OperationalCatalogOffer>();
@@ -573,6 +574,21 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         operationalOffers.set(owner, previous);
         return send(res, 200, JSON.stringify({ instanceId: targetId, authorizedToDeploy: false,
           offers: [...bindings].map(([id, offer]) => ({ id, title: offer.manifest.title })) }), "application/json; charset=utf-8");
+      } catch { return send(res, 503, "EVIDENCE_UNAVAILABLE"); }
+    }
+    if (catalogIntegration && catalogPreflight && reviewCredential && selectedCatalog?.manifest.targetId === "development-test" &&
+        selectedCatalog.manifest.updateClass !== "WEB_ONLY" && req.method === "GET") {
+      const owner = session, handle = catalogPreflight[1]!;
+      const current = () => session === owner && operationalOffers.get(owner)?.get(handle) === selectedCatalog;
+      try {
+        const prepared = await catalogIntegration.prepareApi("development-test", selectedCatalog.manifest.releaseId);
+        if (!prepared || prepared.revision !== selectedCatalog.revision ||
+            prepared.offer.manifestDigest !== selectedCatalog.digest) return send(res, 409, "CATALOG_CHANGED");
+        const report = await CatalogReleaseCoordinator.reviewDevtest(prepared.offer, reviewCredential.acquireExisting);
+        if (!current() || !await catalogIntegration.isCurrent(selectedCatalog) || !current())
+          return send(res, 409, "CATALOG_CHANGED");
+        return send(res, 200, JSON.stringify({ ...report, scope: "CATALOG_API_REVIEW",
+          target: approvedWebOnlyTarget("development-test"), candidateSha: prepared.offer.candidate }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "EVIDENCE_UNAVAILABLE"); }
     }
     if (reviewCredential && req.method === "GET") {

@@ -8,6 +8,8 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-ap
 import { createLocalStatusServer, type LiveOptions } from "./local-status-server";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { makeCatalogFixture } from "./release-catalog-fixtures";
+import * as lifecycle from "./api-railway-observation";
+import type { ReleaseManifest } from "./release-manifest";
 
 it.each(["commercial", "client-production"])("distinguishes an empty catalog from inaccessible or invalid data for %s", async target => {
   const blob = (offers: unknown[]) => ({
@@ -72,7 +74,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(id: "development-test" | "commercial" | "client-production", file: string) {
+async function setup(id: "development-test" | "commercial" | "client-production", file: string, extraManifest?: ReleaseManifest) {
   const target = approvedWebOnlyTarget(id)!;
   const ref = `refs/heads/candidate/web/${id}/synthetic`;
   const selection = passiveCatalogSelection;
@@ -124,7 +126,8 @@ async function setup(id: "development-test" | "commercial" | "client-production"
   const live: LiveOptions = { enabled: true, devtestProjectWeb: true, projectCredentials: devtest,
     ...(id === "development-test" ? instance : id === "commercial" ? { commercial: instance } : { client: instance }) };
   const catalog = createOperationalReleaseCatalog(async location => ({ ...location, revision: "f".repeat(40),
-    contents: JSON.stringify({ version: 1, offers: [{ id: manifest.releaseId, manifest }] }) }));
+    contents: JSON.stringify({ version: 1, offers: [{ id: manifest.releaseId, manifest },
+      ...(extraManifest ? [{ id: extraManifest.releaseId, manifest: extraManifest }] : [])] }) }));
   const password = "A".repeat(43);
   const server = createLocalStatusServer(password, "<html>Synthetic</html>", undefined, undefined, { strong: true },
     () => new DevtestApprovalStore(file, { newVersion: 5 }), () => readDevtestPendingOperations(file), undefined, live, undefined, catalog);
@@ -153,6 +156,45 @@ async function setup(id: "development-test" | "commercial" | "client-production"
   });
   return { send, server, apiId, webId, profile, selection };
 }
+
+it("exposes the approved DevTest API + Web offer for provider-backed review without opening a journal", async () => {
+  const root = mkdtempSync(join(tmpdir(), "web-catalog-"));
+  roots.push(root);
+  const file = join(root, "lab.sqlite");
+  const baseline = { apiSha: "d".repeat(40), webSha: "b".repeat(40), schema: { origin: "LEGACY" as const, version: 23 } };
+  const manifest: ReleaseManifest = {
+    version: 2, releaseId: "paired", title: "Synthetic API and Web", description: "Test provider review",
+    repository: "BogdanCruceru/barrels-hub", targetId: "development-test", ref: "refs/heads/candidate/api/development-test/lab",
+    sourceSha: "3".repeat(40), serviceRefs: { WEB: "refs/heads/candidate/web/development-test/lab" }, baseline,
+    candidate: { ...baseline, apiSha: "3".repeat(40), webSha: "4".repeat(40) }, migration: null, updateClass: "API_AND_WEB",
+    affectedServices: ["API", "WEB"], rollback: baseline, compatibilityProfile: "API_WEB_REVIEW_V1",
+    recoveryProfile: "CODE_ROLLBACK_V1", postChecks: ["API_READY", "WEB_ASSETS"],
+    evidenceRefs: { compatibility: "synthetic-compatibility", recovery: "synthetic-recovery" },
+  };
+  const server = await setup("development-test", file, manifest);
+  const settings = { railpack: true, directNode: true, readiness: true, drain60: true, zeroOverlap: true };
+  const provider = vi.spyOn(lifecycle, "collectDevtestApiLifecycle").mockResolvedValue({
+    api: { id: server.apiId, sha: baseline.apiSha }, web: { id: server.webId, sha: baseline.webSha },
+    stagedEmpty: true, singleReplica: true, rollbackAvailable: true, saved: settings, running: { ...settings, directNode: false },
+    lifecycle: { configuredReplicas: 1,
+      saved: { builder: "RAILPACK", start: "NODE_DIRECT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 },
+      running: { builder: "RAILPACK", start: "PACKAGE_SCRIPT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 } },
+  });
+  try {
+    const list = await server.send("/release-catalog-operational");
+    const id = list.data.offers.find((item: { title: string }) => item.title === manifest.title)?.id;
+    const sendsBefore = f.sends;
+    expect(id).toMatch(/^catalog-[a-f0-9]{32}$/);
+    const reviewed = await server.send("/web-only-oneclick?offer=" + id);
+    expect(reviewed.data).toMatchObject({ scope:"CATALOG_API_REVIEW", ready:false, authorizedToDeploy:false, candidateSha: manifest.sourceSha,
+      stops: expect.arrayContaining(["API_OPERATIONAL_TRANSPORT_REQUIRED", "API_NATIVE_CONFIGURATION_REQUIRED"]) });
+    expect(reviewed.data.stops).not.toContain("API_BASELINE_UNVERIFIED");
+    expect(provider).toHaveBeenCalledExactlyOnceWith("synthetic-development-test");
+    expect((await server.send("/web-only-oneclick", "POST", {"x-update-manager-review":"a".repeat(64)})).status).toBeGreaterThanOrEqual(400);
+    expect(readDevtestPendingOperations(file).operations).toEqual([]);
+    expect(f.sends).toBe(sendsBefore);
+  } finally { provider.mockRestore(); }
+});
 
 it("lists two new immutable Commercial offers without adding updater selections or accepting historical refs", async () => {
   const manifests = ["new-style-one", "new-style-two", "legacy-style"].map((id, index) => {

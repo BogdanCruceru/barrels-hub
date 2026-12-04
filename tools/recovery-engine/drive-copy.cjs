@@ -7,6 +7,9 @@ const archiveType = "application/x-7z-compressed";
 const idPattern = /^[A-Za-z0-9_-]{10,160}$/;
 const meta = "id,parents,trashed,size,sha256Checksum,headRevisionId,mimeType,capabilities(canDownload)";
 const maxJsonBytes = 64 * 1024;
+const driveScope = "https://www.googleapis.com/auth/drive.file";
+const tokenEndpoint = "https://oauth2.googleapis.com/token";
+const privateValue = value => typeof value === "string" && /^[\x21-\x7e]{1,2048}$/.test(value);
 
 async function bytes(response, limit) {
   const chunks = [];
@@ -19,8 +22,53 @@ async function bytes(response, limit) {
   return Buffer.concat(chunks, length);
 }
 
+function readGrant(value) {
+  if (!value) throw Error("LAB_DRIVE_GRANT_REQUIRED");
+  let grant;
+  try { grant = JSON.parse(value); } catch { throw Error("LAB_DRIVE_GRANT_INVALID"); }
+  check(grant && Object.keys(grant).sort().join() === "clientId,clientSecret,folderId,refreshToken" &&
+    typeof grant.folderId === "string" && idPattern.test(grant.folderId) &&
+    typeof grant.clientId === "string" && /^[a-zA-Z0-9-]{1,200}\.apps\.googleusercontent\.com$/.test(grant.clientId) &&
+    privateValue(grant.clientSecret) && privateValue(grant.refreshToken), "LAB_DRIVE_GRANT_INVALID");
+  return grant;
+}
+
+/** Refresh only against Google. Keep the provider access token in process memory until its provider expiry. */
+async function createSavedDevtestDriveCopy({ vault, request = fetch, grantInput, now = Date.now }) {
+  const grant = readGrant(grantInput ?? await vault.load());
+  let cached, inFlight;
+  const refresh = async () => {
+    try {
+      const body = new URLSearchParams({ client_id: grant.clientId, client_secret: grant.clientSecret,
+        refresh_token: grant.refreshToken, grant_type: "refresh_token" });
+      const response = await request(tokenEndpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
+        headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+      if (!response.ok) throw Error("LAB_DRIVE_GRANT_UNAVAILABLE");
+      const token = JSON.parse((await bytes(response, maxJsonBytes)).toString("utf8"));
+      // A replacement refresh token is not accepted silently. It would require persisting a new grant.
+      check(token.token_type === "Bearer" && token.scope === driveScope && token.refresh_token === undefined &&
+        privateValue(token.access_token) && Number.isSafeInteger(token.expires_in) && token.expires_in > 0 &&
+        Number.isSafeInteger(now() + token.expires_in * 1000), "LAB_DRIVE_GRANT_UNAVAILABLE");
+      cached = { token: token.access_token, expiresAt: now() + token.expires_in * 1000 };
+      return cached.token;
+    } catch { throw Error("LAB_DRIVE_GRANT_UNAVAILABLE"); }
+  };
+  const credential = () => {
+    if (cached && now() < cached.expiresAt) return Promise.resolve(cached.token);
+    inFlight ??= refresh().finally(() => { inFlight = undefined; });
+    return inFlight;
+  };
+  const drive = createDriveCopy({ folderId: grant.folderId, writeCredential: credential, readCredential: credential, request,
+    expectedFolderName: "Report & Track Development Test Backups" });
+  if (grantInput !== undefined) {
+    await drive.checkFolder();
+    await vault.withLock(() => vault.save(JSON.stringify(grant)));
+  }
+  return drive;
+}
+
 /** Separate create and download calls for an encrypted binary at a fixed Drive folder ID. */
-function createDriveCopy({ folderId, writeCredential, readCredential, request = fetch }) {
+function createDriveCopy({ folderId, writeCredential, readCredential, request = fetch, expectedFolderName }) {
   check(idPattern.test(folderId), "LAB_DRIVE_FOLDER_UNVERIFIED");
   async function send(url, credential, init = {}) {
     const token = await credential();
@@ -50,8 +98,15 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
       typeof details.headRevisionId === "string" && idPattern.test(details.headRevisionId), "LAB_DRIVE_FILE_UNVERIFIED");
     return details;
   }
+  async function checkFolder() {
+    const fields = encodeURIComponent("id,name,mimeType,trashed,capabilities(canAddChildren)");
+    const folder = await json(await send(`${api}/drive/v3/files/${folderId}?fields=${fields}&supportsAllDrives=true`, writeCredential));
+    check(folder.id === folderId && folder.trashed === false && folder.mimeType === "application/vnd.google-apps.folder" &&
+      (!expectedFolderName || folder.name === expectedFolderName) && folder.capabilities?.canAddChildren === true, "LAB_DRIVE_FOLDER_UNVERIFIED");
+    await requirePrivate(folderId, writeCredential);
+  }
   return Object.freeze({
-    folderId,
+    folderId, checkFolder,
     async reserve() {
       const { ids } = await json(await send(`${api}/drive/v3/files/generateIds?count=1&space=drive&type=files`, writeCredential));
       check(ids?.length === 1 && idPattern.test(ids[0]), "LAB_DRIVE_FILE_UNVERIFIED");
@@ -59,11 +114,7 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
     },
     async upload(fileId, operationId, archive) {
       check(idPattern.test(fileId) && /^[a-z][a-z0-9_]{2,29}$/.test(operationId), "LAB_DRIVE_FILE_UNVERIFIED");
-      const fields = encodeURIComponent("id,mimeType,trashed,capabilities(canAddChildren)");
-      const folder = await json(await send(`${api}/drive/v3/files/${folderId}?fields=${fields}&supportsAllDrives=true`, writeCredential));
-      check(folder.id === folderId && folder.trashed === false && folder.mimeType === "application/vnd.google-apps.folder" &&
-        folder.capabilities?.canAddChildren === true, "LAB_DRIVE_FOLDER_UNVERIFIED");
-      await requirePrivate(folderId, writeCredential);
+      await checkFolder();
       const headers = { "content-type": "application/json", "x-upload-content-type": archiveType, "x-upload-content-length": String(archive.length) };
       const init = await send(`${api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id`, writeCredential, {
         method: "POST", headers, body: JSON.stringify({ id: fileId, name: operationId + ".7z", mimeType: archiveType, parents: [folderId] }),
@@ -94,4 +145,4 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
   });
 }
 
-module.exports = { createDriveCopy };
+module.exports = { createDriveCopy, createSavedDevtestDriveCopy };

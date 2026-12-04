@@ -1,7 +1,7 @@
 import { X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { describe, expect, it } from 'vitest';
-import { inspectApiConfiguration, inspectApiDrain, apiEnvironmentStable } from './api-railway-observation';
+import { inspectApiConfiguration, inspectApiDrain, apiEnvironmentStable, inspectDevtestApiLifecycle } from './api-railway-observation';
 import { COMMERCIAL_API_BEGIN as p, COMMERCIAL_PENDING_RETIREMENT as target } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { matchesApiSourceComparison } from './github-candidate';
@@ -86,4 +86,33 @@ describe('API Railway evidence parsing — provider fixtures only',()=>{
   expect(apiEnvironmentStable({...data,environmentStagedChanges:{services:{changed:{startCommand:'other'}}}})).toBe(false);
   expect(apiEnvironmentStable({...data,deployments:{edges:[{node:{id,status:'QUEUED',environmentId:t.environmentId,serviceId:t.apiServiceId}}],pageInfo:{hasNextPage:false}}})).toBe(false);
  });
+});
+
+it("keeps saved DevTest settings distinct from the running deployment and rejects a different provider identity", () => {
+  const fixed = approvedWebOnlyTarget("development-test")!;
+  const scope = { projectId: fixed.projectId, environmentId: fixed.environmentId };
+  const apiScope = { ...scope, serviceId: fixed.apiServiceId };
+  const webScope = { ...scope, serviceId: fixed.webServiceId };
+  const native = { startCommand: "node apps/api/dist/main.js", healthcheckPath: "/api/v1/health/ready",
+    healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 };
+  const fixture = {
+    environment: { id: fixed.environmentId, projectId: fixed.projectId },
+    environmentStagedChanges: null,
+    api: { ...apiScope, ...native, builder: "RAILPACK", numReplicas: 1, activeDeployments: [{ ...apiScope,
+      id: deployed, status: "SUCCESS", deploymentStopped: false, instances: [{ id: instance, status: "RUNNING" }],
+      canRollback: true, canRedeploy: true, meta: { commitHash: "a".repeat(40),
+        serviceManifest: { build: { builder: "RAILPACK" }, deploy: { ...native, startCommand: "pnpm start", overlapSeconds: null } } },
+    }] },
+    web: { ...webScope, activeDeployments: [{ ...webScope, id, status: "SUCCESS", meta: { commitHash: "b".repeat(40) } }] },
+  };
+  expect(inspectDevtestApiLifecycle(fixture)).toMatchObject({
+    stagedEmpty: true, singleReplica: true, rollbackAvailable: true,
+    saved: { directNode: true, zeroOverlap: true }, running: { directNode: false, zeroOverlap: false },
+  });
+  expect(inspectDevtestApiLifecycle({ ...fixture, environmentStagedChanges: undefined })).toMatchObject({ stagedEmpty: false });
+  expect(inspectDevtestApiLifecycle({ ...fixture, environmentStagedChanges: {
+    environmentId: fixed.environmentId, status: "STAGED", variablesRedacted: false, patch: { startCommand: null },
+  } })).toMatchObject({ stagedEmpty: false });
+  fixture.api.activeDeployments[0]!.environmentId = "foreign";
+  expect(inspectDevtestApiLifecycle(fixture)).toBeNull();
 });
