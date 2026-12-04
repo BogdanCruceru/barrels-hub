@@ -1,5 +1,5 @@
 name: DevTest Web compatibility
-run-name: 'DevTest Web compatibility: ${{ inputs.candidate_sha }}'
+run-name: "${{ inputs.catalog_target == 'commercial' && 'Commercial' || inputs.catalog_target == 'client-production' && 'Client Production' || 'DevTest' }} Web compatibility: ${{ inputs.candidate_sha }}"
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +12,15 @@ on:
         required: false
         default: false
         type: boolean
+      catalog_target:
+        description: Instance for Web/API compatibility
+        required: false
+        default: development-test
+        type: choice
+        options:
+          - development-test
+          - commercial
+          - client-production
 permissions:
   contents: read
 concurrency:
@@ -24,14 +33,29 @@ jobs:
     timeout-minutes: 25
     if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch'
     env:
-      APPROVED_VERIFIER_SHA: ${{ inputs.css_pilot && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
+      CATALOG_TARGET: ${{ inputs.catalog_target || 'development-test' }}
+      APPROVED_VERIFIER_SHA: ${{ inputs.catalog_target == 'commercial' && vars.COMMERCIAL_WEB_VERIFIER_SHA || inputs.catalog_target == 'client-production' && vars.CLIENT_PRODUCTION_WEB_VERIFIER_SHA || inputs.css_pilot && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
+      APPROVED_API_SHA: ${{ inputs.catalog_target == 'commercial' && vars.COMMERCIAL_WEB_API_SHA || inputs.catalog_target == 'client-production' && vars.CLIENT_PRODUCTION_WEB_API_SHA || vars.DEVTEST_API_SHA }}
+      CANDIDATE_REF: ${{ inputs.catalog_target == 'commercial' && 'refs/heads/candidate/commercial-web-ios-1b91a58' || inputs.catalog_target == 'client-production' && 'refs/heads/candidate/client-web-ios-2bdd6989' || inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
     steps:
       - name: Check nonsecret approved revisions
         env:
-          API_SHA: ${{ vars.DEVTEST_API_SHA }}
+          API_SHA: ${{ env.APPROVED_API_SHA }}
+          COMMERCIAL_API_SHA: ${{ vars.COMMERCIAL_WEB_API_SHA }}
+          COMMERCIAL_VERIFIER_SHA: ${{ vars.COMMERCIAL_WEB_VERIFIER_SHA }}
+          CLIENT_API_SHA: ${{ vars.CLIENT_PRODUCTION_WEB_API_SHA }}
+          CLIENT_VERIFIER_SHA: ${{ vars.CLIENT_PRODUCTION_WEB_VERIFIER_SHA }}
+          CSS_PILOT: ${{ inputs.css_pilot }}
           VERIFIER_SHA: ${{ env.APPROVED_VERIFIER_SHA }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
+          set -euo pipefail
+          case "$CATALOG_TARGET" in
+            development-test) ;;
+            commercial) [[ "$CSS_PILOT" == false && -n "$COMMERCIAL_API_SHA" && -n "$COMMERCIAL_VERIFIER_SHA" ]] ;;
+            client-production) [[ "$CSS_PILOT" == false && -n "$CLIENT_API_SHA" && -n "$CLIENT_VERIFIER_SHA" ]] ;;
+            *) exit 1 ;;
+          esac
           [[ "$API_SHA" =~ ^[a-f0-9]{40}$ && "$VERIFIER_SHA" =~ ^[a-f0-9]{40}$ && "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -42,14 +66,14 @@ jobs:
           lfs: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
+          ref: ${{ env.CANDIDATE_REF }}
           path: candidate
           persist-credentials: false
           submodules: false
           lfs: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ vars.DEVTEST_API_SHA }}
+          ref: ${{ env.APPROVED_API_SHA }}
           path: api
           persist-credentials: false
           submodules: false
@@ -64,6 +88,7 @@ jobs:
       - name: Validate verifier bundle
         env:
           CSS_PILOT: ${{ inputs.css_pilot }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -78,21 +103,49 @@ jobs:
             "tools/devtest-web-evidence/run.mjs": "3392cf7bf85f12a56951b230b880b020ac9008448cd46b36ff966cb7fcbd307b",
             "tools/devtest-web-evidence/sandbox.sh": "ba0becaa85bbe20019b55ac2a05e8ba2e33fcbe43c55f6cb726f0b8a58b6cbd8"
           };
-          for (const [path, expected] of Object.entries(cssPilot ? {...files, ...v23Files} : files)) {
-            if (createHash('sha256').update(readFileSync('verifier/' + path)).digest('hex') !== expected) throw Error('UNAPPROVED_VERIFIER_BUNDLE');
-          }
-          const trees = cssPilot
+          const hash = data => createHash('sha256').update(data).digest('hex');
+          const workflow = '.github/workflows/devtest-web-compatibility.yml';
+          const treeNames = ['apps/web', 'packages/contracts'];
+          let approvedFiles = cssPilot ? {...files, ...v23Files} : files;
+          let trees = cssPilot
             ? {'apps/web':'d254197437cdd7aa1b5b18c63e25edb6e278f9d5','packages/contracts':'b06c90545a68c2286a0927a478636867ab0e3bcc'}
             : {'apps/web':'bb296bfe1dfa378cc159c477e62e9c2c25b7f607','packages/contracts':'e17b1f3fd2605566119122c0a3aed7a1260973b5'};
+          if (process.env.CATALOG_TARGET !== 'development-test') {
+            const repo = 'repos/BogdanCruceru/barrels-hub';
+            const branch = 'codex/devtest-web-verifier-policy';
+            const read = suffix => JSON.parse(execFileSync('gh', ['api', repo + suffix], {encoding:'utf8', stdio:['ignore','pipe','pipe']}));
+            const getBranch = () => read('/branches/' + encodeURIComponent(branch));
+            const identity = read('');
+            const head = getBranch();
+            const rules = read('/rules/branches/' + encodeURIComponent(branch));
+            if (identity.id !== 1332089315 || identity.full_name !== 'BogdanCruceru/barrels-hub' ||
+              head.name !== branch || head.protected !== true || !/^[a-f0-9]{40}$/.test(head.commit?.sha) ||
+              !Array.isArray(rules) || !['update','non_fast_forward','deletion'].every(type => rules.some(rule => rule.type === type))) throw Error('UNAPPROVED_POLICY_SOURCE');
+            const receipt = read('/contents/devtest-web-evidence/policy.json?ref=' + head.commit.sha);
+            if (receipt.type !== 'file' || receipt.path !== 'devtest-web-evidence/policy.json' ||
+              receipt.encoding !== 'base64' || receipt.size < 1 || receipt.size > 131072) throw Error('UNAPPROVED_POLICY_SOURCE');
+            const policy = JSON.parse(Buffer.from(receipt.content, 'base64').toString('utf8'));
+            const profiles = policy.profiles?.filter(item => item.candidateRef === process.env.CANDIDATE_REF &&
+              item.workflowSha256 === hash(readFileSync('workflow/' + workflow)));
+            if (policy.schemaVersion !== 1 || profiles?.length !== 1 ||
+              !Object.keys({...files, ...v23Files}).every(path => Object.hasOwn(profiles[0].files, path)) ||
+              !treeNames.every(path => Object.hasOwn(profiles[0].trees, path)) ||
+              getBranch().commit?.sha !== head.commit.sha) throw Error('UNAPPROVED_VERIFIER_PROFILE');
+            ({files: approvedFiles, trees} = profiles[0]);
+          }
+          const safe = path => /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(path) && !path.split('/').some(part => part === '.' || part === '..');
+          for (const [path, expected] of Object.entries(approvedFiles)) {
+            if (!safe(path) || hash(readFileSync('verifier/' + path)) !== expected) throw Error('UNAPPROVED_VERIFIER_BUNDLE');
+          }
           for (const [path, expected] of Object.entries(trees)) {
-            if (execFileSync('git', ['-C','verifier','rev-parse','HEAD:' + path], {encoding:'utf8'}).trim() !== expected) throw Error('UNAPPROVED_VERIFIER_TREE');
+            if (!safe(path) || execFileSync('git', ['-C','verifier','rev-parse','HEAD:' + path], {encoding:'utf8'}).trim() !== expected) throw Error('UNAPPROVED_VERIFIER_TREE');
           }
           NODE
       - name: Run isolated compatibility checks
         env:
           EXPECTED_WEB_SHA: ${{ inputs.candidate_sha }}
-          EXPECTED_CANDIDATE_REF: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
-          EXPECTED_API_SHA: ${{ vars.DEVTEST_API_SHA }}
+          EXPECTED_CANDIDATE_REF: ${{ env.CANDIDATE_REF }}
+          EXPECTED_API_SHA: ${{ env.APPROVED_API_SHA }}
           EXPECTED_VERIFIER_SHA: ${{ env.APPROVED_VERIFIER_SHA }}
         run: node verifier/tools/devtest-web-evidence/run.mjs
       - name: Publish trusted report

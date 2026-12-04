@@ -17,7 +17,11 @@ export function isolatedFailurePhase(error) {
 
 export function approvedCandidateRef(policy, env) {
   const ref = env.EXPECTED_CANDIDATE_REF ?? policy.candidateRef;
-  if (ref !== policy.candidateRef && ref !== pilotRef) throw Error('UNAPPROVED_SOURCE');
+  const target = env.CATALOG_TARGET ?? 'development-test';
+  const allowed = target === 'development-test' ? [policy.candidateRef, pilotRef]
+    : target === 'commercial' ? ['refs/heads/candidate/commercial-web-ios-1b91a58']
+    : target === 'client-production' ? ['refs/heads/candidate/client-web-ios-2bdd6989'] : [];
+  if (!allowed.includes(ref)) throw Error('UNAPPROVED_SOURCE');
   return ref;
 }
 
