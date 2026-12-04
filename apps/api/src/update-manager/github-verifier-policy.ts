@@ -87,7 +87,7 @@ export async function readPolicyData(read: GitHubJsonReader, path: string, revis
 export async function readVerifierPolicy(read: GitHubJsonReader) {
   try {
     const repo = await read(root);
-    if (!obj(repo) || repo.id !== verifierRepositoryId || repo.full_name !== verifierRepository || repo.private !== true) return null;
+    if (!obj(repo) || repo.id !== verifierRepositoryId || repo.full_name !== verifierRepository || typeof repo.private !== 'boolean') return null;
     const revision = await protectedRevision(read);
     if (!revision) return null;
     const policy = parseVerifierPolicy(await readPolicyData(read, directory + '/policy.json', revision, 128 * 1024));

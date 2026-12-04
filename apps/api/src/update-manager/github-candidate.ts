@@ -70,7 +70,7 @@ const unknown = (instanceId: string, ref: string | null, status: "UNKNOWN" | "CO
 
 /** Provider-shaped JSON alone cannot create authenticated evidence. */
 export function assessGitHubResponses(repository: unknown, before: unknown, after: unknown, expectedRef = REF): string | null {
-  if (!obj(repository) || repository.id !== REPO_ID || repository.full_name !== REPO || repository.private !== true) return null;
+  if (!obj(repository) || repository.id !== REPO_ID || repository.full_name !== REPO || typeof repository.private !== 'boolean') return null;
   const check = (v: unknown) => obj(v) && v.ref === expectedRef && obj(v.object) && v.object.type === "commit" && sha(v.object.sha) ? v.object.sha : null;
   const first = check(before), second = check(after); return first && first === second ? first : null;
 }

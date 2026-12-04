@@ -26,8 +26,8 @@ const fake = (...answers: unknown[]) => vi.fn(async (_path: string, _limit?: num
 });
 
 describe("read-only GitHub catalog adapter", () => {
-  it("uses only the fixed private repository, metadata ref and immutable content snapshot", async () => {
-    const transport = fake(...source);
+  it.each([true, false])("uses the fixed repository, metadata ref and immutable snapshot (private=%s)", async (visibility) => {
+    const transport = fake({ ...metadata, private: visibility }, ...source.slice(1));
     const read = createGitHubCatalogReader(transport);
     expect(await read({ ...catalogLocation, path: "not-the-approved-path" } as unknown as typeof catalogLocation)).toBeNull();
     expect(transport).not.toHaveBeenCalled();
@@ -38,7 +38,7 @@ describe("read-only GitHub catalog adapter", () => {
 
   it.each([
     [0, { ...metadata, id: -1 }],
-    [0, { ...metadata, private: false }],
+    [0, { ...metadata, private: "false" }],
     [1, { ...atRef, ref: "refs/heads/main" }],
     [2, { sha: "b".repeat(40) }],
     [3, { ...rootTree, truncated: true }],

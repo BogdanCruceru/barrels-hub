@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), candidate: 'a'.repeat(40), pilot: false, profiledWorkflow: false, v23Workflow: false, correctedTree: false, payload: null as any, api: 'b'.repeat(40), ci: 'c'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, mode: '', lists: 0, branchReads: 0, archived: null as any, calls: [] as { url: string; authorization: unknown }[] }));
+const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), privateRepo: true as unknown, candidate: 'a'.repeat(40), pilot: false, profiledWorkflow: false, v23Workflow: false, correctedTree: false, payload: null as any, api: 'b'.repeat(40), ci: 'c'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, mode: '', lists: 0, branchReads: 0, archived: null as any, calls: [] as { url: string; authorization: unknown }[] }));
 vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 
@@ -51,6 +51,7 @@ function zip(report: any) {
   return Buffer.concat([l, name, data, c, name, e]);
 }
 beforeEach(() => {
+  fixture.privateRepo = true;
   fixture.pilot = false; fixture.profiledWorkflow = false; fixture.v23Workflow = false; fixture.correctedTree = false; fixture.noRun = false; fixture.corrupt = false; fixture.wrongPin = false; fixture.mode = ''; fixture.lists = 0; fixture.branchReads = 0; fixture.archived = null; fixture.calls = []; fixture.get.mockReset(); fixture.request.mockReset();
   const now = Date.now(), at = (ms: number) => new Date(now + ms).toISOString();
   const p = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: fixture.candidate, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: fixture.api, verifierSha: 'd'.repeat(40), workflowSha: fixture.ci, workflowPath: '.github/workflows/devtest-web-compatibility.yml', workflowSha256: createHash('sha256').update('reviewed bytes').digest('hex'), runId: 1, runAttempt: 1, generatedAt: at(-30000), coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
@@ -58,7 +59,11 @@ beforeEach(() => {
   fixture.bytes = zip({ payload: p, digest: createHash('sha256').update(JSON.stringify(p)).digest('hex') });
   const run = { id: 1, workflow_id: 2, path: p.workflowPath, repository: { id: 1332089315, full_name: p.repository }, head_repository: { id: 1332089315, full_name: p.repository }, head_sha: fixture.ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${fixture.candidate}`, event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, created_at: at(-125000), run_started_at: at(-120000) };
   fixture.get.mockImplementation(async (path: string) => {
-    if (path === '/repos/BogdanCruceru/barrels-hub') return { id: 1332089315, full_name: p.repository, private: true };
+    if (path === '/repos/BogdanCruceru/barrels-hub') return {
+      id: fixture.mode === 'foreign-repository' ? 1 : 1332089315,
+      full_name: fixture.mode === 'renamed-repository' ? 'Other/barrels-hub' : p.repository,
+      private: fixture.privateRepo,
+    };
     if (path.includes('/rules/branches/')) return (fixture.mode === 'policy-write-unrestricted' ? ['deletion', 'non_fast_forward'] : ['update', 'deletion', 'non_fast_forward']).map(type => ({ type }));
     if (path.includes('/branches/')) {
       fixture.branchReads++;
@@ -122,7 +127,8 @@ beforeEach(() => {
   });
 });
 describe('fixed authenticated Actions collection (isolated synthetic provider)', () => {
-  it('seals a fully validated report and never forwards the GitHub credential to storage', async () => {
+  it.each([true, false])('seals a report without forwarding the GitHub credential (private=%s)', async visibility => {
+    fixture.privateRepo = visibility;
     const proof = await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true);
     expect(proof.status).toBe('VERIFIED'); expect(isTrustedGitHubCompatibility(proof)).toBe(true); expect(isTrustedGitHubCompatibility({ ...proof })).toBe(false);
     expect(fixture.calls.map(c => !!c.authorization)).toEqual([true, false]);
@@ -130,6 +136,19 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     const paths = fixture.get.mock.calls.map(c => String(c[0]));
     expect(paths).toContain(`/repos/BogdanCruceru/barrels-hub/contents/.github/workflows/devtest-web-compatibility.yml?ref=${fixture.ci}`);
     expect(paths.filter(p => p.includes('/runs?')).every(p => p.includes('branch=codex%2Fdevtest-web-compatibility-ci&event=workflow_dispatch') && !p.includes('head_sha='))).toBe(true);
+  });
+  it.each(['foreign-repository', 'renamed-repository', 'unprotected', 'policy-write-unrestricted', 'policy-digest'])(
+    'keeps the public-repository policy fail closed for %s', async mode => {
+      fixture.privateRepo = false;
+      fixture.mode = mode;
+      expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).reason).toBe('VERIFIER_POLICY_UNAVAILABLE');
+      expect(fixture.request).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects invalid repository visibility metadata', async () => {
+    fixture.privateRepo = 'false';
+    expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).reason).toBe('VERIFIER_POLICY_UNAVAILABLE');
+    expect(fixture.request).not.toHaveBeenCalled();
   });
   it('accepts a new verifier workflow through policy alone and blocks its removal from policy', async () => {
     const read = () => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true);
@@ -189,7 +208,8 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
   it('ignores another candidate without confusing its newer CI run with this candidate', async () => { fixture.mode = 'other-candidate'; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('VERIFIED'); });
   it.each(['newer-failed', 'wrong-branch', 'rerun', 'changed-ci', 'new-run', 'unidentified-run', 'missing-title', 'unprotected', 'policy-write-unrestricted', 'policy-digest', 'policy-moved', 'revoked'])('blocks %s and never falls back or seals changed evidence', async mode => { fixture.mode = mode; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('BLOCKED'); });
   it('expires an in-flight session before sealing proof', async () => { expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => fixture.lists < 2)).status).toBe('BLOCKED'); });
-  it('exports the exact authenticated artifact once and reads it after Actions retention without downloading again', async () => {
+  it.each([true, false])('retains the authenticated artifact after Actions retention (private=%s)', async visibility => {
+    fixture.privateRepo = visibility;
     const read = () => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true);
     const before = await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true,
       legacyDevtestCandidateRef, { runId: 1, save: receipt => { fixture.archived = receipt; } });
