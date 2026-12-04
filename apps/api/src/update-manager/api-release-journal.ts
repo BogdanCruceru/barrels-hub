@@ -11,7 +11,13 @@ import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
 export type CatalogStep = 'RECOVERY' | 'MIGRATE' | 'WEB' | 'WEB_ROLLBACK' | 'RESTORE_SCHEMA' | 'API_ROLLBACK';
-export type CatalogStepReceipt = Readonly<{ step: CatalogStep; claimId: string; receiptHash: string | null; checkpointDataDigest?: string }>;
+export type CatalogStepReceipt = Readonly<{
+  step: CatalogStep; claimId: string; receiptHash: string | null;
+  checkpointDataDigest?: string; writerFenceId?: string; providerDeploymentId?: string;
+}>;
+export function catalogDeploymentStep(step: CatalogStep) {
+  return step === 'WEB' || step === 'WEB_ROLLBACK' || step === 'API_ROLLBACK';
+}
 export type ApiMutationPermit = Readonly<{ kind:'API_MUTATION_PERMIT' }>;
 const permits=new WeakMap<object,{used:boolean;id:string;step:ApiStep;journal:ApiReleaseJournal;expiresAt:number}>();
 export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,step:ApiStep,operational = false):boolean{
@@ -39,7 +45,8 @@ const tables = {
   api_release_events: "CREATE TABLE api_release_events (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), observed_at INTEGER NOT NULL, evidence_hash TEXT NOT NULL, PRIMARY KEY(attempt_id,evidence_hash))",
 };
 const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
-const catalogStepsSql = "CREATE TABLE api_catalog_steps (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), step TEXT NOT NULL CHECK(step IN ('RECOVERY','MIGRATE','WEB','WEB_ROLLBACK','RESTORE_SCHEMA','API_ROLLBACK')), claim_id TEXT NOT NULL UNIQUE, receipt_hash TEXT, checkpoint_data_digest TEXT, PRIMARY KEY(attempt_id,step))";
+const catalogStepsSql = "CREATE TABLE api_catalog_steps (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), step TEXT NOT NULL CHECK(step IN ('RECOVERY','MIGRATE','WEB','WEB_ROLLBACK','RESTORE_SCHEMA','API_ROLLBACK')), claim_id TEXT NOT NULL UNIQUE, receipt_hash TEXT, checkpoint_data_digest TEXT, writer_fence_id TEXT, provider_deployment_id TEXT UNIQUE, PRIMARY KEY(attempt_id,step))";
+const priorCatalogStepsSql = catalogStepsSql.replace(', writer_fence_id TEXT, provider_deployment_id TEXT UNIQUE', '');
 const supersessionSql="CREATE TABLE api_release_supersessions (previous_attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES api_release_operations(attempt_id), disposition TEXT NOT NULL CHECK(disposition='UNKNOWN_SUPERSEDED'), proof_json TEXT NOT NULL, approved_at INTEGER NOT NULL)";
 function supersession(db:DatabaseSync,operation:ApiOperation):ApiSupersessionProof|null{
   const table=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_release_supersessions'").get();
@@ -163,15 +170,32 @@ export class ApiReleaseJournal {
   }
   catalogSteps(id: string): CatalogStepReceipt[] {
     const operation = this.inspect(id);
-    if (!this.catalogLaboratory || (!operation?.paired && !operation?.protectedMigration) ||
-        this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_catalog_steps'").get()?.sql !== catalogStepsSql)
+    const sql = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_catalog_steps'").get()?.sql;
+    const legacy = sql === priorCatalogStepsSql;
+    if (!this.catalogLaboratory || (!operation?.paired && !operation?.protectedMigration) || (!legacy && sql !== catalogStepsSql))
       throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
-    const rows = this.db.prepare('SELECT step,claim_id,receipt_hash,checkpoint_data_digest FROM api_catalog_steps WHERE attempt_id=?').all(id);
-    if (rows.some(row => !apiUuid(row.claim_id) || (row.receipt_hash !== null && !apiDigest(row.receipt_hash)) ||
-        (row.step === 'RECOVERY' && row.receipt_hash !== null ? !apiDigest(row.checkpoint_data_digest) : row.checkpoint_data_digest !== null)))
-      throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
+    const additional = legacy ? 'NULL AS writer_fence_id, NULL AS provider_deployment_id' : 'writer_fence_id, provider_deployment_id';
+    const rows = this.db.prepare('SELECT step,claim_id,receipt_hash,checkpoint_data_digest,' + additional + ' FROM api_catalog_steps WHERE attempt_id=?').all(id);
+    for (const row of rows) {
+      const completed = row.receipt_hash !== null;
+      const checkpoint = row.step === 'RECOVERY' && completed;
+      const fencePhase = checkpoint || row.step === 'RESTORE_SCHEMA';
+      const deployment = catalogDeploymentStep(row.step as CatalogStep);
+      if (!apiUuid(row.claim_id) || (completed && !apiDigest(row.receipt_hash)) ||
+          (checkpoint ? !apiDigest(row.checkpoint_data_digest) : row.checkpoint_data_digest !== null) ||
+          (row.writer_fence_id === null ? !legacy && fencePhase && completed :
+            !fencePhase || !apiUuid(row.writer_fence_id)) ||
+          (row.provider_deployment_id === null ? !legacy && deployment && completed :
+            !deployment || !apiUuid(row.provider_deployment_id))) throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
+    }
     return rows.map(row => ({ step: row.step as CatalogStep, claimId: row.claim_id as string, receiptHash: row.receipt_hash as string | null,
-      ...(typeof row.checkpoint_data_digest === 'string' ? { checkpointDataDigest: row.checkpoint_data_digest } : {}) }));
+      ...(typeof row.checkpoint_data_digest === 'string' ? { checkpointDataDigest: row.checkpoint_data_digest } : {}),
+      ...(typeof row.writer_fence_id === 'string' ? { writerFenceId: row.writer_fence_id } : {}),
+      ...(typeof row.provider_deployment_id === 'string' ? { providerDeploymentId: row.provider_deployment_id } : {}) }));
+  }
+  supportsCatalogStepClaims(): boolean {
+    return this.catalogLaboratory &&
+      this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_catalog_steps'").get()?.sql === catalogStepsSql;
   }
   claimCatalogStep(id: string, step: CatalogStep): CatalogStepReceipt | null {
     this.db.exec('BEGIN IMMEDIATE');
@@ -180,6 +204,7 @@ export class ApiReleaseJournal {
       const rows = this.catalogSteps(id);
       const done = (kind: CatalogStep) => rows.some(row => row.step === kind && row.receiptHash);
       const existing = rows.some(row => row.step === step);
+      if (!this.supportsCatalogStepClaims()) throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
       const applied = operation?.status === 'VERIFIED_SUCCESS' && done('RECOVERY');
       const webCleared = !operation?.paired || done('WEB_ROLLBACK');
       const allowed = step === 'RECOVERY' ? operation?.status === 'PREPARED' && !operation.steps.length :
@@ -191,24 +216,59 @@ export class ApiReleaseJournal {
         applied && webCleared && (!operation?.protectedMigration || done('RESTORE_SCHEMA'));
       if (existing || !allowed) { this.db.exec('ROLLBACK'); return null; }
       const claimId = randomUUID();
-      this.db.prepare('INSERT INTO api_catalog_steps VALUES (?,?,?,NULL,NULL)').run(id, step, claimId);
+      this.db.prepare('INSERT INTO api_catalog_steps (attempt_id,step,claim_id) VALUES (?,?,?)').run(id, step, claimId);
       if (step === 'WEB_ROLLBACK' || step === 'RESTORE_SCHEMA')
         this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=?").run(id);
       this.db.exec('COMMIT');
       return { step, claimId, receiptHash: null };
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_CATALOG_STEP_BLOCKED'); }
   }
-  verifyCatalogStep(id: string, step: CatalogStep, claimId: string, receiptHash: string, checkpointDataDigest?: string): void {
+  /** Save the provider's acceptance before waiting for deployment or authenticated smoke. */
+  recordCatalogDeployment(id: string, step: CatalogStep, claimId: string, deploymentId: string): void {
+    if (!catalogDeploymentStep(step) || !apiUuid(deploymentId)) throw Error('API_CATALOG_DEPLOYMENT_UNVERIFIED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.catalogSteps(id).find(item => item.step === step && item.claimId === claimId);
+      if (!row || (row.providerDeploymentId && row.providerDeploymentId !== deploymentId) ||
+          this.catalogSteps(id).some(item => item.step !== step && item.providerDeploymentId === deploymentId))
+        throw Error('API_CATALOG_DEPLOYMENT_UNVERIFIED');
+      const operation = this.inspect(id)!;
+      if ([operation.baseline.deploymentId, operation.baseline.webDeploymentId].includes(deploymentId) ||
+          operation.steps.some(item => item.deploymentId === deploymentId))
+        throw Error('API_CATALOG_DEPLOYMENT_UNVERIFIED');
+      if (!row.providerDeploymentId) this.db.prepare(
+        'UPDATE api_catalog_steps SET provider_deployment_id=? WHERE attempt_id=? AND step=? AND claim_id=?')
+        .run(deploymentId, id, step, claimId);
+      this.db.exec('COMMIT');
+    } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_CATALOG_DEPLOYMENT_UNVERIFIED'); }
+  }
+  recordCatalogRestoreFence(id: string, claimId: string, writerFenceId: string): void {
+    if (!apiUuid(writerFenceId)) throw Error('API_CATALOG_RESTORE_FENCE_UNVERIFIED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.catalogSteps(id).find(item => item.step === 'RESTORE_SCHEMA' && item.claimId === claimId);
+      if (!row || (row.writerFenceId && row.writerFenceId !== writerFenceId)) throw Error('API_CATALOG_RESTORE_FENCE_UNVERIFIED');
+      if (!row.writerFenceId) this.db.prepare(
+        'UPDATE api_catalog_steps SET writer_fence_id=? WHERE attempt_id=? AND step=? AND claim_id=?')
+        .run(writerFenceId, id, 'RESTORE_SCHEMA', claimId);
+      this.db.exec('COMMIT');
+    } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_CATALOG_RESTORE_FENCE_UNVERIFIED'); }
+  }
+  verifyCatalogStep(id: string, step: CatalogStep, claimId: string, receiptHash: string,
+    checkpoint?: Readonly<{ dataDigest: string; writerFenceId: string }>): void {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.catalogSteps(id).find(item => item.step === step && item.claimId === claimId);
       if (!row || !apiDigest(receiptHash) ||
-          (step === 'RECOVERY' ? !apiDigest(checkpointDataDigest) : checkpointDataDigest !== undefined) ||
-          (row.receiptHash && (row.receiptHash !== receiptHash || row.checkpointDataDigest !== checkpointDataDigest)))
+          (step === 'RECOVERY' ? !apiDigest(checkpoint?.dataDigest) || !apiUuid(checkpoint?.writerFenceId) : checkpoint !== undefined) ||
+          (catalogDeploymentStep(step) && !row.providerDeploymentId) ||
+          (step === 'RESTORE_SCHEMA' && !row.writerFenceId) ||
+          (row.receiptHash && (row.receiptHash !== receiptHash || step === 'RECOVERY' &&
+            (row.checkpointDataDigest !== checkpoint?.dataDigest || row.writerFenceId !== checkpoint?.writerFenceId))))
         throw Error('API_CATALOG_RECEIPT_BLOCKED');
       if (!row.receiptHash) {
-        this.db.prepare('UPDATE api_catalog_steps SET receipt_hash=?, checkpoint_data_digest=? WHERE attempt_id=? AND step=? AND claim_id=?')
-          .run(receiptHash, checkpointDataDigest ?? null, id, step, claimId);
+        this.db.prepare('UPDATE api_catalog_steps SET receipt_hash=?, checkpoint_data_digest=?, writer_fence_id=? WHERE attempt_id=? AND step=? AND claim_id=?')
+          .run(receiptHash, checkpoint?.dataDigest ?? null, checkpoint?.writerFenceId ?? row.writerFenceId ?? null, id, step, claimId);
         if (step === 'WEB' || step === 'API_ROLLBACK') {
           this.db.prepare("UPDATE attempts SET state=? WHERE id=?")
             .run(step === 'WEB' ? 'VERIFIED_SUCCESS' : 'RECONCILED_SUCCESS', id);
@@ -247,7 +307,8 @@ export class ApiReleaseJournal {
       const previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? (native?null:'SIGNAL') : 'REMOVE';
       if (!operation || !Number.isSafeInteger(now) || (!operation.manifestDigest && now >= operation.windowEnds) ||
           !['PREPARED','RUNNING'].includes(operation.status) || (native&&step==='SIGNAL') ||
-          ((operation.paired || operation.protectedMigration) && !this.catalogSteps(id).some(row=>row.step==='RECOVERY'&&row.receiptHash)) ||
+          ((operation.paired || operation.protectedMigration) && !this.catalogSteps(id).some(row =>
+            row.step === 'RECOVERY' && row.receiptHash && apiUuid(row.writerFenceId))) ||
           (operation.protectedMigration && step === 'DISPATCH' && !this.catalogSteps(id).some(row=>row.step==='MIGRATE'&&row.receiptHash)) ||
           (!operation.manifestDigest && (step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||
           (previous && !operation.steps.some(s => s.kind === previous && s.outcome === 'CONFIRMED')) || operation.steps.some(s => s.kind === step))

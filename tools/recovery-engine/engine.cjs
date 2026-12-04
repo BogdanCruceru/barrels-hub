@@ -179,6 +179,21 @@ function report(status, checks, operation = null, details = {}) {
     checks, ...details };
 }
 
+/** Recheck the protected capture authority and fence without re-running archive checks. */
+async function verifyCatalogCheckpoint(input, integration, expectedFenceId) {
+  const lab = R.open();
+  const operation = prepareOperation(input, lab, { ...integration, verifyOnly: true });
+  const captureFile = path.join(operation.directory, "capture.receipt.json");
+  operation.verifyDirectory([captureFile]);
+  const receipt = readReceipt(captureFile, {
+    stage: "capture", operationDigest: operation.operationDigest, previous: operation.operationDigest,
+  });
+  check(receipt.proof.guard?.revision === expectedFenceId, "LAB_WRITER_GUARD_INVALIDATED");
+  await assertCapture(lab, operation, receipt.proof.manifestDigest, receipt.proof);
+  const configurationHash = await integration.inspectConfiguration();
+  return configurationHash === operation.configurationHash;
+}
+
 async function run(input, confirmation, interrupt = null, evidenceManifest = null, integration = null) {
   const checks = [];
   let password, operation, release;
@@ -288,7 +303,7 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
 
     const facts = { checkpointDigest: captured.proof.manifestDigest, archiveSha256: sealed.proof.sha256,
       consistency: checkpoint.consistency, independentCopy: copy.proof,
-      ...(integration ? { configurationHash: operation.configurationHash } : {}),
+      ...(integration ? { configurationHash: operation.configurationHash, writerFenceId: preflight.guard?.revision } : {}),
       restore: integration ? { ...restored.proof, driveIndependentDownload: "VERIFIED" } : restored.proof,
       footprint: { payloadBytes: captured.proof.payloadBytes, databaseDumpBytes: checkpoint.files["database.dump"].bytes,
         databaseDataSqlBytes: checkpoint.databaseSqlBytes, storageObjectBytes: restored.proof.storageBytes,
@@ -383,4 +398,4 @@ function savePhase1Input(operation, manifest, evidence) {
   return { ...result, artifact: filename };
 }
 
-module.exports = { run, report, errorCode, phase1Input, savePhase1Input };
+module.exports = { run, report, errorCode, phase1Input, savePhase1Input, verifyCatalogCheckpoint };

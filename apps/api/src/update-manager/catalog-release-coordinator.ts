@@ -1,6 +1,6 @@
 import { ApiExecutionCoordinator } from "./api-execution-coordinator";
 import type { ApiRuntime } from "./api-maintenance-runtime";
-import type { ApiOperation, ApiReleaseJournal, CatalogStep, CatalogStepReceipt } from "./api-release-journal";
+import { catalogDeploymentStep, type ApiOperation, type ApiReleaseJournal, type CatalogStep, type CatalogStepReceipt } from "./api-release-journal";
 import { apiDigest, apiUuid } from "./api-release-profile";
 import { catalogApiRelease, type CatalogApiRelease } from "./catalog-api-release";
 import { releaseDigest, type Revision } from "./release-manifest";
@@ -9,7 +9,8 @@ import { createDevtestCatalogApiTransport } from "./api-native-pilot-runtime";
 
 type Phase = Readonly<{
   operationId: string; claimId: string; step: CatalogStep; targetId: string; manifestDigest: string;
-  configurationHash: string; expectedBefore: Revision; revision: Revision; checkpointReceipt?: string; checkpointDataDigest?: string;
+  configurationHash: string; expectedBefore: Revision; revision: Revision; checkpointReceipt?: string;
+  checkpointDataDigest?: string; checkpointWriterFenceId?: string;
 }>;
 type RestoreAdmission = Readonly<{
   operationId: string; claimId: string; targetId: string; manifestDigest: string; configurationHash: string;
@@ -17,15 +18,17 @@ type RestoreAdmission = Readonly<{
   scope: "POSTGRES_AND_PRIVATE_STORAGE"; exclusive: true;
 }>;
 export type CatalogPhaseObservation = Phase & Readonly<{
-  evidence: { archiveSha256: string; downloadSha256: string; checkpointDataDigest: string; restored: true } |
+  evidence: { archiveSha256: string; downloadSha256: string; checkpointDataDigest: string; writerFenceId: string; restored: true } |
     { deploymentId: string; authenticated: true } |
-    { schemaObservation: Parameters<typeof schemaMatches>[0]; writersFenced: true; checkpointReceipt: string; restoredDataDigest?: string };
+    { schemaObservation: Parameters<typeof schemaMatches>[0]; writerFenceId: string; checkpointReceipt: string; restoredDataDigest?: string };
 }>;
 export type CatalogReleaseTransport = Readonly<{
   /** A restore submits only under the same exclusive writer fence assessed below. */
-  submit(phase: Phase, valid: () => boolean, restoreAdmission?: RestoreAdmission): Promise<CatalogPhaseObservation | null | void>;
+  submit(phase: Phase, valid: () => boolean, restoreAdmission?: RestoreAdmission,
+    recordDeployment?: (deploymentId: string) => void): Promise<CatalogPhaseObservation | null | void>;
   assessRestore?(phase: Phase): Promise<RestoreAdmission | null>;
-  observe(phase: Phase): Promise<CatalogPhaseObservation | null>;
+  revalidateWriters?(phase: Phase, writerFenceId: string): Promise<boolean>;
+  observe(phase: Phase, deploymentId?: string, restoreFenceId?: string): Promise<CatalogPhaseObservation | null>;
   trusted(observation: unknown): boolean;
 }>;
 
@@ -57,7 +60,8 @@ export class CatalogReleaseCoordinator {
         (binding.installOrder.length !== 2 && !binding.protectedMigration)) throw Error("COMPOSITE_CATALOG_MANIFEST_REQUIRED");
     this.offer = binding;
     this.api = new ApiExecutionCoordinator(journal, runtime, binding,
-      (operation, valid) => this.advance(operation, "MIGRATE", valid));
+      (operation, valid) => this.advance(operation, "MIGRATE", valid),
+      operation => this.checkpointWritersStillFenced(operation));
   }
   private operation(id: string) {
     const operation = this.journal.inspect(id);
@@ -88,11 +92,20 @@ export class CatalogReleaseCoordinator {
       ? this.journal.catalogSteps(operation.id).find(item => item.step === "RECOVERY") : null;
     return { operationId: operation.id, claimId: row.claimId, step: row.step, targetId: this.offer.targetId,
       manifestDigest: this.offer.manifestDigest, configurationHash: operation.baseline.configurationHash, expectedBefore, revision,
-      ...(checkpoint?.receiptHash ? { checkpointReceipt: checkpoint.receiptHash, checkpointDataDigest: checkpoint.checkpointDataDigest } : {}) };
+      ...(checkpoint?.receiptHash ? { checkpointReceipt: checkpoint.receiptHash, checkpointDataDigest: checkpoint.checkpointDataDigest,
+        checkpointWriterFenceId: checkpoint.writerFenceId } : {}) };
+  }
+  private async checkpointWritersStillFenced(operation: ApiOperation) {
+    const checkpoint = this.journal.catalogSteps(operation.id).find(row => row.step === "RECOVERY");
+    if (!checkpoint?.receiptHash || !apiUuid(checkpoint.writerFenceId) || !this.recovery.revalidateWriters) return false;
+    try {
+      return await this.recovery.revalidateWriters(this.phase(operation, checkpoint), checkpoint.writerFenceId) === true;
+    } catch { return false; }
   }
   private async advance(operation: ApiOperation, step: CatalogStep, valid: () => boolean) {
     const existing = this.journal.catalogSteps(operation.id).find(row => row.step === step);
     if (existing?.receiptHash) return true;
+    if (!valid() || (step === "MIGRATE" && !existing && !await this.checkpointWritersStillFenced(operation))) return false;
     if (!valid()) return false;
     const fresh = existing ? null : this.journal.claimCatalogStep(operation.id, step);
     const row = existing ?? fresh;
@@ -109,24 +122,36 @@ export class CatalogReleaseCoordinator {
             admission.configurationHash !== phase.configurationHash || admission.checkpointReceipt !== phase.checkpointReceipt ||
             admission.scope !== "POSTGRES_AND_PRIVATE_STORAGE" || admission.exclusive !== true || !apiUuid(admission.writerFenceId) ||
             !apiDigest(phase.checkpointDataDigest) || admission.observedDataDigest !== phase.checkpointDataDigest)) return false;
-        if (valid()) submitted = await transport.submit(phase, valid, admission ?? undefined);
+        if (admission && valid()) this.journal.recordCatalogRestoreFence(operation.id, row.claimId, admission.writerFenceId);
+        if (valid()) submitted = await transport.submit(phase, valid, admission ?? undefined,
+          catalogDeploymentStep(step)
+            ? deploymentId => this.journal.recordCatalogDeployment(operation.id, step, row.claimId, deploymentId)
+            : undefined);
       }
     } catch { /* An uncertain send permits only exact readback. */ }
     try {
-      const observed = submitted ?? await transport.observe(phase);
+      const recorded = this.journal.catalogSteps(operation.id).find(item => item.claimId === row.claimId);
+      if (!recorded || (catalogDeploymentStep(step) && !recorded.providerDeploymentId) ||
+          (step === "RESTORE_SCHEMA" && !recorded.writerFenceId)) return false;
+      const observed = submitted ?? await transport.observe(phase, recorded.providerDeploymentId,
+        step === "RESTORE_SCHEMA" ? recorded.writerFenceId : undefined);
       if (!valid() || !observed || !transport.trusted(observed)) return false;
       const { evidence, ...binding } = observed;
       if (releaseDigest(binding) !== releaseDigest(phase)) return false;
       const verified = step === "RECOVERY" ? "archiveSha256" in evidence && apiDigest(evidence.archiveSha256) &&
-          evidence.archiveSha256 === evidence.downloadSha256 && apiDigest(evidence.checkpointDataDigest) && evidence.restored === true :
+          evidence.archiveSha256 === evidence.downloadSha256 && apiDigest(evidence.checkpointDataDigest) && apiUuid(evidence.writerFenceId) &&
+          evidence.restored === true :
         step === "MIGRATE" || step === "RESTORE_SCHEMA" ?
-          "schemaObservation" in evidence && evidence.writersFenced === true && apiDigest(phase.checkpointReceipt) &&
+          "schemaObservation" in evidence && apiUuid(evidence.writerFenceId) && apiDigest(phase.checkpointReceipt) &&
           evidence.checkpointReceipt === phase.checkpointReceipt && schemaMatches(evidence.schemaObservation, phase.revision.schema) &&
-          (step !== "RESTORE_SCHEMA" || apiDigest(phase.checkpointDataDigest) && evidence.restoredDataDigest === phase.checkpointDataDigest) :
-          "deploymentId" in evidence && apiUuid(evidence.deploymentId) && evidence.authenticated === true;
+          (step === "MIGRATE" ? evidence.writerFenceId === phase.checkpointWriterFenceId :
+            evidence.writerFenceId === recorded.writerFenceId && apiDigest(phase.checkpointDataDigest) &&
+              evidence.restoredDataDigest === phase.checkpointDataDigest) :
+          "deploymentId" in evidence && evidence.deploymentId === recorded.providerDeploymentId && evidence.authenticated === true;
       if (!verified) return false;
       this.journal.verifyCatalogStep(operation.id, step, row.claimId, releaseDigest(observed),
-        step === "RECOVERY" && "checkpointDataDigest" in evidence ? evidence.checkpointDataDigest : undefined);
+        step === "RECOVERY" && "checkpointDataDigest" in evidence ?
+          { dataDigest: evidence.checkpointDataDigest, writerFenceId: evidence.writerFenceId } : undefined);
       return true;
     } catch { return false; }
   }
@@ -136,6 +161,7 @@ export class CatalogReleaseCoordinator {
   async resume(id: string, valid: () => boolean) {
     const operation = this.operation(id);
     if (!operation || !valid()) return this.result(id, "BLOCKED", "CATALOG_OPERATION_UNAVAILABLE");
+    if (!this.journal.supportsCatalogStepClaims()) return this.result(id, "RECONCILIATION_REQUIRED", "CATALOG_JOURNAL_INCOMPATIBLE");
     const rows = this.journal.catalogSteps(id);
     if (rows.some(row => row.step === "WEB_ROLLBACK" || row.step === "RESTORE_SCHEMA")) return this.rollback(operation, valid);
     if (!(await this.current())) return this.result(id, "BLOCKED", "CATALOG_CHANGED");
@@ -145,7 +171,12 @@ export class CatalogReleaseCoordinator {
       if (result.state !== "VERIFIED_SUCCESS") return this.result(id, result.state, result.reason);
     }
     if (!await this.current()) return this.result(id, "BLOCKED", "CATALOG_CHANGED");
-    if (operation.paired && !await this.advance(operation, "WEB", valid)) return this.result(id, "RECONCILIATION_REQUIRED", "WEB_UNVERIFIED");
+    if (operation.paired) {
+      const web = this.journal.catalogSteps(id).find(row => row.step === "WEB");
+      if (!web && !await this.checkpointWritersStillFenced(operation))
+        return this.result(id, "RECONCILIATION_REQUIRED", "CHECKPOINT_WRITER_FENCE_LOST");
+      if (!await this.advance(operation, "WEB", valid)) return this.result(id, "RECONCILIATION_REQUIRED", "WEB_UNVERIFIED");
+    }
     return this.result(id, "VERIFIED_SUCCESS", "CATALOG_RELEASE_VERIFIED");
   }
   async resumePending(valid: () => boolean) {
@@ -167,6 +198,7 @@ export class CatalogReleaseCoordinator {
     const operation = this.operation(id);
     if (!operation || !valid() || acceptance !== "CATALOG_ROLLBACK_CONFIRMED")
       return this.result(id, "BLOCKED", "CATALOG_ROLLBACK_CONFIRMATION_REQUIRED");
+    if (!this.journal.supportsCatalogStepClaims()) return this.result(id, "RECONCILIATION_REQUIRED", "CATALOG_JOURNAL_INCOMPATIBLE");
     if (operation.status !== "VERIFIED_SUCCESS" ||
         operation.paired && !this.journal.catalogSteps(id).some(row => row.step === "WEB" && row.receiptHash))
       return this.result(id, "RECONCILIATION_REQUIRED", "CATALOG_INSTALL_UNVERIFIED");
@@ -175,8 +207,17 @@ export class CatalogReleaseCoordinator {
   private async rollback(operation: ApiOperation, valid: () => boolean) {
     if (operation.paired && !await this.advance(operation, "WEB_ROLLBACK", valid))
       return this.result(operation.id, "RECONCILIATION_REQUIRED", "WEB_ROLLBACK_UNVERIFIED");
-    if (operation.protectedMigration && !await this.advance(operation, "RESTORE_SCHEMA", valid))
-      return this.result(operation.id, "RECONCILIATION_REQUIRED", "SCHEMA_RESTORE_UNVERIFIED");
+    if (operation.protectedMigration) {
+      if (!await this.advance(operation, "RESTORE_SCHEMA", valid))
+        return this.result(operation.id, "RECONCILIATION_REQUIRED", "SCHEMA_RESTORE_UNVERIFIED");
+      const rows = this.journal.catalogSteps(operation.id);
+      if (!rows.some(row => row.step === "API_ROLLBACK")) {
+        const restored = rows.find(row => row.step === "RESTORE_SCHEMA");
+        const fenced = restored && apiUuid(restored.writerFenceId) && this.transport.revalidateWriters &&
+          await this.transport.revalidateWriters(this.phase(operation, restored), restored.writerFenceId).catch(() => false);
+        if (!fenced) return this.result(operation.id, "RECONCILIATION_REQUIRED", "RESTORE_WRITER_FENCE_LOST");
+      }
+    }
     if (!await this.advance(operation, "API_ROLLBACK", valid))
       return this.result(operation.id, "RECONCILIATION_REQUIRED", "API_ROLLBACK_UNVERIFIED");
     return this.result(operation.id, "ROLLED_BACK", "CATALOG_ROLLBACK_VERIFIED");

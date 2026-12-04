@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join, resolve, sep } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { approvedWebOnlyTarget } from "./approved-read-only-targets";
@@ -56,17 +57,21 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
   const suppressed = new Set<string>();
   let badConfig = false;
   let newData = false;
+  let writerFenceId = randomUUID();
+  let restoreWriterFenceId: string | undefined;
+  let webAcceptanceLost = false;
+  const deploymentReadbacks: Array<string | undefined> = [];
   let current = true;
   let active: Revision = baseline;
   let latestJournal: ApiReleaseJournal;
   const transport: CatalogReleaseTransport = {
-    async submit(phase, allowed, restoreAdmission) {
+    async submit(phase, allowed, restoreAdmission, recordDeployment) {
       expect(allowed()).toBe(true);
       expect(active).toEqual(phase.expectedBefore);
       calls.push(phase.step);
       if (phase.step === "RECOVERY") {
         receipts.set(phase.claimId, { ...phase, evidence: { archiveSha256: "7".repeat(64), downloadSha256: "7".repeat(64),
-          checkpointDataDigest: "8".repeat(64), restored: true } });
+          checkpointDataDigest: "8".repeat(64), writerFenceId, restored: true } });
         return;
       }
       if (phase.step === "MIGRATE" || phase.step === "RESTORE_SCHEMA") {
@@ -77,7 +82,8 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
         active = phase.revision;
         receipts.set(phase.claimId, { ...phase, evidence: { schemaObservation: { schema: active.schema,
           ledger: Array.from({ length: active.schema.version }, (_, i) => i + 1) },
-          checkpointReceipt: phase.checkpointReceipt!, writersFenced: true,
+          checkpointReceipt: phase.checkpointReceipt!, writerFenceId: phase.step === "MIGRATE" ?
+            writerFenceId : restoreAdmission!.writerFenceId,
           ...(phase.step === "RESTORE_SCHEMA" ? { restoredDataDigest: phase.checkpointDataDigest } : {}) } });
         if (suppressed.has(phase.step)) throw Error("Simulated loss of commit acknowledgement");
         return;
@@ -92,22 +98,31 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
         expect(result.deploymentId).toBe(id);
         expect(transport.calls()).toHaveLength(1);
       }
+      if (phase.step !== "WEB" || !webAcceptanceLost) recordDeployment!(id);
       active = phase.revision;
       receipts.set(phase.claimId, { ...phase, evidence: { deploymentId: id, authenticated: true } });
       if (suppressed.has(phase.step)) throw Error("Simulated response lost after provider accepted the request");
     },
     async assessRestore(phase) {
       const { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt } = phase;
+      restoreWriterFenceId = randomUUID();
       const proof = { operationId, claimId, targetId, manifestDigest, configurationHash, checkpointReceipt: checkpointReceipt!,
-        observedDataDigest: (newData ? "9" : "8").repeat(64), writerFenceId: randomUUID(),
+        observedDataDigest: (newData ? "9" : "8").repeat(64), writerFenceId: restoreWriterFenceId,
         scope: "POSTGRES_AND_PRIVATE_STORAGE" as const, exclusive: true as const };
       seen.add(proof);
       return proof;
     },
-    async observe(phase) {
+    async revalidateWriters(phase, expected) {
+      return expected === (phase.step === "RESTORE_SCHEMA" ? restoreWriterFenceId : writerFenceId);
+    },
+    async observe(phase, deploymentId, restoreFenceId) {
+      if (phase.step === "WEB") deploymentReadbacks.push(deploymentId);
       if (suppressed.has(phase.step)) return null;
       const original = receipts.get(phase.claimId);
       if (!original) return null;
+      if ("deploymentId" in original.evidence) expect(deploymentId).toBe(original.evidence.deploymentId);
+      if (phase.step === "RESTORE_SCHEMA" && "schemaObservation" in original.evidence)
+        expect(restoreFenceId).toBe(original.evidence.writerFenceId);
       expect(active).toEqual(original.revision);
       const seenPhase = badConfig && phase.step === "RECOVERY" ? { ...original, configurationHash: "0".repeat(64) } : original;
       seen.add(seenPhase);
@@ -129,7 +144,10 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
     const coordinator = new CatalogReleaseCoordinator(journal, runtime.runtime, offer, transport, transport, async () => current);
     return { store, journal, runtime, coordinator };
   };
-  return { open, calls, suppressed, manifest, addPostCheckpointWrite: () => { newData = true; },
+  return { open, path, calls, suppressed, manifest, deploymentReadbacks, addPostCheckpointWrite: () => { newData = true; },
+    rotateWriterFence: () => { writerFenceId = randomUUID(); },
+    rotateRestoreFence: () => { restoreWriterFenceId = randomUUID(); },
+    loseWebAcceptance: () => { webAcceptanceLost = true; },
     drift: () => { badConfig = true; }, catalogChanged: () => { current = false; } };
 }
 async function install(coordinator: CatalogReleaseCoordinator) {
@@ -157,6 +175,9 @@ it.each(["development-test", "commercial", "client-production"])("reuses the jou
   fixture.suppressed.delete("WEB");
   const third = fixture.open();
   expect(await third.coordinator.resume(partial.id!, valid)).toMatchObject({ state: "VERIFIED_SUCCESS" });
+  const persistedWeb = third.journal.catalogSteps(partial.id!).find(step => step.step === "WEB");
+  expect(persistedWeb?.providerDeploymentId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(fixture.deploymentReadbacks.every(id => id === persistedWeb?.providerDeploymentId)).toBe(true);
   expect(await third.coordinator.confirmRollback(partial.id!, "wrong", valid)).toMatchObject({ state: "BLOCKED" });
   fixture.suppressed.add("WEB_ROLLBACK");
   expect(await third.coordinator.confirmRollback(partial.id!, "CATALOG_ROLLBACK_CONFIRMED", valid)).toMatchObject({ reason: "WEB_ROLLBACK_UNVERIFIED" });
@@ -182,6 +203,90 @@ it("fences an unverified recovery configuration and a changed catalog before dep
   fixture.catalogChanged();
   expect(await first.coordinator.resume(result.id!, valid)).toMatchObject({ reason: "CATALOG_CHANGED" });
   expect(fixture.calls).toEqual(["RECOVERY"]);
+});
+
+it("blocks migration and API dispatch after restart when the checkpoint fence was replaced", async () => {
+  const fixture = setup("development-test", "PAIRED");
+  const first = fixture.open({ boundary: "DISPATCH" });
+  const partial = await install(first.coordinator);
+  expect(partial).toMatchObject({ reason: "API_DISPATCH_PREFLIGHT_FAILED" });
+  expect(first.journal.catalogSteps(partial.id!)).toMatchObject([{ step: "RECOVERY", writerFenceId: expect.any(String) }]);
+  first.store.close();
+  fixture.rotateWriterFence();
+  const second = fixture.open();
+  expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "API_MIGRATION_UNVERIFIED" }]);
+  expect(second.runtime.calls()).not.toContain("DISPATCH");
+  expect(fixture.calls).toEqual(["RECOVERY"]);
+});
+
+it("reconciles an already committed migration without dispatching API after fence loss", async () => {
+  const fixture = setup("development-test", "PAIRED");
+  fixture.suppressed.add("MIGRATE");
+  const first = fixture.open();
+  const result = await install(first.coordinator);
+  expect(result).toMatchObject({ reason: "API_MIGRATION_UNVERIFIED" });
+  expect(first.journal.catalogSteps(result.id!).find(step => step.step === "MIGRATE")?.receiptHash).toBeNull();
+  first.store.close();
+  fixture.rotateWriterFence();
+  fixture.suppressed.delete("MIGRATE");
+  const second = fixture.open();
+  expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "API_DISPATCH_PREFLIGHT_FAILED" }]);
+  expect(second.journal.catalogSteps(result.id!).find(step => step.step === "MIGRATE")?.receiptHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(second.runtime.calls()).not.toContain("DISPATCH");
+  expect(fixture.calls).toEqual(["RECOVERY", "MIGRATE"]);
+});
+
+it("retains the verified restore but fences API rollback if the restore guard was lost", async () => {
+  const fixture = setup("development-test", "PAIRED");
+  const first = fixture.open();
+  const installed = await install(first.coordinator);
+  expect(installed.state).toBe("VERIFIED_SUCCESS");
+  fixture.suppressed.add("RESTORE_SCHEMA");
+  expect(await first.coordinator.confirmRollback(installed.id!, "CATALOG_ROLLBACK_CONFIRMED", valid))
+    .toMatchObject({ reason: "SCHEMA_RESTORE_UNVERIFIED" });
+  first.store.close();
+  fixture.suppressed.delete("RESTORE_SCHEMA");
+  fixture.rotateRestoreFence();
+  const second = fixture.open();
+  expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "RESTORE_WRITER_FENCE_LOST" }]);
+  const rows = second.journal.catalogSteps(installed.id!);
+  expect(rows.find(row => row.step === "RESTORE_SCHEMA")).toMatchObject({ receiptHash: expect.any(String) });
+  expect(rows.some(row => row.step === "API_ROLLBACK")).toBe(false);
+  expect(fixture.calls).not.toContain("API_ROLLBACK");
+});
+
+it("preserves earlier laboratory receipts and refuses to resume effects from the older journal schema", async () => {
+  const fixture = setup("development-test", "PAIRED");
+  const first = fixture.open({ boundary: "DISPATCH" });
+  const partial = await install(first.coordinator);
+  first.store.close();
+  const db = new DatabaseSync(fixture.path);
+  try {
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE name='api_catalog_steps'").get()!;
+    const previous = String(sql).replace(", writer_fence_id TEXT, provider_deployment_id TEXT UNIQUE", "");
+    db.exec("ALTER TABLE api_catalog_steps RENAME TO new_steps");
+    db.exec(previous);
+    db.exec("INSERT INTO api_catalog_steps SELECT attempt_id,step,claim_id,receipt_hash,checkpoint_data_digest FROM new_steps");
+  } finally { db.close(); }
+  const second = fixture.open();
+  expect(second.journal.catalogSteps(partial.id!)).toMatchObject([{ step: "RECOVERY", receiptHash: expect.any(String) }]);
+  expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "CATALOG_JOURNAL_INCOMPATIBLE" }]);
+  expect(second.runtime.calls()).toEqual([]);
+  expect(fixture.calls).toEqual(["RECOVERY"]);
+});
+
+it("retains a Web claim without a provider ID and never substitutes an active SHA on restart", async () => {
+  const fixture = setup("development-test");
+  fixture.loseWebAcceptance();
+  const first = fixture.open();
+  const result = await install(first.coordinator);
+  expect(result).toMatchObject({ reason: "WEB_UNVERIFIED" });
+  expect(first.journal.catalogSteps(result.id!).find(row => row.step === "WEB")?.providerDeploymentId).toBeUndefined();
+  first.store.close();
+  const second = fixture.open();
+  expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "WEB_UNVERIFIED" }]);
+  expect(fixture.deploymentReadbacks).toEqual([]);
+  expect(fixture.calls).toEqual(["RECOVERY", "WEB"]);
 });
 
 it("re-observes the drained generation and continues an unsent dispatch after restart", async () => {

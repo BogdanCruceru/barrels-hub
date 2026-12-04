@@ -31,12 +31,15 @@ export class ApiExecutionCoordinator {
   private recoveryReview?:{challenge:string;proof:ApiSupersessionProof};
   private readonly catalog: CatalogApiRelease | null;
   constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime, offer?: CatalogApiRelease,
-    private readonly migrate?: (operation: ApiOperation, valid: () => boolean) => Promise<boolean>) {
+    private readonly migrate?: (operation: ApiOperation, valid: () => boolean) => Promise<boolean>,
+    private readonly catalogWritersFenced?: (operation: ApiOperation) => Promise<boolean>) {
     if (!isApiRuntime(runtime)) throw Error('API_RUNTIME_UNTRUSTED');
     this.catalog = offer ? catalogApiRelease(offer.manifest) : null;
     if (offer && (!this.catalog || this.catalog.manifestDigest !== offer.manifestDigest ||
         runtime.mode !== 'SIMULATED' || !journal.catalogLaboratory)) throw Error('API_CATALOG_LAB_REQUIRED');
     if (this.catalog?.protectedMigration && !migrate) throw Error('API_MIGRATION_TRANSPORT_REQUIRED');
+    if (this.catalog && (this.catalog.installOrder.length === 2 || this.catalog.protectedMigration) && !catalogWritersFenced)
+      throw Error('API_CATALOG_WRITER_FENCE_REQUIRED');
   }
   private get release() { return this.catalog ?? profile; }
   private matches(operation: ApiOperation | null): operation is ApiOperation {
@@ -169,7 +172,8 @@ export class ApiExecutionCoordinator {
           proof.checkpointHash !== operation.checkpointHash ||
           (this.catalog && this.evidenceHash(proof) !== operation.evidenceHash) || startExpired()) throw Error('API_PREFLIGHT_DRIFT');
       if(native){
-        if(!await this.runtime.safeBoundary(operation,'REMOVE'))throw Error('API_OLD_PROCESS_UNSAFE');
+        if(!await this.runtime.safeBoundary(operation,'REMOVE') ||
+            (this.catalogWritersFenced && !await this.catalogWritersFenced(operation))) throw Error('API_OLD_PROCESS_UNSAFE');
         if(!canMutate()||startExpired())throw Error('API_PREFLIGHT_DRIFT');
         const stopPermit=this.journal.claim(id,'REMOVE');ownsUnfinishedStep = true;operation=this.journal.inspect(id)!;
         if(await this.runtime.remove(operation,stopPermit,canMutate)!=='ACKNOWLEDGED')throw Error('API_REMOVE_UNCERTAIN');
@@ -211,12 +215,12 @@ export class ApiExecutionCoordinator {
     } finally { this.running = false; }
   }
   private async dispatchAndVerify(id: string, canMutate: () => boolean, observing: () => boolean, authenticated: () => boolean, claimed: () => void) {
-    if (this.catalog?.protectedMigration) {
-      const operation = this.journal.inspect(id);
-      if (!this.matches(operation) || !canMutate() || !this.migrate || !await this.migrate(operation, canMutate) ||
-          !await this.runtime.safeBoundary(operation, 'DISPATCH') || !canMutate())
-        throw Error('API_MIGRATION_UNVERIFIED');
-    }
+    const binding = this.journal.inspect(id);
+    if (!this.matches(binding) || !canMutate()) throw Error('API_DISPATCH_PREFLIGHT_FAILED');
+    if (this.catalog?.protectedMigration && (!this.migrate || !await this.migrate(binding, canMutate) ||
+        !await this.runtime.safeBoundary(binding, 'DISPATCH'))) throw Error('API_MIGRATION_UNVERIFIED');
+    if ((this.catalogWritersFenced && !await this.catalogWritersFenced(binding)) || !canMutate())
+      throw Error('API_DISPATCH_PREFLIGHT_FAILED');
     const permit = this.journal.claim(id, 'DISPATCH');
     claimed();
     const operation = this.journal.inspect(id)!;
@@ -241,8 +245,9 @@ export class ApiExecutionCoordinator {
       return await this.dispatchAndVerify(id, valid, valid, valid, () => { claimed = true; });
     } catch (error) {
       if (claimed) this.journal.stop(id);
-      return this.result('RECONCILIATION_REQUIRED',
-        error instanceof Error && error.message === 'API_MIGRATION_UNVERIFIED' ? error.message : 'API_DISPATCH_UNCERTAIN', id);
+      const code = error instanceof Error && diagnosticCodes.has(error.message) ? error.message :
+        claimed ? 'API_DISPATCH_UNCERTAIN' : 'API_DISPATCH_PREFLIGHT_FAILED';
+      return this.result('RECONCILIATION_REQUIRED', code, id);
     } finally { this.running = false; }
   }
   private async verify(operation: ApiOperation, deploymentId: string, observing: () => boolean, authenticatedSession=observing) {

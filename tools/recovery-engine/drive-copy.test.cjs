@@ -197,12 +197,13 @@ for (const migration of [false, true]) test(
       observations.set("restore-admission", observed);
       return observed;
     },
-    async submit(phase) {
+    async submit(phase, _valid, restoreAdmission, recordDeployment) {
       webCalls.push(phase.step);
       if (phase.step === "MIGRATE" || phase.step === "RESTORE_SCHEMA") {
         observations.set(phase.claimId, { ...phase, evidence: { schemaObservation: { schema: phase.revision.schema,
           ledger: Array.from({ length: phase.revision.schema.version }, (_, index) => index + 1) },
-          checkpointReceipt: phase.checkpointReceipt, writersFenced: true,
+          checkpointReceipt: phase.checkpointReceipt, writerFenceId: phase.step === "MIGRATE" ?
+            phase.checkpointWriterFenceId : restoreAdmission.writerFenceId,
           ...(phase.step === "RESTORE_SCHEMA" ? { restoredDataDigest: phase.checkpointDataDigest } : {}) } });
         return;
       }
@@ -216,11 +217,20 @@ for (const migration of [false, true]) test(
         assert.equal(response.deploymentId, deploymentId);
         assert.equal(http.calls().length, 1);
       }
+      recordDeployment(deploymentId);
       const receipt = { ...phase, evidence: { deploymentId, authenticated: true } };
       if (!migration && phase.step === "WEB") webReceipt = receipt;
       else observations.set(phase.claimId, receipt);
     },
-    async observe(phase) { return observations.get(phase.claimId); },
+    async revalidateWriters(phase, expected) {
+      return phase.step === "RESTORE_SCHEMA" && observations.get("restore-admission")?.writerFenceId === expected;
+    },
+    async observe(phase, deploymentId, restoreFenceId) {
+      const observed = observations.get(phase.claimId);
+      if (observed?.evidence.deploymentId) assert.equal(deploymentId, observed.evidence.deploymentId);
+      if (phase.step === "RESTORE_SCHEMA") assert.equal(restoreFenceId, observed?.evidence.writerFenceId);
+      return observed;
+    },
     trusted(observation) { return [...observations.values()].includes(observation); },
   };
   const currentOffer = async () => {
@@ -246,7 +256,8 @@ for (const migration of [false, true]) test(
       let submissions=0;
       const transport={
         async submit(){submissions++;throw Error('Replay blocked');},
-        async observe(phase){return phase.claimId===input.webReceipt.claimId?input.webReceipt:null;},
+        async observe(phase,deploymentId){return phase.claimId===input.webReceipt.claimId&&
+          deploymentId===input.webReceipt.evidence.deploymentId?input.webReceipt:null;},
         trusted(observation){return observation===input.webReceipt;}
       };
       const coordinator=new (mod('catalog-release-coordinator').CatalogReleaseCoordinator)(

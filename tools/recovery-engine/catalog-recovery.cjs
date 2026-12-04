@@ -1,6 +1,6 @@
 "use strict";
 
-const { run } = require("./engine.cjs");
+const { run, verifyCatalogCheckpoint } = require("./engine.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
 const { canonical, check } = require("./local-files.cjs");
 const { createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
@@ -19,23 +19,33 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
     const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
     return createSavedDevtestDriveCopy({ vault: createWindowsDevtestDriveRecoveryVault() });
   }
-  async function recover(phase, verifyOnly) {
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  function verifyPhase(phase) {
     check(phase?.step === "RECOVERY" && phase.targetId === profile.id && phase.manifestDigest === manifestDigest &&
       canonical(phase.revision) === canonical(approved.baseline) && /^[a-f0-9]{64}$/.test(phase.configurationHash) &&
-      /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(phase.claimId), "LAB_RELEASE_EVIDENCE_BINDING");
-    const id = "cat_" + phase.claimId.replaceAll("-", "").slice(0, 26);
-    const configuration = () => inspectConfiguration(profile.id);
-    const report = await run({ id, profile: profile.id, version: approved.baseline.schema.version,
-      purpose: "protected", releaseDigest: manifestDigest }, await custody(profile.id), null, approved,
-    { drive: await recoveryDrive(), verifyOnly, inspectConfiguration: configuration, configurationHash: phase.configurationHash });
+      uuid.test(phase.claimId), "LAB_RELEASE_EVIDENCE_BINDING");
+  }
+  function input(phase) {
+    return { id: "cat_" + phase.claimId.replaceAll("-", "").slice(0, 26), profile: profile.id,
+      version: approved.baseline.schema.version, purpose: "protected", releaseDigest: manifestDigest };
+  }
+  async function options(phase) {
+    return { drive: await recoveryDrive(), inspectConfiguration: () => inspectConfiguration(profile.id),
+      configurationHash: phase.configurationHash };
+  }
+  async function recover(phase, verifyOnly) {
+    verifyPhase(phase);
+    const report = await run(input(phase), await custody(profile.id), null, approved,
+      { ...await options(phase), verifyOnly });
     check(report.status === "PASS" && report.mode === "SYNTHETIC_RECOVERY_LAB" &&
         report.configurationHash === phase.configurationHash && report.restore?.isolation === "DOCKER_INTERNAL" &&
         report.restore.driveIndependentDownload === "VERIFIED" && report.restore.privateStorage === true &&
-        report.independentCopy?.sha256 === report.archiveSha256 && /^[a-f0-9]{64}$/.test(report.restore.inventorySha256),
+        report.independentCopy?.sha256 === report.archiveSha256 && /^[a-f0-9]{64}$/.test(report.restore.inventorySha256) &&
+        uuid.test(report.writerFenceId),
     report.checks.find(item => item.status !== "PASS")?.code ?? "LAB_CATALOG_RESTORE_UNVERIFIED");
     const observation = Object.freeze({ ...phase, evidence: Object.freeze({
       archiveSha256: report.archiveSha256, downloadSha256: report.independentCopy.sha256,
-      checkpointDataDigest: report.restore.inventorySha256, restored: true,
+      checkpointDataDigest: report.restore.inventorySha256, writerFenceId: report.writerFenceId, restored: true,
     }) });
     evidence.add(observation);
     return observation;
@@ -46,6 +56,11 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
       return null;
     },
     observe: phase => recover(phase, true),
+    async revalidateWriters(phase, writerFenceId) {
+      verifyPhase(phase);
+      if (!uuid.test(writerFenceId)) return false;
+      return verifyCatalogCheckpoint(input(phase), await options(phase), writerFenceId);
+    },
     trusted: observation => !!observation && typeof observation === "object" && evidence.has(observation),
   };
 }
