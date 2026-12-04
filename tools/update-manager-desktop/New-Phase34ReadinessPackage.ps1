@@ -38,6 +38,10 @@ if ($OperationalCandidate) {
     $guide = if ($DevtestWebCandidate) { 'docs/RELEASE-ROLLBACK.md' } elseif ($PilotCandidate) { 'docs/RELEASE-RECOVERY-PHASE3.4D.md' } else { 'docs/RELEASE-RECOVERY-PHASE3.4C.md' }
     $files += @('tools/update-manager-browser/launcher.cjs', 'tools/update-manager-browser/launcher-graphical.cjs', $guide)
 }
+if (Test-Path -LiteralPath (Join-Path $repository 'tools/recovery-engine/cli.cjs') -PathType Leaf) {
+    $files += @(git -C $repository ls-files -- tools/recovery-engine | Where-Object { $_ -notmatch '\.test\.cjs$' })
+    if ($LASTEXITCODE -ne 0) { throw 'Recovery Engine runtime inventory unavailable' }
+}
 New-Item -ItemType Directory -Path $root | Out-Null
 foreach ($file in $files) {
     $target = Join-Path $root $file

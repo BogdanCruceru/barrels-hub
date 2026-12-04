@@ -11,7 +11,7 @@ const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).dige
 const diagnosticCodes=new Set(['API_PREFLIGHT_DRIFT','API_SIGNAL_UNCERTAIN','API_DRAIN_OR_EXIT_UNCONFIRMED','API_OLD_PROCESS_UNSAFE',
   'API_REMOVE_UNCERTAIN','API_DISPATCH_PREFLIGHT_FAILED','API_DISPATCH_UNCERTAIN','API_POSTCHECK_FAILED','API_PROVIDER_UNCERTAIN',
   'API_LIFECYCLE_DRIFT','API_CANDIDATE_FAILED','API_POSTCHECK_IDENTITY_FAILED','API_POSTCHECK_UNCONFIRMED','API_STEP_BLOCKED','API_RECEIPT_BLOCKED',
-  'API_ASSISTED_TIME_REQUIRED','API_POSTCHECK_AUTH_REQUIRED']);
+  'API_ASSISTED_TIME_REQUIRED','API_POSTCHECK_AUTH_REQUIRED','API_MIGRATION_UNVERIFIED']);
 export const API_REQUIRED_CHECKS = Object.freeze([
   'source', 'compatibility', 'identity', 'configuration', 'rollback', 'recovery', 'schema', 'workers', 'ssh',
 ] as const);
@@ -30,11 +30,13 @@ export class ApiExecutionCoordinator {
   private running = false;
   private recoveryReview?:{challenge:string;proof:ApiSupersessionProof};
   private readonly catalog: CatalogApiRelease | null;
-  constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime, offer?: CatalogApiRelease) {
+  constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime, offer?: CatalogApiRelease,
+    private readonly migrate?: (operation: ApiOperation, valid: () => boolean) => Promise<boolean>) {
     if (!isApiRuntime(runtime)) throw Error('API_RUNTIME_UNTRUSTED');
     this.catalog = offer ? catalogApiRelease(offer.manifest) : null;
     if (offer && (!this.catalog || this.catalog.manifestDigest !== offer.manifestDigest ||
         runtime.mode !== 'SIMULATED' || !journal.catalogLaboratory)) throw Error('API_CATALOG_LAB_REQUIRED');
+    if (this.catalog?.protectedMigration && !migrate) throw Error('API_MIGRATION_TRANSPORT_REQUIRED');
   }
   private get release() { return this.catalog ?? profile; }
   private matches(operation: ApiOperation | null): operation is ApiOperation {
@@ -156,6 +158,7 @@ export class ApiExecutionCoordinator {
     const { startBy, windowEnds } = operation;
     const canMutate = native ? () => observing() && notRevoked() && (!!this.catalog || Date.now() < windowEnds) : validSession;
     const startExpired = () => !this.catalog && Date.now() >= startBy;
+    let ownsUnfinishedStep = false;
     this.running = true;
     try {
       const proof = await this.runtime.preflight();
@@ -168,12 +171,13 @@ export class ApiExecutionCoordinator {
       if(native){
         if(!await this.runtime.safeBoundary(operation,'REMOVE'))throw Error('API_OLD_PROCESS_UNSAFE');
         if(!canMutate()||startExpired())throw Error('API_PREFLIGHT_DRIFT');
-        const stopPermit=this.journal.claim(id,'REMOVE');operation=this.journal.inspect(id)!;
+        const stopPermit=this.journal.claim(id,'REMOVE');ownsUnfinishedStep = true;operation=this.journal.inspect(id)!;
         if(await this.runtime.remove(operation,stopPermit,canMutate)!=='ACKNOWLEDGED')throw Error('API_REMOVE_UNCERTAIN');
         const drain=await this.runtime.waitForDrain(operation,observing);
         if(!this.nativeDrainVerified(operation,drain)||!await this.runtime.waitForRemoval(operation,observing)||!observing())
           throw Error('API_DRAIN_OR_EXIT_UNCONFIRMED');
         this.journal.confirm(id,'REMOVE');
+        ownsUnfinishedStep = false;
       }else{
       const signalPermit = this.journal.claim(id, 'SIGNAL');
       operation = this.journal.inspect(id)!;
@@ -197,19 +201,48 @@ export class ApiExecutionCoordinator {
       const safeDispatch=await this.runtime.safeBoundary(operation, 'DISPATCH');
       if(native&&!canMutate())return this.result('AWAITING_DISPATCH_CONFIRMATION','API_OPERATION_AUTHORIZATION_EXPIRED',id);
       if (!canMutate() || !safeDispatch) throw Error('API_DISPATCH_PREFLIGHT_FAILED');
-      const dispatchPermit = this.journal.claim(id, 'DISPATCH');
-      operation = this.journal.inspect(id)!;
-      const receipt = await this.runtime.dispatch(operation, dispatchPermit, canMutate);
-      if (!apiUuid(receipt.deploymentId)) throw Error('API_DISPATCH_UNCERTAIN');
-      this.journal.confirm(id, 'DISPATCH', receipt.deploymentId);
-      operation = this.journal.inspect(id)!;
-      return await this.verify(operation, receipt.deploymentId, native?observing:validSession, validSession);
+      return await this.dispatchAndVerify(id, canMutate, native ? observing : validSession, validSession, () => { ownsUnfinishedStep = true; });
     } catch (error) {
       const code = error instanceof Error && diagnosticCodes.has(error.message) ? error.message : 'API_OPERATION_UNCERTAIN';
       if(code==='API_POSTCHECK_AUTH_REQUIRED')return this.result('AWAITING_AUTHENTICATION',code,id);
       if (this.catalog && this.journal.inspect(id)?.steps.length === 0) return this.result('NOT_SENT', code, id);
-      if(observing())this.journal.stop(id);
+      if(observing() && (!this.catalog || ownsUnfinishedStep))this.journal.stop(id);
       return this.result('RECONCILIATION_REQUIRED', code, id);
+    } finally { this.running = false; }
+  }
+  private async dispatchAndVerify(id: string, canMutate: () => boolean, observing: () => boolean, authenticated: () => boolean, claimed: () => void) {
+    if (this.catalog?.protectedMigration) {
+      const operation = this.journal.inspect(id);
+      if (!this.matches(operation) || !canMutate() || !this.migrate || !await this.migrate(operation, canMutate) ||
+          !await this.runtime.safeBoundary(operation, 'DISPATCH') || !canMutate())
+        throw Error('API_MIGRATION_UNVERIFIED');
+    }
+    const permit = this.journal.claim(id, 'DISPATCH');
+    claimed();
+    const operation = this.journal.inspect(id)!;
+    const receipt = await this.runtime.dispatch(operation, permit, canMutate);
+    if (!apiUuid(receipt.deploymentId)) throw Error('API_DISPATCH_UNCERTAIN');
+    this.journal.confirm(id, 'DISPATCH', receipt.deploymentId);
+    return this.verify(this.journal.inspect(id)!, receipt.deploymentId, observing, authenticated);
+  }
+  async resumeCatalog(id: string, valid: () => boolean) {
+    const operation = this.journal.inspect(id);
+    if (!this.catalog || !this.matches(operation) || !valid() || this.running)
+      return this.result('BLOCKED', 'API_CATALOG_RESUME_BLOCKED', id);
+    if (!operation.steps.length && operation.status === 'PREPARED') return this.execute(id, valid, undefined, valid, valid);
+    if (operation.steps.length !== 1 || operation.steps[0]?.kind !== 'REMOVE' || operation.steps[0].outcome !== 'CONFIRMED' ||
+        operation.status !== 'RUNNING') return this.reconcile(id, valid);
+    this.running = true;
+    let claimed = false;
+    try {
+      const drain = await this.runtime.waitForDrain(operation, () => false);
+      if (!valid() || !this.nativeDrainVerified(operation, drain) || !await this.runtime.safeBoundary(operation, 'DISPATCH') || !valid())
+        return this.result('RECONCILIATION_REQUIRED', 'API_DISPATCH_PREFLIGHT_FAILED', id);
+      return await this.dispatchAndVerify(id, valid, valid, valid, () => { claimed = true; });
+    } catch (error) {
+      if (claimed) this.journal.stop(id);
+      return this.result('RECONCILIATION_REQUIRED',
+        error instanceof Error && error.message === 'API_MIGRATION_UNVERIFIED' ? error.message : 'API_DISPATCH_UNCERTAIN', id);
     } finally { this.running = false; }
   }
   private async verify(operation: ApiOperation, deploymentId: string, observing: () => boolean, authenticatedSession=observing) {

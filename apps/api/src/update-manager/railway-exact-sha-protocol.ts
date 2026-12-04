@@ -17,8 +17,12 @@ export function buildExactShaRequest(input: { projectId: unknown; environmentId:
 
 /** Web-only path: registry identity is selected server-side and cannot name an API. */
 export function buildWebOnlyExactShaRequest(input: { targetId: unknown; projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
-  const fixed = approvedWebOnlyTarget(input.targetId);
   if(input.targetId==='commercial'&&input.sha!==COMMERCIAL_IPHONE.candidate)return null;
+  return buildRegistryWebExactShaRequest(input);
+}
+
+export function buildRegistryWebExactShaRequest(input: { targetId: unknown; projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
+  const fixed = approvedWebOnlyTarget(input.targetId);
   if (!fixed || input.projectId !== fixed.projectId || input.environmentId !== fixed.environmentId || input.serviceId !== fixed.webServiceId || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return null;
   return serialize(fixed.webServiceId, fixed.environmentId, input.sha);
 }

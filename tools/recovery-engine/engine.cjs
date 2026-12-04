@@ -17,7 +17,7 @@ const memberName = /^(?:database\.dump|object-[0-9]{6}\.bin)$/;
 const hex = /^[a-f0-9]{64}$/;
 class Uncertain extends Error {}
 
-function prepareOperation(input, lab) {
+function prepareOperation(input, lab, integration) {
   check(input && Object.keys(input).every(key => allowedInputs.includes(key)), "LAB_OPERATION_FIELDS");
   const id = readyId(input.id);
   check(!lab.historicalOperation(id), "LAB_HISTORICAL_CHECKPOINT_UNATTESTED");
@@ -27,10 +27,15 @@ function prepareOperation(input, lab) {
   const releaseDigest = input.releaseDigest ?? null;
   check(releaseDigest === null || input.purpose === "protected" && typeof releaseDigest === "string" && hex.test(releaseDigest),
     "LAB_RELEASE_BINDING");
-  const operations = safeDirectory(path.join(R.root, "operations"), true);
-  const directory = safeDirectory(path.join(operations, id), true);
+  const operations = safeDirectory(path.join(R.root, "operations"), !integration?.verifyOnly);
+  const directory = safeDirectory(path.join(operations, id), !integration?.verifyOnly);
+  if (integration) check(input.purpose === "protected" && releaseDigest &&
+    typeof integration.inspectConfiguration === "function" && hex.test(integration.configurationHash) &&
+    typeof integration.drive?.folderId === "string" && /^[A-Za-z0-9_-]{10,160}$/.test(integration.drive.folderId),
+    "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
   const descriptor = { format: 1, id, profile, origin: "LEGACY", version: input.version, purpose: input.purpose,
-    releaseDigest, laboratory: lab.isolationDigest };
+    releaseDigest, laboratory: lab.isolationDigest,
+    ...(integration ? { configurationHash: integration.configurationHash, driveFolder: integration.drive.folderId } : {}) };
   const pin = pinDirectory(directory);
   const verifyDirectory = (targets = []) => { pin(); lab.privateFiles([directory, ...targets]); pin(); };
   verifyDirectory();
@@ -113,7 +118,7 @@ function verifyPayload(operation, proof) {
 function validateCheckpoint(operation, proof, manifest) {
   check(manifest.format === 1 && manifest.environment === "LABORATORY" && manifest.id === operation.id &&
     manifest.profile === operation.profile.id && manifest.purpose === operation.purpose &&
-    manifest.releaseDigest === operation.releaseDigest &&
+    manifest.releaseDigest === operation.releaseDigest && manifest.configurationHash === operation.configurationHash &&
     manifest.consistency === (proof.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW") &&
     manifest.operationDigest === operation.operationDigest && digest(manifest) === proof.manifestDigest &&
     canonical(manifest.guard) === canonical(proof.guard) && canonical(manifest.source) === canonical({ origin: "LEGACY", version: operation.version }),
@@ -146,6 +151,7 @@ async function createPayload(lab, operation, verifiers, preflight) {
     profile: operation.profile.id, purpose: operation.purpose, source: { origin: "LEGACY", version: operation.version },
     releaseDigest: operation.releaseDigest, environment: "LABORATORY", guard: preflight.guard,
     consistency: preflight.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW",
+    ...(operation.configurationHash ? { configurationHash: operation.configurationHash } : {}),
     ...capture, files: members };
   const bytes = Buffer.from(canonical(manifest) + "\n");
   pg.ensurePayloadBound(length + bytes.length);
@@ -173,7 +179,7 @@ function report(status, checks, operation = null, details = {}) {
     checks, ...details };
 }
 
-async function run(input, confirmation, interrupt = null, evidenceManifest = null) {
+async function run(input, confirmation, interrupt = null, evidenceManifest = null, integration = null) {
   const checks = [];
   let password, operation, release;
   let activeStage = "preflight";
@@ -182,11 +188,11 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     // Confirm before opening the lab or writing even an operation descriptor.
     password = archive.custody(confirmation);
     const lab = R.open();
-    operation = prepareOperation(input, lab);
+    operation = prepareOperation(input, lab, integration);
     if (evidenceManifest) validateEvidenceBinding(operation, evidenceManifest);
     release = acquire(operation);
     // Evidence mode reads only effects from an existing operation.
-    if (evidenceManifest) check(stages.every(name => fs.existsSync(path.join(operation.directory, name + ".receipt.json"))),
+    if (integration?.verifyOnly || evidenceManifest && !integration) check(stages.every(name => fs.existsSync(path.join(operation.directory, name + ".receipt.json"))),
       "LAB_EVIDENCE_REQUIRES_VERIFIED_RESTORE");
     writtenOperation(operation);
     archive.preflightCodec(lab);
@@ -202,11 +208,16 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     if (previousCapture) await assertCapture(lab, operation, previousCapture.proof.manifestDigest, previousCapture.proof);
     const preflight = await pg.preflight(lab, operation, verifiers, previousCapture?.proof.guard ?? null, copyReady);
     checks.push({ id: "preflight", status: "PASS", proof: preflight });
+    const checkConfiguration = async () => {
+      if (integration) check(await integration.inspectConfiguration() === operation.configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
+    };
     const guarded = async work => {
       check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
+      await checkConfiguration();
       await pg.checkGuard(lab, operation, preflight.guard);
       const result = await work();
       await pg.checkGuard(lab, operation, preflight.guard);
+      await checkConfiguration();
       check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
       return result;
     };
@@ -250,10 +261,16 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
       checkpoint = validateCheckpoint(operation, captured.proof, JSON.parse(decrypted["checkpoint.json"].toString("utf8")));
       return copy;
     };
-    const inspectCopy = () => guarded(() => open(archive.verifyCopy(operation, sealed.proof)));
+    const inspectCopy = () => guarded(async () => open(integration
+      ? await archive.readDriveCopy(operation, sealed.proof, integration.drive)
+      : archive.verifyCopy(operation, sealed.proof)));
     const copy = await stage(operation, "copy", sealed.receiptDigest,
-      () => guarded(() => open(archive.copyIndependently(operation, sealed.proof))),
-      () => guarded(() => open(archive.readIndependent(operation, sealed.proof))), inspectCopy);
+      () => guarded(async () => open(integration
+        ? await archive.readDriveCopy(operation, sealed.proof, integration.drive, true)
+        : archive.copyIndependently(operation, sealed.proof))),
+      () => guarded(async () => open(integration
+        ? await archive.readDriveCopy(operation, sealed.proof, integration.drive)
+        : archive.readIndependent(operation, sealed.proof))), inspectCopy);
     if (copyReady) {
       // Earlier artifacts are re-proven by the independent ciphertext and its embedded checkpoint.
       completed(captured, true);
@@ -270,7 +287,9 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     completed(restored, restoreReused);
 
     const facts = { checkpointDigest: captured.proof.manifestDigest, archiveSha256: sealed.proof.sha256,
-      consistency: checkpoint.consistency, independentCopy: copy.proof, restore: restored.proof,
+      consistency: checkpoint.consistency, independentCopy: copy.proof,
+      ...(integration ? { configurationHash: operation.configurationHash } : {}),
+      restore: integration ? { ...restored.proof, driveIndependentDownload: "VERIFIED" } : restored.proof,
       footprint: { payloadBytes: captured.proof.payloadBytes, databaseDumpBytes: checkpoint.files["database.dump"].bytes,
         databaseDataSqlBytes: checkpoint.databaseSqlBytes, storageObjectBytes: restored.proof.storageBytes,
         checkpointJsonBytes: captured.proof.members["checkpoint.json"].bytes, hostPeakRssKiB: process.resourceUsage().maxRSS } };
@@ -296,7 +315,9 @@ function validateEvidenceBinding(operation, manifest) {
   const { isReleaseManifest, releaseDigest } = releaseModule("release-manifest");
   check(isReleaseManifest(manifest) && manifest.targetId === operation.profile.id &&
     manifest.baseline.schema.origin === "LEGACY" && manifest.baseline.schema.version === operation.version &&
-    manifest.recoveryProfile === operation.profile.protectedPolicy && !!manifest.evidenceRefs.recovery &&
+    (manifest.recoveryProfile === operation.profile.protectedPolicy ||
+      operation.configurationHash && manifest.recoveryProfile === "CODE_ROLLBACK_V1" && manifest.migration === null &&
+      ["API_ONLY", "API_AND_WEB"].includes(manifest.updateClass)) && !!manifest.evidenceRefs.recovery &&
     operation.purpose === "protected" && operation.releaseDigest === releaseDigest(manifest), "LAB_RELEASE_EVIDENCE_BINDING");
 }
 

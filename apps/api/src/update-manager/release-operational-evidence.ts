@@ -166,7 +166,7 @@ export function isDeployment(value: unknown): value is Deployment {
   return shape(value, keys) && deploymentIds(value) && duration(value.durationMs);
 }
 
-function schemaMatches(observation: SchemaObservation, target: Schema): boolean {
+export function schemaMatches(observation: SchemaObservation, target: Schema): boolean {
   const first = target.origin === "LEGACY" ? 1 : 17;
   return observation.schema.origin === target.origin && observation.schema.version === target.version &&
     observation.ledger.length === target.version - first + 1 &&

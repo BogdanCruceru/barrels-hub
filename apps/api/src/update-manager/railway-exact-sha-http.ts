@@ -1,7 +1,8 @@
 import { request as httpsRequest } from "node:https";
 import { EventEmitter } from "node:events";
-import { buildExactShaRequest, buildWebOnlyExactShaRequest, parseExactShaReply } from "./railway-exact-sha-protocol";
+import { buildExactShaRequest, buildRegistryWebExactShaRequest, buildWebOnlyExactShaRequest, parseExactShaReply } from "./railway-exact-sha-protocol";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { catalogApiRelease, type CatalogApiRelease } from "./catalog-api-release";
 
 type Input = Parameters<typeof buildExactShaRequest>[0];
 type CredentialProvider = () => Promise<string>;
@@ -79,6 +80,19 @@ export async function exerciseWebOnlyExactSha(input: Input & { targetId: unknown
   if (!fixed || !request) return { outcome: "UNKNOWN" as const, reason: "INVALID_TARGET_OR_SHA", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
   if (!fake) return { outcome: "UNKNOWN" as const, reason: "REAL_EXECUTOR_DISABLED", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
   return dispatchWebOnlyExactSha(input, async () => "synthetic-web-only", revalidate, http as TestHttp);
+}
+
+/** Paired candidates use the same fixed request and sealed fake, without enabling hosted dispatch. */
+export async function exerciseCatalogWebExactSha(offer: CatalogApiRelease, rollback: boolean, http: unknown, revalidate: () => Promise<boolean>) {
+  const binding = catalogApiRelease(offer.manifest);
+  const fixed = approvedWebOnlyTarget(binding?.targetId);
+  const sha = rollback ? binding?.manifest.rollback?.webSha : binding?.manifest.candidate.webSha;
+  const input = fixed && { targetId: fixed.id, projectId: fixed.projectId, environmentId: fixed.environmentId, serviceId: fixed.webServiceId, sha };
+  const request = input && buildRegistryWebExactShaRequest(input);
+  if (!binding || binding.manifestDigest !== offer.manifestDigest || binding.installOrder.length !== 2 ||
+      !fixed || !request || !isExactShaHttpTestDouble(http))
+    return { outcome: "UNKNOWN" as const, reason: "REAL_EXECUTOR_DISABLED", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
+  return dispatchValidated(request, fixed, async () => "synthetic-web-only", revalidate, http);
 }
 
 /** Sealed fake: no caller-supplied callback, network, credential capture or raw errors. */

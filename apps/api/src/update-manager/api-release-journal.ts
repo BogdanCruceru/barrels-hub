@@ -10,6 +10,8 @@ import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
+export type CatalogStep = 'RECOVERY' | 'MIGRATE' | 'WEB' | 'WEB_ROLLBACK' | 'RESTORE_SCHEMA' | 'API_ROLLBACK';
+export type CatalogStepReceipt = Readonly<{ step: CatalogStep; claimId: string; receiptHash: string | null }>;
 export type ApiMutationPermit = Readonly<{ kind:'API_MUTATION_PERMIT' }>;
 const permits=new WeakMap<object,{used:boolean;id:string;step:ApiStep;journal:ApiReleaseJournal;expiresAt:number}>();
 export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,step:ApiStep):boolean{
@@ -22,7 +24,7 @@ export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,s
 }
 export type ApiOperation = Readonly<{
   id: string; approvalId: string; profileId: string; candidate: string; baseline: ApiBaseline;
-  targetId?: string; manifestDigest?: string;
+  targetId?: string; manifestDigest?: string; paired?: true; protectedMigration?: true;
   evidenceHash: string; checkpointHash: string; approvedAt: number; startBy: number; windowEnds: number;
   status: 'PREPARED' | 'RUNNING' | 'STOPPED' | 'VERIFIED_SUCCESS';
   administrativeDisposition?:'UNKNOWN_SUPERSEDED';supersededBy?:ApiBaseline;
@@ -35,6 +37,7 @@ const tables = {
   api_release_events: "CREATE TABLE api_release_events (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), observed_at INTEGER NOT NULL, evidence_hash TEXT NOT NULL, PRIMARY KEY(attempt_id,evidence_hash))",
 };
 const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
+const catalogStepsSql = "CREATE TABLE api_catalog_steps (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), step TEXT NOT NULL CHECK(step IN ('RECOVERY','MIGRATE','WEB','WEB_ROLLBACK','RESTORE_SCHEMA','API_ROLLBACK')), claim_id TEXT NOT NULL UNIQUE, receipt_hash TEXT, PRIMARY KEY(attempt_id,step))";
 const supersessionSql="CREATE TABLE api_release_supersessions (previous_attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES api_release_operations(attempt_id), disposition TEXT NOT NULL CHECK(disposition='UNKNOWN_SUPERSEDED'), proof_json TEXT NOT NULL, approved_at INTEGER NOT NULL)";
 function supersession(db:DatabaseSync,operation:ApiOperation):ApiSupersessionProof|null{
   const table=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_release_supersessions'").get();
@@ -117,6 +120,11 @@ export class ApiReleaseJournal {
           { pid: baseline.process.pid, startTicks: baseline.process.startTicks,
           executable: baseline.process.executable, cwd: baseline.process.cwd, argv: [...baseline.process.argv] },
       };
+      if (catalog?.installOrder.length === 2 || catalog?.protectedMigration) {
+        const definition = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_catalog_steps'").get();
+        if (!definition) this.db.exec(catalogStepsSql);
+        else if (definition.sql !== catalogStepsSql) throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
+      }
       const payload = catalog ? { baseline: safeBaseline, manifest: catalog.manifest, digest: catalog.manifestDigest } : safeBaseline;
       this.db.prepare('INSERT INTO api_release_operations VALUES (?,?,?,?,?,?,?)').run(id, release.id, JSON.stringify(payload), checkpointHash, startBy, windowEnds, 'PREPARED');
       this.db.exec('COMMIT'); return this.inspect(id)!;
@@ -145,9 +153,63 @@ export class ApiReleaseJournal {
         !Number.isSafeInteger(s.recorded_at) || (s.deployment_id !== null && !apiUuid(s.deployment_id)))) return null;
     return { id, approvalId: row.approval_id, profileId: release.id, candidate: release.candidate, baseline,
       ...(catalog ? { targetId: catalog.targetId, manifestDigest: catalog.manifestDigest } : {}),
+      ...(catalog?.installOrder.length === 2 ? { paired: true as const } : {}),
+      ...(catalog?.protectedMigration ? { protectedMigration: true as const } : {}),
       evidenceHash: String(row.evidence_hash), checkpointHash: String(row.checkpoint_hash), approvedAt: Date.parse(String(row.created_at)),
       startBy: Number(row.start_by), windowEnds: Number(row.window_ends), status: row.status as ApiOperation['status'],
       steps: steps.map(s => ({ kind: s.kind as ApiStep, recordedAt: Number(s.recorded_at), outcome: s.outcome as ApiStepResult, deploymentId: s.deployment_id as string | null })) };
+  }
+  catalogSteps(id: string): CatalogStepReceipt[] {
+    const operation = this.inspect(id);
+    if (!this.catalogLaboratory || (!operation?.paired && !operation?.protectedMigration) ||
+        this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_catalog_steps'").get()?.sql !== catalogStepsSql)
+      throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
+    const rows = this.db.prepare('SELECT step,claim_id,receipt_hash FROM api_catalog_steps WHERE attempt_id=?').all(id);
+    if (rows.some(row => !apiUuid(row.claim_id) || (row.receipt_hash !== null && !apiDigest(row.receipt_hash))))
+      throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
+    return rows.map(row => ({ step: row.step as CatalogStep, claimId: row.claim_id as string, receiptHash: row.receipt_hash as string | null }));
+  }
+  claimCatalogStep(id: string, step: CatalogStep): CatalogStepReceipt | null {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const operation = this.inspect(id);
+      const rows = this.catalogSteps(id);
+      const done = (kind: CatalogStep) => rows.some(row => row.step === kind && row.receiptHash);
+      const existing = rows.some(row => row.step === step);
+      const applied = operation?.status === 'VERIFIED_SUCCESS' && done('RECOVERY');
+      const webCleared = !operation?.paired || done('WEB_ROLLBACK');
+      const allowed = step === 'RECOVERY' ? operation?.status === 'PREPARED' && !operation.steps.length :
+        step === 'MIGRATE' ? operation?.protectedMigration && operation.status === 'RUNNING' && done('RECOVERY') &&
+          operation.steps.length === 1 && operation.steps[0]?.kind === 'REMOVE' && operation.steps[0].outcome === 'CONFIRMED' :
+        step === 'WEB' ? applied && operation?.paired :
+        step === 'WEB_ROLLBACK' ? applied && operation?.paired && done('WEB') :
+        step === 'RESTORE_SCHEMA' ? applied && webCleared && operation?.protectedMigration && done('MIGRATE') :
+        applied && webCleared && (!operation?.protectedMigration || done('RESTORE_SCHEMA'));
+      if (existing || !allowed) { this.db.exec('ROLLBACK'); return null; }
+      const claimId = randomUUID();
+      this.db.prepare('INSERT INTO api_catalog_steps VALUES (?,?,?,NULL)').run(id, step, claimId);
+      if (step === 'WEB_ROLLBACK' || step === 'RESTORE_SCHEMA')
+        this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=?").run(id);
+      this.db.exec('COMMIT');
+      return { step, claimId, receiptHash: null };
+    } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_CATALOG_STEP_BLOCKED'); }
+  }
+  verifyCatalogStep(id: string, step: CatalogStep, claimId: string, receiptHash: string): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.catalogSteps(id).find(item => item.step === step && item.claimId === claimId);
+      if (!row || !apiDigest(receiptHash) || (row.receiptHash && row.receiptHash !== receiptHash))
+        throw Error('API_CATALOG_RECEIPT_BLOCKED');
+      if (!row.receiptHash) {
+        this.db.prepare('UPDATE api_catalog_steps SET receipt_hash=? WHERE attempt_id=? AND step=? AND claim_id=?')
+          .run(receiptHash, id, step, claimId);
+        if (step === 'WEB' || step === 'API_ROLLBACK') {
+          this.db.prepare("UPDATE attempts SET state=? WHERE id=?")
+            .run(step === 'WEB' ? 'VERIFIED_SUCCESS' : 'RECONCILED_SUCCESS', id);
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_CATALOG_RECEIPT_BLOCKED'); }
   }
   list(): ApiOperation[] {
     if (!this.available()) return [];
@@ -179,6 +241,8 @@ export class ApiReleaseJournal {
       const previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? (native?null:'SIGNAL') : 'REMOVE';
       if (!operation || !Number.isSafeInteger(now) || (!operation.manifestDigest && now >= operation.windowEnds) ||
           !['PREPARED','RUNNING'].includes(operation.status) || (native&&step==='SIGNAL') ||
+          ((operation.paired || operation.protectedMigration) && !this.catalogSteps(id).some(row=>row.step==='RECOVERY'&&row.receiptHash)) ||
+          (operation.protectedMigration && step === 'DISPATCH' && !this.catalogSteps(id).some(row=>row.step==='MIGRATE'&&row.receiptHash)) ||
           (!operation.manifestDigest && (step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||
           (previous && !operation.steps.some(s => s.kind === previous && s.outcome === 'CONFIRMED')) || operation.steps.some(s => s.kind === step))
         throw Error('API_STEP_BLOCKED');
@@ -247,7 +311,7 @@ export class ApiReleaseJournal {
       if (operation.status === 'VERIFIED_SUCCESS') { this.db.exec('COMMIT'); return; }
       this.db.prepare('INSERT INTO api_release_events VALUES (?,?,?)').run(id, now, evidenceHash);
       this.db.prepare("UPDATE api_release_operations SET status='VERIFIED_SUCCESS' WHERE attempt_id=?").run(id);
-      this.db.prepare("UPDATE attempts SET state='VERIFIED_SUCCESS' WHERE id=?").run(id);
+      if (!operation.paired) this.db.prepare("UPDATE attempts SET state='VERIFIED_SUCCESS' WHERE id=?").run(id);
       this.db.exec('COMMIT');
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_RESULT_BLOCKED'); }
   }

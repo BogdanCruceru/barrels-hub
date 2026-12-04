@@ -208,7 +208,8 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
 /** Sealed simulator has NO credential/network callbacks. Never authentic Railway proof. */
 export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { missing?: keyof ApiPreflight['checks'];
   signal?: 'UNKNOWN'|'THROW'; drain?: 'INCOMPLETE'|'RELAUNCH'|'THROW'; remove?: 'UNKNOWN'; dispatch?: 'UNKNOWN'|'THROW';
-  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH';supersession?:boolean; catalog?: CatalogApiRelease } = {}) {
+  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH';supersession?:boolean; catalog?: CatalogApiRelease;
+  onDispatch?: (operation: ApiOperation) => void } = {}) {
   const release = options.catalog ?? profile;
   const calls: string[] = [], proofs = new WeakSet<object>();
   const seal = <T extends object>(v: T): T => { proofs.add(v); return Object.freeze(v); };
@@ -226,7 +227,14 @@ export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { mis
     async continuationExpiry(){return Date.now()+90*60_000;},
     async remove(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';calls.push('REMOVE'); return options.remove==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
     async waitForRemoval() { calls.push('REMOVED'); return true; },
-    async dispatch(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};calls.push('DISPATCH'); if(options.dispatch==='THROW')throw Error('synthetic'); return {deploymentId:options.dispatch==='UNKNOWN'?null:'77777777-7777-4777-8777-777777777777'}; },
+    async dispatch(operation,permit) {
+      if (!consumeApiMutationPermit(permit,operation,'DISPATCH')) return {deploymentId:null};
+      calls.push('DISPATCH');
+      if (options.dispatch === 'THROW') throw Error('synthetic');
+      if (options.dispatch === 'UNKNOWN') return {deploymentId:null};
+      options.onDispatch?.(operation);
+      return {deploymentId:'77777777-7777-4777-8777-777777777777'};
+    },
     async postcheck(operation,deploymentId) { calls.push('POSTCHECK'); if(options.postcheck==='THROW')throw Error('synthetic');const proof={operationId:operation.id,deploymentId,candidate:release.candidate,readiness:options.postcheck!=='FAILED',authenticated:true,workers:true,configuration:true,webUnchanged:true,oldRemoved:true,singleGeneration:true};if(options.postFailure)proof[options.postFailure]=false;return seal(proof); },
     async diagnose() { calls.push('DIAGNOSE'); return {readOnly:true,source:'SIMULATED'}; },
     async supersession(operation){calls.push('SUPERSESSION_READ');return options.supersession?seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,

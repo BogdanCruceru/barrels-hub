@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { check, safeDirectory, regular, fileProof, canonical, publish, readyId } = require("./local-files.cjs");
+const { check, safeDirectory, regular, fileProof, canonical, publish, readyId, readJson } = require("./local-files.cjs");
 
 const maxPayload = 48 * 1024 * 1024;
 const maxArchive = 64 * 1024 * 1024;
@@ -122,11 +122,45 @@ function readIndependent(operation, sealed) {
   return { ...proof, checkpointId: operation.id, copyId: operation.id + "-laboratory-copy",
     provenance: "SEPARATE_LOCAL_LAB_COPY", driveDownload: "NOT_EXECUTED", synthetic: true };
 }
+async function readDriveCopy(operation, sealed, drive, create = false) {
+  const paths = reusableArtifacts(operation);
+  const identityPath = path.join(operation.directory, "drive-copy.json");
+  const binding = { operationId: operation.id, folderId: operation.driveFolder, archiveSha256: sealed.sha256, bytes: sealed.bytes };
+  check(drive.folderId === operation.driveFolder, "LAB_DRIVE_FOLDER_UNVERIFIED");
+  let identity;
+  if (!fs.existsSync(identityPath) && create) {
+    const fileId = await drive.reserve();
+    check(/^[A-Za-z0-9_-]{10,160}$/.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
+    identity = { ...binding, fileId };
+    operation.verifyDirectory();
+    publish(identityPath, canonical(identity) + "\n");
+    operation.verifyDirectory([identityPath, paths.local]);
+    const encrypted = regular(paths.local, maxArchive);
+    check(canonical(fileProof(encrypted)) === canonical({ bytes: sealed.bytes, sha256: sealed.sha256 }), "LAB_SEALED_ARCHIVE_DRIFT");
+    try { await drive.upload(fileId, operation.id, encrypted); }
+    catch { /* The same file ID may already be present. Only read it back. */ }
+  } else {
+    operation.verifyDirectory([identityPath]);
+    identity = readJson(identityPath);
+  }
+  const { fileId, ...stored } = identity;
+  check(canonical(stored) === canonical(binding) && /^[A-Za-z0-9_-]{10,160}$/.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
+  const { archive, revision } = await drive.download(fileId, sealed);
+  const proof = fileProof(archive);
+  check(proof.bytes === sealed.bytes && proof.sha256 === sealed.sha256, "LAB_INDEPENDENT_CIPHER_MISMATCH");
+  safeDirectory(path.dirname(paths.independent), true);
+  if (!fs.existsSync(paths.independent)) publish(paths.independent, archive);
+  operation.verifyDirectory([identityPath, paths.independent]);
+  check(canonical(fileProof(regular(paths.independent, maxArchive))) === canonical(proof), "LAB_INDEPENDENT_CIPHER_MISMATCH");
+  return { ...proof, checkpointId: operation.id, copyId: operation.id + "-drive-copy",
+    provenance: "VERIFIED_DRIVE_DOWNLOAD", driveDownload: "VERIFIED", fileId, revision, synthetic: true };
+}
 function openCopy(lab, operation, proof, expected, password) {
   const paths = reusableArtifacts(operation);
   const before = fileProof(regular(paths.independent, maxArchive));
   check(canonical(before) === canonical({ bytes: proof.bytes, sha256: proof.sha256 }) &&
-    proof.checkpointId === operation.id && proof.provenance === "SEPARATE_LOCAL_LAB_COPY", "LAB_INDEPENDENT_CIPHER_MISMATCH");
+    proof.checkpointId === operation.id && proof.provenance ===
+    (operation.driveFolder ? "VERIFIED_DRIVE_DOWNLOAD" : "SEPARATE_LOCAL_LAB_COPY"), "LAB_INDEPENDENT_CIPHER_MISMATCH");
   const inventory = listVerified(lab, paths.copy, password, expected);
   const extracted = Object.create(null);
   for (const [member] of inventory) {
@@ -140,5 +174,5 @@ function openCopy(lab, operation, proof, expected, password) {
 }
 
 module.exports = {
-  custody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, openCopy, safeNames, maxPayload,
+  custody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, readDriveCopy, openCopy, safeNames, maxPayload,
 };
