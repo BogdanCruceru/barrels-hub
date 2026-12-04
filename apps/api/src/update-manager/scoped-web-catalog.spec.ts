@@ -172,13 +172,13 @@ it("exposes the approved DevTest API + Web offer for provider-backed review with
     evidenceRefs: { compatibility: "synthetic-compatibility", recovery: "synthetic-recovery" },
   };
   const server = await setup("development-test", file, manifest);
-  const settings = { railpack: true, directNode: true, readiness: true, drain60: true, zeroOverlap: true };
+  const settings = { supportedBuilder: true, directNode: true, readiness: true, drain60: true, zeroOverlap: true };
   const provider = vi.spyOn(lifecycle, "collectDevtestApiLifecycle").mockResolvedValue({
     api: { id: server.apiId, sha: baseline.apiSha }, web: { id: server.webId, sha: baseline.webSha },
     stagedEmpty: true, singleReplica: true, rollbackAvailable: true, saved: settings, running: { ...settings, directNode: false },
-    lifecycle: { configuredReplicas: 1,
-      saved: { builder: "RAILPACK", start: "NODE_DIRECT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 },
-      running: { builder: "RAILPACK", start: "PACKAGE_SCRIPT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 } },
+    lifecycle: { configuredReplicas: 1, sameBuilder: true,
+      saved: { builder: "RAILPACK" as const, approvedDockerfile: false, start: "NODE_DIRECT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 },
+      running: { builder: "RAILPACK" as const, approvedDockerfile: false, start: "PACKAGE_SCRIPT", health: "READINESS", healthcheckTimeout: 300, drainingSeconds: 60, overlapSeconds: 0 } },
   });
   try {
     const list = await server.send("/release-catalog-operational");

@@ -1,8 +1,9 @@
 import type { ApiRuntime, ApiPreflight, ApiOperatorStep, NativeApiRuntimeOptions } from './api-maintenance-runtime';
 import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess, type ApiBaseline } from './api-release-profile';
+import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { collectCommercialColdStop,isTrustedColdStop,projectColdRecoveryData,type ApiColdStopProof } from './api-cold-recovery';
-import type { ApiOperation } from './api-release-journal';
+import type { ApiOperation, ApiMutationPermit } from './api-release-journal';
 import { consumeApiMutationPermit } from './api-release-journal';
 import { buildApiProcessCommand } from './api-process-transport';
 import { API_ASSISTED_COMMAND_MS, API_ASSISTED_DRAIN_MS } from './api-maintenance-timing';
@@ -11,10 +12,53 @@ import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
 import { collectApiRecovery } from './api-recovery-profile';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, apiConfigurationHash, inspectNativePilotConfiguration, apiOperatorEnvironment,
-  apiOldIdentity, apiProviderRetired, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration } from './api-railway-observation';
+  apiOldIdentity, apiProviderRetired, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration,
+  devtestNativeApiRequest, collectDevtestApiLifecycle } from './api-railway-observation';
 
 const target=approvedWebOnlyTarget(profile.targetId)!;
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+
+function nativeApiEffects(credentials: () => Promise<string>, release: typeof profile | CatalogApiRelease, automatic: boolean) {
+  const fixed = approvedWebOnlyTarget(release.targetId)!;
+  const catalog = 'manifestDigest' in release ? release : null;
+  const request = catalog ? devtestNativeApiRequest : apiRailwayRequest;
+  const matches = (operation: ApiOperation) => operation.profileId === release.id && operation.candidate === release.candidate &&
+    operation.baseline.apiSha === release.baseline && operation.baseline.webSha === release.web &&
+    operation.manifestDigest === catalog?.manifestDigest && operation.targetId === catalog?.targetId &&
+    nativeProcess(operation.baseline.process) === automatic;
+  return {
+    async remove(operation: ApiOperation, permit: ApiMutationPermit, valid: () => boolean) {
+      const allowed = () => valid() && (!!catalog || Date.now() < operation.windowEnds);
+      if (!allowed() || !matches(operation) || !consumeApiMutationPermit(permit, operation, 'REMOVE', true)) return 'UNKNOWN' as const;
+      const response = await request(credentials, automatic ? 'mutation ApiNativeStop($id:String!){deploymentStop(id:$id)}' :
+        'mutation ApiRemove($id:String!){deploymentRemove(id:$id)}', { id: operation.baseline.deploymentId }, allowed);
+      return Object.keys(response).length === 1 && response[automatic ? 'deploymentStop' : 'deploymentRemove'] === true ?
+        'ACKNOWLEDGED' as const : 'UNKNOWN' as const;
+    },
+    async dispatch(operation: ApiOperation, permit: ApiMutationPermit, valid: () => boolean) {
+      const allowed = () => valid() && (automatic || Date.now() < operation.windowEnds);
+      if (!allowed() || !matches(operation) || !consumeApiMutationPermit(permit, operation, 'DISPATCH', true)) return { deploymentId: null };
+      const response = await request(credentials,
+        'mutation ApiDeploy($serviceId:String!,$environmentId:String!,$commitSha:String!){serviceInstanceDeployV2(serviceId:$serviceId,environmentId:$environmentId,commitSha:$commitSha)}',
+        { serviceId: fixed.apiServiceId, environmentId: fixed.environmentId, commitSha: release.candidate }, allowed);
+      return { deploymentId: Object.keys(response).length === 1 && apiUuid(response.serviceInstanceDeployV2) ?
+        response.serviceInstanceDeployV2 : null };
+    },
+  };
+}
+
+/** Construct the real provider transport from an exact, resolved DevTest manifest. Laboratory claims cannot authorize it. */
+export function createDevtestCatalogApiTransport(offer: CatalogApiRelease, acquireExisting: () => Promise<string>) {
+  const binding = catalogApiRelease(offer.manifest);
+  if (binding?.targetId !== 'development-test' || binding.manifestDigest !== offer.manifestDigest) throw Error('CATALOG_CHANGED');
+  return { ...nativeApiEffects(acquireExisting, binding, true), async observe() {
+    try { return await collectDevtestApiLifecycle(await acquireExisting()); } catch { return null; }
+  }, async observeDrain(operation: ApiOperation) {
+    if (operation.targetId !== binding.targetId || operation.manifestDigest !== binding.manifestDigest ||
+        operation.baseline.apiSha !== binding.baseline || operation.candidate !== binding.candidate) throw Error('CATALOG_CHANGED');
+    return await readApiDrain(acquireExisting, operation);
+  } };
+}
 /** Constructing this fixed pilot adapter performs no I/O; no SSH/WSS implementation is used. */
 export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>):ApiRuntime {
   return createCommercialAdapter(options,false);
@@ -23,6 +67,7 @@ export function createAutomaticCommercialAdapter(options:Omit<NativeApiRuntimeOp
   return createCommercialAdapter(options,true);
 }
 function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,automatic:boolean):ApiRuntime {
+  const effects = nativeApiEffects(options.credentials, profile, automatic);
   const proofs=new WeakSet<object>();
   const seal=<T extends object>(v:T):T=>{proofs.add(v);return Object.freeze(v)};
   let handoff:{step:ApiOperatorStep;valid:()=>boolean}|undefined;
@@ -74,7 +119,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
     operatorStep(id){return handoff?.step.operationId===id&&handoff.valid()&&Date.now()<handoff.step.expiresAt?handoff.step:null},
     async signal(operation,permit,valid=()=>true,sessionExpiresAt){
       if(automatic)return 'UNKNOWN';
-      if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'SIGNAL'))return 'UNKNOWN';
+      if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'SIGNAL',true))return 'UNKNOWN';
       try{
         const data=await readApiRailway(options.credentials,operation.baseline.deploymentId),env=apiOperatorEnvironment(data);
         if(!valid()||!env||!apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||
@@ -133,10 +178,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
       return isApiDatabaseInspection(database)&&database.storageObjects===storageObjects&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0;
     },
     async remove(operation,permit,valid=()=>true){
-      if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';
-      const response=await apiRailwayRequest(options.credentials,automatic?'mutation ApiNativeStop($id:String!){deploymentStop(id:$id)}':'mutation ApiRemove($id:String!){deploymentRemove(id:$id)}',
-        {id:operation.baseline.deploymentId},()=>valid()&&Date.now()<operation.windowEnds);
-      return Object.keys(response).length===1&&response[automatic?'deploymentStop':'deploymentRemove']===true?'ACKNOWLEDGED':'UNKNOWN';
+      return effects.remove(operation, permit, () => options.executionEnabled && valid());
     },
     async waitForRemoval(operation,observing=()=>true){
       const end=Math.min(Date.now()+60000,operation.windowEnds);
@@ -156,10 +198,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
       return recovery?.hash===operation.checkpointHash?recovery.expiresAt:null;
     },
     async dispatch(operation,permit,valid=()=>true){
-      if(!valid()||!options.executionEnabled||(!automatic&&Date.now()>=operation.windowEnds)||!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};
-      const response=await apiRailwayRequest(options.credentials,'mutation ApiDeploy($serviceId:String!,$environmentId:String!,$commitSha:String!){serviceInstanceDeployV2(serviceId:$serviceId,environmentId:$environmentId,commitSha:$commitSha)}',
-        {serviceId:target.apiServiceId,environmentId:target.environmentId,commitSha:profile.candidate},()=>valid()&&(automatic||Date.now()<operation.windowEnds));
-      return {deploymentId:Object.keys(response).length===1&&apiUuid(response.serviceInstanceDeployV2)?response.serviceInstanceDeployV2:null};
+      return effects.dispatch(operation, permit, () => options.executionEnabled && valid());
     },
     async postcheck(operation,deploymentId,valid=()=>true,authenticatedSession=valid){
       const end=Date.now()+10*60000;let data:any;

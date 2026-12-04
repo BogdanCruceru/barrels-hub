@@ -23,15 +23,26 @@ function readStdin(limit) {
 }
 
 async function main([command, ...args]) {
-  if (args.length === 0 && (command === "drive-connect-devtest" || command === "drive-check-devtest")) {
+  if (args.length === 0 && ["drive-connect-devtest", "drive-check-devtest", "drive-verify-devtest"].includes(command)) {
     const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
     const { createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
     const vault = createWindowsDevtestDriveRecoveryVault();
     if (command === "drive-connect-devtest") {
       const { requestWindowsDevtestDriveGrant } = releaseModule("windows-devtest-prompt");
       await createSavedDevtestDriveCopy({ vault, grantInput: await requestWindowsDevtestDriveGrant() });
-    } else await (await createSavedDevtestDriveCopy({ vault })).checkFolder();
-    return report("PASS", [{ id: "drive-folder-access", status: "PASS" }]);
+      return { status: "PASS", check: "DRIVE_FOLDER_ACCESS", scope: "DEVELOPMENT_TEST", backupExecuted: false };
+    }
+    const drive = await createSavedDevtestDriveCopy({ vault });
+    if (command === "drive-verify-devtest") {
+      const expected = readStdin(1024);
+      check(expected && Object.keys(expected).sort().join() === "bytes,fileId,sha256", "LAB_DRIVE_FILE_UNVERIFIED");
+      const { verifyDriveArchive } = require("./archive.cjs");
+      const { archive, proof } = await verifyDriveArchive(drive, expected.fileId, expected);
+      archive.fill(0);
+      return { status: "PASS", check: "INDEPENDENT_DRIVE_READBACK", scope: "DEVELOPMENT_TEST", ...proof, restored: false };
+    }
+    await drive.checkFolder();
+    return { status: "PASS", check: "DRIVE_FOLDER_ACCESS", scope: "DEVELOPMENT_TEST", backupExecuted: false };
   }
   if (command === "prepare" && args.length === 0)
     return report("PASS", [{ id: "prepare", status: "PASS", proof: await R.prepare() }]);

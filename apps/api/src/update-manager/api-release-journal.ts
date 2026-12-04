@@ -14,11 +14,13 @@ export type CatalogStep = 'RECOVERY' | 'MIGRATE' | 'WEB' | 'WEB_ROLLBACK' | 'RES
 export type CatalogStepReceipt = Readonly<{ step: CatalogStep; claimId: string; receiptHash: string | null; checkpointDataDigest?: string }>;
 export type ApiMutationPermit = Readonly<{ kind:'API_MUTATION_PERMIT' }>;
 const permits=new WeakMap<object,{used:boolean;id:string;step:ApiStep;journal:ApiReleaseJournal;expiresAt:number}>();
-export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,step:ApiStep):boolean{
+export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,step:ApiStep,operational = false):boolean{
   const p=permit&&typeof permit==='object'?permits.get(permit):undefined;
-  if(!p||p.used||p.id!==operation.id||p.step!==step)return false;
+  if(!p||p.used||p.id!==operation.id||p.step!==step||(operational&&p.journal.catalogLaboratory))return false;
   const stored=p.journal.inspect(p.id);
   if(!stored||stored.status!=='RUNNING'||p.expiresAt<=Date.now()||stored.windowEnds!==operation.windowEnds||stored.evidenceHash!==operation.evidenceHash||
+    stored.approvalId!==operation.approvalId||stored.profileId!==operation.profileId||stored.targetId!==operation.targetId||
+    stored.manifestDigest!==operation.manifestDigest||stored.candidate!==operation.candidate||stored.checkpointHash!==operation.checkpointHash||
     JSON.stringify(stored.baseline)!==JSON.stringify(operation.baseline)||!stored.steps.some(s=>s.kind===step&&s.outcome==='RECORDED'))return false;
   p.used=true;return true;
 }

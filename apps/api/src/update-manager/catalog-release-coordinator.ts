@@ -5,7 +5,7 @@ import { apiDigest, apiUuid } from "./api-release-profile";
 import { catalogApiRelease, type CatalogApiRelease } from "./catalog-api-release";
 import { releaseDigest, type Revision } from "./release-manifest";
 import { schemaMatches } from "./release-operational-evidence";
-import { collectDevtestApiLifecycle } from "./api-railway-observation";
+import { createDevtestCatalogApiTransport } from "./api-native-pilot-runtime";
 
 type Phase = Readonly<{
   operationId: string; claimId: string; step: CatalogStep; targetId: string; manifestDigest: string;
@@ -36,15 +36,13 @@ export class CatalogReleaseCoordinator {
 
   /** The operational reader cannot submit, create a claim, or open the journal. */
   static async reviewDevtest(offer: CatalogApiRelease, acquireExisting: () => Promise<string>) {
-    const binding = catalogApiRelease(offer.manifest);
-    if (binding?.targetId !== "development-test" || binding.manifestDigest !== offer.manifestDigest)
-      throw Error("CATALOG_CHANGED");
-    const observed = await acquireExisting().then(collectDevtestApiLifecycle).catch(() => null);
+    const transport = createDevtestCatalogApiTransport(offer, acquireExisting);
+    const observed = await transport.observe();
     const stops = ["API_OPERATIONAL_TRANSPORT_REQUIRED", "API_COMPATIBILITY_REQUIRED", "API_WRITER_FENCE_UNVERIFIED",
-      "API_OPERATIONAL_RECOVERY_REQUIRED", ...(binding.protectedMigration ? ["API_MIGRATION_TRANSPORT_REQUIRED"] : [])];
-    if (!observed || observed.api.sha !== binding.baseline || observed.web.sha !== binding.web)
+      "API_OPERATIONAL_RECOVERY_REQUIRED", ...(offer.protectedMigration ? ["API_MIGRATION_TRANSPORT_REQUIRED"] : [])];
+    if (!observed || observed.api.sha !== offer.baseline || observed.web.sha !== offer.web)
       stops.push("API_BASELINE_UNVERIFIED");
-    if (observed && (!observed.stagedEmpty || !observed.singleReplica ||
+    if (observed && (!observed.stagedEmpty || !observed.singleReplica || !observed.lifecycle.sameBuilder ||
         !Object.values(observed.saved).every(Boolean) || !Object.values(observed.running).every(Boolean)))
       stops.push("API_NATIVE_CONFIGURATION_REQUIRED");
     if (observed && !observed.rollbackAvailable) stops.push("API_ROLLBACK_REQUIRED");

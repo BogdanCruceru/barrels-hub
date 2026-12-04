@@ -113,6 +113,34 @@ it("keeps saved DevTest settings distinct from the running deployment and reject
   expect(inspectDevtestApiLifecycle({ ...fixture, environmentStagedChanges: {
     environmentId: fixed.environmentId, status: "STAGED", variablesRedacted: false, patch: { startCommand: null },
   } })).toMatchObject({ stagedEmpty: false });
+  const dockerfile = { ...fixture, api: { ...fixture.api, builder: "DOCKERFILE", dockerfilePath: "Dockerfile.api",
+    activeDeployments: [{ ...fixture.api.activeDeployments[0], meta: { commitHash: "a".repeat(40),
+      serviceManifest: { build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.api" }, deploy: native } } }] } };
+  expect(inspectDevtestApiLifecycle(dockerfile)).toMatchObject({
+    saved: { supportedBuilder: true, directNode: true }, running: { supportedBuilder: true, directNode: true },
+    lifecycle: { sameBuilder: true },
+  });
+  expect(inspectDevtestApiLifecycle({ ...dockerfile, api: { ...dockerfile.api, dockerfilePath: "Dockerfile.web" } }))
+    .toMatchObject({ saved: { supportedBuilder: false } });
   fixture.api.activeDeployments[0]!.environmentId = "foreign";
   expect(inspectDevtestApiLifecycle(fixture)).toBeNull();
+});
+
+it("binds DevTest drain evidence to the exact API deployment, replica and scoped logs", () => {
+  const fixed = approvedWebOnlyTarget("development-test")!;
+  const at = Date.now() - 1500;
+  const h = fixture();
+  const sha = "d".repeat(40);
+  Object.assign(h.operation, { targetId: fixed.id, baseline: { deploymentId: deployed, instanceId: instance,
+    apiSha: sha, process: { kind: "RAILWAY_NATIVE_V1", instanceId: instance } },
+    steps: [{ kind: "REMOVE", recordedAt: at }] });
+  const scope = { projectId: fixed.projectId, environmentId: fixed.environmentId, serviceId: fixed.apiServiceId };
+  const old = { ...h.old, ...scope, meta: { commitHash: sha } };
+  const row = { ...h.rows[1]!, timestamp: new Date(at + 10).toISOString(),
+    tags: { ...scope, deploymentId: deployed, deploymentInstanceId: instance } };
+  expect(inspectApiDrain([row], h.operation, old)).toMatchObject({ status: "COMPLETE", processExit: "EXITED" });
+  expect(inspectApiDrain([{ ...row, tags: { ...row.tags, serviceId: fixed.webServiceId } }], h.operation, old))
+    .toMatchObject({ status: "UNVERIFIED", contradictions: true });
+  expect(inspectApiDrain([row], h.operation, { ...old, deploymentStopped: false }))
+    .toMatchObject({ status: "UNVERIFIED", processExit: "UNVERIFIED" });
 });

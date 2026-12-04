@@ -9,6 +9,7 @@ import { COMMERCIAL_API_BEGIN as p, type ApiBaseline } from './api-release-profi
 import { createApiRuntimeSimulation } from './api-maintenance-runtime';
 import { createOperationalReleaseCatalog } from './operational-release-catalog';
 import { catalogApiRelease } from './catalog-api-release';
+import { consumeApiMutationPermit } from './api-release-journal';
 import type { ReleaseManifest } from './release-manifest';
 
 export const syntheticApiBaseline = (): ApiBaseline => ({
@@ -42,6 +43,20 @@ const manifestFor = (targetId: string): ReleaseManifest => {
     evidenceRefs: { compatibility: "comparison", recovery: "checkpoint" }, recoveryProfile: "CODE_ROLLBACK_V1", postChecks: ["API_READY"],
   };
 };
+it('does not allow a laboratory journal permit to cross into an operational API transport', () => {
+  const store = DevtestApprovalStore.openCatalogLaboratory();
+  stores.push(store);
+  const journal = store.apiOnly(); journal.enable('ENABLE_API_JOURNAL_V1');
+  const offer = catalogApiRelease(manifestFor('development-test'))!;
+  const baseline = syntheticApiBaseline();
+  const operation = journal.prepare({ ...baseline, apiSha: offer.baseline, webSha: offer.web, storageObjects: 4,
+    process: { kind: 'RAILWAY_NATIVE_V1', instanceId: baseline.instanceId } }, 'e'.repeat(64), 'c'.repeat(64), 0, Date.now(), offer);
+  const permit = journal.claim(operation.id, 'REMOVE');
+  const exact = journal.inspect(operation.id)!;
+  expect(consumeApiMutationPermit(permit, exact, 'REMOVE', true)).toBe(false);
+  expect(consumeApiMutationPermit(permit, exact, 'REMOVE')).toBe(true);
+});
+
 async function catalogSetup(targetId: string, options: Parameters<typeof createApiRuntimeSimulation>[1] = {}) {
   const manifest = manifestFor(targetId);
   const catalog = createOperationalReleaseCatalog(async location => ({

@@ -55,12 +55,16 @@ const nativeReadinessPath = "/api/v1/health/ready";
 const nativeNodeCommand = "node apps/api/dist/main.js";
 
 /** Provider read only. The saved API settings do not attest the running process or the writer fence. */
+export function devtestNativeApiRequest(credentials: () => Promise<string>, query: string, variables: Record<string, unknown>, valid?: () => boolean) {
+  return scopedApiRailwayRequest(devtest, credentials, query, variables, valid);
+}
+
 export async function collectDevtestApiLifecycle(credential: string) {
   const query = `query DevTestNativeLifecycle($environmentId:String!,$api:String!,$web:String!){
     environment(id:$environmentId){id projectId}
     environmentStagedChanges(environmentId:$environmentId){id environmentId status variablesRedacted patch(decryptVariables:false)}
     api:serviceInstance(serviceId:$api,environmentId:$environmentId){
-      serviceId environmentId builder startCommand healthcheckPath healthcheckTimeout drainingSeconds overlapSeconds numReplicas
+      serviceId environmentId builder dockerfilePath startCommand healthcheckPath healthcheckTimeout drainingSeconds overlapSeconds numReplicas
       activeDeployments{id projectId environmentId serviceId status deploymentStopped meta canRollback canRedeploy instances{id status}}
     }
     web:serviceInstance(serviceId:$web,environmentId:$environmentId){
@@ -87,14 +91,16 @@ export function inspectDevtestApiLifecycle(data: any) {
   const staged = data.environmentStagedChanges;
   const stagedEmpty = staged === null || (staged?.environmentId === devtest.environmentId && staged.status === "STAGED" &&
     staged.variablesRedacted === false && object(staged.patch) && Object.keys(staged.patch).length === 0);
-  const profile = (builder: unknown, deploy: any) => ({
-    railpack: builder === "RAILPACK", directNode: deploy?.startCommand === nativeNodeCommand,
+  const profile = (builder: unknown, dockerfile: unknown, deploy: any) => ({
+    supportedBuilder: builder === "RAILPACK" || (builder === "DOCKERFILE" && dockerfile === "Dockerfile.api"),
+    directNode: deploy?.startCommand === nativeNodeCommand,
     readiness: deploy?.healthcheckPath === nativeReadinessPath && deploy.healthcheckTimeout === 300,
     drain60: deploy?.drainingSeconds === 60, zeroOverlap: deploy?.overlapSeconds === 0,
   });
   const knownInteger = (value: unknown) => Number.isSafeInteger(value) ? Number(value) : null;
-  const lifecycleValues = (builder: unknown, deploy: any) => ({
-    builder: typeof builder === "string" && /^[A-Z0-9_]{1,24}$/.test(builder) ? builder : null,
+  const lifecycleValues = (builder: unknown, dockerfile: unknown, deploy: any) => ({
+    builder: builder === "RAILPACK" || builder === "DOCKERFILE" ? builder : null,
+    approvedDockerfile: dockerfile === "Dockerfile.api",
     start: deploy?.startCommand === nativeNodeCommand ? "NODE_DIRECT" :
       typeof deploy?.startCommand === "string" && /^(pnpm|npm|yarn)( |$)/.test(deploy.startCommand) ? "PACKAGE_SCRIPT" : null,
     health: deploy?.healthcheckPath === nativeReadinessPath ? "READINESS" :
@@ -106,39 +112,48 @@ export function inspectDevtestApiLifecycle(data: any) {
   return {
     api: { id: api.id, sha: api.meta.commitHash }, web: { id: web.id, sha: web.meta.commitHash },
     stagedEmpty, singleReplica: data.api.numReplicas === 1, rollbackAvailable: api.canRollback === true && api.canRedeploy === true,
-    saved: profile(data.api.builder, data.api), running: profile(manifest?.build?.builder, manifest?.deploy),
-    lifecycle: { configuredReplicas: knownInteger(data.api.numReplicas),
-      saved: lifecycleValues(data.api.builder, data.api), running: lifecycleValues(manifest?.build?.builder, manifest?.deploy) },
+    saved: profile(data.api.builder, data.api.dockerfilePath, data.api),
+    running: profile(manifest?.build?.builder, manifest?.build?.dockerfilePath, manifest?.deploy),
+    lifecycle: { configuredReplicas: knownInteger(data.api.numReplicas), sameBuilder: data.api.builder === manifest?.build?.builder,
+      saved: lifecycleValues(data.api.builder, data.api.dockerfilePath, data.api),
+      running: lifecycleValues(manifest?.build?.builder, manifest?.build?.dockerfilePath, manifest?.deploy) },
   };
 }
 
-export async function readApiRailway(credentials: () => Promise<string>, oldId?: string) {
-  const data = await apiRailwayRequest(credentials, observationQuery, { projectId: target.projectId, environmentId: target.environmentId,
-    api: target.apiServiceId, web: target.webServiceId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.apiServiceId } });
-  if (data.service?.id !== target.apiServiceId || data.service?.projectId !== target.projectId ||
-      data.webService?.id !== target.webServiceId || data.webService?.projectId !== target.projectId ||
-      data.environment?.id !== target.environmentId || data.environment?.projectId !== target.projectId ||
-      data.api?.serviceId !== target.apiServiceId || data.api?.environmentId !== target.environmentId ||
-      data.web?.serviceId !== target.webServiceId || data.web?.environmentId !== target.environmentId) throw Error('API_IDENTITY_UNVERIFIED');
+export function readApiRailway(credentials: () => Promise<string>, oldId?: string) {
+  return readScopedApiRailway(target, credentials, oldId);
+}
+async function readScopedApiRailway(fixed: typeof target, credentials: () => Promise<string>, oldId?: string) {
+  const data = await scopedApiRailwayRequest(fixed, credentials, observationQuery, { projectId: fixed.projectId, environmentId: fixed.environmentId,
+    api: fixed.apiServiceId, web: fixed.webServiceId, input: { projectId: fixed.projectId, environmentId: fixed.environmentId, serviceId: fixed.apiServiceId } });
+  if (data.service?.id !== fixed.apiServiceId || data.service?.projectId !== fixed.projectId ||
+      data.webService?.id !== fixed.webServiceId || data.webService?.projectId !== fixed.projectId ||
+      data.environment?.id !== fixed.environmentId || data.environment?.projectId !== fixed.projectId ||
+      data.api?.serviceId !== fixed.apiServiceId || data.api?.environmentId !== fixed.environmentId ||
+      data.web?.serviceId !== fixed.webServiceId || data.web?.environmentId !== fixed.environmentId) throw Error('API_IDENTITY_UNVERIFIED');
   if (oldId) {
     if (!apiUuid(oldId)) throw Error('API_IDENTITY_UNVERIFIED');
-    const old = await apiRailwayRequest(credentials, `query ApiOld($id:String!){old:deployment(id:$id){${deployment}} snapshot:deploymentSnapshot(deploymentId:$id){id variables variablesRedacted}}`, { id: oldId });
+    const old = await scopedApiRailwayRequest(fixed, credentials, `query ApiOld($id:String!){old:deployment(id:$id){${deployment}} snapshot:deploymentSnapshot(deploymentId:$id){id variables variablesRedacted}}`, { id: oldId });
     data.old = old.old; data.snapshot = old.snapshot;
   }
   return data;
 }
 export function apiEnvironmentStable(data: any, allowDeploymentId?: string): boolean {
+  return scopedApiEnvironmentStable(data, target, allowDeploymentId);
+}
+function scopedApiEnvironmentStable(data: any, fixed: typeof target, allowDeploymentId?: string) {
   const trigger = (s: any) => Array.isArray(s?.repoTriggers?.edges) && s.repoTriggers.edges.length === 0 && s.repoTriggers.pageInfo?.hasNextPage === false;
   const history = data?.deployments;
   const staged=data?.environmentStagedChanges;
   // A null leaf in a patch can DELETE configuration. Only the observed empty
   // patch object is absence of changes; recursive "empty" tests are unsafe here.
-  const noStagedChanges=object(staged)&&(staged.id==='<empty>'||typeof staged.id==='string'&&/^[a-zA-Z0-9:_-]{1,128}$/.test(staged.id))&&
-    staged.environmentId===target.environmentId&&staged.status==='STAGED'&&staged.variablesRedacted===false&&
-    object(staged.patch)&&Object.keys(staged.patch).length===0;
+  const noStagedChanges = (fixed.id === devtest.id && staged === null) ||
+    object(staged) && (staged.id === '<empty>' || typeof staged.id === 'string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(staged.id)) &&
+    staged.environmentId === fixed.environmentId && staged.status === 'STAGED' && staged.variablesRedacted === false &&
+    object(staged.patch) && Object.keys(staged.patch).length === 0;
   return trigger(data?.service) && trigger(data?.webService) && noStagedChanges &&
     Array.isArray(history?.edges) && history.pageInfo?.hasNextPage === false &&
-    history.edges.every((e: any) => e?.node?.environmentId === target.environmentId && e.node.serviceId === target.apiServiceId &&
+    history.edges.every((e: any) => e?.node?.environmentId === fixed.environmentId && e.node.serviceId === fixed.apiServiceId &&
       (e.node.id === allowDeploymentId || !['WAITING','QUEUED','BUILDING','DEPLOYING','INITIALIZING','REMOVING'].includes(e.node.status)));
 }
 // Exact provider names observed separately from unrendered application
@@ -167,8 +182,11 @@ function configurationVariables(data:any){
   return{application:configured,generated};
 }
 export function apiOldIdentity(old: any, baseline: ApiBaseline): boolean {
-  return old?.id === baseline.deploymentId && old.projectId === target.projectId && old.environmentId === target.environmentId &&
-    old.serviceId === target.apiServiceId && old.meta?.commitHash === profile.baseline && Array.isArray(old.instances) &&
+  return scopedOldIdentity(old, baseline, target);
+}
+function scopedOldIdentity(old: any, baseline: ApiBaseline, fixed: typeof target): boolean {
+  return old?.id === baseline.deploymentId && old.projectId === fixed.projectId && old.environmentId === fixed.environmentId &&
+    old.serviceId === fixed.apiServiceId && old.meta?.commitHash === (fixed.id === devtest.id ? baseline.apiSha : profile.baseline) && Array.isArray(old.instances) &&
     old.instances.length === 1 && old.instances[0]?.id === baseline.instanceId && !['FAILED','CRASHED'].includes(old.status);
 }
 /** Terminal Railway retirement of the pinned attempt. This proves replica removal, never an OS exit status. */
@@ -247,12 +265,13 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
     oldInstance: operation.baseline.instanceId, processExit: 'UNVERIFIED', relaunch: false, contradictions: false,
     signalMarkers: 0, appCloseEvidence: 'COMPOSITE_ONLY', numericExitCodeVerified: false };
   const native=nativeProcess(operation.baseline.process);
+  const fixed = operation.targetId === devtest.id ? devtest : target;
   const signal = operation.steps.find(s => s.kind === (native?'REMOVE':'SIGNAL'));
-  if (!signal || !Array.isArray(rows) || rows.length >= 500 || !apiOldIdentity(old, operation.baseline)) return { ...result, contradictions: true };
+  if (!signal || !Array.isArray(rows) || rows.length >= 500 || !scopedOldIdentity(old, operation.baseline, fixed)) return { ...result, contradictions: true };
   let markers = 0, drain: any = null, markerTime = Infinity, contradictions = false;
   for (const row of rows) {
     const tags = row?.tags, time = Date.parse(row?.timestamp);
-    if (!tags || tags.projectId !== target.projectId || tags.environmentId !== target.environmentId || tags.serviceId !== target.apiServiceId ||
+    if (!tags || tags.projectId !== fixed.projectId || tags.environmentId !== fixed.environmentId || tags.serviceId !== fixed.apiServiceId ||
         tags.deploymentId !== operation.baseline.deploymentId || tags.deploymentInstanceId !== operation.baseline.instanceId || !Number.isFinite(time) ||
         time < signal.recordedAt || time > Date.now() + 5000) { contradictions = true; continue; }
     const fields: Record<string, unknown> = {}, keys = new Set<string>();
@@ -277,7 +296,7 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
       drain = fields;
     }
     if (fields.level === 'error' || fields.level === 'ERROR' || fields.event === 'release_unresolved' || fields.event === 'database_operation_failed' || fields.event === 'attachment_processing_cycle_failed' ||
-        fields.status === 'INCOMPLETE' || (typeof row.message === 'string' && /shutdown failed|release gate CLOSED|Ciclul Web Push delivery a eșuat|Starting Nest application|Nest application successfully started|Schema LEGACY v20 verificata|\bERROR\b|\bFATAL\b/i.test(row.message))) contradictions = true;
+        fields.status === 'INCOMPLETE' || (typeof row.message === 'string' && /shutdown failed|release gate CLOSED|Ciclul Web Push delivery a eșuat|Starting Nest application|Nest application successfully started|Schema LEGACY v\d+ verificata|\bERROR\b|\bFATAL\b/i.test(row.message))) contradictions = true;
   }
   const relaunch = ['CRASHED','RESTARTING'].includes(old.instances[0].status);
   const exited = old.instances[0].status === 'EXITED' && old.deploymentStopped === true;
@@ -289,11 +308,17 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
 }
 export async function readApiDrain(credentials: () => Promise<string>, operation: ApiOperation,expectedActiveGeneration?:string) {
   const signal = operation.steps.find(s => s.kind === (nativeProcess(operation.baseline.process)?'REMOVE':'SIGNAL')); if (!signal) throw Error('API_SIGNAL_RECORD_MISSING');
-  const data = await apiRailwayRequest(credentials, `query ApiDrain($id:String!,$start:DateTime!,$end:DateTime!){deploymentLogs(deploymentId:$id,startDate:$start,endDate:$end,limit:500){timestamp message attributes{key value} tags{projectId environmentId serviceId deploymentId deploymentInstanceId}}}`, {
+  const fixed = operation.targetId === devtest.id ? devtest : target;
+  const data = await scopedApiRailwayRequest(fixed, credentials, `query ApiDrain($id:String!,$start:DateTime!,$end:DateTime!){deploymentLogs(deploymentId:$id,startDate:$start,endDate:$end,limit:500){timestamp message attributes{key value} tags{projectId environmentId serviceId deploymentId deploymentInstanceId}}}`, {
     id: operation.baseline.deploymentId, start: new Date(signal.recordedAt).toISOString(), end: new Date().toISOString(),
   });
-  const observed = await readApiRailway(credentials, operation.baseline.deploymentId);
-  if (!apiWebUnchanged(observed, operation.baseline) || !apiEnvironmentStable(observed) ||
+  const observed = await readScopedApiRailway(fixed, credentials, operation.baseline.deploymentId);
+  const webCurrent = observed.web?.activeDeployments;
+  const unchanged = fixed.id === devtest.id ?
+    Array.isArray(webCurrent) && webCurrent.length === 1 && webCurrent[0].status === 'SUCCESS' &&
+      webCurrent[0].id === operation.baseline.webDeploymentId && webCurrent[0].meta?.commitHash === operation.baseline.webSha :
+    apiWebUnchanged(observed, operation.baseline);
+  if (!unchanged || !scopedApiEnvironmentStable(observed, fixed) ||
       !Array.isArray(observed.api.activeDeployments) || observed.api.activeDeployments.some((d: any) => d.id !== (expectedActiveGeneration??operation.baseline.deploymentId)) ||
       (expectedActiveGeneration!==undefined&&(!apiUuid(expectedActiveGeneration)||observed.api.activeDeployments.length!==1))) throw Error('API_LIFECYCLE_DRIFT');
   const drain = inspectApiDrain(data.deploymentLogs, operation, observed.old);

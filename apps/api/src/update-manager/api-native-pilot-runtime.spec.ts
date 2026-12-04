@@ -142,6 +142,16 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
     if(issue==='sql_work')f.database.preparedTransactions=1;if(issue==='history')f.drain='CONTRADICTION';if(issue==='wrong_operation')old.id='11111111-1111-4111-8111-111111111111';
     expect(await h.runtime.supersession!(old)).toBeNull();expect(f.mutations).toEqual([]);
   });
+  it('does not send a stop when a valid receipt is paired with an altered candidate', async () => {
+    const h = setup(true, true), approved = await approve(h);
+    const journal = h.store.apiOnly(), permit = journal.claim(approved.id, 'REMOVE');
+    const exact = journal.inspect(approved.id)!;
+    expect(await h.runtime.remove({ ...exact, candidate: 'e'.repeat(40) }, permit)).toBe('UNKNOWN');
+    expect(f.mutations).toEqual([]);
+    expect(await h.runtime.remove(exact, permit)).toBe('ACKNOWLEDGED');
+    expect(await h.runtime.remove(exact, permit)).toBe('UNKNOWN');
+    expect(f.mutations).toEqual(['STOP']);
+  });
   it('stops once, verifies COMPLETE/0/0 and EXITED before one dispatch, without an assisted command',async()=>{
     const h=setup(true,true),op=await approve(h);f.drain='COMPLETE';
     expect(h.runtime.assistedCommandMs).toBeUndefined();

@@ -98,7 +98,7 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
       return seal({ profileId: profile.id, observedAt, baseline, checks, checkpointHash, compatibilityHash, recoverySummary, recoveryExpiresAt });
     },
     async signal(operation,permit,valid=()=>true) {
-      if (!valid() || !options.executionEnabled || !consumeApiMutationPermit(permit,operation,'SIGNAL')) return 'UNKNOWN';
+      if (!valid() || !options.executionEnabled || !consumeApiMutationPermit(permit,operation,'SIGNAL',true)) return 'UNKNOWN';
       try {
         const value: any = await runApiSsh(options.ssh, operation.baseline.instanceId,
           buildApiProcessCommand(operation.baseline.instanceId, operation.baseline.deploymentId, profile.baseline,
@@ -131,7 +131,7 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
       return data.old.status === 'REMOVED' && data.api.activeDeployments.length === 0;
     },
     async remove(operation,permit,valid=()=>true) {
-      if (!valid() || !options.executionEnabled || !consumeApiMutationPermit(permit,operation,'REMOVE')) return 'UNKNOWN';
+      if (!valid() || !options.executionEnabled || !consumeApiMutationPermit(permit,operation,'REMOVE',true)) return 'UNKNOWN';
       const response = await apiRailwayRequest(options.credentials, 'mutation ApiRemove($id:String!){deploymentRemove(id:$id)}', { id: operation.baseline.deploymentId },()=>valid()&&Date.now()<operation.windowEnds);
       return Object.keys(response).length===1&&response.deploymentRemove === true ? 'ACKNOWLEDGED' : 'UNKNOWN';
     },
@@ -148,7 +148,7 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
       return false;
     },
     async dispatch(operation,permit,valid=()=>true) {
-      if (!valid() || !options.executionEnabled || Date.now() >= operation.windowEnds || !consumeApiMutationPermit(permit,operation,'DISPATCH')) return { deploymentId: null };
+      if (!valid() || !options.executionEnabled || Date.now() >= operation.windowEnds || !consumeApiMutationPermit(permit,operation,'DISPATCH',true)) return { deploymentId: null };
       const value = await apiRailwayRequest(options.credentials,
         'mutation ApiDeploy($serviceId:String!,$environmentId:String!,$commitSha:String!){serviceInstanceDeployV2(serviceId:$serviceId,environmentId:$environmentId,commitSha:$commitSha)}',
         { serviceId: target.apiServiceId, environmentId: target.environmentId, commitSha: profile.candidate },()=>valid()&&Date.now()<operation.windowEnds);

@@ -122,6 +122,15 @@ function readIndependent(operation, sealed) {
   return { ...proof, checkpointId: operation.id, copyId: operation.id + "-laboratory-copy",
     provenance: "SEPARATE_LOCAL_LAB_COPY", driveDownload: "NOT_EXECUTED", synthetic: true };
 }
+async function verifyDriveArchive(drive, fileId, expected) {
+  check(typeof fileId === "string" && /^[A-Za-z0-9_-]{10,160}$/.test(fileId) &&
+    typeof expected?.sha256 === "string" && /^[a-f0-9]{64}$/.test(expected.sha256) &&
+    Number.isSafeInteger(expected.bytes) && expected.bytes > 0 && expected.bytes <= maxArchive, "LAB_DRIVE_FILE_UNVERIFIED");
+  const { archive, revision } = await drive.download(fileId, expected);
+  const proof = fileProof(archive);
+  check(proof.bytes === expected.bytes && proof.sha256 === expected.sha256, "LAB_INDEPENDENT_CIPHER_MISMATCH");
+  return { archive, revision, proof };
+}
 async function readDriveCopy(operation, sealed, drive, create = false) {
   const paths = reusableArtifacts(operation);
   const identityPath = path.join(operation.directory, "drive-copy.json");
@@ -145,9 +154,7 @@ async function readDriveCopy(operation, sealed, drive, create = false) {
   }
   const { fileId, ...stored } = identity;
   check(canonical(stored) === canonical(binding) && /^[A-Za-z0-9_-]{10,160}$/.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
-  const { archive, revision } = await drive.download(fileId, sealed);
-  const proof = fileProof(archive);
-  check(proof.bytes === sealed.bytes && proof.sha256 === sealed.sha256, "LAB_INDEPENDENT_CIPHER_MISMATCH");
+  const { archive, revision, proof } = await verifyDriveArchive(drive, fileId, sealed);
   safeDirectory(path.dirname(paths.independent), true);
   if (!fs.existsSync(paths.independent)) publish(paths.independent, archive);
   operation.verifyDirectory([identityPath, paths.independent]);
@@ -174,5 +181,5 @@ function openCopy(lab, operation, proof, expected, password) {
 }
 
 module.exports = {
-  custody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, readDriveCopy, openCopy, safeNames, maxPayload,
+  custody, parseArchiveListing, preflightCodec, seal, inspectSealed, copyIndependently, verifyCopy, readIndependent, readDriveCopy, verifyDriveArchive, openCopy, safeNames, maxPayload,
 };
