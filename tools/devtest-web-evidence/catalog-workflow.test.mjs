@@ -94,6 +94,13 @@ test('binds the runner to the exact API, candidate and authorized dispatch conte
   assert.throws(() => assertSourceBinding(policy, refs, {...env,GITHUB_EVENT_NAME:'push'}));
 });
 
+test('isolates the verifier setting for new Development/Test offers from the archived CSS pilot', () => {
+  const selection = workflow.match(/^      APPROVED_VERIFIER_SHA: (.+)$/m)?.[1];
+  assert.match(selection, /inputs\.catalog_offer != '' && vars\.DEVTEST_CATALOG_VERIFIER_SHA/);
+  assert.match(selection, /inputs\.css_pilot && vars\.DEVTEST_VERIFIER_SHA/);
+  assert.match(workflow, /\[\[ -n "\$DEVTEST_CATALOG_VERIFIER_SHA" && "\$VERIFIER_SHA" == "\$DEVTEST_CATALOG_VERIFIER_SHA" \]\]/);
+});
+
 test('rejects wrong instance, scope, API, immutable source or changed catalog', () => {
   for (const changes of [{targetId:'commercial'}, {ref:'refs/heads/candidate/web/commercial/bad'},
     {migration:{versions:[24]}}, {candidate:{apiSha:sha.base,webSha:sha.web}},

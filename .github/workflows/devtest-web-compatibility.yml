@@ -38,7 +38,7 @@ jobs:
     if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch'
     env:
       CATALOG_TARGET: ${{ inputs.catalog_target || 'development-test' }}
-      APPROVED_VERIFIER_SHA: ${{ inputs.catalog_target == 'commercial' && vars.COMMERCIAL_WEB_VERIFIER_SHA || inputs.catalog_target == 'client-production' && vars.CLIENT_PRODUCTION_WEB_VERIFIER_SHA || (inputs.css_pilot || inputs.catalog_offer != '') && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && inputs.catalog_offer == '' && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
+      APPROVED_VERIFIER_SHA: ${{ inputs.catalog_target == 'commercial' && vars.COMMERCIAL_WEB_VERIFIER_SHA || inputs.catalog_target == 'client-production' && vars.CLIENT_PRODUCTION_WEB_VERIFIER_SHA || inputs.catalog_offer != '' && vars.DEVTEST_CATALOG_VERIFIER_SHA || inputs.css_pilot && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && inputs.catalog_offer == '' && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
       APPROVED_API_SHA: ${{ inputs.catalog_target == 'commercial' && vars.COMMERCIAL_WEB_API_SHA || inputs.catalog_target == 'client-production' && vars.CLIENT_PRODUCTION_WEB_API_SHA || vars.DEVTEST_API_SHA }}
       LEGACY_CANDIDATE_REF: ${{ inputs.css_pilot && 'refs/heads/codex/devtest-css-pilot' || 'refs/heads/codex/approval-no-self-20261030' }}
     steps:
@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CATALOG_OFFER: ${{ inputs.catalog_offer }}
-          DEVTEST_VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          DEVTEST_CATALOG_VERIFIER_SHA: ${{ vars.DEVTEST_CATALOG_VERIFIER_SHA }}
           API_SHA: ${{ env.APPROVED_API_SHA }}
           COMMERCIAL_API_SHA: ${{ vars.COMMERCIAL_WEB_API_SHA }}
           COMMERCIAL_VERIFIER_SHA: ${{ vars.COMMERCIAL_WEB_VERIFIER_SHA }}
@@ -70,7 +70,7 @@ jobs:
             exit 0
           fi
           [[ "$CSS_PILOT" == false ]]
-          if [[ "$CATALOG_TARGET" == development-test ]]; then [[ "$VERIFIER_SHA" == "$DEVTEST_VERIFIER_SHA" && -n "$DEVTEST_VERIFIER_SHA" ]]; fi
+          if [[ "$CATALOG_TARGET" == development-test ]]; then [[ -n "$DEVTEST_CATALOG_VERIFIER_SHA" && "$VERIFIER_SHA" == "$DEVTEST_CATALOG_VERIFIER_SHA" ]]; fi
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
           import { createHash } from 'node:crypto';
