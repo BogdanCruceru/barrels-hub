@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { assessGitHubResponses, readGitHubApiJson, withLocalGitHubReader } from "./github-candidate";
-import { catalogLocation, type SyntheticCatalogSources } from "./release-catalog";
+import { catalogLocation, catalogLocationFor, type SyntheticCatalogSources } from "./release-catalog";
 import { obj, sha, text } from "./validator";
 
 const repoPath = "/repos/" + catalogLocation.repository;
 const refPath = repoPath + "/git/ref/" + catalogLocation.ref.slice("refs/".length);
-const catalogParts = catalogLocation.path.split("/");
 const maxBytes = 1024 * 1024;
 
 type ReadJson = (path: string, limit?: number) => Promise<unknown>;
@@ -22,7 +21,7 @@ function decodeCatalog(value: unknown, expected: string): string | null {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-async function readCatalogBlob(readJson: ReadJson, treeSha: string) {
+async function readCatalogBlob(readJson: ReadJson, treeSha: string, catalogParts: string[]) {
   let objectSha = treeSha;
   for (const [index, part] of catalogParts.entries()) {
     const tree = await readJson(repoPath + "/git/trees/" + objectSha);
@@ -39,8 +38,11 @@ async function readCatalogBlob(readJson: ReadJson, treeSha: string) {
 /** Fixed catalog metadata ref, pinned content and a before/after ref check. */
 export function createGitHubCatalogReader(readJson: ReadJson, now = Date.now): SyntheticCatalogSources["readCatalog"] {
   return async location => {
-    if (location.repository !== catalogLocation.repository || location.ref !== catalogLocation.ref ||
-      location.path !== catalogLocation.path) return null;
+    const parts = location.path.split("/");
+    const targetId = parts.at(-1)?.replace(/\.json$/, "");
+    const expected = catalogLocationFor(targetId);
+    if (!expected || location.repository !== expected.repository || location.ref !== expected.ref ||
+      location.path !== expected.path) return null;
     const start = now();
     try {
       const repository = await readJson(repoPath), before = await readJson(refPath);
@@ -48,12 +50,12 @@ export function createGitHubCatalogReader(readJson: ReadJson, now = Date.now): S
       if (!revision) return null;
       const commit = await readJson(repoPath + "/git/commits/" + revision);
       if (!obj(commit) || commit.sha !== revision || !obj(commit.tree) || !text(commit.tree.sha, sha)) return null;
-      const contents = await readCatalogBlob(readJson, commit.tree.sha);
+      const contents = await readCatalogBlob(readJson, commit.tree.sha, parts);
       if (contents === null) return null;
       const after = await readJson(refPath);
       const end = now();
       return assessGitHubResponses(repository, before, after, catalogLocation.ref) === revision &&
-        end >= start ? { ...catalogLocation, revision, contents } : null;
+        end >= start ? { ...expected, revision, contents } : null;
     } catch { return null; }
   };
 }

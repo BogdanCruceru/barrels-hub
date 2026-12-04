@@ -32,7 +32,7 @@ export function unchangedDevtestWebBaseline(
   if (!railway || !history || !saved ||
       !isTrustedBrowserObservation(railway, "development-test") ||
       !isTrustedBrowserWebHistory(history) || !isTrustedBrowserSavedConfiguration(saved) ||
-      saved.staged !== "EMPTY" || saved.deploymentsSettled !== true ||
+      saved.staged !== "EMPTY" || !("deploymentsSettled" in saved) || saved.deploymentsSettled !== true ||
       history.historyCoverage !== "ORDERED_PREFIX") return null;
   const { api, web } = railway.services, newest = history.recent[0];
   if (api.state !== "SUCCESS" || api.id !== baseline.apiDeploymentId || api.sha !== baseline.apiSha ||

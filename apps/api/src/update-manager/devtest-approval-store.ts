@@ -24,6 +24,11 @@ const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
 export type WebBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
 export type DevtestWebConfirmation = Readonly<{ id: string; offerKey: string; sha: string; evidenceHash: string; confirmedAt: string }>;
+// Preserve existing offer keys. The two new prefixes cannot be DevTest selections.
+function confirmationMatchesTarget(offerKey: string, targetId: string) {
+  const prefix = offerKey.split(":", 1)[0];
+  return targetId === "development-test" ? prefix !== "commercial" && prefix !== "client-production" : prefix === targetId;
+}
 const confirmationKey = /^[a-z0-9][a-z0-9-]{0,80}(?::[a-z0-9][a-z0-9-]{0,80})?$/;
 type WebReconciliation = Omit<NonNullable<ReturnType<typeof consumeDevtestReconciliationReview>>, "isCurrent">;
 const catalogLaboratoryMode = Symbol("catalog-laboratory");
@@ -249,11 +254,11 @@ export class DevtestApprovalStore {
     return { id, offerKey, sha, evidenceHash, confirmedAt };
   }
 
-  confirmDevtestWeb(offerKey: string, sha: string, evidenceHash: string): DevtestWebConfirmation {
-    if (!confirmationKey.test(offerKey) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash)) throw Error("INVALID_APPROVAL");
+  confirmDevtestWeb(offerKey: string, sha: string, evidenceHash: string, targetId = "development-test"): DevtestWebConfirmation {
+    if (!confirmationMatchesTarget(offerKey, targetId) || !confirmationKey.test(offerKey) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash)) throw Error("INVALID_APPROVAL");
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.assertNoPendingWeb(target.id, "", true);
+      this.assertNoPendingWeb(targetId, "", true);
       if (this.readDevtestWebConfirmation()) throw Error("INTENT_BLOCKED");
       this.db.exec("CREATE TABLE IF NOT EXISTS devtest_web_confirmation (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, offer_key TEXT NOT NULL, sha TEXT NOT NULL, evidence_hash TEXT NOT NULL, confirmed_at TEXT NOT NULL)");
       const confirmation = { id: randomUUID(), offerKey, sha, evidenceHash, confirmedAt: iso(Date.now()) };
@@ -273,13 +278,14 @@ export class DevtestApprovalStore {
    * atomically. The legacy expiry column is an archive field for this consumed
    * approval. Its timestamp is dispatch time and it grants no timed authority.
    */
-  claimConfirmedDevtestWeb(id: string, sha: string, evidenceHash: string, baseline: WebBaseline) {
-    if (!uuidPattern.test(id) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline)) throw Error("INTENT_BLOCKED");
+  claimConfirmedDevtestWeb(id: string, sha: string, evidenceHash: string, baseline: WebBaseline, targetId = "development-test") {
+    const target = approvedWebOnlyTarget(targetId);
+    if (!target || !uuidPattern.test(id) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline)) throw Error("INTENT_BLOCKED");
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.assertNoPendingWeb(target.id, "", true);
       const confirmation = this.readDevtestWebConfirmation(), dispatchAt = iso(Date.now());
-      if (!confirmation || confirmation.id !== id || confirmation.sha !== sha || confirmation.evidenceHash !== evidenceHash ||
+      if (!confirmation || !confirmationMatchesTarget(confirmation.offerKey, target.id) || confirmation.id !== id || confirmation.sha !== sha || confirmation.evidenceHash !== evidenceHash ||
         Date.parse(confirmation.confirmedAt) > Date.parse(dispatchAt)) throw Error("INTENT_BLOCKED");
       this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "BogdanCruceru/barrels-hub", sha,
         target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, sharedWebAction,
@@ -577,11 +583,11 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
     const dispatchJoin = version >= 2 ? "LEFT JOIN web_dispatches ON web_dispatches.attempt_id=attempts.id" : "";
     const baselineFields = version >= 3 ? "web_baselines.api_sha, web_baselines.api_deployment_id, web_baselines.web_sha, web_baselines.web_deployment_id" : "NULL AS api_sha, NULL AS api_deployment_id, NULL AS web_sha, NULL AS web_deployment_id";
     const baselineJoin = version >= 3 ? "LEFT JOIN web_baselines ON web_baselines.attempt_id=attempts.id" : "";
-    const rows = db.prepare(`SELECT attempts.id, attempts.state, attempts.created_at, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at, ${dispatchFields}, ${baselineFields} FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id ${dispatchJoin} ${baselineJoin} ORDER BY attempts.created_at, attempts.id LIMIT 101`).all();
+    const rows = db.prepare(`SELECT attempts.id, attempts.approval_id, attempts.state, attempts.created_at, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at, ${dispatchFields}, ${baselineFields} FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id ${dispatchJoin} ${baselineJoin} ORDER BY attempts.created_at, attempts.id LIMIT 101`).all();
     if (rows.length > 100) return result("UNKNOWN");
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
-    const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
+    const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; projectWeb?: true; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     const confirmed: {targetId:string;scope:'WEB_ONLY'|'API_ONLY';sha:string;deploymentId:string}[]=[];
     const unresolvedApiTargets=new Set<string>();
     for (const row of rows) {
@@ -621,7 +627,10 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
         if (approvals.length > 100 || approvals.some(a => !date(a.created_at) || !date(a.expires_at) || Date.parse(a.created_at as string) > Date.now() || Date.parse(a.expires_at as string) <= Date.parse(a.created_at as string) || Date.parse(a.expires_at as string) - Date.parse(a.created_at as string) > 120000)) return result("UNKNOWN");
         reapprovalAvailableAt = new Date(Math.max(Date.parse(row.expires_at), ...approvals.map(a => Date.parse(a.expires_at as string)))).toISOString();
       }
-      operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
+      // The durable confirmation is consumed under the same ID as its fence.
+      // Legacy intents have distinct approval and attempt IDs.
+      const projectWeb = sharedTarget && row.dispatch_at && row.id === row.approval_id && row.expires_at === row.dispatch_at;
+      operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), ...(projectWeb ? { projectWeb: true as const } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const,
       ...(includeConfirmed?{confirmed,unresolvedApiTargets:[...unresolvedApiTargets],

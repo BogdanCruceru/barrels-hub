@@ -117,7 +117,7 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   const gh = input.githubProof as Record<string, any> | undefined, rail = input.railwayProof as Record<string, any> | undefined;
   const selection = input.selection === undefined ? "source" : typeof input.selection === "string" && /^[a-z0-9-]+$/.test(input.selection) ? input.selection : "";
   const approvedRef = selection ? approvedGitHubRef(target.id, selection) : null;
-  const operation = isDevtest && shared && rail?.source === "RAILWAY_PROJECT_TOKEN" && isTrustedBrowserObservation(rail, target.id);
+  const operation = shared && rail?.source === "RAILWAY_PROJECT_TOKEN" && isTrustedBrowserObservation(rail, target.id);
   const observed = (start: number, end: number) => Number.isFinite(start) && start <= current &&
     (operation || Number.isSafeInteger(input.sessionExpiresAt) && input.sessionExpiresAt! > current &&
       Number.isFinite(end) && end > current && end > start && end - start <= 30000 && end <= input.sessionExpiresAt!);
@@ -357,13 +357,15 @@ export async function dispatchConfirmedDevtestWeb(
   store: DevtestApprovalStore, id: string, sha: string, evidenceHash: string,
   baseline: NonNullable<ReturnType<DevtestApprovalStore["inspectWebBaseline"]>>,
   credential: string, valid: () => boolean, fake?: Parameters<typeof dispatchWebOnlyExactSha>[3],
+  targetId = "development-test",
 ) {
-  const target = approvedWebOnlyTarget("development-test")!;
+  const target = approvedWebOnlyTarget(targetId);
+  if (!target) throw Error("TARGET_NOT_APPROVED");
   let claimed = false, journalBlocked = false;
   const result = await dispatchWebOnlyExactSha({ targetId: target.id, projectId: target.projectId,
     environmentId: target.environmentId, serviceId: target.webServiceId, sha }, async () => credential, async () => {
     if (!valid()) return false;
-    try { store.claimConfirmedDevtestWeb(id, sha, evidenceHash, baseline); }
+    try { store.claimConfirmedDevtestWeb(id, sha, evidenceHash, baseline, target.id); }
     catch { journalBlocked = true; return false; }
     claimed = true;
     return true;
@@ -389,7 +391,7 @@ export function reconcileDevtestWebOnly(candidateSha: unknown, expectedApiSha: u
   if (!fixed || fixed.id==='commercial'&&!commercialIphoneBaseline(fixed.id,candidateSha,expectedApiSha,expectedApiDeploymentId,evidence?.baselineWeb)) return Object.freeze({ state: "RECONCILIATION_REQUIRED" as const, providerDisposition: "UNKNOWN" as const, baselineEvidence: "LOCAL_UNVERIFIED" as const, deploymentLinkedSmoke: "UNKNOWN" as const, web: "UNKNOWN" as const, api: "UNKNOWN" as const, health: "UNKNOWN" as const, healthReason: "INVALID_TARGET", smokeTests: "UNKNOWN" as const, authenticatedSmoke: "UNKNOWN" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const });
   const target = fixed;
   const rail = railwayProof as Record<string, any> | undefined, current = now instanceof Date ? now.getTime() : NaN;
-  const project = target.id === "development-test" && rail?.source === "RAILWAY_PROJECT_TOKEN" && isTrustedBrowserObservation(rail, target.id);
+  const project = rail?.source === "RAILWAY_PROJECT_TOKEN" && isTrustedBrowserObservation(rail, target.id);
   const source = project ? "RAILWAY_PROJECT_TOKEN" : "RAILWAY_OAUTH";
   const observed = (start: number, end: number) => Number.isFinite(start) && start <= current &&
     (project || Number.isFinite(end) && end > current && end > start && end - start <= 30000 && end <= session.expiresAt);

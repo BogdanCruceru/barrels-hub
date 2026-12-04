@@ -139,14 +139,16 @@ const fixedFetch: Fetcher = (input, init) => fixedApiFetch(input, init, false);
 // adapter; the shared OAuth adapter remains Bearer-only.
 const fixedClientProjectFetch: Fetcher = (input, init) => fixedApiFetch(input, init, true);
 const fixedCommercialProjectFetch: Fetcher = (input,init)=>fixedApiFetch(input,init,'commercial');
-async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean|'commercial'|'devtest'): Promise<Response> {
+async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean | 'commercial' | 'devtest' | 'commercial-web' | 'client-web'): Promise<Response> {
   if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
   if (clientProject) {
     if (Object.keys(headers).sort().join(',') !== 'Project-Access-Token,content-type' || !/^[\x21-\x7e]{1,8192}$/.test(headers['Project-Access-Token'] ?? '') || headers['content-type'] !== 'application/json') throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
     const allowed = clientProject === 'devtest' ? devtestProjectReadBodies().includes(init.body)
       : clientProject === 'commercial' ? isCommercialConfigurationBody(init.body)
-      : CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) || isClientEndpointBody(init.body);
+      : clientProject === 'commercial-web' || clientProject === 'client-web'
+        ? projectWebReadBodies(clientProject === 'commercial-web' ? "commercial" : "client-production").includes(init.body)
+        : CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) || isClientEndpointBody(init.body);
     if (!allowed) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
@@ -376,6 +378,28 @@ export async function readDevtestProjectEvidence(token: string, purpose: "releas
       ? readSavedDevtestConfiguration(token, fetcher, purpose === "reconciliation" || checkDeployments) : null,
   ]);
   return { active, history, settings, saved };
+}
+
+function projectWebReadBodies(targetId: "commercial" | "client-production") {
+  const target = approvedWebOnlyTarget(targetId)!;
+  const { projectId, environmentId } = target;
+  const web = { serviceId: target.webServiceId, environmentId };
+  return [web, { serviceId: target.apiServiceId, environmentId }].map(variables => JSON.stringify({ query: QUERY, variables }))
+    .concat(JSON.stringify({ query: WEB_HISTORY_QUERY, variables: { ...web, input: { projectId, environmentId, serviceId: web.serviceId } } }));
+}
+
+export async function readProjectWebEvidence(token: string, targetId: "commercial" | "client-production",
+  purpose: "release" | "active" | "history" | "reconciliation") {
+  const fetcher: Fetcher = (input, init) => fixedApiFetch(input, {
+    ...init, headers: { "Project-Access-Token": token, "content-type": "application/json" },
+  }, targetId === "commercial" ? "commercial-web" : "client-web");
+  const [active, history, saved] = await Promise.all([
+    purpose !== "history" ? readActiveDeployments(token, targetId, fetcher) : null,
+    purpose !== "active" ? readWebOnlyHistory(token, targetId, fetcher) : null,
+    purpose === "release" ? targetId === "commercial" ? readCommercialIphoneConfiguration(token, undefined, COMMERCIAL_IPHONE)
+      : readClientIphoneConfiguration(token, undefined, "project", CLIENT_IPHONE) : null,
+  ]);
+  return { active, history, saved, settings: null };
 }
 
 /** Inspect only the fixed DevTest Web deployment. Provider metadata binds a

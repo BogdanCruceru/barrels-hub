@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { devtestCssCatalogRef } from './approved-read-only-targets';
+import { catalogSourceForTarget, devtestCssCatalogRef } from './approved-read-only-targets';
 import { obj, sha, text } from './validator';
 
 export const verifierRepository = 'BogdanCruceru/barrels-hub';
@@ -8,6 +8,12 @@ export const verifierWorkflowPath = '.github/workflows/devtest-web-compatibility
 export const legacyDevtestCandidateRef = 'refs/heads/codex/approval-no-self-20261030';
 const policyBranch = 'codex/devtest-web-verifier-policy';
 const directory = 'devtest-web-evidence';
+function evidenceScope(ref: unknown) {
+  if (ref === legacyDevtestCandidateRef) return 'legacy';
+  if (ref === devtestCssCatalogRef) return 'css';
+  return ['commercial', 'client-production'].find(target => catalogSourceForTarget(target)?.ref === ref);
+}
+export const isApprovedEvidenceRef = (ref: unknown): ref is string => !!evidenceScope(ref);
 const root = '/repos/' + verifierRepository;
 const branchPath = root + '/branches/' + encodeURIComponent(policyBranch);
 const digest = /^[a-f0-9]{64}$/;
@@ -38,7 +44,7 @@ export function parseVerifierPolicy(value: unknown) {
   for (const profile of value.profiles) {
     if (!obj(profile) || !keys(profile, 'candidateRef,files,trees,workflowSha256')) return null;
     const { files, trees } = profile;
-    if ((profile.candidateRef !== legacyDevtestCandidateRef && profile.candidateRef !== devtestCssCatalogRef) ||
+    if (!isApprovedEvidenceRef(profile.candidateRef) ||
         typeof profile.workflowSha256 !== 'string' || !digest.test(profile.workflowSha256) ||
         !pinMap(files, digest) || Object.hasOwn(files, verifierWorkflowPath) ||
         ![...testFiles, ...buildFiles].every(path => Object.hasOwn(files, path)) ||
@@ -57,8 +63,9 @@ export function parseVerifierPolicy(value: unknown) {
 }
 
 export function evidenceArchivePath(candidate: string, ref: string): string {
-  if (!text(candidate, sha) || (ref !== legacyDevtestCandidateRef && ref !== devtestCssCatalogRef)) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
-  return directory + '/archive/' + (ref === devtestCssCatalogRef ? 'css/' : 'legacy/') + candidate + '.json';
+  const scope = evidenceScope(ref);
+  if (!text(candidate, sha) || !scope) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
+  return `${directory}/archive/${scope}/${candidate}.json`;
 }
 
 async function protectedRevision(read: GitHubJsonReader) {

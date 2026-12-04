@@ -6,7 +6,7 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
-import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration, readTrustedDevtestSelectionSettings, readDevtestProjectEvidence } from "./railway-oauth-transport";
+import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration, readTrustedDevtestSelectionSettings, readDevtestProjectEvidence, readProjectWebEvidence } from "./railway-oauth-transport";
 import { checkCommercialProjectGrant, createCommercialMigrationProvider, type CommercialGrantStatus } from './railway-oauth-transport';
 import { createCommercialConfigMigration } from './commercial-web-config-migration';
 
@@ -22,10 +22,13 @@ export const isTrustedBrowserObservation = (value: unknown, instanceId: string) 
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-/** Project-token observations are issued only by the fixed DevTest read batch. */
-export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release", checkDeployments = false) {
-  const target = approvedWebOnlyTarget("development-test")!;
-  const { active, history, settings, saved } = await readDevtestProjectEvidence(token, purpose, checkDeployments);
+/** Project observations are sealed only after scoped provider reads. */
+export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release",
+  checkDeployments = false, targetId = "development-test") {
+  const target = approvedWebOnlyTarget(targetId);
+  if (!target) throw Error("TARGET_NOT_APPROVED");
+  const { active, history, settings, saved } = await (targetId === "commercial" || targetId === "client-production"
+    ? readProjectWebEvidence(token, targetId, purpose) : readDevtestProjectEvidence(token, purpose, checkDeployments));
   const scope = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId,
     source: "RAILWAY_PROJECT_TOKEN" as const, provenance: "VERIFIED" as const, authorizedToDeploy: false as const };
   const webScope = { ...scope, serviceId: target.webServiceId };
@@ -42,7 +45,9 @@ export async function collectDevtestProjectObservations(token: string, purpose: 
   const webSettings = settings?.status === "OBSERVED" ? Object.freeze({ ...settings, ...webScope,
     scope: settings.dockerfileOverride === "VERIFIED_EXPECTED" ? "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" : "SERVICE_SETTINGS_ONLY" }) : null;
   if (webSettings) verifiedWebSettings.add(webSettings);
-  const savedConfiguration = saved ? Object.freeze({ ...saved, ...webScope }) : null;
+  const approved = targetId === "commercial" ? isTrustedCommercialIphoneConfiguration(saved)
+    : targetId === "client-production" ? isTrustedClientIphoneConfiguration(saved) : isTrustedSavedDevtestConfiguration(saved);
+  const savedConfiguration = saved && approved ? Object.freeze({ ...saved, ...webScope }) : null;
   if (savedConfiguration) verifiedSavedConfigurations.add(savedConfiguration);
   return { railway, history: webHistory, settings: webSettings, savedConfiguration };
 }

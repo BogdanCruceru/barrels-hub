@@ -7,7 +7,7 @@ vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 
 import { collectGitHubCompatibility, isTrustedGitHubCompatibility } from './github-compatibility-evidence';
-import { devtestCssCatalogRef } from './approved-read-only-targets';
+import { catalogSourceForTarget, devtestCssCatalogRef } from './approved-read-only-targets';
 import { evidenceArchivePath, legacyDevtestCandidateRef } from './github-verifier-policy';
 
 const seed = JSON.parse(readFileSync('../../tools/devtest-web-evidence/trust-policy-v1.json', 'utf8'));
@@ -31,6 +31,7 @@ function testPolicy() {
     revokedRuns: fixture.mode === 'revoked' ? [1] : [],
     profiles: versions.flatMap((version, index) => {
       const refs = index === 0 ? [legacyDevtestCandidateRef] : [legacyDevtestCandidateRef, devtestCssCatalogRef];
+      if (version.workflow === 'new workflow') refs.push(catalogSourceForTarget('commercial')!.ref, catalogSourceForTarget('client-production')!.ref);
       return refs.map(candidateRef => {
         const css = candidateRef === devtestCssCatalogRef;
         const files = Object.fromEntries(Object.keys(seed.profiles[css && index === 3 ? 6 : 0].files)
@@ -104,6 +105,9 @@ beforeEach(() => {
     if (path.endsWith('/actions/workflows/devtest-web-compatibility.yml')) return { id: 2, path: p.workflowPath, state: 'active' };
     if (path.includes('/runs?')) {
       fixture.lists++;
+      const titlePrefix = p.candidateRef === catalogSourceForTarget('commercial')?.ref ? 'Commercial'
+        : p.candidateRef === catalogSourceForTarget('client-production')?.ref ? 'Client Production' : 'DevTest';
+      run.display_title = `${titlePrefix} Web compatibility: ${fixture.candidate}`;
       const other = { ...run, id: 3, display_title: `DevTest Web compatibility: ${fixture.api}` };
       const failed = { ...run, id: 2, conclusion: 'failure' };
       if (fixture.mode === 'unidentified-run') return { workflow_runs: [{ ...failed, display_title: null }, run] };
@@ -159,6 +163,20 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     fixture.mode = 'new-qualification';
     expect((await read()).status).toBe('VERIFIED');
     fixture.mode = '';
+    expect((await read()).status).toBe('BLOCKED');
+  });
+  it.each(['commercial','client-production'])('uses only the approved %s verifier revision without rebuilding', async target => {
+    const ref = catalogSourceForTarget(target)!.ref;
+    const read = (source = ref) => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true, source);
+    fixture.payload.candidateRef = ref;
+    fixture.payload.workflowSha256 = hash('new workflow');
+    fixture.payload.verifierSha = '9'.repeat(40);
+    fixture.bytes = zip({ payload: fixture.payload, digest: hash(JSON.stringify(fixture.payload)) });
+    expect((await read()).status).toBe('BLOCKED');
+    fixture.mode = 'new-qualification';
+    expect(await read()).toMatchObject({status:'VERIFIED',candidateRef:ref});
+    expect((await read(devtestCssCatalogRef)).status).toBe('BLOCKED');
+    fixture.wrongPin = true;
     expect((await read()).status).toBe('BLOCKED');
   });
   it('authenticates the pinned pilot producer without accepting its proof for the legacy ref', async () => {

@@ -93,7 +93,7 @@ async function setup(live=false, catalogMode?: "read-only" | "fake" | "standard-
     return { ...location, revision: versioned.revision,
       contents: JSON.stringify({ version: 1, offers: [{ id: manifest.releaseId, manifest }] }) };
   });
-  fixture.compatibility = { status: "VERIFIED", candidateSha: candidate, apiSha: "b".repeat(40), coverage: ["CSS_ONLY"], runId: 42 };
+  fixture.compatibility = { status: "VERIFIED", candidateRef: manifest.ref, candidateSha: candidate, apiSha: "b".repeat(40), coverage: ["CSS_ONLY"], runId: 42 };
   fixture.diff = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId,
     webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, ref: manifest.ref, source: "GITHUB_API",
     status: "WEB_FILES_ONLY", baseSha: manifest.baseline.webSha, candidateSha: candidate, observedAt, expiresAt,

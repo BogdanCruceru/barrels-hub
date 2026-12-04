@@ -50,6 +50,15 @@ export function approvedGitHubRef(instanceId: string, selection = "source"): str
   return refs && Object.hasOwn(refs, selection) ? refs[selection] ?? null : null;
 }
 
+/** Catalog sources use only reviewed selections, separate from metadata. */
+export function catalogSourceForTarget(targetId: unknown) {
+  const target = approvedWebOnlyTarget(targetId);
+  if (!target) return null;
+  if (target.id === "development-test") return { selection: devtestCssCatalogSelection, ref: devtestCssCatalogRef };
+  const named = namedReleaseCandidates(target.id).find(entry => entry.scope === "WEB_ONLY");
+  return named?.ref ? { selection: named.selection, ref: named.ref } : null;
+}
+
 /** Named discovery choices are configuration, not proof of publication or release approval. */
 const namedCandidates = Object.freeze([
   Object.freeze({instanceId:'commercial',selection:COMMERCIAL_IPHONE.selection,label:'Corecție zoom iPhone',scope:'WEB_ONLY' as const,sha:COMMERCIAL_IPHONE.candidate,sourcePatchSha:COMMERCIAL_IPHONE.candidate}),

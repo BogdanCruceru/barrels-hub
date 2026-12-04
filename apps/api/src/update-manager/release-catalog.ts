@@ -1,4 +1,4 @@
-import { approvedGitHubRef } from "./approved-read-only-targets";
+import { approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { readStaticPresentation } from "./catalog-static-presentation";
 import { classifyDevtestWebBehavior, isPassiveCandidateCss } from "./devtest-web-behavior";
 import type { readDevtestPendingOperations } from "./devtest-approval-store";
@@ -12,9 +12,14 @@ import { id, sha, shape, text } from "./validator";
 export const catalogTarget = "development-test";
 const target = approvedReleaseTarget(catalogTarget)!;
 const candidateRef = approvedGitHubRef(catalogTarget)!;
-export const catalogLocation = Object.freeze({
+type CatalogLocation = Readonly<{ repository: string; ref: string; path: string }>;
+export const catalogLocation: CatalogLocation = Object.freeze({
   repository, ref: "refs/heads/codex/update-manager-web-catalog", path: "releases/web/development-test.json",
 });
+export function catalogLocationFor(targetId: unknown) {
+  const target = approvedWebOnlyTarget(targetId);
+  return target ? { ...catalogLocation, path: `releases/web/${target.id}.json` } : null;
+}
 const registry = { version: 1, instances: [{
   id: catalogTarget, classification: "DEVTEST", critical: false, branch: candidateRef.slice("refs/heads/".length),
   railwayProjectId: target.projectId, railwayEnvironmentId: target.environmentId,
@@ -37,7 +42,7 @@ type TargetObservation = {
   webState: "SUCCESS" | "UNKNOWN"; apiState: "SUCCESS" | "UNKNOWN"; observedAt: number; expiresAt: number;
 };
 export type SyntheticCatalogSources = {
-  readCatalog: (location: typeof catalogLocation) => Promise<CatalogBlob | null>;
+  readCatalog: (location: CatalogLocation) => Promise<CatalogBlob | null>;
   readCandidate: (ref: string, commit: string) => Promise<CandidateObservation | null>;
   readTarget: () => TargetObservation | null;
   readJournal: () => Journal;
@@ -122,8 +127,8 @@ function syntheticCompatibility(manifest: ReleaseManifest, proof: CandidateObser
     compatibility.authenticity === "DECLARED" && compatibility.declaredOutcome === "PASS";
 }
 
-export function parseCatalog(blob: CatalogBlob | null) {
-  if (!blob || blob.repository !== repository || blob.ref !== catalogLocation.ref || blob.path !== catalogLocation.path || !text(blob.revision, sha) ||
+export function parseCatalog(blob: CatalogBlob | null, location = catalogLocation) {
+  if (!blob || blob.repository !== location.repository || blob.ref !== location.ref || blob.path !== location.path || !text(blob.revision, sha) ||
     typeof blob.contents !== "string" || Buffer.byteLength(blob.contents, "utf8") > 1024 * 1024) return null;
   let input: unknown;
   try { input = JSON.parse(blob.contents); } catch { return null; }

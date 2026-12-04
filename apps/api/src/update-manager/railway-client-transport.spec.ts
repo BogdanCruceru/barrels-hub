@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '8.8.8.8', family: 4 }] }));
-import { isTrustedClientIphoneConfiguration, readClientIphoneConfiguration, readTrustedActiveDeployments, readTrustedWebOnlyHistory, isTrustedRailwayReport, isTrustedWebOnlyHistory } from './railway-oauth-transport';
+import { isTrustedClientIphoneConfiguration, readClientIphoneConfiguration, readProjectWebEvidence, readTrustedActiveDeployments, readTrustedWebOnlyHistory, isTrustedRailwayReport, isTrustedWebOnlyHistory } from './railway-oauth-transport';
+import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { createBrowserOAuth, isTrustedBrowserObservation, isTrustedBrowserWebHistory } from './browser-oauth';
 import { CLIENT_IPHONE as p, clientTarget as t, inspectClientIphoneConfiguration } from './client-iphone-policy';
 import { collectClientIphoneRouteHealth } from './https-health-collector';
@@ -27,6 +28,43 @@ function mockHttps(kind: 'request' | 'response' | 'sync' | 'timeout' | 'status',
   });
 }
 beforeEach(() => { fixture.request.mockReset(); });
+
+it.each(['commercial','client-production'] as const)('scopes project reads to the approved %s services and rejects foreign results', async id => {
+  const target = approvedWebOnlyTarget(id)!;
+  let foreign = false;
+  fixture.request.mockImplementation((url, options, callback) => {
+    expect(url).toBe('https://backboard.railway.com/graphql/v2');
+    expect(options.headers).toEqual({ 'Project-Access-Token': 'synthetic-only', 'content-type': 'application/json' });
+    const req = new EventEmitter() as EventEmitter & { end: (body: string) => void; destroy: () => void };
+    req.destroy = () => {};
+    req.end = body => queueMicrotask(() => {
+      const {query, variables} = JSON.parse(body);
+      const {serviceId, environmentId} = variables;
+      expect(query).toMatch(/^query /);
+      expect(environmentId).toBe(target.environmentId);
+      expect([target.apiServiceId, target.webServiceId]).toContain(serviceId);
+      if (variables.input) expect(variables.input).toEqual({ projectId: target.projectId, environmentId, serviceId: target.webServiceId });
+      const projectId = foreign ? '11111111-1111-4111-8111-111111111111' : target.projectId;
+      const active = {id:serviceId,status:'SUCCESS',meta:{commitHash:'a'.repeat(40)}};
+      const data = {service:{id:serviceId,projectId},environment:{id:environmentId,projectId},
+        serviceInstance:{serviceId,environmentId,activeDeployments:[active]},
+        deployments:{edges:[{node:{...active,createdAt:new Date(Date.now()-1000).toISOString(),canRollback:true}}],pageInfo:{hasNextPage:false}}};
+      const reply = Object.assign(new EventEmitter(), {statusCode:200});
+      callback(reply);
+      reply.emit('data', Buffer.from(JSON.stringify({data})));reply.emit('end');
+    });
+    return req;
+  });
+  const reader = () => readProjectWebEvidence('synthetic-only', id, 'reconciliation');
+  const first = await reader();
+  expect(fixture.request).toHaveBeenCalledTimes(3);
+  expect(first.active?.services).toMatchObject({api:{sha:'a'.repeat(40)},web:{sha:'a'.repeat(40)}});
+  expect(first.history).toMatchObject({status:'OBSERVED',current:{canRollback:true}});
+  foreign = true;
+  const rejected = await reader();
+  expect(rejected.active?.services).toMatchObject({api:null,web:null});
+  expect(rejected.history?.status).toBe('UNKNOWN');
+});
 function mockClientConfiguration() {
   const scope={service:{id:t.webServiceId,projectId:t.projectId},environment:{id:t.environmentId,projectId:t.projectId}};
   const active=(serviceId:string,id:string)=>({serviceId,environmentId:t.environmentId,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:p.baseline}}]});
