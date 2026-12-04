@@ -4,6 +4,8 @@ import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProc
 import { isApiRuntime, type ApiRuntime, type ApiPreflight, type ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ASSISTED_SESSION_MIN_MS, API_OPERATION_AUTHORIZATION_MS, hasAssistedSessionBudget } from './api-maintenance-timing';
 import type { ApiDrain } from './api-railway-observation';
+import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release';
+import { releaseDigest } from './release-manifest';
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const diagnosticCodes=new Set(['API_PREFLIGHT_DRIFT','API_SIGNAL_UNCERTAIN','API_DRAIN_OR_EXIT_UNCONFIRMED','API_OLD_PROCESS_UNSAFE',
@@ -13,10 +15,10 @@ const diagnosticCodes=new Set(['API_PREFLIGHT_DRIFT','API_SIGNAL_UNCERTAIN','API
 export const API_REQUIRED_CHECKS = Object.freeze([
   'source', 'compatibility', 'identity', 'configuration', 'rollback', 'recovery', 'schema', 'workers', 'ssh',
 ] as const);
-type Review = { challenge: string; proof: ApiPreflight; expires: number; binding: string };
+type Review = { challenge: string; proof: ApiPreflight; expires: number | null; binding: string };
 const reviewBinding = (proof: ApiPreflight) => hash({
   profile: proof.profileId, baseline: proof.baseline, checkpointHash: proof.checkpointHash,
-  compatibility: proof.compatibilityHash, processControl: proof.processControl,
+  compatibility: proof.compatibilityHash, processControl: proof.processControl, manifestDigest: proof.manifestDigest,
 });
 const requiredChecks=(proof:ApiPreflight):Array<keyof ApiPreflight['checks']>=>proof.processControl==='RAILWAY_NATIVE_V1'?
   [...API_REQUIRED_CHECKS.filter(k=>k!=='ssh')]:proof.processControl==='OPERATOR_CONSOLE_V1'?
@@ -27,19 +29,36 @@ export class ApiExecutionCoordinator {
   private review?: Review;
   private running = false;
   private recoveryReview?:{challenge:string;proof:ApiSupersessionProof};
-  constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime) {
+  private readonly catalog: CatalogApiRelease | null;
+  constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime, offer?: CatalogApiRelease) {
     if (!isApiRuntime(runtime)) throw Error('API_RUNTIME_UNTRUSTED');
+    this.catalog = offer ? catalogApiRelease(offer.manifest) : null;
+    if (offer && (!this.catalog || this.catalog.manifestDigest !== offer.manifestDigest ||
+        runtime.mode !== 'SIMULATED' || !journal.catalogLaboratory)) throw Error('API_CATALOG_LAB_REQUIRED');
+  }
+  private get release() { return this.catalog ?? profile; }
+  private matches(operation: ApiOperation | null): operation is ApiOperation {
+    return !!operation && operation.profileId === this.release.id && operation.candidate === this.release.candidate &&
+      operation.manifestDigest === this.catalog?.manifestDigest &&
+      (!this.catalog || operation.targetId === this.catalog.targetId);
+  }
+  private evidenceHash(proof: ApiPreflight) {
+    const binding = { profile: this.release.id, baseline: proof.baseline, checkpointHash: proof.checkpointHash,
+      compatibility: proof.compatibilityHash };
+    return this.catalog ? releaseDigest({ ...binding, manifestDigest: this.catalog.manifestDigest }) : hash(binding);
   }
   private result(state: string, reason: string, id: string | null = null) {
-    return { scope: 'API_ONLY', targetId: profile.targetId, candidate: profile.candidate, state, reason,
+    return { scope: 'API_ONLY', targetId: this.release.targetId, candidate: this.release.candidate, state, reason,
       id, mode: this.runtime.mode, authorizedToDeploy: false, retry: false, rollback: 'SEPARATE_AUTHORIZATION' };
   }
   private valid(proof: ApiPreflight, now = Date.now()) {
-    return this.runtime.trusted(proof) && proof.profileId === profile.id && proof.observedAt <= now &&
+    return this.runtime.trusted(proof) && proof.profileId === this.release.id &&
+      proof.manifestDigest === this.catalog?.manifestDigest && proof.observedAt <= now &&
       proof.observedAt + 30_000 > now && requiredChecks(proof).every(key => proof.checks[key] === 'PASS') &&
       (consoleProcess(proof.baseline?.process??{}) === (proof.processControl==='OPERATOR_CONSOLE_V1')) &&
       (nativeProcess(proof.baseline?.process??{}) === (proof.processControl==='RAILWAY_NATIVE_V1')) &&
-      validApiBaseline(proof.baseline) && /^[a-f0-9]{64}$/.test(proof.checkpointHash);
+      (!this.catalog || nativeProcess(proof.baseline.process)) &&
+      validApiBaseline(proof.baseline, this.release) && /^[a-f0-9]{64}$/.test(proof.checkpointHash);
   }
   async prepare(validSession: () => boolean, sessionExpiresAt?: number) {
     if (this.running || !validSession()) return this.result('BLOCKED', 'API_SESSION_OR_OPERATION_BLOCKED');
@@ -58,10 +77,11 @@ export class ApiExecutionCoordinator {
     const challenge = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
     // Consent is bound to an authenticated session. Fresh evidence is collected after OK.
     const intentExpiry = automatic ? sessionExpiresAt ?? Date.now() : proof.observedAt + 30_000;
-    this.review = { challenge, proof, expires: Math.min(intentExpiry, sessionExpiresAt ?? Infinity), binding: reviewBinding(proof) };
+    this.review = { challenge, proof, expires: this.catalog ? null : Math.min(intentExpiry, sessionExpiresAt ?? Infinity), binding: reviewBinding(proof) };
     return { ...this.result('REVIEW_REQUIRED', 'API_EXPLICIT_CONFIRMATION_REQUIRED'), challenge,
       baseline: proof.baseline, checks: proof.checks, recovery: proof.recoverySummary,
-      maximumMaintenanceMinutes: 90, expiresAt: this.review.expires, assisted: proof.processControl==='OPERATOR_CONSOLE_V1',automatic:proof.processControl==='RAILWAY_NATIVE_V1' };
+      ...(this.catalog ? { manifestDigest: this.catalog.manifestDigest } : { maximumMaintenanceMinutes: 90 }),
+      expiresAt: this.review.expires, assisted: proof.processControl==='OPERATOR_CONSOLE_V1',automatic:proof.processControl==='RAILWAY_NATIVE_V1' };
   }
   async confirm(challenge: string, acceptance: string, validSession: () => boolean, now = Date.now(), _sessionExpiresAt?: number) {
     if (this.running) throw Error('API_OPERATION_IN_PROGRESS');
@@ -69,7 +89,7 @@ export class ApiExecutionCoordinator {
     if (!validSession()) throw Error('API_LOCAL_SESSION_REQUIRED');
     if (!review || review.challenge !== challenge) throw Error('API_CONFIRMATION_BLOCKED');
     this.review = undefined;
-    if (review.expires <= now) throw Error('API_CONFIRMATION_EXPIRED');
+    if (review.expires !== null && review.expires <= now) throw Error('API_CONFIRMATION_EXPIRED');
     const native = review.proof.processControl === 'RAILWAY_NATIVE_V1';
     const expected = native ? 'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED' : 'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED';
     if (acceptance !== expected) throw Error('API_CONFIRMATION_BLOCKED');
@@ -81,7 +101,7 @@ export class ApiExecutionCoordinator {
         try { proof = await this.runtime.preflight(); } catch { throw Error('API_CONFIRMATION_EVIDENCE_UNAVAILABLE'); }
         now = Date.now();
         if (!validSession()) throw Error('API_LOCAL_SESSION_REQUIRED');
-        if (review.expires <= now) throw Error('API_CONFIRMATION_EXPIRED');
+        if (review.expires !== null && review.expires <= now) throw Error('API_CONFIRMATION_EXPIRED');
         if (!this.valid(proof, now) || proof.bootstrapRequired || reviewBinding(proof) !== review.binding)
           throw Error('API_CONFIRMATION_EVIDENCE_CHANGED');
         if (proof.recoveryExpiresAt <= now) throw Error('API_NATIVE_RECOVERY_TIME_REQUIRED');
@@ -89,20 +109,19 @@ export class ApiExecutionCoordinator {
         (proof.processControl === 'OPERATOR_CONSOLE_V1' && proof.recoveryExpiresAt < now + API_ASSISTED_SESSION_MIN_MS)) {
         throw Error('API_CONFIRMATION_BLOCKED');
       }
-      return this.journal.prepare(proof.baseline, hash({ profile: profile.id, baseline: proof.baseline,
-        checkpointHash: proof.checkpointHash, compatibility: proof.compatibilityHash }),
-      proof.checkpointHash, Math.min(now + API_OPERATION_AUTHORIZATION_MS, proof.recoveryExpiresAt), now);
+      return this.journal.prepare(proof.baseline, this.evidenceHash(proof), proof.checkpointHash,
+        this.catalog ? 0 : Math.min(now + API_OPERATION_AUTHORIZATION_MS, proof.recoveryExpiresAt), now, this.catalog ?? undefined);
     } finally { this.running = false; }
   }
   pending() {
-    return { available: this.journal.available(), operations: this.journal.list().filter(op => op.status !== 'VERIFIED_SUCCESS'&&op.administrativeDisposition!=='UNKNOWN_SUPERSEDED'),
+    return { available: this.journal.available(), operations: this.journal.list().filter(op => this.matches(op) && op.status !== 'VERIFIED_SUCCESS'&&op.administrativeDisposition!=='UNKNOWN_SUPERSEDED'),
       scope: 'API_ONLY', mode: this.runtime.mode, authorizedToDeploy: false };
   }
   async reviewSupersession(id:string,valid:()=>boolean){
     this.recoveryReview=undefined;
     this.review=undefined;
     const operation=this.journal.inspect(id);
-    if(this.running||!valid()||!operation||this.journal.list().some(op=>op.id===id&&op.administrativeDisposition==='UNKNOWN_SUPERSEDED'))return this.result('BLOCKED','API_RECOVERY_REVIEW_BLOCKED',id);
+    if(this.catalog||this.running||!valid()||!this.matches(operation)||this.journal.list().some(op=>op.id===id&&op.administrativeDisposition==='UNKNOWN_SUPERSEDED'))return this.result('BLOCKED','API_RECOVERY_REVIEW_BLOCKED',id);
     const proof=await this.runtime.supersession?.(operation);
     if(!valid()||!proof||!this.runtime.trusted(proof)||proof.previousId!==id||proof.observedAt+30000<=Date.now())
       return this.result('BLOCKED','API_VERIFIED_NEW_GENERATION_REQUIRED',id);
@@ -131,21 +150,24 @@ export class ApiExecutionCoordinator {
     if (this.running) return this.result('BLOCKED', 'API_OPERATION_IN_PROGRESS', id);
     let operation = this.journal.inspect(id);
     // A fresh process cannot replay any previously claimed irreversible stage.
-    if (!operation || operation.steps.length || operation.status !== 'PREPARED' || !validSession())
+    if (!this.matches(operation) || operation.steps.length || operation.status !== 'PREPARED' || !validSession())
       return this.result('BLOCKED', 'API_RECONCILIATION_REQUIRED', id);
     const native = nativeProcess(operation.baseline.process);
-    const windowEnds = operation.windowEnds;
-    const canMutate = native ? () => observing() && notRevoked() && Date.now() < windowEnds : validSession;
+    const { startBy, windowEnds } = operation;
+    const canMutate = native ? () => observing() && notRevoked() && (!!this.catalog || Date.now() < windowEnds) : validSession;
+    const startExpired = () => !this.catalog && Date.now() >= startBy;
     this.running = true;
     try {
       const proof = await this.runtime.preflight();
       if(proof.processControl==='OPERATOR_CONSOLE_V1'&&(!hasAssistedSessionBudget(sessionExpiresAt)||
         operation.windowEnds<Date.now()+API_ASSISTED_SESSION_MIN_MS))throw Error('API_ASSISTED_TIME_REQUIRED');
-      if (!canMutate() || !this.valid(proof) || JSON.stringify(proof.baseline) !== JSON.stringify(operation.baseline) ||
-          proof.checkpointHash !== operation.checkpointHash || Date.now() >= operation.startBy) throw Error('API_PREFLIGHT_DRIFT');
+      const baselineFingerprint = this.catalog ? releaseDigest : JSON.stringify;
+      if (!canMutate() || !this.valid(proof) || baselineFingerprint(proof.baseline) !== baselineFingerprint(operation.baseline) ||
+          proof.checkpointHash !== operation.checkpointHash ||
+          (this.catalog && this.evidenceHash(proof) !== operation.evidenceHash) || startExpired()) throw Error('API_PREFLIGHT_DRIFT');
       if(native){
         if(!await this.runtime.safeBoundary(operation,'REMOVE'))throw Error('API_OLD_PROCESS_UNSAFE');
-        if(!canMutate()||Date.now()>=operation.startBy)throw Error('API_PREFLIGHT_DRIFT');
+        if(!canMutate()||startExpired())throw Error('API_PREFLIGHT_DRIFT');
         const stopPermit=this.journal.claim(id,'REMOVE');operation=this.journal.inspect(id)!;
         if(await this.runtime.remove(operation,stopPermit,canMutate)!=='ACKNOWLEDGED')throw Error('API_REMOVE_UNCERTAIN');
         const drain=await this.runtime.waitForDrain(operation,observing);
@@ -185,6 +207,7 @@ export class ApiExecutionCoordinator {
     } catch (error) {
       const code = error instanceof Error && diagnosticCodes.has(error.message) ? error.message : 'API_OPERATION_UNCERTAIN';
       if(code==='API_POSTCHECK_AUTH_REQUIRED')return this.result('AWAITING_AUTHENTICATION',code,id);
+      if (this.catalog && this.journal.inspect(id)?.steps.length === 0) return this.result('NOT_SENT', code, id);
       if(observing())this.journal.stop(id);
       return this.result('RECONCILIATION_REQUIRED', code, id);
     } finally { this.running = false; }
@@ -194,7 +217,7 @@ export class ApiExecutionCoordinator {
     const proof = await this.runtime.postcheck(operation, deploymentId, observing, authenticatedSession);
     if(!authenticatedSession())throw Error('API_POSTCHECK_AUTH_REQUIRED');
     if (!observing() || !this.runtime.trusted(proof) || proof.operationId !== operation.id || proof.deploymentId !== deploymentId ||
-        proof.candidate !== profile.candidate || !proof.readiness || !proof.authenticated || !proof.workers ||
+        proof.candidate !== this.release.candidate || !proof.readiness || !proof.authenticated || !proof.workers ||
         !proof.configuration || !proof.webUnchanged || !proof.oldRemoved || !proof.singleGeneration)
       throw Error('API_POSTCHECK_FAILED');
     this.journal.complete(operation.id, hash(proof));
@@ -204,10 +227,11 @@ export class ApiExecutionCoordinator {
   async reconcile(id: string, validSession: () => boolean, observing=validSession) {
     if (this.running || !validSession()) return this.result('BLOCKED', 'API_OPERATION_IN_PROGRESS', id);
     const operation = this.journal.inspect(id), receipt = operation?.steps.find(step => step.kind === 'DISPATCH');
-    if (!operation) return this.result('BLOCKED', 'API_OPERATION_MISSING', id);
+    if (!this.matches(operation)) return this.result('BLOCKED', 'API_OPERATION_MISSING', id);
+    if (this.catalog && !operation.steps.length) return this.result('NOT_SENT', 'API_DISPATCH_NOT_CLAIMED', id);
     if (!receipt || !apiUuid(receipt.deploymentId) || receipt.outcome !== 'CONFIRMED') {
       const diagnostic = await this.runtime.diagnose(operation).catch(() => ({ readOnly: true, status: 'UNKNOWN' }));
-      const mayContinue = !receipt && nativeProcess(operation.baseline.process) && operation.steps.length===1 &&
+      const mayContinue = !this.catalog && !receipt && nativeProcess(operation.baseline.process) && operation.steps.length===1 &&
         operation.steps[0]?.kind==='REMOVE' && !!diagnostic && typeof diagnostic==='object' &&
         'status' in diagnostic && diagnostic.status==='STOPPED_BEFORE_DISPATCH';
       return { ...this.result(mayContinue?'AWAITING_DISPATCH_CONFIRMATION':'RECONCILIATION_REQUIRED',
@@ -226,7 +250,7 @@ export class ApiExecutionCoordinator {
   async continueNativeDispatch(id: string, validSession: () => boolean, sessionExpiresAt: number, observing: () => boolean) {
     if (this.running || !validSession()) return this.result('BLOCKED', 'API_SESSION_OR_OPERATION_BLOCKED', id);
     let operation = this.journal.inspect(id);
-    if (!operation || !nativeProcess(operation.baseline.process) || operation.steps.length!==1 ||
+    if (this.catalog || !this.matches(operation) || !nativeProcess(operation.baseline.process) || operation.steps.length!==1 ||
         operation.steps[0]?.kind!=='REMOVE') return this.result('BLOCKED','API_RECONCILIATION_REQUIRED',id);
     this.running = true;
     let claimed = false;

@@ -158,6 +158,21 @@ function syntheticSavedConfiguration(now: number,freshFor=25000,reviewFor=300000
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it("shows a verified empty catalog separately from a catalog access failure", async () => {
+    await exercise({ width: 1200, height: 900 }, async page => {
+      await page.evaluate(() => { document.documentElement.dataset.operationalCatalog = "true"; });
+      await page.route(/\/release-catalog-operational(?:\?|$)/, route => {
+        const target = new URL(route.request().url()).searchParams.get("target");
+        return target === "commercial"
+          ? route.fulfill({ json: { instanceId: target, authorizedToDeploy: false, offers: [] } })
+          : route.fulfill({ status: 503, body: "EVIDENCE_UNAVAILABLE" });
+      });
+      await page.selectOption("#primary-target", "commercial");
+      await page.locator("#primary-empty").filter({ hasText: "Nu există actualizări disponibile" }).waitFor();
+      await page.selectOption("#primary-target", "client-production");
+      await page.locator("#primary-empty").filter({ hasText: "Catalogul nu a putut fi verificat" }).waitFor();
+    });
+  });
   it.each([false,true])('uses the shared Commercial boundary, blocks missing proofs and cancels before dispatch (ready=%s)',async ready=>{
     await exercise({width:900,height:700},async page=>{
       const c=COMMERCIAL_IPHONE,t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='commercial')!;let dialogs=0,commits=0,cancels=0;

@@ -36,9 +36,9 @@ export function matchesCommercialPendingRetirement(operation: {id: string; basel
     operation.baseline.instanceId === exact.instanceId && operation.baseline.apiSha === COMMERCIAL_API_BEGIN.baseline &&
     nativeProcess(operation.baseline.process) && operation.baseline.process.instanceId === exact.instanceId;
 }
-export function validApiBaseline(v: ApiBaseline): boolean {
+export function validApiBaseline(v: ApiBaseline, expected: { baseline: string; web: string } = COMMERCIAL_API_BEGIN): boolean {
   return !!v && apiUuid(v.deploymentId) && apiUuid(v.instanceId) && apiUuid(v.webDeploymentId) &&
-    v.deploymentId !== v.webDeploymentId && v.apiSha === COMMERCIAL_API_BEGIN.baseline && v.webSha === COMMERCIAL_API_BEGIN.web &&
+    v.deploymentId !== v.webDeploymentId && v.apiSha === expected.baseline && v.webSha === expected.web &&
     apiDigest(v.configurationHash) && (/^sha256:[a-f0-9]{64}$/.test(v.image) || v.image === `deployment:${v.deploymentId}`) && !!v.process &&
     (managedProcess(v.process) ? v.process.instanceId === v.instanceId && typeof v.storageObjects === 'number' && Number.isSafeInteger(v.storageObjects) && v.storageObjects >= 0 :
     Number.isSafeInteger(v.process.pid) && v.process.pid > 0 && /^\d{1,20}$/.test(v.process.startTicks) &&

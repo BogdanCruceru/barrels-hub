@@ -3,24 +3,32 @@ import { isTrustedWebOnlyDiff } from "./github-candidate";
 import { isTrustedGitHubCompatibility } from "./github-compatibility-evidence";
 import { catalogLocationFor, catalogTarget, parseCatalog, webManifest, type SyntheticCatalogSources } from "./release-catalog";
 import { releaseDigest, type ReleaseManifest } from "./release-manifest";
+import { catalogApiRelease } from "./catalog-api-release";
 
 export type OperationalCatalogOffer = Readonly<{ revision: string; digest: string; manifest: ReleaseManifest }>;
 
 export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["readCatalog"]) {
   const snapshot = async (targetId: string) => {
     const location = catalogLocationFor(targetId);
-    return location ? parseCatalog(await read(location), location) : null;
+    const current = location ? parseCatalog(await read(location), location) : null;
+    return current && [...current.entries.values()].every(Boolean) ? current : null;
   };
 
   return {
     async list(targetId: string = catalogTarget): Promise<OperationalCatalogOffer[] | null> {
       const current = await snapshot(targetId);
-    if (!current || [...current.entries.values()].some(manifest => !manifest)) return null;
+    if (!current) return null;
       return [...current.entries.values()].filter((manifest): manifest is ReleaseManifest =>
         !!manifest && manifest.targetId === targetId && !!catalogSourceForTarget(targetId, manifest.ref) &&
         webManifest(manifest, manifest.ref) &&
         /^github-actions-[1-9][0-9]{0,15}$/.test(manifest.evidenceRefs.compatibility ?? "")).map(manifest =>
         ({ revision: current.revision, digest: releaseDigest(manifest), manifest }));
+    },
+    async prepareApi(targetId: string, offerId: string) {
+      const current = await snapshot(targetId);
+      const offer = catalogApiRelease(current?.entries.get(offerId));
+      if (!current || !offer || offer.targetId !== targetId) return null;
+      return { revision: current.revision, offer, authorizedToDeploy: false as const };
     },
     async isCurrent(offer: OperationalCatalogOffer) {
       const current = await snapshot(offer.manifest.targetId);

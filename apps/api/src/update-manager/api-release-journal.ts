@@ -6,6 +6,7 @@ import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validA
 import type { ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ADMISSION_MS, API_ASSISTED_COMMAND_MS, API_OPERATION_AUTHORIZATION_MS } from './api-maintenance-timing';
 import { validColdStopProof } from './api-cold-recovery';
+import { catalogApiRelease, type CatalogApiRelease } from './catalog-api-release';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
@@ -21,6 +22,7 @@ export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,s
 }
 export type ApiOperation = Readonly<{
   id: string; approvalId: string; profileId: string; candidate: string; baseline: ApiBaseline;
+  targetId?: string; manifestDigest?: string;
   evidenceHash: string; checkpointHash: string; approvedAt: number; startBy: number; windowEnds: number;
   status: 'PREPARED' | 'RUNNING' | 'STOPPED' | 'VERIFIED_SUCCESS';
   administrativeDisposition?:'UNKNOWN_SUPERSEDED';supersededBy?:ApiBaseline;
@@ -64,7 +66,8 @@ export function hasValidApiJournal(db: DatabaseSync): boolean {
 
 /** Extends the SAME journal/approvals/attempts connection; never opens a second DB. */
 export class ApiReleaseJournal {
-  constructor(private readonly db: DatabaseSync, private readonly coreVersion: number, private readonly assertNoPending: (exceptId?:string) => void) {}
+  constructor(private readonly db: DatabaseSync, private readonly coreVersion: number,
+    private readonly assertNoPending: (exceptId?: string, targetId?: string) => void, readonly catalogLaboratory = false) {}
   available() { return this.coreVersion === 5 && hasValidApiJournal(this.db); }
   /** Explicit, transactional local upgrade only. Never invoked by a read or constructor. */
   enable(confirmation: string): void {
@@ -81,26 +84,31 @@ export class ApiReleaseJournal {
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_JOURNAL_UPGRADE_BLOCKED'); }
   }
   private require() { if (!this.available()) throw Error('API_JOURNAL_UNAVAILABLE'); }
-  prepare(baseline: ApiBaseline, evidenceHash: string, checkpointHash: string, windowEnds: number, now = Date.now()): ApiOperation {
+  prepare(baseline: ApiBaseline, evidenceHash: string, checkpointHash: string, windowEnds: number, now = Date.now(),
+    offer?: CatalogApiRelease): ApiOperation {
     this.require();
-    if (!validApiBaseline(baseline) || !apiDigest(evidenceHash) || !apiDigest(checkpointHash) || !Number.isSafeInteger(now) ||
-        !Number.isSafeInteger(windowEnds) || windowEnds <= now || windowEnds > now + API_OPERATION_AUTHORIZATION_MS) throw Error('API_APPROVAL_INVALID');
-    const target = approvedWebOnlyTarget(profile.targetId)!;
+    const catalog = offer && this.catalogLaboratory ? catalogApiRelease(offer.manifest) : null;
+    if (offer && (!catalog || catalog.manifestDigest !== offer.manifestDigest || !nativeProcess(baseline.process))) throw Error('API_CATALOG_LAB_REQUIRED');
+    const release = catalog ?? profile;
+    if (!validApiBaseline(baseline, release) || !apiDigest(evidenceHash) || !apiDigest(checkpointHash) || !Number.isSafeInteger(now) ||
+        (catalog ? windowEnds !== 0 : !Number.isSafeInteger(windowEnds) || windowEnds <= now || windowEnds > now + API_OPERATION_AUTHORIZATION_MS))
+      throw Error('API_APPROVAL_INVALID');
+    const target = approvedWebOnlyTarget(release.targetId)!;
     const id = randomUUID(), approvalId = randomUUID();
     const startBy = nativeProcess(baseline.process) ? windowEnds : Math.min(now + API_ADMISSION_MS, windowEnds);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const recovered=this.list().find(op=>op.administrativeDisposition==='UNKNOWN_SUPERSEDED'&&JSON.stringify(op.supersededBy)===JSON.stringify(baseline));
-      this.assertNoPending(recovered?.id);
+      this.assertNoPending(recovered?.id, target.id);
       // Includes existing Web operations. Empty queue counts are not authorization.
       const rows = this.db.prepare('SELECT a.id,a.state,p.project_id,p.environment_id,p.api_service_id,p.web_service_id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id').all();
       if (rows.some(row => row.id!==recovered?.id&&(!row.project_id || ((row.project_id === target.projectId || row.environment_id === target.environmentId || row.api_service_id === target.apiServiceId || row.web_service_id === target.webServiceId) &&
           !['VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'].includes(String(row.state)))))) throw Error('API_PENDING_OPERATION');
-      this.db.prepare('INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(approvalId, profile.repository, profile.candidate,
+      this.db.prepare('INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(approvalId, release.repository, release.candidate,
         target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, API_ACTION,
-        new Date(now).toISOString(), new Date(windowEnds).toISOString(), evidenceHash);
+        new Date(now).toISOString(), new Date(catalog ? now : windowEnds).toISOString(), evidenceHash);
       this.db.prepare('INSERT INTO attempts VALUES (?,?,?,?,?)').run(id, approvalId,
-        `${target.id}:${API_ACTION}:${profile.candidate}${nativeProcess(baseline.process)?':generation:'+baseline.deploymentId:''}`, 'PREPARED_NOT_EXECUTED', new Date(now).toISOString());
+        `${target.id}:${API_ACTION}:${release.candidate}${nativeProcess(baseline.process)?':generation:'+baseline.deploymentId:''}`, 'PREPARED_NOT_EXECUTED', new Date(now).toISOString());
       const safeBaseline: ApiBaseline = {
         deploymentId: baseline.deploymentId, instanceId: baseline.instanceId, apiSha: baseline.apiSha,
         webDeploymentId: baseline.webDeploymentId, webSha: baseline.webSha, configurationHash: baseline.configurationHash,
@@ -109,24 +117,34 @@ export class ApiReleaseJournal {
           { pid: baseline.process.pid, startTicks: baseline.process.startTicks,
           executable: baseline.process.executable, cwd: baseline.process.cwd, argv: [...baseline.process.argv] },
       };
-      this.db.prepare('INSERT INTO api_release_operations VALUES (?,?,?,?,?,?,?)').run(id, profile.id, JSON.stringify(safeBaseline), checkpointHash, startBy, windowEnds, 'PREPARED');
+      const payload = catalog ? { baseline: safeBaseline, manifest: catalog.manifest, digest: catalog.manifestDigest } : safeBaseline;
+      this.db.prepare('INSERT INTO api_release_operations VALUES (?,?,?,?,?,?,?)').run(id, release.id, JSON.stringify(payload), checkpointHash, startBy, windowEnds, 'PREPARED');
       this.db.exec('COMMIT'); return this.inspect(id)!;
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_OPERATION_BLOCKED'); }
   }
   inspect(id: string): ApiOperation | null {
     if (!this.available() || !apiUuid(id)) return null;
     const row = this.db.prepare('SELECT o.*,a.approval_id,a.created_at,p.* FROM api_release_operations o JOIN attempts a ON a.id=o.attempt_id JOIN approvals p ON p.id=a.approval_id WHERE o.attempt_id=?').get(id);
-    const target = approvedWebOnlyTarget(profile.targetId)!;
-    if (!row || row.action !== API_ACTION || row.sha !== profile.candidate || row.profile_id !== profile.id ||
-        row.repository !== profile.repository || row.project_id !== target.projectId || row.environment_id !== target.environmentId ||
+    if (!row) return null;
+    let payload;
+    try { payload = JSON.parse(String(row.baseline_json)); } catch { return null; }
+    const dynamic = row.profile_id === 'catalog-api-v2';
+    const catalog = dynamic && this.catalogLaboratory ? catalogApiRelease(payload?.manifest) : null;
+    if (dynamic && (!catalog || catalog.manifestDigest !== payload?.digest || row.start_by !== 0 || row.window_ends !== 0)) return null;
+    const release = catalog ?? profile;
+    const target = approvedWebOnlyTarget(release.targetId)!;
+    if (row.action !== API_ACTION || row.sha !== release.candidate || row.profile_id !== release.id ||
+        row.repository !== release.repository || row.project_id !== target.projectId || row.environment_id !== target.environmentId ||
         row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId ||
         !apiDigest(row.evidence_hash) || !apiDigest(row.checkpoint_hash)) return null;
-    let baseline: ApiBaseline; try { baseline = JSON.parse(String(row.baseline_json)); } catch { return null; }
-    if (!validApiBaseline(baseline) || !apiUuid(row.approval_id) || !Number.isSafeInteger(row.start_by) || !Number.isSafeInteger(row.window_ends)) return null;
+    const baseline: ApiBaseline = catalog ? payload.baseline : payload;
+    if (!validApiBaseline(baseline, release) || (catalog && !nativeProcess(baseline.process)) ||
+        !apiUuid(row.approval_id) || !Number.isSafeInteger(row.start_by) || !Number.isSafeInteger(row.window_ends)) return null;
     const steps = this.db.prepare('SELECT kind,recorded_at,outcome,deployment_id FROM api_release_steps WHERE attempt_id=? ORDER BY recorded_at,kind').all(id);
     if (steps.some(s => !['SIGNAL','REMOVE','DISPATCH'].includes(String(s.kind)) || !['RECORDED','CONFIRMED','UNKNOWN'].includes(String(s.outcome)) ||
         !Number.isSafeInteger(s.recorded_at) || (s.deployment_id !== null && !apiUuid(s.deployment_id)))) return null;
-    return { id, approvalId: row.approval_id, profileId: profile.id, candidate: profile.candidate, baseline,
+    return { id, approvalId: row.approval_id, profileId: release.id, candidate: release.candidate, baseline,
+      ...(catalog ? { targetId: catalog.targetId, manifestDigest: catalog.manifestDigest } : {}),
       evidenceHash: String(row.evidence_hash), checkpointHash: String(row.checkpoint_hash), approvedAt: Date.parse(String(row.created_at)),
       startBy: Number(row.start_by), windowEnds: Number(row.window_ends), status: row.status as ApiOperation['status'],
       steps: steps.map(s => ({ kind: s.kind as ApiStep, recordedAt: Number(s.recorded_at), outcome: s.outcome as ApiStepResult, deploymentId: s.deployment_id as string | null })) };
@@ -159,16 +177,16 @@ export class ApiReleaseJournal {
     try {
       const operation = this.inspect(id),native=!!operation&&nativeProcess(operation.baseline.process);
       const previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? (native?null:'SIGNAL') : 'REMOVE';
-      if (!operation || !Number.isSafeInteger(now) || now >= operation.windowEnds ||
+      if (!operation || !Number.isSafeInteger(now) || (!operation.manifestDigest && now >= operation.windowEnds) ||
           !['PREPARED','RUNNING'].includes(operation.status) || (native&&step==='SIGNAL') ||
-          ((step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||
+          (!operation.manifestDigest && (step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||
           (previous && !operation.steps.some(s => s.kind === previous && s.outcome === 'CONFIRMED')) || operation.steps.some(s => s.kind === step))
         throw Error('API_STEP_BLOCKED');
       this.db.prepare('INSERT INTO api_release_steps VALUES (?,?,?,?,NULL)').run(id, step, now, 'RECORDED');
       this.db.prepare("UPDATE api_release_operations SET status='RUNNING' WHERE attempt_id=?").run(id);
       this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=?").run(id);
       this.db.exec('COMMIT');
-      return this.permit(id, step, operation.windowEnds);
+      return this.permit(id, step, operation.manifestDigest ? Infinity : operation.windowEnds);
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_STEP_BLOCKED'); }
   }
   private permit(id: string, step: ApiStep, expiresAt: number): ApiMutationPermit {
@@ -185,7 +203,7 @@ export class ApiReleaseJournal {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const operation = this.inspect(id);
-      if (!operation || !nativeProcess(operation.baseline.process) || !['STOPPED','RUNNING'].includes(operation.status) ||
+      if (!operation || operation.manifestDigest || !nativeProcess(operation.baseline.process) || !['STOPPED','RUNNING'].includes(operation.status) ||
           operation.steps.length !== 1 || operation.steps[0]?.kind !== 'REMOVE' ||
           (proof==='PROVIDER_REMOVED'&&!matchesCommercialPendingRetirement(operation))) throw Error('API_STEP_BLOCKED');
       this.assertNoPending(id);

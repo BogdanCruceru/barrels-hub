@@ -96,7 +96,10 @@ export class DevtestApprovalStore {
     }
     return new DevtestApprovalStore(path, { newVersion: 5, laboratory: catalogLaboratoryMode });
   }
-  apiOnly() { return new ApiReleaseJournal(this.db, this.version, (exceptId) => this.assertNoPendingWeb('commercial',exceptId)); }
+  apiOnly() {
+    return new ApiReleaseJournal(this.db, this.version,
+      (exceptId, targetId = 'commercial') => this.assertNoPendingWeb(targetId, exceptId), this.laboratory);
+  }
   /** Any unresolved DevTest Web-affecting intent blocks another candidate or scope. */
   private assertNoPendingDevtestWeb() {
     const query = this.version === 4 ? "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR ((approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=?) AND (attempts.state NOT IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=attempts.id AND e.outcome=attempts.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=attempts.id AND x.outcome IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1" : "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=? LIMIT 1";

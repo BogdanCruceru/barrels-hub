@@ -1,5 +1,6 @@
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess, type ApiBaseline } from './api-release-profile';
+import type { CatalogApiRelease } from './catalog-api-release';
 import { consumeApiMutationPermit, type ApiOperation, type ApiMutationPermit } from './api-release-journal';
 import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate';
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
@@ -10,7 +11,7 @@ import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, inspectApiConf
 import { createAssistedCommercialAdapter, createAutomaticCommercialAdapter } from './api-native-pilot-runtime';
 import type { ApiColdStopProof } from './api-cold-recovery';
 
-export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; baseline: ApiBaseline; checkpointHash: string;
+export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; baseline: ApiBaseline; checkpointHash: string; manifestDigest?: string;
   recoveryExpiresAt: number; compatibilityHash: string; recoverySummary: unknown;
   checks: Record<'source'|'compatibility'|'identity'|'configuration'|'rollback'|'recovery'|'schema'|'workers'|'ssh', 'PASS'|'UNKNOWN'> & {operator?:'PASS'|'UNKNOWN'};
   processControl?: 'OPERATOR_CONSOLE_V1' | 'RAILWAY_NATIVE_V1';bootstrapRequired?:boolean }>;
@@ -207,13 +208,15 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
 /** Sealed simulator has NO credential/network callbacks. Never authentic Railway proof. */
 export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { missing?: keyof ApiPreflight['checks'];
   signal?: 'UNKNOWN'|'THROW'; drain?: 'INCOMPLETE'|'RELAUNCH'|'THROW'; remove?: 'UNKNOWN'; dispatch?: 'UNKNOWN'|'THROW';
-  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH';supersession?:boolean } = {}) {
+  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH';supersession?:boolean; catalog?: CatalogApiRelease } = {}) {
+  const release = options.catalog ?? profile;
   const calls: string[] = [], proofs = new WeakSet<object>();
   const seal = <T extends object>(v: T): T => { proofs.add(v); return Object.freeze(v); };
   const runtime: ApiRuntime = {
     mode: 'SIMULATED', trusted: v => !!v && typeof v === 'object' && proofs.has(v),
     async preflight() { calls.push('PREFLIGHT'); const checks = Object.fromEntries(Object.keys(rawChecks()).map(k => [k, options.missing === k ? 'UNKNOWN' : 'PASS'])) as ApiPreflight['checks'];
-      return seal({ profileId: profile.id, observedAt: Date.now(), baseline, checks, checkpointHash:'c'.repeat(64), recoveryExpiresAt:Date.now()+90*60_000,
+      return seal({ profileId: release.id, observedAt: Date.now(), baseline, checks, checkpointHash:'c'.repeat(64), recoveryExpiresAt:Date.now()+90*60_000,
+        ...(options.catalog ? { manifestDigest: options.catalog.manifestDigest } : {}),
         compatibilityHash:'d'.repeat(64),recoverySummary:{fullRestore:'NOT_TESTED',source:'SIMULATED'},
         ...(nativeProcess(baseline.process)?{processControl:'RAILWAY_NATIVE_V1' as const}:{}) }); },
     async signal(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'SIGNAL'))return 'UNKNOWN';calls.push('SIGNAL'); if(options.signal==='THROW')throw Error('synthetic'); return options.signal==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
@@ -224,7 +227,7 @@ export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { mis
     async remove(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';calls.push('REMOVE'); return options.remove==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
     async waitForRemoval() { calls.push('REMOVED'); return true; },
     async dispatch(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};calls.push('DISPATCH'); if(options.dispatch==='THROW')throw Error('synthetic'); return {deploymentId:options.dispatch==='UNKNOWN'?null:'77777777-7777-4777-8777-777777777777'}; },
-    async postcheck(operation,deploymentId) { calls.push('POSTCHECK'); if(options.postcheck==='THROW')throw Error('synthetic');const proof={operationId:operation.id,deploymentId,candidate:profile.candidate,readiness:options.postcheck!=='FAILED',authenticated:true,workers:true,configuration:true,webUnchanged:true,oldRemoved:true,singleGeneration:true};if(options.postFailure)proof[options.postFailure]=false;return seal(proof); },
+    async postcheck(operation,deploymentId) { calls.push('POSTCHECK'); if(options.postcheck==='THROW')throw Error('synthetic');const proof={operationId:operation.id,deploymentId,candidate:release.candidate,readiness:options.postcheck!=='FAILED',authenticated:true,workers:true,configuration:true,webUnchanged:true,oldRemoved:true,singleGeneration:true};if(options.postFailure)proof[options.postFailure]=false;return seal(proof); },
     async diagnose() { calls.push('DIAGNOSE'); return {readOnly:true,source:'SIMULATED'}; },
     async supersession(operation){calls.push('SUPERSESSION_READ');return options.supersession?seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,
       observedAt:Date.now(),nextBaseline:baseline,evidenceHash:'e'.repeat(64),checkpointHash:'c'.repeat(64),unusedBusiness:true as const,oldExited:true as const}):null;},

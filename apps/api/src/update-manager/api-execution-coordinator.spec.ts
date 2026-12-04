@@ -7,6 +7,9 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from './devtest-ap
 import { ApiExecutionCoordinator, API_REQUIRED_CHECKS } from './api-execution-coordinator';
 import { COMMERCIAL_API_BEGIN as p, type ApiBaseline } from './api-release-profile';
 import { createApiRuntimeSimulation } from './api-maintenance-runtime';
+import { createOperationalReleaseCatalog } from './operational-release-catalog';
+import { catalogApiRelease } from './catalog-api-release';
+import type { ReleaseManifest } from './release-manifest';
 
 export const syntheticApiBaseline = (): ApiBaseline => ({
   deploymentId:'11111111-1111-4111-8111-111111111111',instanceId:'22222222-2222-4222-8222-222222222222',apiSha:p.baseline,
@@ -15,7 +18,8 @@ export const syntheticApiBaseline = (): ApiBaseline => ({
 });
 const roots:string[]=[], stores:DevtestApprovalStore[]=[];
 afterEach(()=>{vi.useRealTimers();for(const s of stores.splice(0))try{s.close()}catch{};for(const d of roots.splice(0)){
-  if(!resolve(d).startsWith(resolve(tmpdir())+sep+'um-api-'))throw Error('cleanup target');rmSync(d,{recursive:true,force:true});}});
+  const allowed = ['um-api-', 'barrels-catalog-lab-'].some(prefix => resolve(d).startsWith(resolve(tmpdir()) + sep + prefix));
+  if (!allowed) throw Error('cleanup target');rmSync(d,{recursive:true,force:true});}});
 function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}){
  const root=mkdtempSync(join(tmpdir(),'um-api-'));roots.push(root);const file=join(root,'temporary.sqlite');
  const store=new DevtestApprovalStore(file,{newVersion:5});stores.push(store);store.apiOnly().enable('ENABLE_API_JOURNAL_V1');
@@ -27,6 +31,96 @@ async function approved(s:ReturnType<typeof setup>){
  const review:any=await s.coordinator.prepare(()=>true);expect(review.state).toBe('REVIEW_REQUIRED');
  return s.coordinator.confirm(review.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
 }
+const manifestFor = (targetId: string): ReleaseManifest => {
+  const baseline = { apiSha: "1".repeat(40), webSha: "2".repeat(40), schema: { origin: "LEGACY" as const, version: 23 } };
+  const ref = `refs/heads/candidate/api/${targetId}/lab`;
+  return {
+    version: 2, targetId, releaseId: "catalog-api-lab", title: "Synthetic API update", description: "Test exact API binding",
+    repository: "BogdanCruceru/barrels-hub", ref, sourceSha: "3".repeat(40),
+    baseline, candidate: { ...baseline, apiSha: "3".repeat(40) }, rollback: baseline,
+    migration: null, updateClass: "API_ONLY", affectedServices: ["API"], compatibilityProfile: "API_REVIEW_V1",
+    evidenceRefs: { compatibility: "comparison", recovery: "checkpoint" }, recoveryProfile: "CODE_ROLLBACK_V1", postChecks: ["API_READY"],
+  };
+};
+async function catalogSetup(targetId: string, options: Parameters<typeof createApiRuntimeSimulation>[1] = {}) {
+  const manifest = manifestFor(targetId);
+  const catalog = createOperationalReleaseCatalog(async location => ({
+    ...location, revision: "a".repeat(40), contents: JSON.stringify({ version: 1, offers: [{ id: manifest.releaseId, manifest }] }),
+  }));
+  const preparation = await catalog.prepareApi(targetId, manifest.releaseId);
+  expect(preparation?.authorizedToDeploy).toBe(false);
+  const offer = preparation!.offer;
+  const baseline = { ...syntheticApiBaseline(), apiSha: offer.baseline, webSha: offer.web, storageObjects: 4 };
+  const observed: ApiBaseline = { ...baseline, process: { kind: "RAILWAY_NATIVE_V1", instanceId: baseline.instanceId } };
+  const root = mkdtempSync(join(tmpdir(), 'barrels-catalog-lab-'));
+  roots.push(root);
+  const file = join(root, "catalog-lab.sqlite");
+  const store = DevtestApprovalStore.openCatalogLaboratory(file);
+  stores.push(store);
+  store.apiOnly().enable("ENABLE_API_JOURNAL_V1");
+  const simulation = createApiRuntimeSimulation(observed, { ...options, catalog: offer });
+  return { file, store, offer, observed, simulation, coordinator: new ApiExecutionCoordinator(store.apiOnly(), simulation.runtime, offer) };
+}
+describe("manifest-bound API catalog in the existing journal laboratory", () => {
+  it.each(["development-test", "commercial", "client-production"])("keeps one exact confirmation and reconciles %s after reopening", async target => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = await catalogSetup(target, { postcheck: "FAILED" });
+    const yes = () => true;
+    const review = await s.coordinator.prepare(yes);
+    expect(review).toMatchObject({ state: "REVIEW_REQUIRED", targetId: target, expiresAt: null, manifestDigest: s.offer.manifestDigest });
+    if (!("challenge" in review)) throw Error("No simulated API approval");
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    const operation = await s.coordinator.confirm(review.challenge, "API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED", yes);
+    expect(operation).toMatchObject({ windowEnds: 0, targetId: target, manifestDigest: s.offer.manifestDigest, candidate: s.offer.candidate });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    expect(await s.coordinator.execute(operation.id, yes)).toMatchObject({ state: "RECONCILIATION_REQUIRED" });
+    expect(s.simulation.calls().filter(call => call === "DISPATCH")).toEqual(["DISPATCH"]);
+    s.store.close();
+    const reopened = DevtestApprovalStore.openCatalogLaboratory(s.file);
+    stores.push(reopened);
+    const runtime = createApiRuntimeSimulation(s.observed, { catalog: s.offer });
+    const coordinator = new ApiExecutionCoordinator(reopened.apiOnly(), runtime.runtime, s.offer);
+    const changed = catalogApiRelease({ ...s.offer.manifest, title: "Changed after approval" })!;
+    const changedCoordinator = new ApiExecutionCoordinator(reopened.apiOnly(), runtime.runtime, changed);
+    expect(await changedCoordinator.reconcile(operation.id, yes)).toMatchObject({ state: "BLOCKED" });
+    expect(await coordinator.execute(operation.id, yes)).toMatchObject({ state: "BLOCKED" });
+    expect(await coordinator.reconcile(operation.id, yes)).toMatchObject({ state: "VERIFIED_SUCCESS", mode: "SIMULATED", authorizedToDeploy: false });
+    expect(runtime.calls()).toEqual(["POSTCHECK"]);
+  });
+  it("binds the paired order and rejects migrations and cross-instance refs", () => {
+    const manifest = manifestFor("client-production");
+    const paired: ReleaseManifest = {
+      ...manifest, candidate: { ...manifest.candidate, webSha: "4".repeat(40) },
+      affectedServices: ["API", "WEB"], updateClass: "API_AND_WEB", compatibilityProfile: "API_WEB_REVIEW_V1",
+      serviceRefs: { API: manifest.ref, WEB: "refs/heads/candidate/web/client-production/lab" },
+    };
+    expect(catalogApiRelease(paired)).toMatchObject({
+      installOrder: ["API", "WEB"], rollbackOrder: ["WEB", "API"],
+      compatibilityPairs: [
+        { apiSha: paired.candidate.apiSha, webSha: paired.baseline.webSha },
+        { apiSha: paired.candidate.apiSha, webSha: paired.candidate.webSha },
+      ],
+    });
+    expect(catalogApiRelease({ ...paired, migration: { versions: [24] } })).toBeNull();
+    expect(catalogApiRelease({ ...paired, serviceRefs: { WEB: "refs/heads/candidate/web/commercial/lab" } })).toBeNull();
+  });
+  it("reports pre-dispatch blocking and keeps uncertain dispatch fenced", async () => {
+    const s = await catalogSetup("development-test", { boundary: "REMOVE" });
+    const yes = () => true;
+    const review = await s.coordinator.prepare(yes);
+    if (!("challenge" in review)) throw Error("No simulated API approval");
+    const operation = await s.coordinator.confirm(review.challenge, "API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED", yes);
+    expect(await s.coordinator.execute(operation.id, yes)).toMatchObject({ state: "NOT_SENT" });
+    expect(s.store.apiOnly().inspect(operation.id)?.steps).toEqual([]);
+    const uncertain = createApiRuntimeSimulation(s.observed, { catalog: s.offer, dispatch: "UNKNOWN" });
+    const coordinator = new ApiExecutionCoordinator(s.store.apiOnly(), uncertain.runtime, s.offer);
+    expect(await coordinator.execute(operation.id, yes)).toMatchObject({ state: "RECONCILIATION_REQUIRED" });
+    expect(await coordinator.reconcile(operation.id, yes)).toMatchObject({ state: "RECONCILIATION_REQUIRED" });
+    expect(uncertain.calls().filter(call => call === "DISPATCH")).toEqual(["DISPATCH"]);
+    const nonLab = setup().store;
+    expect(() => new ApiExecutionCoordinator(nonLab.apiOnly(), uncertain.runtime, s.offer)).toThrow("API_CATALOG_LAB_REQUIRED");
+  });
+});
 describe('API coordinator — sealed simulations and temporary SAME SQLite journal',()=>{
  it('orders one signal, COMPLETE/0/0 and EXITED, removal, then one exact API dispatch',async()=>{
   const s=setup(),op=await approved(s);const result=await s.coordinator.execute(op.id,()=>true);

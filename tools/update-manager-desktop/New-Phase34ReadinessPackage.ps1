@@ -67,6 +67,9 @@ $archive = Join-Path $root 'candidate-source.zip'
 $sources = @('apps/api','packages/contracts','tools/update-manager-browser','tools/update-manager-desktop',
     $guide,'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json')
 if ($PilotCandidate) { $sources += @('.github/workflows/devtest-web-compatibility.yml','tools/devtest-web-evidence') }
+if (Test-Path -LiteralPath (Join-Path $repository 'tools/recovery-engine/cli.cjs') -PathType Leaf) {
+    $sources += @('tools/recovery-engine','docs/RECOVERY-ENGINE-PHASE2.md')
+}
 git -C $repository archive --format=zip --output=$archive $commit @sources
 if ($LASTEXITCODE -ne 0) { throw 'Candidate Git archive failed' }
 
