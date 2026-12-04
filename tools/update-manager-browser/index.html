@@ -853,8 +853,15 @@
     empty.textContent=devRefs.length||valid.length ? 'Alege actualizarea pe care vrei să o verifici.' : data.availabilityStatus==='VERIFIED' ? 'Toate actualizările sunt la zi' : 'Nu putem confirma lista actualizărilor. Realege instanța pentru verificare.';
     if(!catalogRead)return;
     const catalog=await catalogRead;
-    if(n!==choicesGeneration || target.value!==id || catalog?.instanceId!==id ||
-      catalog.authorizedToDeploy!==false || !Array.isArray(catalog.offers))return;
+    if(n!==choicesGeneration || target.value!==id)return;
+    if(catalog?.instanceId!==id || catalog.authorizedToDeploy!==false || !Array.isArray(catalog.offers)){
+      empty.textContent='Catalogul nu a putut fi verificat. Realege instanța pentru a reîncerca.';
+      return;
+    }
+    if(catalog.offers.length===0){
+      empty.textContent=devRefs.length||valid.length ? 'Nu există actualizări disponibile în catalog.' : 'Nu există actualizări disponibile';
+      return;
+    }
     for(const offer of catalog.offers){
       if(!/^catalog-[a-f0-9]{32}$/.test(offer.id) || typeof offer.title!=='string' || offer.title.length>100)continue;
       devRefs.push({selection:offer.id,label:offer.title});

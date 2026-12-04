@@ -9,6 +9,17 @@ import { createLocalStatusServer, type LiveOptions } from "./local-status-server
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
 import { makeCatalogFixture } from "./release-catalog-fixtures";
 
+it.each(["commercial", "client-production"])("distinguishes an empty catalog from inaccessible or invalid data for %s", async target => {
+  const blob = (offers: unknown[]) => ({
+    repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/update-manager-web-catalog",
+    path: `releases/web/${target}.json`, revision: "a".repeat(40),
+    contents: JSON.stringify({ version: 1, offers }),
+  });
+  expect(await createOperationalReleaseCatalog(async () => blob([])).list(target)).toEqual([]);
+  expect(await createOperationalReleaseCatalog(async () => null).list(target)).toBeNull();
+  expect(await createOperationalReleaseCatalog(async () => blob([{ id: "broken", manifest: null }])).list(target)).toBeNull();
+});
+
 const f = vi.hoisted(() => ({ github: {} as any, batch: {} as any, diff: {} as any, smoke: {} as any,
   authenticated: {} as any, trusted: new WeakSet<object>(), sends: 0, tokenReads: 0, appReads: 0, uncertain: false }));
 const sealed = (value: object) => { f.trusted.add(value); return value; };

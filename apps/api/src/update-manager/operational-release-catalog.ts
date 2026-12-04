@@ -15,7 +15,7 @@ export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["r
   return {
     async list(targetId: string = catalogTarget): Promise<OperationalCatalogOffer[] | null> {
       const current = await snapshot(targetId);
-      if (!current) return null;
+    if (!current || [...current.entries.values()].some(manifest => !manifest)) return null;
       return [...current.entries.values()].filter((manifest): manifest is ReleaseManifest =>
         !!manifest && manifest.targetId === targetId && !!catalogSourceForTarget(targetId, manifest.ref) &&
         webManifest(manifest, manifest.ref) &&
