@@ -1,4 +1,8 @@
-import { DEVTEST_EVIDENCE_FILES, DEVTEST_CSS_PILOT_EVIDENCE_FILES } from './github-evidence-pins';
+import { readFileSync } from 'node:fs';
+import { parseVerifierPolicy, legacyDevtestCandidateRef } from './github-verifier-policy';
+const seed = JSON.parse(readFileSync('../../tools/devtest-web-evidence/trust-policy-v1.json', 'utf8'));
+const policy = parseVerifierPolicy(seed)!;
+const acceptsWorkflow = (ref: string, digest: unknown) => !!policy.pinsFor(ref, digest);
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
@@ -7,12 +11,12 @@ import { isTrustedGitHubCompatibility, readCompatibilityArchive, validateCompati
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const web = 'a'.repeat(40), api = 'b'.repeat(40), ci = 'c'.repeat(40), time = Date.parse('2026-11-13T08:00:00Z');
 function fixture() {
-  const run: any = { id: 123, workflow_id: 456, repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_sha: ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${web}`, path: '.github/workflows/devtest-web-compatibility.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: '2026-11-13T07:50:00Z' };
+  const run: any = { id: 123, workflow_id: 456, repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_sha: ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${web}`, path: '.github/workflows/devtest-web-compatibility.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, created_at: '2026-11-13T07:49:00Z', run_started_at: '2026-11-13T07:50:00Z' };
   const jobs: any = { total_count: 1, jobs: [{ name: 'verify', run_id: 123, head_sha: ci, status: 'completed', conclusion: 'success', completed_at: '2026-11-13T07:59:00Z', steps: ['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].map(name => ({ name, status: 'completed', conclusion: 'success' })) }] };
   const artifact: any = { id: 789, name: 'devtest-web-compatibility-v1', expired: false, workflow_run: { id: 123, repository_id: 1332089315, head_repository_id: 1332089315, head_sha: ci }, digest: 'sha256:' + 'c'.repeat(64), size_in_bytes: 1500, expires_at: '2026-11-17T08:00:00Z' };
-  const payload: any = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: web, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: api, verifierSha: 'd'.repeat(40), workflowSha: ci, workflowPath: run.path, workflowSha256: DEVTEST_EVIDENCE_FILES[run.path], runId: 123, runAttempt: 1, generatedAt: '2026-11-13T07:58:00Z', coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
+  const payload: any = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: web, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: api, verifierSha: 'd'.repeat(40), workflowSha: ci, workflowPath: run.path, workflowSha256: seed.profiles[0].workflowSha256, runId: 123, runAttempt: 1, generatedAt: '2026-11-13T07:58:00Z', coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
   const report: any = { payload, digest: hash(JSON.stringify(payload)) };
-  return { run, jobs, artifact, payload, report, assess: () => validateCompatibilityReport(report, run, jobs, artifact, web, api, time), rehash: () => { report.digest = hash(JSON.stringify(payload)); } };
+  return { run, jobs, artifact, payload, report, assess: () => validateCompatibilityReport(report, run, jobs, artifact, web, api, time, legacyDevtestCandidateRef, acceptsWorkflow), rehash: () => { report.digest = hash(JSON.stringify(payload)); } };
 }
 function archive(value: unknown, filename = 'report.json', compressed = false) {
   const bytes = Buffer.from(JSON.stringify(value)), data = compressed ? deflateRawSync(bytes) : bytes, name = Buffer.from(filename);
@@ -25,12 +29,18 @@ function archive(value: unknown, filename = 'report.json', compressed = false) {
 }
 describe('authenticated Actions evidence shape and archive boundary', () => {
   it('validates an exact binding without turning caller JSON into a capability', () => { const x = fixture(); expect(x.assess()).toBeNull(); expect(isTrustedGitHubCompatibility(x.report)).toBe(false); });
+  it('accepts an old report while the original Actions artifact is still available', () => {
+    const x = fixture();
+    const later = time + 365 * 86400000;
+    x.artifact.expires_at = new Date(later + 86400000).toISOString();
+    expect(validateCompatibilityReport(x.report, x.run, x.jobs, x.artifact, web, api, later, legacyDevtestCandidateRef, acceptsWorkflow)).toBeNull();
+  });
   it("binds the pilot ref to its reviewed producer, independently of the legacy ref", () => {
     const x = fixture();
     x.payload.candidateRef = devtestCssCatalogRef; x.rehash();
-    const assess = () => validateCompatibilityReport(x.report, x.run, x.jobs, x.artifact, web, api, time, devtestCssCatalogRef);
+    const assess = () => validateCompatibilityReport(x.report, x.run, x.jobs, x.artifact, web, api, time, devtestCssCatalogRef, acceptsWorkflow);
     expect(assess()).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH');
-    x.payload.workflowSha256 = DEVTEST_CSS_PILOT_EVIDENCE_FILES[x.run.path]; x.rehash();
+    x.payload.workflowSha256 = seed.profiles[2].workflowSha256; x.rehash();
     expect(assess()).toBeNull();
     expect(x.assess()).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH');
   });

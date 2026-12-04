@@ -42,7 +42,7 @@ export function classifyDevtestWebBehavior(files: unknown): Classification {
 
 /** Binding diagnostics only: successful local tests or caller assertions cannot
  * turn this result into a release capability. Only the fixed Actions collector can supply test evidence. */
-export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candidate: string, api: { id: string; sha: string }, now = Date.now(), operation = false) {
+export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candidate: string, api: { id: string; sha: string }, now = Date.now()) {
   const classification = diff.webBehavior as Classification | undefined;
   let reason = "WEB_BEHAVIOR_TEST_EVIDENCE_MISSING";
   if (!sha(candidate) || !sha(api.sha) || !uuid(api.id) || diff.candidateSha !== candidate || diff.apiSourceSha !== api.sha || diff.apiSourceDeploymentId !== api.id) reason = "WEB_BEHAVIOR_BINDING_MISMATCH";
@@ -56,7 +56,7 @@ export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candida
   if (reason === 'WEB_BEHAVIOR_TEST_EVIDENCE_MISSING' && proof) {
     if (!isTrustedGitHubCompatibility(proof)) reason = 'WEB_BEHAVIOR_EVIDENCE_UNTRUSTED';
     else if (proof.candidateSha !== candidate || proof.apiSha !== api.sha) reason = 'WEB_BEHAVIOR_BINDING_MISMATCH';
-    else if (Date.parse(proof.observedAt) > now || !operation && Date.parse(proof.expiresAt) <= now) reason = 'WEB_BEHAVIOR_EVIDENCE_EXPIRED';
+    else if (Date.parse(proof.observedAt) > now) reason = 'WEB_BEHAVIOR_EVIDENCE_TIME_INVALID';
     else if (proof.status !== 'VERIFIED') reason = 'WEB_BEHAVIOR_TEST_EVIDENCE_MISSING';
     else if (classification?.requestFormScope === 'BASIC_CREATION' && proof.coverage.includes('REQUEST_CREATION_BASIC_V1') && (!classification.categories.includes('CSS') || diff.passiveCss === 'VERIFIED')) { verified = true; formVerified = true; reason = 'WEB_BEHAVIOR_REQUEST_FORM_VERIFIED'; }
     else if (classification?.categories.length === 1 && classification.categories[0] === 'CSS' && proof.coverage.includes('CSS_ONLY')) {

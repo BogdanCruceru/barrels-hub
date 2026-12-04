@@ -3,9 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  DEVTEST_EVIDENCE_TREES, DEVTEST_V23_CSS_EVIDENCE_FILES, DEVTEST_V23_CSS_EVIDENCE_TREES, DEVTEST_V23_LEGACY_EVIDENCE_FILES,
-} from './github-evidence-pins';
+import { parseVerifierPolicy } from './github-verifier-policy';
 import { devtestCssCatalogRef } from './approved-read-only-targets';
 
 const root = resolve('../..');
@@ -50,17 +48,16 @@ describe('dedicated CI source and candidate identity before isolated execution',
     const workflow = read(policy.workflow);
     const files = JSON.parse(workflow.match(/const files = (\{[^\n]+\});/)![1]!);
     const overrides = JSON.parse(workflow.match(/const v23Files = (\{[\s\S]+?\});/)![1]!);
-    const withoutWorkflow = (pins: Readonly<Record<string, string>>) =>
-      Object.fromEntries(Object.entries(pins).filter(([p]) => p !== policy.workflow));
-    expect(files).toEqual(withoutWorkflow(DEVTEST_V23_LEGACY_EVIDENCE_FILES));
-    expect({ ...files, ...overrides }).toEqual(withoutWorkflow(DEVTEST_V23_CSS_EVIDENCE_FILES));
-    for (const [path, expected] of Object.entries(DEVTEST_V23_CSS_EVIDENCE_FILES)) {
+    const trust = parseVerifierPolicy(JSON.parse(read('tools/devtest-web-evidence/trust-policy-v1.json')))!;
+    const digest = createHash('sha256').update(workflow).digest('hex');
+    const legacy = trust.pinsFor(policy.candidateRef, digest)!;
+    const css = trust.pinsFor(devtestCssCatalogRef, digest)!;
+    expect(files).toEqual(legacy.files);
+    expect({ ...files, ...overrides }).toEqual(css.files);
+    for (const [path, expected] of Object.entries(css.files)) {
       expect(createHash('sha256').update(read(path)).digest('hex'), path).toBe(expected);
     }
-    for (const [path, tree] of Object.entries(DEVTEST_V23_CSS_EVIDENCE_TREES)) {
-      expect(workflow).toContain(`'${path}':'${tree}'`);
-    }
-    for (const [path, tree] of Object.entries(DEVTEST_EVIDENCE_TREES)) {
+    for (const [path, tree] of [...Object.entries(css.trees), ...Object.entries(legacy.trees)]) {
       expect(workflow).toContain(`'${path}':'${tree}'`);
     }
     expect(workflow).toContain("(!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f')");

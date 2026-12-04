@@ -12,6 +12,9 @@ vi.mock("node:https", async () => {
   const { createHash } = await import("node:crypto");
   const png = readFileSync("../web/public/pwa-192x192.png");
   const { execFileSync } = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  const metadataPath = 'devtest-web-evidence/policy.json';
+  const policy = readFileSync('../../tools/devtest-web-evidence/trust-policy-v1.json');
+  const policySha = createHash('sha1').update('blob ' + policy.length + '\0').update(policy).digest('hex');
   const approvedWorkflow = execFileSync("git", ["cat-file", "blob", "98bed28b7af643af36bd4341dbdbca665d74e52b"]);
   return { request: (options: { path: string }, callback: (r: any) => void) => { const req = new EventEmitter() as any; req.destroy = () => req.emit("error", new Error("synthetic-secret")); req.end = () => setImmediate(() => {
     fixture.requests++; fixture.paths.push(options.path); if (fixture.mode === "network") { req.emit("error", new Error("synthetic-secret")); return; }
@@ -41,6 +44,14 @@ vi.mock("node:https", async () => {
     const ciBytes = fixture.mode === 'ci-tampered' ? Buffer.from('unapproved workflow') : approvedWorkflow;
     const ciSha = createHash('sha1').update('blob ' + ciBytes.length + '\0').update(ciBytes).digest('hex');
     if (fixture.mode.startsWith('ci-') && !apiCompare) comparison.files.push({ filename: fixture.mode === 'ci-unknown' ? 'tools/devtest-web-evidence/unknown.js' : '.github/workflows/devtest-web-compatibility.yml', status: fixture.mode === 'ci-removed' ? 'removed' : 'added', sha: ciSha });
+    if (options.path.includes('/branches/codex%2Fdevtest-web-verifier-policy') || options.path.includes('/contents/' + metadataPath)) {
+      const metadata = options.path.includes('/contents/') ? { type: 'file', path: metadataPath, sha: policySha,
+        size: policy.length, content: policy.toString('base64'), encoding: 'base64' } : options.path.includes('/rules/') ?
+        ['update', 'non_fast_forward', 'deletion'].map(type => ({ type })) :
+        { name: 'codex/devtest-web-verifier-policy', protected: true, commit: { sha: '1'.repeat(40) } };
+      res.emit("data", Buffer.from(JSON.stringify(metadata))); res.emit("end");
+      return;
+    }
     const body = options.path.endsWith("/git/blobs/" + ciSha) ? {sha:ciSha,size:ciBytes.length,encoding:"base64",content:ciBytes.toString("base64")} : options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/compare/') ? comparison : options.path.includes('/git/trees/') ? trees[options.path.slice(-40)] : options.path.includes('/git/blobs/') ? {sha:pngSha,size:servedPng.length,encoding:'base64',content:fixture.mode==='static-bad-blob'?'AAAA':servedPng.toString('base64')} : options.path.includes('/git/commits/') ? { sha: commercialIphone?COMMERCIAL_IPHONE.candidate:clientIphone?'2bdd69898676d6129fb0fd9cca08e9769fcc5f91':fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : options.path.endsWith('/b11f5ff60486771beafc87734e4f55bef94d020d') ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : 'a'.repeat(40), ...(treeMode?{tree:{sha:root}}:{}) } : { ref: commercialIphone?COMMERCIAL_IPHONE.ref:options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : devtestCandidate ? 'refs/heads/candidate/devtest-web-readiness-b11f5ff' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: commercialIphone?COMMERCIAL_IPHONE.candidate:clientIphone?'2bdd69898676d6129fb0fd9cca08e9769fcc5f91':fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 || fixture.mode === 'diff-moved' && fixture.paths.some(path=>path.includes('/compare/')) ? "b".repeat(40) : devtestCandidate ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : "a".repeat(40) } };
     if (clientIphone && options.path.includes('/git/commits/')) (body as any).sha='2bdd69898676d6129fb0fd9cca08e9769fcc5f91';
     if (clientIphone && (body as any).object) (body as any).object.sha='2bdd69898676d6129fb0fd9cca08e9769fcc5f91';

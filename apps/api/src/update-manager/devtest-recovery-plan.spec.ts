@@ -72,12 +72,12 @@ describe('native configuration reuse and behavior evidence boundaries',()=>{
     (x: any) => { x.diff.compatibility = { ...x.diff.compatibility }; },
     (x: any) => { x.diff.compatibility.apiSha = 'e'.repeat(40); },
     (x: any) => { x.diff.compatibility.candidateSha = 'e'.repeat(40); },
-    (x: any) => { x.diff.compatibility.expiresAt = x.time.toISOString(); },
+    (x: any) => { x.diff.compatibility.observedAt = new Date(x.time.getTime() + 1).toISOString(); },
     (x: any) => { x.diff.passiveCss = 'UNKNOWN'; },
     (x: any) => { x.diff.webBehavior = { ...x.diff.webBehavior, categories: ['REACT_UI'] }; },
     (x: any) => { x.history.current.canRollback = false; },
     (x: any) => { x.context.sessionExpiresAt = x.time.getTime(); },
-  ])('keeps missing coverage, foreign/copied/expired evidence, rollback and sessions blocked (case %#)', change => { const x = cssFixture(); change(x); expect(isTrustedDevtestRecovery(x.plan())).toBe(false); });
+  ])('keeps missing coverage, foreign/copied/future evidence, rollback and sessions blocked (case %#)', change => { const x = cssFixture(); change(x); expect(isTrustedDevtestRecovery(x.plan())).toBe(false); });
   it('reuses the migrated comparator plus Dockerfile proof beyond the legacy cutoff for eligible icons',async()=>{
     const x=nativeFixture(),plan=x.plan();expect(isTrustedDevtestRecovery(plan)).toBe(true);
     expect(plan.webOnlyPolicy).toMatchObject({configuration:'PASS',recoveryStatus:'SATISFIED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_STATIC_ICONS_EXCEPTION',behavior:null});

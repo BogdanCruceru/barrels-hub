@@ -6,7 +6,7 @@ import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
 import { classifyDevtestWebBehavior, isDevtestCatalogAccentDelta, isPassiveCandidateCss } from "./devtest-web-behavior";
 import { collectGitHubCompatibility } from "./github-compatibility-evidence";
-import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
+import { evidenceArchivePath, legacyDevtestCandidateRef, readVerifierPolicy } from './github-verifier-policy';
 import { matchesClientIphoneDiff } from './client-iphone-policy';
 import { createHash } from 'node:crypto';
 import { API_CHANGED_FILES, COMMERCIAL_API_BEGIN as apiProfile } from './api-release-profile';
@@ -210,11 +210,11 @@ function credential(): Promise<string> {
 }
 
 class GitHubNotFound extends Error {}
-export function readGitHubApiJson(path: string, token: string, maxBytes = 131072): Promise<any> {
+export function readGitHubApiJson(path: string, token: string, maxBytes = 131072, allowMissing = false): Promise<any> {
   return new Promise((resolve, reject) => {
     const req = request({ hostname: "api.github.com", port: 443, path, method: "GET", rejectUnauthorized: true, minVersion: "TLSv1.2", timeout: 10_000, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Update-Manager-Read-Only", "x-github-api-version": "2022-11-28" } }, res => {
       const parts: Buffer[] = []; let size = 0; res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) req.destroy(); else parts.push(chunk); });
-      res.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); res.on("end", () => { try { if (res.statusCode === 404) { reject(new GitHubNotFound()); return; } if (res.statusCode !== 200) throw new Error(); resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))); } catch { reject(new Error("GITHUB_UNAVAILABLE")); } });
+      res.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); res.on("end", () => { try { if (res.statusCode === 404) { if (allowMissing) resolve(null); else reject(new GitHubNotFound()); return; } if (res.statusCode !== 200) throw new Error(); resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))); } catch { reject(new Error("GITHUB_UNAVAILABLE")); } });
     });
     req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); req.end();
   });
@@ -223,6 +223,18 @@ export function readGitHubApiJson(path: string, token: string, maxBytes = 131072
 export async function withLocalGitHubReader<T>(read: (get: (path: string, limit?: number) => Promise<unknown>) => Promise<T>): Promise<T> {
   const token = await credential();
   return read((path, limit) => readGitHubApiJson(path, token, limit));
+}
+/** Exports a local receipt only through the same authenticated CI reader used by Desktop. */
+export async function exportDevtestCompatibilityReceipt(candidate: string, apiSha: string, runId: number, profile: string) {
+  if (profile !== 'css' && profile !== 'legacy') throw Error('EVIDENCE_SOURCE_UNAPPROVED');
+  const ref = profile === 'css' ? devtestCssCatalogRef : legacyDevtestCandidateRef;
+  const path = evidenceArchivePath(candidate, ref);
+  if (!sha(apiSha) || !Number.isSafeInteger(runId) || runId < 1) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
+  let receipt: unknown;
+  const evidence = await collectGitHubCompatibility(candidate, apiSha, await credential(), () => true, ref,
+    { runId, save: value => { receipt = value; } });
+  if (evidence.status !== 'VERIFIED' || !receipt) throw Error(evidence.reason);
+  return { path, receipt };
 }
 const api = readGitHubApiJson;
 
@@ -301,11 +313,15 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
     // The full provider inventory is validated before separating only exact-byte
     // approved CI inputs. API, contracts, manifests and arbitrary tools stay blocked.
     let reviewedCiFiles = 0;
+    let legacyCiPolicy: Awaited<ReturnType<typeof readVerifierPolicy>> = null;
     if (target.id === 'development-test' && obj(compare) && Array.isArray(compare.files) && assessDevtestWebDiff(compare, base, candidate) === 'BLOCKED') {
       const ci = compare.files.filter((f: any) => obj(f) && (f.filename === '.github/workflows/devtest-web-compatibility.yml' || typeof f.filename === 'string' && f.filename.startsWith('tools/devtest-web-evidence/')));
-      if (ci.length) {
+      if (ci.length && ref !== devtestCssCatalogRef) {
+        legacyCiPolicy = await readVerifierPolicy((path, limit) => api(path, token!, limit));
+        if (!legacyCiPolicy) return unknown();
+        const sourceFiles = legacyCiPolicy.legacySourceFiles;
         const checked = await Promise.all(ci.map(async (f: any) => {
-          const expected = DEVTEST_EVIDENCE_FILES[f.filename];
+          const expected = sourceFiles[f.filename];
           if (!expected || !['added', 'modified'].includes(f.status) || !sha(f.sha) || !valid()) return false;
           const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
           return blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 && createHash('sha256').update(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')).digest('hex') === expected;
@@ -344,9 +360,10 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
       }));
       if (css.length && css.every(Boolean)) passiveCss = 'VERIFIED';
     }
-    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, ref === devtestCssCatalogRef ? ref : undefined, operation) : null;
+    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, ref === devtestCssCatalogRef ? ref : undefined) : null;
     const after = await api(path, token);
-    if (!valid() || Date.now() < started || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
+    if (!valid() || Date.now() < started || assessGitHubResponses(repository, before, after, ref) !== candidate ||
+        (legacyCiPolicy && !await legacyCiPolicy.isCurrent())) return unknown();
     const proof = Object.freeze({ status, clientIphone: target.id === "client-production" && matchesClientIphoneDiff(compare, base, candidate), ...(commercialPreparation?{commercialIphone:matchesCommercialIphoneDiff(compare,base,candidate)}:{}), reviewedCiFiles, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior, passiveCss, compatibility, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound || commercialPreparation ? apiService.sha : null, apiSourceDeploymentId: apiBound || commercialPreparation ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: operation ? null : new Date(expires()).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
