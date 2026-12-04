@@ -2,6 +2,9 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { createRequire } = require("node:module");
 const { check, canonical, sha256, digest, fileProof } = require("./local-files.cjs");
 const { checkGuard, assertCapture } = require("./trust.cjs");
 const C = require("./helpers/catalog.cjs");
@@ -11,6 +14,10 @@ const { parseDump, tableSignature } = require("./helpers/archive-tables.cjs");
 const { archiveRows } = require("./helpers/verify-rows.cjs");
 const { restoreDatabaseAccess } = require("./helpers/database-access.cjs");
 const { maxPayload } = require("./archive.cjs");
+const { devtestCheckpointObjects } = require("./helpers/s3.cjs");
+const { releaseModule } = require("./profiles.cjs");
+const app = createRequire(path.resolve(__dirname, "../../apps/api/package.json"));
+const run = promisify(execFile);
 
 function selectSchema(origins, ledger, expected, verifiers) {
   const version = ledger.length;
@@ -27,8 +34,53 @@ async function detectSchema(client, expected, verifiers) {
 
 function validLockedRelations(relations) {
   check(relations.length && relations.every(row => /^[a-z_][a-z0-9_]*$/.test(row.schema) &&
-    /^[a-z_][a-z0-9_]*$/.test(row.name)), "LAB_LOCK_RELATION_BOUNDARY");
-  return relations.map(row => '"' + row.schema + '"."' + row.name + '"');
+    /^[a-z_][a-z0-9_]*$/.test(row.name) && /^[1-9][0-9]{0,9}$/.test(row.oid)),
+  "LAB_LOCK_RELATION_BOUNDARY");
+  return relations.map(row => 'ONLY "' + row.schema + '"."' + row.name + '"');
+}
+
+// Release B's fail-fast PostgreSQL fence. It owns relation locks, not API, cron or Storage admission.
+async function openCheckpointFence(holder, observer) {
+  const identity = "SELECT pid, backend_start::text AS boot, xact_start::text AS xact " +
+    "FROM pg_stat_activity WHERE pid=$1 AND datname=current_database() AND xact_start IS NOT NULL";
+  const inventory = async client => (await client.query(C.tablelist)).rows
+    .map(({ schema, name, oid }) => ({ schema, name, oid }));
+  await holder.query("BEGIN");
+  try {
+    const expected = await inventory(holder);
+    const statement = "LOCK TABLE " + validLockedRelations(expected).join(",") + " IN SHARE MODE NOWAIT";
+    try { await holder.query(statement); }
+    catch (error) {
+      if (error?.code === "55P03") throw Error("LAB_CHECKPOINT_RELATION_BUSY");
+      if (error?.code === "42501") throw Error("LAB_CHECKPOINT_LOCK_PERMISSION");
+      throw error;
+    }
+    const pids = (await holder.query("SELECT pg_backend_pid() AS pid")).rows;
+    const pid = pids[0]?.pid;
+    check(Number.isSafeInteger(pid) && pid > 0, "LAB_CHECKPOINT_FENCE_LOST");
+    const { rows: [original] } = await observer.query(identity, [pid]);
+    check(original?.boot && original.xact, "LAB_CHECKPOINT_FENCE_LOST");
+    const oids = expected.map(row => row.oid).sort();
+    const verify = async () => {
+      const current = (await observer.query(identity, [pid])).rows;
+      check(current.length === 1 && canonical(original) === canonical(current[0]), "LAB_CHECKPOINT_FENCE_LOST");
+      check(canonical(await inventory(observer)) === canonical(expected), "LAB_CHECKPOINT_SURFACE_CHANGED");
+      const { rows: locks } = await observer.query(
+        "SELECT relation::text AS oid,virtualtransaction AS transaction FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) " +
+        "AND pid=$1 AND mode='ShareLock' AND granted AND relation=ANY($2::oid[])", [pid, oids]);
+      check(canonical(locks.map(row => row.oid).sort()) === canonical(oids) &&
+        locks.every(row => row.transaction === locks[0]?.transaction && row.transaction),
+        "LAB_CHECKPOINT_FENCE_LOST");
+      const queued = (await observer.query("SELECT EXISTS (SELECT FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) " +
+        "AND NOT granted AND relation=ANY($1::oid[])) AS waiting", [oids])).rows[0];
+      check(queued?.waiting === false, "LAB_CHECKPOINT_WRITER_WAITING");
+    };
+    await verify();
+    return { verify, close: () => holder.query("ROLLBACK") };
+  } catch (error) {
+    await holder.query("ROLLBACK").catch(() => {});
+    throw error;
+  }
 }
 async function observe(lab, side, database, version, verifiers) {
   const session = await lab.connect(side, database);
@@ -56,11 +108,11 @@ async function sourceCapacity(lab, operation, verifiers) {
     return databaseBytes + before.objects.reduce((sum, item) => sum + item.bytes, 0);
   } finally { await source.end(); }
 }
-async function preflight(lab, operation, verifiers, priorGuard, restoreFromCopy = false) {
+async function preflight(lab, operation, verifiers, priorGuard, restoreFromCopy = false, inspectWriters) {
   check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
-  const guard = await checkGuard(lab, operation, priorGuard);
-  // A verified lab copy is bounded. Restoring it uses its checkpoint for source evidence.
-  const bytes = restoreFromCopy ? maxPayload : await sourceCapacity(lab, operation, verifiers);
+  const guard = await (inspectWriters ? inspectWriters() : checkGuard(lab, operation, priorGuard));
+  // Existing copies and the hosted checkout use the conservative payload reservation.
+  const bytes = restoreFromCopy || inspectWriters ? maxPayload : await sourceCapacity(lab, operation, verifiers);
   const admin = await lab.connect("restore", "postgres");
   try { check((await admin.query("SELECT NOT pg_is_in_recovery() AS can_restore")).rows[0].can_restore, "LAB_RESTORE_NOT_WRITABLE"); }
   finally { await admin.end(); }
@@ -73,30 +125,52 @@ async function preflight(lab, operation, verifiers, priorGuard, restoreFromCopy 
   check(Number.isSafeInteger(needed) && disk.bavail * disk.bsize > BigInt(needed) &&
     lab.restoreCapacity().every(available => available > BigInt(needed)), "LAB_LOCAL_CAPACITY");
   return { guard, pg: "17.6", schema: "LEGACY", schemaVersion: operation.version, estimatedWorkspaceBytes: needed,
-    schemaEvidence: restoreFromCopy ? "CHECKPOINT_READBACK_REQUIRED" : "SOURCE_OBSERVED",
-    sourceBucket: restoreFromCopy ? "NOT_READ_DURING_RESTORE" : "PRIVATE", restore: "ISOLATED_POSTGRES_AND_MINIO", network: "DOCKER_INTERNAL", hosted: "NOT_EXECUTED" };
+    schemaEvidence: restoreFromCopy ? "CHECKPOINT_READBACK_REQUIRED" : inspectWriters ? "CAPTURE_REQUIRED" : "SOURCE_OBSERVED",
+    sourceBucket: restoreFromCopy ? "NOT_READ_DURING_RESTORE" : inspectWriters ? "CAPTURE_REQUIRED" : "PRIVATE",
+    restore: "ISOLATED_POSTGRES_AND_MINIO", network: "DOCKER_INTERNAL",
+    hosted: inspectWriters ? "CAPTURE_REQUIRED" : "NOT_EXECUTED" };
 }
 
 async function capture(lab, operation, verifiers, guard, save) {
   const source = lab.sourceDatabase(operation.version);
   const store = lab.storage("source", "lab-source-v" + operation.version);
-  await store.verifyPrivateBucket();
   const session = await lab.connect("source", source);
-  let fence;
+  let holder, observer, fence;
   try {
     if (guard) {
       await checkGuard(lab, operation, guard);
-      fence = await lab.connect("source", source);
-      await fence.query("BEGIN; SET LOCAL lock_timeout='3s'");
-      const locks = validLockedRelations((await fence.query(C.tablelist)).rows);
-      await fence.query("LOCK TABLE " + locks.join(",") + " IN SHARE MODE");
+      holder = await lab.connect("source", source);
+      observer = await lab.connect("source", source);
+      fence = await openCheckpointFence(holder, observer);
     }
-    await session.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    await detectSchema(session, operation.version, verifiers);
-    const before = await snapshot(session, operation.version, verifiers[operation.version]);
-    const ticket = (await session.query("SELECT pg_export_snapshot() AS ticket")).rows[0].ticket;
-    const dump = lab.pgExport(source, ticket);
-    const { tables, sqlBytes } = parsedArchive(lab, dump);
+    return await captureSnapshot({ session, store, version: operation.version, verifiers, save,
+      exportDump: ticket => lab.pgExport(source, ticket), inspectArchive: (dump, output) => lab.pgArchive(dump, output),
+      async verifyWriters() {
+        if (fence) {
+          await fence.verify();
+          await checkGuard(lab, operation, guard);
+        }
+      },
+    });
+  } finally {
+    if (fence) await fence.close().catch(() => {});
+    await Promise.allSettled([session, observer, holder].filter(Boolean).map(client => client.end()));
+  }
+}
+
+async function captureSnapshot({ session, store, version, verifiers, exportDump, inspectArchive, verifyWriters, save }) {
+  await verifyWriters();
+  await store.verifyPrivateBucket();
+  await session.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    await detectSchema(session, version, verifiers);
+    const before = await snapshot(session, version, verifiers[version]);
+    const ticket = (await session.query("SELECT pg_export_snapshot() AS ticket")).rows[0]?.ticket;
+    check(/^[0-9a-f]{8}-[0-9a-f]{8}-[0-9]+$/i.test(ticket ?? ""), "LAB_SNAPSHOT_TICKET");
+    await verifyWriters();
+    const dump = await exportDump(ticket);
+    ensurePayloadBound(dump.length);
+    const { tables, sqlBytes } = parsedArchive({ pgArchive: inspectArchive }, dump);
     const plan = planStorage(before.storage);
     check(canonical(plan) === canonical(before.objects), "LAB_POSTGRES_STORAGE_PLAN_MISMATCH");
     ensurePayloadBound(dump.length + plan.reduce((sum, item) => sum + item.bytes, 0));
@@ -110,16 +184,103 @@ async function capture(lab, operation, verifiers, guard, save) {
       await save(item.file, bytes);
     });
     verifyArchivedPlan(plan, objects);
+    const sequenceList = (await session.query(C.seqList)).rows;
+    const sequences = sequenceList.length ? (await session.query(C.seqSQL(sequenceList))).rows : [];
+    check(canonical(sequences) === canonical(before.sequences), "LAB_CHECKPOINT_SEQUENCES_CHANGED");
     await store.verifyPrivateBucket();
-    if (guard) await checkGuard(lab, operation, guard);
+    await verifyWriters();
     return { before, objects, archivedTables, databaseSqlBytes: sqlBytes };
   } finally {
     await session.query("ROLLBACK").catch(() => {});
-    await session.end();
-    if (fence) {
-      await fence.query("ROLLBACK").catch(() => {});
-      await fence.end();
-    }
+  }
+}
+
+function devtestDatabaseSettings(databaseUrl) {
+  const { supabaseProjectId } = releaseModule("release-operational-evidence").approvedReleaseTarget("development-test");
+  const host = "db." + supabaseProjectId + ".supabase.co";
+  let source;
+  try { source = new URL(databaseUrl); } catch { throw Error("LAB_DEVTEST_DATABASE_BINDING"); }
+  check(["postgres:", "postgresql:"].includes(source.protocol) && source.hostname === host &&
+    (!source.port || source.port === "5432") && source.pathname === "/postgres" && source.username === "postgres" &&
+    source.password && !source.hash && [...source.searchParams.keys()].every(key => key === "sslmode") &&
+    source.searchParams.getAll("sslmode").length <= 1, "LAB_DEVTEST_DATABASE_BINDING");
+  return { host, user: source.username, password: decodeURIComponent(source.password),
+    port: 5432, database: "postgres" };
+}
+
+async function inspectDevtestWriterSurface(observer, owned) {
+  const { rows: [surface] } = await observer.query(
+    "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' " +
+    "AND backend_xid IS NOT NULL AND NOT(pid=ANY($1::int[]))) AS other_writers, " +
+    "EXISTS (SELECT FROM pg_prepared_xacts WHERE database=current_database()) AS prepared, " +
+    "EXISTS (SELECT FROM pg_subscription WHERE subenabled) AS subscriptions, " +
+    "EXISTS (SELECT FROM pg_extension WHERE extname='pg_cron') AS cron, " +
+    "EXISTS (SELECT FROM storage.s3_multipart_uploads) AS multipart, " +
+    "EXISTS (SELECT FROM storage.s3_multipart_uploads_parts) AS multipart_parts, " +
+    "EXISTS (SELECT FROM public.push_deliveries WHERE status IN ('PENDING','PROCESSING')) AS push_pending", [owned]);
+  check(surface && Object.values(surface).every(value => value === false), "LAB_DEVTEST_DATABASE_WRITERS_PRESENT");
+}
+
+/**
+ * Capture the fixed Development/Test source under the same exported snapshot used by pg_dump.
+ * The caller must independently verify that API traffic, provider work and signed uploads
+ * remain closed. The PostgreSQL relation locks cover only the capture transaction.
+ */
+async function captureDevtestCheckpoint({ databaseUrl, s3, caFile, lab, verifiers, verifyWriters, save }) {
+  const settings = devtestDatabaseSettings(databaseUrl);
+  const pgDump = path.join(process.env.ProgramFiles || "C:\\Program Files", "PostgreSQL/17/bin/pg_dump.exe");
+  const ca = regular(caFile, 16 * 1024);
+  check(sha256(ca) === "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7",
+    "LAB_DEVTEST_CA_UNVERIFIED");
+  check(process.platform === "win32" && path.isAbsolute(caFile) && fs.existsSync(pgDump), "LAB_DEVTEST_PG_TOOL");
+  const Client = app("pg").Client;
+  const clients = [];
+  let store, fence, observer;
+  const ensureWriters = async () => {
+    check(await verifyWriters() === true, "LAB_DEVTEST_EXTERNAL_WRITER_FENCE");
+    if (observer) await inspectDevtestWriterSurface(observer, clients.map(client => client.processID));
+    if (fence) await fence.verify();
+  };
+  const connect = async name => {
+    const client = new Client({ ...settings, application_name: name, ssl: { ca, rejectUnauthorized: true, servername: settings.host },
+      connectionTimeoutMillis: 8_000, statement_timeout: 90_000, keepAlive: true });
+    clients.push(client);
+    client.on("error", () => {});
+    await client.connect();
+    check(client.connection.stream.authorized === true && client.connection.stream.servername === settings.host,
+      "LAB_DEVTEST_TLS_UNVERIFIED");
+    return client;
+  };
+  try {
+    await ensureWriters();
+    const holder = await connect("barrelhub_checkpoint_guard");
+    observer = await connect("barrelhub_checkpoint_observer");
+    fence = await openCheckpointFence(holder, observer);
+    const session = await connect("barrelhub_checkpoint_reader");
+    store = devtestCheckpointObjects(app("@aws-sdk/client-s3"), s3);
+    return await captureSnapshot({ session, store, version: 23, verifiers, verifyWriters: ensureWriters, save,
+      inspectArchive: (dump, output) => lab.pgArchive(dump, output),
+      async exportDump(ticket) {
+        try {
+          const result = await run(pgDump, ["--format=custom", "--no-password", "--snapshot=" + ticket, "--lock-wait-timeout=3s"], {
+            encoding: "buffer", windowsHide: true, timeout: 100_000, maxBuffer: maxPayload,
+            env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+              PGHOST: settings.host, PGPORT: String(settings.port), PGUSER: settings.user, PGPASSWORD: settings.password,
+              PGDATABASE: settings.database, PGSSLMODE: "verify-full", PGSSLROOTCERT: caFile, PGCONNECT_TIMEOUT: "8",
+              PGAPPNAME: "barrelhub_checkpoint_dump", PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=90000" },
+          });
+          check(result.stdout?.length > 100 && sha256(regular(caFile, 16 * 1024)) === sha256(ca), "LAB_DEVTEST_DUMP_FAILED");
+          return result.stdout;
+        } catch { throw Error("LAB_DEVTEST_DUMP_FAILED"); }
+      },
+    });
+  } catch (error) {
+    if (/^(?:LAB_|PARITY_|VAULT_|S3_|APPLICATION_|FOREIGN_KEY_|PUSH_)[A-Z0-9_]+$/.test(error?.message ?? "")) throw error;
+    throw Error("LAB_DEVTEST_SOURCE_UNVERIFIED");
+  } finally {
+    store?.destroy();
+    if (fence) await fence.close().catch(() => {});
+    await Promise.allSettled(clients.map(client => client.end()));
   }
 }
 
@@ -152,9 +313,9 @@ async function restoreIdentity(lab, database) {
   finally { await admin.end(); }
 }
 
-async function restore(lab, operation, manifest, extracted, verifiers) {
+async function restore(lab, operation, manifest, extracted, verifiers, revalidateCheckpoint) {
   verifyStoragePlan(manifest, manifest.before, extracted);
-  await assertCapture(lab, operation, digest(manifest));
+  await (revalidateCheckpoint ? revalidateCheckpoint() : assertCapture(lab, operation, digest(manifest)));
   const database = lab.restoreDatabase(operation.id);
   const store = lab.storage("restore", "lab-restore-" + operation.id);
   const admin = await lab.connect("restore", "postgres");
@@ -168,13 +329,14 @@ async function restore(lab, operation, manifest, extracted, verifiers) {
   lab.pgRestore(database, extracted["database.dump"]);
   restoreDatabaseAccess(sql => lab.localSql(database, sql), database, manifest.before.databaseAccess);
   for (const item of manifest.objects) await store.put(item, extracted[item.file]);
-  return verifyRestore(lab, operation, manifest, extracted, verifiers);
+  return verifyRestore(lab, operation, manifest, extracted, verifiers, revalidateCheckpoint);
 }
 
-async function verifyRestore(lab, operation, manifest, extracted, verifiers) {
+async function verifyRestore(lab, operation, manifest, extracted, verifiers, revalidateCheckpoint) {
   const database = lab.restoreDatabase(operation.id);
   check(await restoreIdentity(lab, database), "LAB_RESTORED_DATABASE_MISSING");
-  await assertCapture(lab, operation, digest(manifest));
+  const revalidate = revalidateCheckpoint ?? (() => assertCapture(lab, operation, digest(manifest)));
+  await revalidate();
   verifyStoragePlan(manifest, manifest.before, extracted);
   const observed = await observe(lab, "restore", database, operation.version, verifiers);
   verifyStoragePlan(manifest, observed);
@@ -183,10 +345,11 @@ async function verifyRestore(lab, operation, manifest, extracted, verifiers) {
   const tableCount = archiveRows(tables, sql => lab.localSql(database, sql), manifest);
   check(tableCount === parity.datasets, "LAB_RESTORED_ARCHIVE_COUNT");
   const restored = await lab.storage("restore", "lab-restore-" + operation.id).readback(manifest.objects);
-  await assertCapture(lab, operation, digest(manifest));
+  await revalidate();
   return { ...parity, storageBytes: restored.bytes, storageHashMatches: restored.sha256Verified, privateStorage: restored.private,
     inventorySha256: digest({ database: manifest.before.datasets, storage: manifest.objects }),
-    driveIndependentDownload: "NOT_EXECUTED", isolation: "DOCKER_INTERNAL", synthetic: true };
+    driveIndependentDownload: "NOT_EXECUTED", isolation: "DOCKER_INTERNAL", synthetic: !revalidateCheckpoint };
 }
 
-module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, restore, verifyRestore, verifyStoragePlan, ensurePayloadBound };
+module.exports = { selectSchema, detectSchema, checkGuard, observe, preflight, capture, captureDevtestCheckpoint,
+  openCheckpointFence, restore, verifyRestore, verifyStoragePlan, ensurePayloadBound };

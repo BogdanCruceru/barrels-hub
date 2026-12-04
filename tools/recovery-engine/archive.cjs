@@ -126,10 +126,12 @@ async function verifyDriveArchive(drive, fileId, expected) {
   check(typeof fileId === "string" && /^[A-Za-z0-9_-]{10,160}$/.test(fileId) &&
     typeof expected?.sha256 === "string" && /^[a-f0-9]{64}$/.test(expected.sha256) &&
     Number.isSafeInteger(expected.bytes) && expected.bytes > 0 && expected.bytes <= maxArchive, "LAB_DRIVE_FILE_UNVERIFIED");
-  const { archive, revision } = await drive.download(fileId, expected);
+  const { archive, revision, fileId: providerFileId = fileId } = await drive.download(fileId, expected);
+  check(/^[A-Za-z0-9_-]{10,160}$/.test(providerFileId) && /^[A-Za-z0-9_-]{10,160}$/.test(revision),
+    "LAB_DRIVE_FILE_UNVERIFIED");
   const proof = fileProof(archive);
   check(proof.bytes === expected.bytes && proof.sha256 === expected.sha256, "LAB_INDEPENDENT_CIPHER_MISMATCH");
-  return { archive, revision, proof };
+  return { archive, revision, proof, providerFileId };
 }
 async function readDriveCopy(operation, sealed, drive, create = false) {
   const paths = reusableArtifacts(operation);
@@ -138,7 +140,7 @@ async function readDriveCopy(operation, sealed, drive, create = false) {
   check(drive.folderId === operation.driveFolder, "LAB_DRIVE_FOLDER_UNVERIFIED");
   let identity;
   if (!fs.existsSync(identityPath) && create) {
-    const fileId = await drive.reserve();
+    const fileId = await drive.reserve(operation.id);
     check(/^[A-Za-z0-9_-]{10,160}$/.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
     identity = { ...binding, fileId };
     operation.verifyDirectory();
@@ -154,13 +156,14 @@ async function readDriveCopy(operation, sealed, drive, create = false) {
   }
   const { fileId, ...stored } = identity;
   check(canonical(stored) === canonical(binding) && /^[A-Za-z0-9_-]{10,160}$/.test(fileId), "LAB_DRIVE_FILE_UNVERIFIED");
-  const { archive, revision, proof } = await verifyDriveArchive(drive, fileId, sealed);
+  const { archive, revision, proof, providerFileId } = await verifyDriveArchive(drive, fileId, sealed);
   safeDirectory(path.dirname(paths.independent), true);
   if (!fs.existsSync(paths.independent)) publish(paths.independent, archive);
   operation.verifyDirectory([identityPath, paths.independent]);
   check(canonical(fileProof(regular(paths.independent, maxArchive))) === canonical(proof), "LAB_INDEPENDENT_CIPHER_MISMATCH");
   return { ...proof, checkpointId: operation.id, copyId: operation.id + "-drive-copy",
-    provenance: "VERIFIED_DRIVE_DOWNLOAD", driveDownload: "VERIFIED", fileId, revision, synthetic: true };
+    provenance: "VERIFIED_DRIVE_DOWNLOAD", driveDownload: "VERIFIED", fileId: providerFileId, revision,
+    synthetic: !operation.captureSource };
 }
 function openCopy(lab, operation, proof, expected, password) {
   const paths = reusableArtifacts(operation);

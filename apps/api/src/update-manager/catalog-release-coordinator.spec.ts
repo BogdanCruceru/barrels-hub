@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join, resolve, sep } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { ApiExecutionCoordinator } from "./api-execution-coordinator";
 import { createApiRuntimeSimulation } from "./api-maintenance-runtime";
 import type { ApiBaseline } from "./api-release-profile";
 import { catalogApiRelease } from "./catalog-api-release";
@@ -70,6 +71,10 @@ function setup(targetId: string, migration?: "PAIRED" | "API_ONLY") {
       expect(active).toEqual(phase.expectedBefore);
       calls.push(phase.step);
       if (phase.step === "RECOVERY") {
+        if (phase.targetId === "development-test") {
+          const stopped = latestJournal.inspect(phase.operationId)!;
+          expect(stopped.steps.map(step => [step.kind, step.outcome])).toEqual([["REMOVE", "CONFIRMED"]]);
+        }
         receipts.set(phase.claimId, { ...phase, evidence: { archiveSha256: "7".repeat(64), downloadSha256: "7".repeat(64),
           checkpointDataDigest: "8".repeat(64), writerFenceId, restored: true } });
         return;
@@ -199,7 +204,8 @@ it("fences an unverified recovery configuration and a changed catalog before dep
   const first = fixture.open();
   const result = await install(first.coordinator);
   expect(result).toMatchObject({ reason: "RECOVERY_UNVERIFIED" });
-  expect(first.runtime.calls()).not.toContain("REMOVE");
+  expect(first.runtime.calls().filter(call => call === "REMOVE")).toEqual(["REMOVE"]);
+  expect(first.runtime.calls()).not.toContain("DISPATCH");
   fixture.catalogChanged();
   expect(await first.coordinator.resume(result.id!, valid)).toMatchObject({ reason: "CATALOG_CHANGED" });
   expect(fixture.calls).toEqual(["RECOVERY"]);
@@ -286,6 +292,25 @@ it("retains a Web claim without a provider ID and never substitutes an active SH
   const second = fixture.open();
   expect(await second.coordinator.resumePending(valid)).toMatchObject([{ reason: "WEB_UNVERIFIED" }]);
   expect(fixture.deploymentReadbacks).toEqual([]);
+  expect(fixture.calls).toEqual(["RECOVERY", "WEB"]);
+});
+
+it("resumes a DevTest Stop confirmed before checkpoint capture without sending Stop again", async () => {
+  const fixture = setup("development-test");
+  const first = fixture.open();
+  const binding = catalogApiRelease(fixture.manifest)!;
+  const executor = new ApiExecutionCoordinator(first.journal, first.runtime.runtime, binding, undefined, async () => true);
+  const review = await executor.prepare(valid);
+  if (!("challenge" in review) || !review.challenge) throw Error("Expected paired review");
+  const op = await executor.confirm(review.challenge, "API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED", valid);
+  first.journal.claim(op.id, "REMOVE");
+  first.journal.confirm(op.id, "REMOVE");
+  expect(first.journal.catalogSteps(op.id)).toEqual([]);
+  first.store.close();
+
+  const restarted = fixture.open();
+  expect(await restarted.coordinator.resumePending(valid)).toMatchObject([{ id: op.id, state: "VERIFIED_SUCCESS" }]);
+  expect(restarted.runtime.calls()).toEqual(["DRAIN", "BOUNDARY_DISPATCH", "DISPATCH", "POSTCHECK"]);
   expect(fixture.calls).toEqual(["RECOVERY", "WEB"]);
 });
 

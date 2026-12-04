@@ -15,6 +15,7 @@ const interruptions = ["after-capture", "after-seal", "before-seal-receipt", "be
 const allowedInputs = ["id", "profile", "version", "purpose", "releaseDigest"];
 const memberName = /^(?:database\.dump|object-[0-9]{6}\.bin)$/;
 const hex = /^[a-f0-9]{64}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 class Uncertain extends Error {}
 
 function prepareOperation(input, lab, integration) {
@@ -33,8 +34,12 @@ function prepareOperation(input, lab, integration) {
     typeof integration.inspectConfiguration === "function" && hex.test(integration.configurationHash) &&
     typeof integration.drive?.folderId === "string" && /^[A-Za-z0-9_-]{10,160}$/.test(integration.drive.folderId),
     "LAB_RECOVERY_CONFIGURATION_UNVERIFIED");
+  if (integration?.devtestSource) check(profile.id === "development-test" && input.version === 23 &&
+    uuid.test(integration.devtestSource.writerFenceId) && typeof integration.devtestSource.verifyWriters === "function",
+    "LAB_DEVTEST_BACKUP_QUALIFICATION_REQUIRED");
   const descriptor = { format: 1, id, profile, origin: "LEGACY", version: input.version, purpose: input.purpose,
     releaseDigest, laboratory: lab.isolationDigest,
+    ...(integration?.devtestSource ? { captureSource: "DEVTEST_HOSTED_SOURCE", writerFenceId: integration.devtestSource.writerFenceId } : {}),
     ...(integration ? { configurationHash: integration.configurationHash, driveFolder: integration.drive.folderId } : {}) };
   const pin = pinDirectory(directory);
   const verifyDirectory = (targets = []) => { pin(); lab.privateFiles([directory, ...targets]); pin(); };
@@ -116,10 +121,11 @@ function verifyPayload(operation, proof) {
 }
 
 function validateCheckpoint(operation, proof, manifest) {
-  check(manifest.format === 1 && manifest.environment === "LABORATORY" && manifest.id === operation.id &&
+  check(manifest.format === 1 && manifest.environment === (operation.captureSource ?? "LABORATORY") && manifest.id === operation.id &&
     manifest.profile === operation.profile.id && manifest.purpose === operation.purpose &&
     manifest.releaseDigest === operation.releaseDigest && manifest.configurationHash === operation.configurationHash &&
-    manifest.consistency === (proof.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW") &&
+    manifest.consistency === (operation.captureSource ? "DEVTEST_PROTECTED_CAPTURE" :
+      proof.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW") &&
     manifest.operationDigest === operation.operationDigest && digest(manifest) === proof.manifestDigest &&
     canonical(manifest.guard) === canonical(proof.guard) && canonical(manifest.source) === canonical({ origin: "LEGACY", version: operation.version }),
     "LAB_CHECKPOINT_IDENTITY");
@@ -131,7 +137,7 @@ function validateCheckpoint(operation, proof, manifest) {
   return manifest;
 }
 
-async function createPayload(lab, operation, verifiers, preflight) {
+async function createPayload(lab, operation, verifiers, preflight, devtestSource, verifyExternalFence) {
   const directory = safeDirectory(path.join(operation.directory, "payload"), true);
   operation.verifyDirectory([directory]);
   const pin = pinDirectory(directory);
@@ -146,11 +152,15 @@ async function createPayload(lab, operation, verifiers, preflight) {
     publish(path.join(directory, member), bytes);
     members[member] = fileProof(bytes);
   };
-  const capture = await pg.capture(lab, operation, verifiers, preflight.guard, save);
+  const capture = devtestSource
+    ? await pg.captureDevtestCheckpoint({ ...devtestSource, lab, verifiers, save,
+        verifyWriters: async () => { await verifyExternalFence(); return true; } })
+    : await pg.capture(lab, operation, verifiers, preflight.guard, save);
   const manifest = { format: 1, operationDigest: operation.operationDigest, id: operation.id,
     profile: operation.profile.id, purpose: operation.purpose, source: { origin: "LEGACY", version: operation.version },
-    releaseDigest: operation.releaseDigest, environment: "LABORATORY", guard: preflight.guard,
-    consistency: preflight.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW",
+    releaseDigest: operation.releaseDigest, environment: operation.captureSource ?? "LABORATORY", guard: preflight.guard,
+    consistency: devtestSource ? "DEVTEST_PROTECTED_CAPTURE" :
+      preflight.guard ? "LAB_SIMULATED_PROTECTED" : "OBSERVED_WINDOW",
     ...(operation.configurationHash ? { configurationHash: operation.configurationHash } : {}),
     ...capture, files: members };
   const bytes = Buffer.from(canonical(manifest) + "\n");
@@ -172,7 +182,8 @@ function errorCode(error) {
 }
 
 function report(status, checks, operation = null, details = {}) {
-  return { mode: "SYNTHETIC_RECOVERY_LAB", result: status === "PASS" ? "CHECKS_PASSED" : "CHECKS_UNMET",
+  return { mode: operation?.captureSource ? "DEVTEST_RECOVERY_QUALIFICATION_ONLY" : "SYNTHETIC_RECOVERY_LAB",
+    result: status === "PASS" ? "CHECKS_PASSED" : "CHECKS_UNMET",
     status, authorizedToDeploy: false, execution: "NOT_EXECUTED", liveEligibility: "NOT_EVALUATED",
     ...(operation ? { operation: { id: operation.id, profile: operation.profile.id,
       schema: "LEGACY", version: operation.version, purpose: operation.purpose, digest: operation.operationDigest } } : {}),
@@ -220,8 +231,15 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
       stage: "capture", operationDigest: operation.operationDigest, previous: operation.operationDigest,
     }) : null;
     check(!copyReady || previousCapture && fs.existsSync(sealFile), "LAB_CHECKPOINT_RECEIPT_CHAIN_MISSING");
-    if (previousCapture) await assertCapture(lab, operation, previousCapture.proof.manifestDigest, previousCapture.proof);
-    const preflight = await pg.preflight(lab, operation, verifiers, previousCapture?.proof.guard ?? null, copyReady);
+    const devtestSource = integration?.devtestSource;
+    const verifyExternalFence = devtestSource && (async () => {
+      const expected = operation.writerFenceId;
+      check(await devtestSource.verifyWriters(expected) === expected &&
+        (!previousCapture || previousCapture.proof.guard?.revision === expected), "LAB_WRITER_GUARD_INVALIDATED");
+      return { revision: expected, scope: "DEVTEST_WRITER_FENCE" };
+    });
+    if (previousCapture && !devtestSource) await assertCapture(lab, operation, previousCapture.proof.manifestDigest, previousCapture.proof);
+    const preflight = await pg.preflight(lab, operation, verifiers, previousCapture?.proof.guard ?? null, copyReady, verifyExternalFence);
     checks.push({ id: "preflight", status: "PASS", proof: preflight });
     const checkConfiguration = async () => {
       if (integration) check(await integration.inspectConfiguration() === operation.configurationHash, "LAB_RECOVERY_CONFIGURATION_DRIFT");
@@ -229,9 +247,10 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     const guarded = async work => {
       check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
       await checkConfiguration();
-      await pg.checkGuard(lab, operation, preflight.guard);
+      const verify = verifyExternalFence ?? (() => pg.checkGuard(lab, operation, preflight.guard));
+      await verify();
       const result = await work();
-      await pg.checkGuard(lab, operation, preflight.guard);
+      await verify();
       await checkConfiguration();
       check(lab.guardNetwork() === lab.networkId, "LAB_NETWORK_REPLACED");
       return result;
@@ -246,8 +265,8 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     activeStage = "capture";
     const captured = await stage(operation, "capture", operation.operationDigest,
       () => guarded(async () => {
-        const proof = verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight));
-        await registerCapture(lab, operation, proof);
+        const proof = verifyPayload(operation, await createPayload(lab, operation, verifiers, preflight, devtestSource, verifyExternalFence));
+        if (!devtestSource) await registerCapture(lab, operation, proof);
         return proof;
       }),
       proof => copyReady ? proof : verifyPayload(operation, proof));
@@ -296,9 +315,9 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
     activeStage = "restore";
     stop("before-restore");
     const restoreReused = fs.existsSync(path.join(operation.directory, "restore.receipt.json"));
-    const verify = () => guarded(() => pg.verifyRestore(lab, operation, checkpoint, decrypted, verifiers));
+    const verify = () => guarded(() => pg.verifyRestore(lab, operation, checkpoint, decrypted, verifiers, verifyExternalFence));
     const restored = await stage(operation, "restore", copy.receiptDigest,
-      () => guarded(() => pg.restore(lab, operation, checkpoint, decrypted, verifiers)), verify, verify);
+      () => guarded(() => pg.restore(lab, operation, checkpoint, decrypted, verifiers, verifyExternalFence)), verify, verify);
     completed(restored, restoreReused);
 
     const facts = { checkpointDigest: captured.proof.manifestDigest, archiveSha256: sealed.proof.sha256,
@@ -308,7 +327,7 @@ async function run(input, confirmation, interrupt = null, evidenceManifest = nul
       footprint: { payloadBytes: captured.proof.payloadBytes, databaseDumpBytes: checkpoint.files["database.dump"].bytes,
         databaseDataSqlBytes: checkpoint.databaseSqlBytes, storageObjectBytes: restored.proof.storageBytes,
         checkpointJsonBytes: captured.proof.members["checkpoint.json"].bytes, hostPeakRssKiB: process.resourceUsage().maxRSS } };
-    if (evidenceManifest) {
+    if (evidenceManifest && !devtestSource) {
       const evidence = buildEvidence(operation, evidenceManifest, checkpoint, sealed, copy, restored);
       facts.evidenceImport = savePhase1Input(operation, evidenceManifest, evidence);
       if (facts.evidenceImport.status === "READY") facts.evidence = evidence;

@@ -1,6 +1,7 @@
 "use strict";
 
 const {
+  BUCKET,
   LIMIT,
   verifyInventory,
   verifyBytes,
@@ -19,8 +20,20 @@ function objectsClient(sdk, config) {
   requireValue(/^[a-f0-9]{48}$/.test(credentials?.accessKeyId) && /^[a-f0-9]{48}$/.test(credentials?.secretAccessKey), "LAB_S3_CREDENTIAL");
   const writable = side === "restore" || seed;
   const endpoint = "http://" + side + "-store:9000";
+  return boundObjectsClient(sdk, { endpoint, region: "us-east-1", bucket, credentials, writable });
+}
+
+/** Release B's fixed hosted source. Only the disposable lab constructor allows writes. */
+function devtestCheckpointObjects(sdk, { project, region, credentials }) {
+  requireValue(project === "ogjorcenpvkrknjvarve" && region === "eu-west-1", "HOSTED_S3_BINDING");
+  requireValue([credentials?.accessKeyId, credentials?.secretAccessKey].every(value =>
+    typeof value === "string" && /^[!-~]{12,512}$/.test(value)), "S3_CREDENTIAL_REQUIRED");
+  return boundObjectsClient(sdk, { endpoint: "https://" + project + ".storage.supabase.co/storage/v1/s3",
+    region, bucket: BUCKET, credentials, writable: false, hosted: true });
+}
+
+function boundObjectsClient(sdk, { endpoint, region, bucket, credentials, writable, hosted = false }) {
   const uri = new URL(endpoint);
-  const region = "us-east-1";
   const client = new sdk.S3Client({
     endpoint,
     region,
@@ -47,6 +60,7 @@ function objectsClient(sdk, config) {
           r.hostname === uri.hostname &&
           r.protocol === uri.protocol &&
           String(r.port || "") === String(uri.port || "") &&
+          (!hosted || r.path === uri.pathname + "/" + bucket || r.path.startsWith(uri.pathname + "/" + bucket + "/")) &&
           (writable || ["HEAD", "GET"].includes(r.method)),
         "OBJECT_DESTINATION_OR_WRITE",
       );
@@ -83,6 +97,7 @@ function objectsClient(sdk, config) {
   }
   async function verifyPrivateBucket() {
     await send("HeadBucketCommand");
+    if (hosted) return;
     const version = await send("GetBucketVersioningCommand");
     requireValue(!version.Status, "LAB_BUCKET_VERSIONING");
     const multipart = await send("ListMultipartUploadsCommand");
@@ -190,6 +205,7 @@ function objectsClient(sdk, config) {
       private: true,
     };
   }
-  return { list, capture, createPrivate, verifyPrivateBucket, put, readback, destroy: () => client.destroy() };
+  const source = { list, capture, verifyPrivateBucket, destroy: () => client.destroy() };
+  return hosted ? Object.freeze(source) : { ...source, createPrivate, put, readback };
 }
-module.exports = { objectsClient };
+module.exports = { objectsClient, devtestCheckpointObjects };

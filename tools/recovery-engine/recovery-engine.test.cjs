@@ -519,3 +519,34 @@ test("isolated PostgreSQL + Storage lab", {
     v23: { id: v23.operation.id, checkpoint: v23.checkpointDigest, footprint: v23.footprint, restore: v23.restore },
   }));
 });
+
+test("the SQL checkpoint fence checks live holder identity and rolls back on lock contention", async () => {
+  const { openCheckpointFence } = require("./pg-storage.cjs");
+  const table = { schema: "public", name: "checkpoint_fixture", oid: "81234" };
+  const original = { pid: 1234, boot: "original backend start", xact: "original transaction start" };
+  const calls = [];
+  let busy = false, holderChanged = false, waiting = false;
+  const holder = { query: async sql => {
+    calls.push(sql);
+    if (busy && sql.startsWith("LOCK")) throw Object.assign(Error("busy"), { code: "55P03" });
+    return { rows: [sql.includes("pg_backend_pid") ? { pid: original.pid } : table] };
+  }};
+  const observer = { query: async sql => {
+    if (sql.includes("FROM pg_stat_activity")) return { rows: [holderChanged ? { ...original, xact: "changed" } : original] };
+    if (sql.includes("FROM pg_class")) return { rows: [table] };
+    if (sql.includes("AS waiting")) return { rows: [{ waiting }] };
+    return { rows: [{ oid: table.oid, transaction: "444/99" }] };
+  }};
+  const fence = await openCheckpointFence(holder, observer);
+  assert.equal(calls.find(sql => sql.startsWith("LOCK")), 'LOCK TABLE ONLY "public"."checkpoint_fixture" IN SHARE MODE NOWAIT');
+  waiting = true;
+  await assert.rejects(fence.verify, /LAB_CHECKPOINT_WRITER_WAITING/);
+  waiting = false;
+  holderChanged = true;
+  await assert.rejects(fence.verify, /LAB_CHECKPOINT_FENCE_LOST/);
+  await fence.close();
+  assert.equal(calls.at(-1), "ROLLBACK");
+  busy = true;
+  await assert.rejects(() => openCheckpointFence(holder, observer), /LAB_CHECKPOINT_RELATION_BUSY/);
+  assert.equal(calls.at(-1), "ROLLBACK");
+});

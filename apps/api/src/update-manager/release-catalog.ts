@@ -1,25 +1,20 @@
-import { approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { approvedGitHubRef } from "./approved-read-only-targets";
 import { readStaticPresentation } from "./catalog-static-presentation";
 import { classifyDevtestWebBehavior, isPassiveCandidateCss } from "./devtest-web-behavior";
 import type { readDevtestPendingOperations } from "./devtest-approval-store";
 import { assessDevtestWebDiff } from "./github-candidate";
 import { evaluateRelease } from "./release-evidence";
 import type { GitComparison } from "./release-git-evidence";
-import { isReleaseManifest, isRevision, releaseDigest, repository, type ReleaseManifest } from "./release-manifest";
+import { isRevision, releaseDigest, repository, type ReleaseManifest } from "./release-manifest";
 import { approvedReleaseTarget, uuid } from "./release-operational-evidence";
-import { id, sha, shape, text } from "./validator";
+import { text } from "./validator";
+import { catalogLocation, parseCatalog, validOfferId, type CatalogBlob, type CatalogLocation } from "./release-catalog-source";
+
+export { catalogLocation, catalogLocationFor, parseCatalog, validOfferId } from "./release-catalog-source";
 
 export const catalogTarget = "development-test";
 const target = approvedReleaseTarget(catalogTarget)!;
 const candidateRef = approvedGitHubRef(catalogTarget)!;
-type CatalogLocation = Readonly<{ repository: string; ref: string; path: string }>;
-export const catalogLocation: CatalogLocation = Object.freeze({
-  repository, ref: "refs/heads/codex/update-manager-web-catalog", path: "releases/web/development-test.json",
-});
-export function catalogLocationFor(targetId: unknown) {
-  const target = approvedWebOnlyTarget(targetId);
-  return target ? { ...catalogLocation, path: `releases/web/${target.id}.json` } : null;
-}
 const registry = { version: 1, instances: [{
   id: catalogTarget, classification: "DEVTEST", critical: false, branch: candidateRef.slice("refs/heads/".length),
   railwayProjectId: target.projectId, railwayEnvironmentId: target.environmentId,
@@ -27,7 +22,6 @@ const registry = { version: 1, instances: [{
 }] };
 
 type Journal = ReturnType<typeof readDevtestPendingOperations>;
-type CatalogBlob = { repository: string; ref: string; path: string; revision: string; contents: string };
 type WebFile = {
   filename: string; status: "added" | "modified" | "removed"; additions: number; deletions: number;
   patch: string; contents: string; baselineContents?: string;
@@ -61,7 +55,6 @@ export type CatalogReview = {
 export const catalogSimulationBoundary = Object.freeze({ simulated: true as const, authorizedToDeploy: false as const,
   liveEligibility: "NOT_EVALUATED" as const, execution: "NOT_EXECUTED" as const });
 const boundary = catalogSimulationBoundary;
-export const validOfferId = (value: unknown): value is string => text(value, id);
 const isFreshTarget = (value: TargetObservation | null, now: number): value is TargetObservation =>
   !!value && value.targetId === catalogTarget && text(value.webDeploymentId, uuid) && isRevision(value.revision) &&
   value.apiState === "SUCCESS" && value.webState === "SUCCESS" && Number.isSafeInteger(value.observedAt) &&
@@ -125,21 +118,6 @@ function syntheticCompatibility(manifest: ReleaseManifest, proof: CandidateObser
     !report.evidence?.some(finding => finding.status === "BLOCKED") &&
     compatibility?.receiptId === manifest.evidenceRefs.compatibility && compatibility?.status === "UNKNOWN" &&
     compatibility.authenticity === "DECLARED" && compatibility.declaredOutcome === "PASS";
-}
-
-export function parseCatalog(blob: CatalogBlob | null, location = catalogLocation) {
-  if (!blob || blob.repository !== location.repository || blob.ref !== location.ref || blob.path !== location.path || !text(blob.revision, sha) ||
-    typeof blob.contents !== "string" || Buffer.byteLength(blob.contents, "utf8") > 1024 * 1024) return null;
-  let input: unknown;
-  try { input = JSON.parse(blob.contents); } catch { return null; }
-  if (!shape(input, ["version", "offers"]) || input.version !== 1 || !Array.isArray(input.offers) || input.offers.length > 32) return null;
-  const entries = new Map<string, ReleaseManifest | null>();
-  for (const entry of input.offers) {
-    if (!shape(entry, ["id", "manifest"]) || !validOfferId(entry.id) || entries.has(entry.id)) return null;
-    const manifest = isReleaseManifest(entry.manifest) && entry.manifest.releaseId === entry.id ? entry.manifest : null;
-    entries.set(entry.id, manifest);
-  }
-  return { revision: blob.revision, entries };
 }
 
 function offer(id: string, manifest: ReleaseManifest | null, reason: Reason): Offer {

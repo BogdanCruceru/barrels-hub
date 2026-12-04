@@ -11,7 +11,7 @@ const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).dige
 const diagnosticCodes=new Set(['API_PREFLIGHT_DRIFT','API_SIGNAL_UNCERTAIN','API_DRAIN_OR_EXIT_UNCONFIRMED','API_OLD_PROCESS_UNSAFE',
   'API_REMOVE_UNCERTAIN','API_DISPATCH_PREFLIGHT_FAILED','API_DISPATCH_UNCERTAIN','API_POSTCHECK_FAILED','API_PROVIDER_UNCERTAIN',
   'API_LIFECYCLE_DRIFT','API_CANDIDATE_FAILED','API_POSTCHECK_IDENTITY_FAILED','API_POSTCHECK_UNCONFIRMED','API_STEP_BLOCKED','API_RECEIPT_BLOCKED',
-  'API_ASSISTED_TIME_REQUIRED','API_POSTCHECK_AUTH_REQUIRED','API_MIGRATION_UNVERIFIED']);
+  'API_ASSISTED_TIME_REQUIRED','API_POSTCHECK_AUTH_REQUIRED','API_MIGRATION_UNVERIFIED','RECOVERY_UNVERIFIED']);
 export const API_REQUIRED_CHECKS = Object.freeze([
   'source', 'compatibility', 'identity', 'configuration', 'rollback', 'recovery', 'schema', 'workers', 'ssh',
 ] as const);
@@ -32,7 +32,8 @@ export class ApiExecutionCoordinator {
   private readonly catalog: CatalogApiRelease | null;
   constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime, offer?: CatalogApiRelease,
     private readonly migrate?: (operation: ApiOperation, valid: () => boolean) => Promise<boolean>,
-    private readonly catalogWritersFenced?: (operation: ApiOperation) => Promise<boolean>) {
+    private readonly catalogWritersFenced?: (operation: ApiOperation) => Promise<boolean>,
+    private readonly checkpointAfterDrain?: (operation: ApiOperation, valid: () => boolean) => Promise<boolean>) {
     if (!isApiRuntime(runtime)) throw Error('API_RUNTIME_UNTRUSTED');
     this.catalog = offer ? catalogApiRelease(offer.manifest) : null;
     if (offer && (!this.catalog || this.catalog.manifestDigest !== offer.manifestDigest ||
@@ -173,7 +174,7 @@ export class ApiExecutionCoordinator {
           (this.catalog && this.evidenceHash(proof) !== operation.evidenceHash) || startExpired()) throw Error('API_PREFLIGHT_DRIFT');
       if(native){
         if(!await this.runtime.safeBoundary(operation,'REMOVE') ||
-            (this.catalogWritersFenced && !await this.catalogWritersFenced(operation))) throw Error('API_OLD_PROCESS_UNSAFE');
+            (!this.checkpointAfterDrain && this.catalogWritersFenced && !await this.catalogWritersFenced(operation))) throw Error('API_OLD_PROCESS_UNSAFE');
         if(!canMutate()||startExpired())throw Error('API_PREFLIGHT_DRIFT');
         const stopPermit=this.journal.claim(id,'REMOVE');ownsUnfinishedStep = true;operation=this.journal.inspect(id)!;
         if(await this.runtime.remove(operation,stopPermit,canMutate)!=='ACKNOWLEDGED')throw Error('API_REMOVE_UNCERTAIN');
@@ -202,6 +203,10 @@ export class ApiExecutionCoordinator {
       this.journal.confirm(id, 'REMOVE');
       }
       if(native&&!canMutate())return this.result('AWAITING_DISPATCH_CONFIRMATION','API_OPERATION_AUTHORIZATION_EXPIRED',id);
+      if (this.checkpointAfterDrain) {
+        operation = this.journal.inspect(id)!;
+        if (!canMutate() || !await this.checkpointAfterDrain(operation, canMutate)) throw Error('RECOVERY_UNVERIFIED');
+      }
       const safeDispatch=await this.runtime.safeBoundary(operation, 'DISPATCH');
       if(native&&!canMutate())return this.result('AWAITING_DISPATCH_CONFIRMATION','API_OPERATION_AUTHORIZATION_EXPIRED',id);
       if (!canMutate() || !safeDispatch) throw Error('API_DISPATCH_PREFLIGHT_FAILED');
@@ -240,7 +245,11 @@ export class ApiExecutionCoordinator {
     let claimed = false;
     try {
       const drain = await this.runtime.waitForDrain(operation, () => false);
-      if (!valid() || !this.nativeDrainVerified(operation, drain) || !await this.runtime.safeBoundary(operation, 'DISPATCH') || !valid())
+      if (!valid() || !this.nativeDrainVerified(operation, drain))
+        return this.result('RECONCILIATION_REQUIRED', 'API_DISPATCH_PREFLIGHT_FAILED', id);
+      if (this.checkpointAfterDrain && !await this.checkpointAfterDrain(operation, valid))
+        return this.result('RECONCILIATION_REQUIRED', 'RECOVERY_UNVERIFIED', id);
+      if (!valid() || !await this.runtime.safeBoundary(operation, 'DISPATCH') || !valid())
         return this.result('RECONCILIATION_REQUIRED', 'API_DISPATCH_PREFLIGHT_FAILED', id);
       return await this.dispatchAndVerify(id, valid, valid, valid, () => { claimed = true; });
     } catch (error) {

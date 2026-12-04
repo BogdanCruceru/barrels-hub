@@ -3,10 +3,10 @@
 const { run, verifyCatalogCheckpoint } = require("./engine.cjs");
 const { profileFor, releaseModule } = require("./profiles.cjs");
 const { canonical, check } = require("./local-files.cjs");
-const { createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
+const { createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy } = require("./drive-copy.cjs");
 
 /** Bridges a claimed catalog phase to the existing protected Recovery Engine. */
-function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody }) {
+function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody, devtestQualification }) {
   const { isReleaseManifest, releaseDigest } = releaseModule("release-manifest");
   check(isReleaseManifest(manifest) && manifest.baseline.schema.origin === "LEGACY", "LAB_RELEASE_MANIFEST");
   const approved = structuredClone(manifest);
@@ -14,6 +14,7 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
   const profile = profileFor(approved.targetId);
   const evidence = new WeakSet();
   async function recoveryDrive() {
+    if (devtestQualification) return createSyncedDevtestDriveCopy(devtestQualification.drive);
     if (drive) return drive;
     check(approved.targetId === "development-test", "LAB_DRIVE_GRANT_REQUIRED");
     const { createWindowsDevtestDriveRecoveryVault } = releaseModule("windows-credential-vault");
@@ -23,15 +24,20 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
   function verifyPhase(phase) {
     check(phase?.step === "RECOVERY" && phase.targetId === profile.id && phase.manifestDigest === manifestDigest &&
       canonical(phase.revision) === canonical(approved.baseline) && /^[a-f0-9]{64}$/.test(phase.configurationHash) &&
-      uuid.test(phase.claimId), "LAB_RELEASE_EVIDENCE_BINDING");
+      uuid.test(phase.operationId) && uuid.test(phase.claimId), "LAB_RELEASE_EVIDENCE_BINDING");
   }
   function input(phase) {
     return { id: "cat_" + phase.claimId.replaceAll("-", "").slice(0, 26), profile: profile.id,
       version: approved.baseline.schema.version, purpose: "protected", releaseDigest: manifestDigest };
   }
   async function options(phase) {
+    const source = devtestQualification?.source;
+    const devtestSource = source && { ...source, verifyWriters: expected => source.verifyWriters(Object.freeze({
+      operationId: phase.operationId, claimId: phase.claimId, targetId: phase.targetId,
+      manifestDigest, configurationHash: phase.configurationHash, writerFenceId: expected,
+    })) };
     return { drive: await recoveryDrive(), inspectConfiguration: () => inspectConfiguration(profile.id),
-      configurationHash: phase.configurationHash };
+      configurationHash: phase.configurationHash, ...(devtestSource ? { devtestSource } : {}) };
   }
   async function recover(phase, verifyOnly) {
     verifyPhase(phase);
@@ -49,6 +55,19 @@ function createCatalogRecovery({ manifest, drive, inspectConfiguration, custody 
     }) });
     evidence.add(observation);
     return observation;
+  }
+  if (devtestQualification) {
+    check(!drive && approved.targetId === "development-test" && approved.baseline.schema.version === 23 &&
+      uuid.test(devtestQualification.source?.writerFenceId) && typeof devtestQualification.source?.verifyWriters === "function",
+      "LAB_DEVTEST_BACKUP_QUALIFICATION_REQUIRED");
+    // Hosted capture is deliberately exposed only as a qualification call.
+    // The deploy coordinator cannot consume the report as a trusted phase observation.
+    return Object.freeze({
+      async qualify(phase, verifyOnly = false) {
+        verifyPhase(phase);
+        return run(input(phase), await custody(profile.id), null, approved, { ...await options(phase), verifyOnly });
+      },
+    });
   }
   return {
     async submit(phase, valid) {

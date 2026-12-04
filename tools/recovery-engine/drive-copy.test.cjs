@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createDriveCopy, createSavedDevtestDriveCopy } = require("./drive-copy.cjs");
+const { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy } = require("./drive-copy.cjs");
 const { readDriveCopy } = require("./archive.cjs");
 const { fileProof } = require("./local-files.cjs");
 
@@ -105,6 +105,44 @@ test("rejects the wrong parent and never sends an upload to a foreign session UR
   moved.state.folder = "unapproved_folder";
   await assert.rejects(() => moved.drive.download(fileId, fileProof(fixture)), /LAB_DRIVE_FILE_UNVERIFIED/);
   assert.equal(moved.calls.includes("download"), false);
+});
+
+test("stages one synced ciphertext and accepts only a matching independent cloud readback", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "recovery-sync-test-"));
+  const synchronizedFolder = path.join(root, "Report & Track Development Test Backups");
+  const directory = path.join(root, "operation");
+  fs.mkdirSync(synchronizedFolder);
+  fs.mkdirSync(directory);
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const encrypted = Buffer.from("synthetic 7z ciphertext");
+  const seal = fileProof(encrypted);
+  const permissions = [{ type: "user", role: "owner" }];
+  const operation = { id: "catalog_test", directory, driveFolder: folderId, verifyDirectory() {} };
+  fs.writeFileSync(path.join(directory, "sealed.7z"), encrypted);
+  let downloads = 0, remote = [];
+  const session = {
+    folder: async id => ({ id, name: path.basename(synchronizedFolder), trashed: false, permissions, canAddChildren: true }),
+    findFile: async () => remote,
+    download: async id => {
+      assert.equal(id, fileId);
+      downloads++;
+      return Buffer.from(encrypted);
+    },
+  };
+  const makeDrive = () => createSyncedDevtestDriveCopy({ folderId, synchronizedFolder, session });
+  await assert.rejects(() => readDriveCopy(operation, seal, makeDrive(), true), /LAB_DRIVE_SYNC_PENDING_OR_AMBIGUOUS/);
+  assert.deepEqual(fs.readdirSync(synchronizedFolder), ["catalog_test.7z"]);
+  assert.equal(downloads, 0);
+  remote.push({ id: fileId, revision, name: "catalog_test.7z", parents: [folderId], trashed: false, canDownload: true,
+    permissions, size: seal.bytes, sha256: seal.sha256 });
+  const proof = await readDriveCopy(operation, seal, makeDrive());
+  assert.equal(proof.fileId, fileId);
+  assert.equal(proof.revision, revision);
+  assert.equal(proof.sha256, seal.sha256);
+  assert.equal(downloads, 1);
+  remote.push({ ...remote[0], id: fileId + "_duplicate" });
+  await assert.rejects(() => readDriveCopy(operation, seal, makeDrive()), /LAB_DRIVE_SYNC_PENDING_OR_AMBIGUOUS/);
+  assert.equal(downloads, 1);
 });
 
 test("refuses a broadly shared folder before uploading ciphertext", async () => {

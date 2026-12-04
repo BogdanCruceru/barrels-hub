@@ -7,6 +7,10 @@ on:
         description: Exact approved Web source SHA to test
         required: true
         type: string
+      paired_catalog_offer:
+        description: Development/Test API and Web offer for isolated review only
+        required: false
+        type: string
       css_pilot:
         description: Verify the fixed Development/Test CSS pilot ref
         required: false
@@ -22,7 +26,7 @@ jobs:
     name: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch' && inputs.paired_catalog_offer == ''
     env:
       APPROVED_VERIFIER_SHA: ${{ inputs.css_pilot && vars.DEVTEST_VERIFIER_SHA || (!inputs.css_pilot && '66a294c327efb1a9d039bd29e1296ab04313214f') || '' }}
     steps:
@@ -103,3 +107,32 @@ jobs:
           if-no-files-found: error
           retention-days: 4
           compression-level: 0
+
+  verify-paired-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/consolidated-release-recovery' && github.event_name == 'workflow_dispatch' && inputs.paired_catalog_offer != '' && !inputs.css_pilot
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Review both catalog runtime pairs in Docker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAIRED_OFFER: ${{ inputs.paired_catalog_offer }}
+          PAIRED_API_SHA: ${{ inputs.candidate_sha }}
+          PAIRED_VERIFIER_SHA: ${{ vars.DEVTEST_CATALOG_VERIFIER_SHA }}
+        run: node tools/devtest-web-evidence/paired-review.mjs
+      - name: Retain review-only evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: devtest-paired-review
+          path: paired-review-evidence/report.json
+          if-no-files-found: error
+          retention-days: 7

@@ -61,7 +61,9 @@ export class CatalogReleaseCoordinator {
     this.offer = binding;
     this.api = new ApiExecutionCoordinator(journal, runtime, binding,
       (operation, valid) => this.advance(operation, "MIGRATE", valid),
-      operation => this.checkpointWritersStillFenced(operation));
+      operation => this.checkpointWritersStillFenced(operation),
+      binding.targetId === "development-test" ? async (operation, valid) =>
+        valid() && await this.current() && await this.advance(operation, "RECOVERY", valid) : undefined);
   }
   private operation(id: string) {
     const operation = this.journal.inspect(id);
@@ -165,7 +167,13 @@ export class CatalogReleaseCoordinator {
     const rows = this.journal.catalogSteps(id);
     if (rows.some(row => row.step === "WEB_ROLLBACK" || row.step === "RESTORE_SCHEMA")) return this.rollback(operation, valid);
     if (!(await this.current())) return this.result(id, "BLOCKED", "CATALOG_CHANGED");
-    if (!await this.advance(operation, "RECOVERY", valid)) return this.result(id, "RECONCILIATION_REQUIRED", "RECOVERY_UNVERIFIED");
+    if (this.offer.targetId !== "development-test") {
+      if (!await this.advance(operation, "RECOVERY", valid)) return this.result(id, "RECONCILIATION_REQUIRED", "RECOVERY_UNVERIFIED");
+    } else {
+      const checkpoint = rows.find(row => row.step === "RECOVERY");
+      if (checkpoint && !operation.steps.length && (!checkpoint.receiptHash || !await this.checkpointWritersStillFenced(operation)))
+        return this.result(id, "RECONCILIATION_REQUIRED", "RECOVERY_UNVERIFIED");
+    }
     if (operation.status !== "VERIFIED_SUCCESS") {
       const result = await this.api.resumeCatalog(id, valid);
       if (result.state !== "VERIFIED_SUCCESS") return this.result(id, result.state, result.reason);

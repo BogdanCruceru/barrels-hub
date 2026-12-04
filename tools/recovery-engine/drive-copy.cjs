@@ -1,6 +1,8 @@
 "use strict";
 
-const { check, fileProof } = require("./local-files.cjs");
+const fs = require("node:fs");
+const path = require("node:path");
+const { check, canonical, fileProof, pinDirectory, publish, readyId, regular, safeDirectory } = require("./local-files.cjs");
 
 const api = "https://www.googleapis.com";
 const archiveType = "application/x-7z-compressed";
@@ -145,4 +147,58 @@ function createDriveCopy({ folderId, writeCredential, readCredential, request = 
   });
 }
 
-module.exports = { createDriveCopy, createSavedDevtestDriveCopy };
+/** Upload through the existing desktop mount, and read bytes through the connected Drive session. */
+function createSyncedDevtestDriveCopy({ folderId, session,
+  synchronizedFolder = "G:\\My Drive\\Report & Track Development Test Backups" }) {
+  const name = "Report & Track Development Test Backups";
+  check(idPattern.test(folderId) && path.basename(synchronizedFolder) === name, "LAB_DRIVE_FOLDER_UNVERIFIED");
+  check(["folder", "findFile", "download"].every(method => typeof session?.[method] === "function"),
+    "LAB_DRIVE_CONNECTED_SESSION_REQUIRED");
+  const directory = safeDirectory(synchronizedFolder);
+  const pin = pinDirectory(directory);
+  const privateAccess = permissions => Array.isArray(permissions) && permissions.length > 0 &&
+    permissions.every(row => row?.type === "user" && row.deleted !== true) &&
+    permissions.some(row => row.role === "owner");
+  const checkFolder = async () => {
+    const folder = await session.folder(folderId);
+    check(folder?.id === folderId && folder.name === name && folder.trashed === false &&
+      folder.canAddChildren === true && privateAccess(folder.permissions), "LAB_DRIVE_FOLDER_UNVERIFIED");
+    pin();
+  };
+  const lookup = async (archiveName, expected) => {
+    await checkFolder();
+    const matches = await session.findFile(folderId, archiveName);
+    check(Array.isArray(matches) && matches.length === 1, "LAB_DRIVE_SYNC_PENDING_OR_AMBIGUOUS");
+    const file = matches[0];
+    check(file?.name === archiveName && idPattern.test(file.id) && idPattern.test(file.revision) &&
+      file.parents?.length === 1 && file.parents[0] === folderId && file.trashed === false &&
+      file.canDownload === true && privateAccess(file.permissions) &&
+      file.size === expected.bytes && file.sha256 === expected.sha256, "LAB_DRIVE_FILE_UNVERIFIED");
+    return file;
+  };
+  return Object.freeze({
+    folderId, checkFolder,
+    async reserve(operationId) { return readyId(operationId); },
+    async upload(reserved, operationId, archive) {
+      check(reserved === readyId(operationId), "LAB_DRIVE_FILE_UNVERIFIED");
+      await checkFolder();
+      const file = path.join(directory, reserved + ".7z");
+      if (!fs.existsSync(file)) publish(file, archive);
+      const proof = fileProof(regular(file, archive.length));
+      check(canonical(proof) === canonical(fileProof(archive)), "LAB_DRIVE_SYNC_CONFLICT");
+      pin();
+    },
+    async download(reserved, expected) {
+      const archiveName = readyId(reserved) + ".7z";
+      const before = await lookup(archiveName, expected);
+      const archive = await session.download(before.id, expected.bytes);
+      check(Buffer.isBuffer(archive) && canonical(fileProof(archive)) === canonical(expected),
+        "LAB_INDEPENDENT_CIPHER_MISMATCH");
+      const after = await lookup(archiveName, expected);
+      check(after.id === before.id && after.revision === before.revision, "LAB_INDEPENDENT_CIPHER_MISMATCH");
+      return { fileId: after.id, revision: after.revision, archive };
+    },
+  });
+}
+
+module.exports = { createDriveCopy, createSavedDevtestDriveCopy, createSyncedDevtestDriveCopy };

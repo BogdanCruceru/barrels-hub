@@ -207,7 +207,10 @@ export class ApiReleaseJournal {
       if (!this.supportsCatalogStepClaims()) throw Error('API_CATALOG_JOURNAL_UNVERIFIED');
       const applied = operation?.status === 'VERIFIED_SUCCESS' && done('RECOVERY');
       const webCleared = !operation?.paired || done('WEB_ROLLBACK');
-      const allowed = step === 'RECOVERY' ? operation?.status === 'PREPARED' && !operation.steps.length :
+      const allowed = step === 'RECOVERY' ? operation?.targetId === 'development-test'
+        ? operation.status === 'RUNNING' && operation.steps.length === 1 &&
+          operation.steps[0]?.kind === 'REMOVE' && operation.steps[0].outcome === 'CONFIRMED'
+        : operation?.status === 'PREPARED' && !operation.steps.length :
         step === 'MIGRATE' ? operation?.protectedMigration && operation.status === 'RUNNING' && done('RECOVERY') &&
           operation.steps.length === 1 && operation.steps[0]?.kind === 'REMOVE' && operation.steps[0].outcome === 'CONFIRMED' :
         step === 'WEB' ? applied && operation?.paired :
@@ -307,7 +310,8 @@ export class ApiReleaseJournal {
       const previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? (native?null:'SIGNAL') : 'REMOVE';
       if (!operation || !Number.isSafeInteger(now) || (!operation.manifestDigest && now >= operation.windowEnds) ||
           !['PREPARED','RUNNING'].includes(operation.status) || (native&&step==='SIGNAL') ||
-          ((operation.paired || operation.protectedMigration) && !this.catalogSteps(id).some(row =>
+          ((operation.paired || operation.protectedMigration) && (step !== 'REMOVE' || operation.targetId !== 'development-test') &&
+            !this.catalogSteps(id).some(row =>
             row.step === 'RECOVERY' && row.receiptHash && apiUuid(row.writerFenceId))) ||
           (operation.protectedMigration && step === 'DISPATCH' && !this.catalogSteps(id).some(row=>row.step==='MIGRATE'&&row.receiptHash)) ||
           (!operation.manifestDigest && (step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||

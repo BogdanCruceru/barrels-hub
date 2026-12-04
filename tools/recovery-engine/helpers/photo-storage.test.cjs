@@ -11,7 +11,7 @@ const {
   verifyInventory,
   verifyArchivedPlan,
 } = require("./photo-storage.cjs");
-const { objectsClient } = require("./s3.cjs");
+const { objectsClient, devtestCheckpointObjects } = require("./s3.cjs");
 
 const id = "af0f3858-8787-421a-9528-9bb4d71278a3";
 const task = "addd3713-3d2a-4da1-b901-b9d844f617e4";
@@ -173,6 +173,33 @@ test("the source S3 adapter rejects writes and endpoints before dispatch", async
     { message: "PRIVATE_S3_TARGET" });
   assert.throws(() => objectsClient(sdk, { ...config, seed: "false" }), { message: "PRIVATE_S3_TARGET" });
   client.destroy();
+});
+
+test("the hosted read-only adapter binds the DevTest project and private bucket", async () => {
+  let middleware;
+  let destination;
+  class CheckpointClient {
+    constructor(config) { destination = new URL(config.endpoint); }
+    middlewareStack = { add: callback => { middleware = callback; } };
+    send(command) { assert.equal(command.input.Bucket, "barrels-hub-attachments"); return Promise.resolve({}); }
+    destroy() {}
+  }
+  class HeadBucketCommand { constructor(input) { this.input = input; } }
+  const sdk = { S3Client: CheckpointClient, HeadBucketCommand };
+  const config = { project: "ogjorcenpvkrknjvarve", region: "eu-west-1",
+    credentials: { accessKeyId: "a".repeat(48), secretAccessKey: "b".repeat(48) } };
+  const hosted = devtestCheckpointObjects(sdk, config);
+  assert.equal(hosted.put, undefined);
+  assert.equal(hosted.createPrivate, undefined);
+  await hosted.verifyPrivateBucket();
+  const request = { hostname: destination.hostname, protocol: "https:", path: "/storage/v1/s3/barrels-hub-attachments", method: "HEAD" };
+  const dispatch = async () => "sent";
+  assert.equal(await middleware(dispatch, { commandName: "HeadBucketCommand" })({ request }), "sent");
+  await assert.rejects(middleware(dispatch, { commandName: "PutObjectCommand" })({ request }), /OBJECT_DESTINATION_OR_WRITE/);
+  await assert.rejects(middleware(dispatch, { commandName: "GetObjectCommand" })({
+    request: { ...request, path: "/storage/v1/s3/foreign" },
+  }), /OBJECT_DESTINATION_OR_WRITE/);
+  assert.throws(() => devtestCheckpointObjects(sdk, { ...config, project: "a".repeat(20) }), /HOSTED_S3_BINDING/);
 });
 
 test("preserves drained private draft bytes and requires the exact published PDF",()=>{
