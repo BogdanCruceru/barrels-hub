@@ -79,6 +79,24 @@ export function isDevtestCatalogAccentDelta(baseline: string, candidate: string)
     before[0].replace(original, replacement) === after[0] && baseline.replace(before[0], after[0]) === candidate;
 }
 
+/** A passive update can replace literal values on existing declarations.
+ * The rest of both complete files must match, including any legacy resource loads. */
+export function isPassiveCssValueDelta(before: string, after: string) {
+  const oldLines = before.split("\n"), newLines = after.split("\n");
+  if (oldLines.length !== newLines.length || before === after) return false;
+  const declaration = /^(\s*(?:(?:padding|margin|gap|border-width|border-(?:top|right|bottom|left|inline-start|inline-end)-width|border-radius|font-size|line-height|letter-spacing)|(?:color|background-color|border-color))\s*:\s*)([^;]+)(;\s*)$/;
+  const dimension = /^(?:0|[0-9]{1,3}(?:\.[0-9]{1,3})?(?:px|rem|em|%)?)(?: +(?:0|[0-9]{1,3}(?:\.[0-9]{1,3})?(?:px|rem|em|%)?)){0,3}$/;
+  const color = /^#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?$/;
+  return oldLines.every((line, index) => {
+    const next = newLines[index]!;
+    if (line === next) return true;
+    const old = declaration.exec(line), replacement = declaration.exec(next);
+    if (!old || !replacement || old[1] !== replacement[1] || old[3] !== replacement[3]) return false;
+    const allowed = /color\s*:\s*$/.test(old[1]!) ? color : dimension;
+    return allowed.test(old[2]!.trim()) && allowed.test(replacement[2]!.trim());
+  });
+}
+
 /** Complete candidate CSS blobs, not patches. Reject ambiguous encodings,
  * resource loads, executable legacy CSS and all escapes/comments (which can
  * disguise tokens). This class cannot add JavaScript or API/data writes. */

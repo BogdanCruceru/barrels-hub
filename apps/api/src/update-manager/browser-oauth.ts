@@ -1,3 +1,4 @@
+import type { WebBaseline } from "./devtest-approval-store";
 import { readCommercialIphoneConfiguration,isTrustedCommercialIphoneConfiguration } from './railway-oauth-transport';
 import { readClientIphoneConfiguration, isTrustedClientIphoneConfiguration } from "./railway-oauth-transport";
 import { createLocalOAuthSession } from "./railway-oauth-local";
@@ -24,11 +25,12 @@ export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof 
 
 /** Project observations are sealed only after scoped provider reads. */
 export async function collectDevtestProjectObservations(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release",
-  checkDeployments = false, targetId = "development-test") {
+  checkDeployments = false, targetId = "development-test",
+  catalogBaseline?: Pick<WebBaseline, "webSha" | "apiSha">, progressingSha?: string) {
   const target = approvedWebOnlyTarget(targetId);
   if (!target) throw Error("TARGET_NOT_APPROVED");
   const { active, history, settings, saved } = await (targetId === "commercial" || targetId === "client-production"
-    ? readProjectWebEvidence(token, targetId, purpose) : readDevtestProjectEvidence(token, purpose, checkDeployments));
+    ? readProjectWebEvidence(token, targetId, purpose, catalogBaseline, progressingSha) : readDevtestProjectEvidence(token, purpose, checkDeployments, progressingSha));
   const scope = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId,
     source: "RAILWAY_PROJECT_TOKEN" as const, provenance: "VERIFIED" as const, authorizedToDeploy: false as const };
   const webScope = { ...scope, serviceId: target.webServiceId };

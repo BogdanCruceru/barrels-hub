@@ -21,6 +21,27 @@ vi.mock("node:https", async () => {
     const candidate = options.path.includes('/heads/candidate/'), client = options.path.includes('/heads/client/'), devtestCandidate=options.path.includes('/heads/candidate/devtest-web-readiness-b11f5ff');
     const missing = candidate && ['not-published','source-denied','source-moved','wrong-repo-missing'].includes(fixture.mode) || candidate && fixture.mode === 'appears' && fixture.requests === 2 || client && fixture.mode === 'source-denied';
     const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : fixture.mode === 'forbidden' ? 403 : missing ? 404 : 200; callback(res);
+    if (fixture.mode.startsWith("catalog-css")) {
+      const css = "apps/web/src/card.css";
+      const before = Buffer.from(".card {\n  padding: 4px;\n  background-image: url(same.png);\n}\n");
+      const after = Buffer.from(before.toString("utf8").replace("4px", "6px")
+        .replace("same.png", fixture.mode === "catalog-css-hidden" ? "other.png" : "same.png"));
+      const blob = (bytes: Buffer) => ({ sha: createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex"),
+        encoding:"base64",size:bytes.length,content:bytes.toString("base64") });
+      const base = options.path.endsWith("?per_page=1") ? "c".repeat(40) : "b".repeat(40);
+      const next = blob(after), old = blob(before);
+      const path = options.path;
+      const response = path.endsWith("barrels-hub") ? {id:1332089315,full_name:"BogdanCruceru/barrels-hub",private:false}
+        : path.includes("/git/ref/") ? {ref:"refs/" + path.split("/git/ref/")[1],object:{type:"commit",sha:"a".repeat(40)}}
+        : path.includes("/git/commits/") ? {sha:"a".repeat(40)}
+        : path.includes("/compare/") ? {status:"ahead",ahead_by:1,behind_by:0,total_commits:1,
+          base_commit:{sha:base},merge_base_commit:{sha:base},commits:[{sha:"a".repeat(40)}],
+          files:[{filename:css,status:"modified",sha:next.sha,additions:1,deletions:1,patch:"@@ -1 +1 @@\n-  padding: 4px;\n+  padding: 6px;"}]}
+        : path.endsWith("/git/blobs/"+next.sha) ? next
+        : path.includes("/contents/"+css+"?ref=") ? {...old,type:"file",path:css}
+        : {};
+      res.emit("data", Buffer.from(JSON.stringify(response))); res.emit("end"); return;
+    }
     const paged = fixture.mode.startsWith('diff-paged'), secondPage = options.path.includes('&page=2');
     const commits = Array.from({length: 101}, (_, i) => ({sha:i === 100 ? 'a'.repeat(40) : (i + 1).toString(16).padStart(40,'0')}));
     const apiCompare=options.path.endsWith('?per_page=1'),comparisonBase=apiCompare?'c'.repeat(40):'b'.repeat(40);
@@ -59,9 +80,25 @@ vi.mock("node:https", async () => {
   }); return req; } };
 });
 import { readVerifiedGitHubCandidate, readVerifiedCommercialIphoneDiff, readVerifiedWebOnlyDiff, readVerifiedDevtestWebDiff, isTrustedDevtestWebDiff } from "./github-candidate";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, passiveCatalogSelection } from "./approved-read-only-targets";
 beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; fixture.railway = null; });
 describe("fixed GitHub transport with mocks only", () => {
+  it.each(["development-test","commercial","client-production"])("verifies complete before/after CSS bytes for new %s refs", async id => {
+    fixture.mode="catalog-css";
+    const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!;
+    const ref=`refs/heads/candidate/web/${id}/synthetic`;
+    const github=await readVerifiedGitHubCandidate(id,passiveCatalogSelection,true,ref);
+    expect(github).toMatchObject({ref,sha:"a".repeat(40),status:"VERIFIED_SOURCE"});
+    fixture.railway={instanceId:id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_PROJECT_TOKEN",
+      provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date().toISOString(),
+      services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-4111-8111-111111111111",state:"SUCCESS",sha:"c".repeat(40)},
+        web:{serviceId:target.webServiceId,state:"SUCCESS",sha:"b".repeat(40)}}};
+    const read=()=>readVerifiedWebOnlyDiff(id,github,fixture.railway,passiveCatalogSelection,undefined,()=>true,ref);
+    expect(await read(), fixture.paths.join("\n")).toMatchObject({status:"WEB_FILES_ONLY",targetId:id,apiSourceParity:"MATCH",passiveCss:"VERIFIED"});
+    fixture.mode="catalog-css-hidden";
+    expect(await read()).toMatchObject({passiveCss:"UNKNOWN",compatibility:null});
+    expect((await readVerifiedGitHubCandidate(id,passiveCatalogSelection,true,"refs/heads/main")).status).toBe("CONFIGURATION_REQUIRED");
+  });
   it('separates only reviewed exact-byte CI introduction while retaining every runtime gate', async () => {
     const github=await readVerifiedGitHubCandidate(), t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!, now=Date.now();
     fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-4111-8111-111111111111',state:'SUCCESS',sha:'c'.repeat(40)},web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};

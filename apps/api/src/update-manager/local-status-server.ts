@@ -577,9 +577,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     if (reviewCredential && req.method === "GET") {
       const owner = session, catalog = selectedCatalog, fixed = approvedWebOnlyTarget(reviewTarget)!;
-      const selection = catalog ? catalogSourceForTarget(fixed.id)?.selection : oneClickPreflight?.[2];
+      const selection = catalog ? catalogSourceForTarget(fixed.id, catalog.manifest.ref)?.selection : oneClickPreflight?.[2];
       if (!selection || catalogPreflight && !catalog || !catalog && selection === devtestCssCatalogSelection ||
-        !approvedGitHubRef(fixed.id, selection)) return send(res, 404, "SOURCE_NOT_APPROVED");
+        !approvedGitHubRef(fixed.id, selection, catalog?.manifest.ref)) return send(res, 404, "SOURCE_NOT_APPROVED");
       const mode = fixed.id === devtestWebTarget.id ? devtestExecutionMode : executionMode(fixed.id);
       if (devtestReviewBusy || owner.sharedOneClickBusy || projectCredentialsBusy || configMigrationBusy ||
         apiController?.busy()) return send(res, 409, "OPERATION_IN_PROGRESS");
@@ -757,11 +757,11 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           }), "application/json; charset=utf-8");
         }
         const readActive = async () => credential
-          ? (await collectDevtestProjectObservations(credential, "active", false, fixed.id)).railway
+          ? (await collectDevtestProjectObservations(credential, "active", false, fixed.id, undefined, operation.projectWeb ? operation.sha : undefined)).railway
           : oauth!.read(fixed.id, valid, owner.expires);
         const readHistory = async () => {
           if (!operation.providerDeploymentId) return null;
-          return credential ? (await collectDevtestProjectObservations(credential, "history", false, fixed.id)).history
+          return credential ? (await collectDevtestProjectObservations(credential, "history", false, fixed.id, undefined, operation.projectWeb ? operation.sha : undefined)).history
             : oauth?.readWebHistory?.(valid, owner.expires, fixed.id).catch(() => null);
         };
         const previous = owner.sharedOperation, baseline = { apiSha: operation.baseline.apiSha, apiDeploymentId: operation.baseline.apiDeploymentId, webSha: operation.baseline.webSha, webDeploymentId: operation.baseline.webDeploymentId };
@@ -770,7 +770,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
         let history = await readHistory();
         const baselineWeb = { id: baseline.webDeploymentId, sha: baseline.webSha };
-        const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb });
+        const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, durableProject: operation.projectWeb, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb });
         const initial = preliminary();
         if (devtestResult && operation.providerDeploymentId && (!before || !history))
           return send(res, 503, "RECONCILIATION_UNAVAILABLE");
@@ -822,7 +822,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         appSession = null;
         const after = await readActive(), current = pendingReader(), unchanged = current.status === "AVAILABLE" ? current.operations.find(item => item.id === operation.id) : undefined;
         if (!valid() || !unchanged || JSON.stringify(unchanged) !== JSON.stringify(operation)) return send(res, 409, "EVIDENCE_SUPERSEDED");
-        const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, before, null, { connected: true, expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb, afterRailwayProof: after, smoke, authenticatedSmoke });
+        const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, before, null, { connected: true, expiresAt: owner.expires }, new Date(), { targetId: fixed.id, durableProject: operation.projectWeb, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb, afterRailwayProof: after, smoke, authenticatedSmoke });
         owner.sharedReview = { intentId: operation.id, targetId: fixed.id, report, baseline, sessionBound };
         const reviewedBaseline = sessionBound ? "SESSION_BOUND" : report.baselineEvidence;
         return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: reviewedBaseline, reviewBlocker: reviewedBaseline === "LOCAL_UNVERIFIED" ? "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED" : null, appSessionDiagnostic, ...(devtestResult ? { appAuthRetryable, webVerificationRetryable:

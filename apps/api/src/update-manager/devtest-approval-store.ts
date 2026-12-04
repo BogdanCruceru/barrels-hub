@@ -611,7 +611,9 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
       const baseline = row.api_sha === null ? null : { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
       if (baseline && (![devtestWebAction, sharedWebAction].includes(String(row.action)) || !validBaseline(baseline))) return result("UNKNOWN");
       if (sharedTarget && !baseline) return result("UNKNOWN");
-      if (sharedTarget?.id === "commercial" && (row.sha !== COMMERCIAL_IPHONE.candidate || baseline?.webSha !== COMMERCIAL_IPHONE.baseline || baseline.apiSha !== COMMERCIAL_IPHONE.baseline)) return result("UNKNOWN");
+      // A durable confirmation is consumed under the same ID as its fence.
+      const projectWeb = sharedTarget && row.dispatch_at && row.id === row.approval_id && row.expires_at === row.dispatch_at;
+      if (sharedTarget?.id === "commercial" && !projectWeb && (row.sha !== COMMERCIAL_IPHONE.candidate || baseline?.webSha !== COMMERCIAL_IPHONE.baseline || baseline.apiSha !== COMMERCIAL_IPHONE.baseline)) return result("UNKNOWN");
       if (row.state === "VERIFIED_SUCCESS" || row.state === "RECONCILED_SUCCESS" || row.state === "RECONCILED_FAILURE") {
         if ((version !== 4 && version !== 5) || ![devtestWebAction, sharedWebAction].includes(String(row.action)) || !baseline || !row.dispatch_at || !row.provider_deployment_id) return result("UNKNOWN");
         const terminal=db.prepare("SELECT id,observed_at,outcome,provider_deployment_id,evidence_hash FROM web_reconciliation_events WHERE attempt_id=? AND outcome IN ('VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE') LIMIT 2").all(row.id);
@@ -627,9 +629,6 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
         if (approvals.length > 100 || approvals.some(a => !date(a.created_at) || !date(a.expires_at) || Date.parse(a.created_at as string) > Date.now() || Date.parse(a.expires_at as string) <= Date.parse(a.created_at as string) || Date.parse(a.expires_at as string) - Date.parse(a.created_at as string) > 120000)) return result("UNKNOWN");
         reapprovalAvailableAt = new Date(Math.max(Date.parse(row.expires_at), ...approvals.map(a => Date.parse(a.expires_at as string)))).toISOString();
       }
-      // The durable confirmation is consumed under the same ID as its fence.
-      // Legacy intents have distinct approval and attempt IDs.
-      const projectWeb = sharedTarget && row.dispatch_at && row.id === row.approval_id && row.expires_at === row.dispatch_at;
       operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), ...(projectWeb ? { projectWeb: true as const } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const,

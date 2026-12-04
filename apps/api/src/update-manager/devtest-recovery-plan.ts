@@ -1,4 +1,5 @@
-import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { catalogCssEvidenceIssue, type OperationalCatalogOffer } from "./operational-release-catalog";
+import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, passiveCatalogSelection, passiveCatalogSource } from "./approved-read-only-targets";
 import { CLIENT_IPHONE, clientTarget } from "./client-iphone-policy";
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createHash } from "node:crypto";
@@ -54,7 +55,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
       return Number.isFinite(start) && start <= current && (operation || Number.isFinite(end) && end > current && end > start && end - start <= 30000 && end <= sessionEnd);
     };
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-    const selection = typeof context.selection === "string" ? context.selection : "", ref = approvedGitHubRef(target.id, selection);
+    const selection = typeof context.selection === "string" ? context.selection : "", ref = approvedGitHubRef(target.id, selection, operation && typeof context.catalogRef === "string" ? context.catalogRef : undefined);
     const source = !!(!invalid && context.sessionConnected === true && (operation || Number.isSafeInteger(sessionEnd) && sessionEnd > current) && ref && g && isTrustedGithubCandidate(g) && g.instanceId === target.id && g.repository === "BogdanCruceru/barrels-hub" && g.ref === ref && g.sha === candidate && g.status === "VERIFIED_SOURCE" && g.approvedForRelease === false && g.authorizedToDeploy === false && fresh(g) && r && isTrustedBrowserObservation(r, target.id) && r.instanceId === target.id && r.projectId === target.projectId && r.environmentId === target.environmentId && r.source === railwaySource && r.provenance === "VERIFIED" && r.authorizedToDeploy === false && r.services?.web?.serviceId === target.webServiceId && r.services?.api?.serviceId === target.apiServiceId && r.services?.web?.state === "SUCCESS" && r.services?.api?.state === "SUCCESS" && uuid.test(r.services?.web?.id ?? "") && uuid.test(r.services?.api?.id ?? "") && r.services.web.id !== r.services.api.id && isFullGitSha(r.services?.web?.sha) && isFullGitSha(r.services?.api?.sha) && fresh(r));
     const diff = !!(source && d && isTrustedDevtestWebDiff(d) && d.targetId === target.id && d.projectId === target.projectId && d.environmentId === target.environmentId && d.webServiceId === target.webServiceId && d.apiServiceId === target.apiServiceId && d.baseSha === r!.services.web.sha && d.candidateSha === candidate && d.ref === ref && d.source === "GITHUB_API" && d.authorizedToDeploy === false && fresh(d));
     const apiSourceParity = diff && d!.apiSourceSha === r!.services.api.sha && d!.apiSourceDeploymentId === r!.services.api.id && (d!.apiSourceParity === "MATCH" || d!.apiSourceParity === "DIFFERENT") ? d!.apiSourceParity as "MATCH" | "DIFFERENT" : "UNKNOWN" as const;
@@ -160,6 +161,74 @@ export function createWebOnlyRecoveryPlan(targetId: unknown, candidateSha: unkno
   const checks = [['backup_coverage','EXEMPT_CLIENT_IPHONE_WEB_ONLY'],['backup_integrity','NOT_REQUIRED_CLIENT_IPHONE_WEB_ONLY'],['object_storage','NO_STORAGE_BEHAVIOR_CHANGE'],['restore_test','EXEMPT_CLIENT_IPHONE_WEB_ONLY'],['schema_compatibility','NO_SCHEMA_CHANGE_CLIENT_IPHONE'],['web_configuration','PASS'],['recovery_and_rollback','PROVIDER_ROLLBACK_REPORTED']].map(([id,status]) => Object.freeze({ id, status: ready ? status : 'UNKNOWN', detail: 'Approved exact iPhone CSS/test patch with Web rollback only; no database backup or restore is certified.' }));
   const digest = ready ? createHash('sha256').update(JSON.stringify({ policy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',target:t,candidate:candidateSha,baseline:CLIENT_IPHONE.baseline,webId:CLIENT_IPHONE.webId,apiId:CLIENT_IPHONE.apiId,configuration:cfg.configurationDigest,ref:CLIENT_IPHONE.ref })).digest('hex') : null;
   const report = Object.freeze({ targetId: fixed?.id ?? null, projectId: fixed?.projectId ?? null, environmentId: fixed?.environmentId ?? null, candidateSha: isFullGitSha(candidateSha) ? candidateSha : null, observedAt: Number.isFinite(current) ? now.toISOString() : null, expiresAt: ready ? expires([g,r,d,h,cfg,smoke,after]) : null, evidenceDigest: digest, provenance: ready ? 'VERIFIED_CLIENT_IPHONE_POLICY' : 'UNVERIFIED', storageExclusion:null, webOnlyPolicy: Object.freeze({ profile: ready ? 'CLIENT_IPHONE_WEB_ONLY' : 'CLIENT_WEB_ONLY_STRICT', recoveryStatus:ready ? 'SATISFIED' : 'BLOCKED', source:source ? 'PASS' : 'UNKNOWN', files:diff ? 'PASS' : 'UNKNOWN', rollback:rollback ? 'PROVIDER_AVAILABLE' : 'UNKNOWN', configuration:configuration ? 'PASS' : 'UNKNOWN', configurationReasons:cfg?.reasons ?? [], configurationDiagnostics:cfg && isTrustedBrowserSavedConfiguration(cfg) ? cfg.diagnostics ?? [] : [], health:healthy ? 'PASS' : 'UNKNOWN', restore:'NOT_TESTED', restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1', schema:'NO_SCHEMA_CHANGE_CLIENT_IPHONE',storage:'NO_STORAGE_BEHAVIOR_CHANGE' }), checks:Object.freeze(checks), verdict:'BLOCKED' as const, authorizedToDeploy:false as const });
+  if (ready) verifiedRecovery.add(report);
+  return report;
+}
+
+/** Passive catalog recovery consumes the same sealed configuration, history and smoke evidence as the ordinary Web flow. */
+export function createPassiveCatalogRecovery(offer: OperationalCatalogOffer, context: Record<string, any> | null, now: Date) {
+  const { manifest } = offer;
+  const fixed = approvedWebOnlyTarget(manifest.targetId);
+  const c = context;
+  const rail = c?.railway, after = c?.afterRailway, history = c?.history, config = c?.savedConfiguration, smoke = c?.smoke;
+  const web = rail?.services?.web, api = rail?.services?.api;
+  const current = now.getTime();
+  const sampled = (proof: any) => {
+    const start = Date.parse(proof?.observedAt);
+    return Number.isFinite(start) && start <= current;
+  };
+  const fullId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  const targetBound = (v: any) => v?.targetId === fixed?.id && v?.projectId === fixed?.projectId &&
+    v?.environmentId === fixed?.environmentId && v?.source === "RAILWAY_PROJECT_TOKEN" && v?.authorizedToDeploy === false;
+  const matchesActive = (v: any) => !!fixed && targetBound(v) && isTrustedBrowserObservation(v, fixed.id) &&
+    v.services?.web?.serviceId === fixed.webServiceId && v.services.web.id === web?.id && v.services.web.sha === manifest.baseline.webSha &&
+    v.services.web.state === "SUCCESS" && v.services?.api?.serviceId === fixed.apiServiceId && v.services.api.id === api?.id &&
+    v.services.api.sha === manifest.baseline.apiSha && v.services.api.state === "SUCCESS" && sampled(v);
+  const sameSource = !!(fixed && passiveCatalogSource(manifest.ref)?.targetId === fixed.id && c?.selection === passiveCatalogSelection &&
+    c?.sessionConnected === true && matchesActive(rail) && fullId.test(web?.id) && fullId.test(api?.id) && web.id !== api.id &&
+    isTrustedGithubCandidate(c.github) && sampled(c.github) && c.github.instanceId === fixed.id && c.github.ref === manifest.ref &&
+    c.github.sha === manifest.candidate.webSha && c.github.status === "VERIFIED_SOURCE");
+  const diff = c?.diff;
+  const files = !!(sameSource && diff?.projectId === fixed?.projectId && diff?.environmentId === fixed?.environmentId &&
+    diff?.apiServiceId === fixed?.apiServiceId && diff?.webServiceId === fixed?.webServiceId &&
+    !catalogCssEvidenceIssue(offer, diff) && sampled(diff) && diff.apiSourceDeploymentId === api.id);
+  const rollback = !!(sameSource && targetBound(history) && isTrustedBrowserWebHistory(history) && sampled(history) &&
+    history.serviceId === fixed?.webServiceId && history.historyCoverage === "ORDERED_PREFIX" &&
+    history.current?.id === web.id && history.current.sha === web.sha && history.current.canRollback === true);
+  const devtest = files && fixed?.id === target.id ?
+    createDevtestRecoveryPlan(manifest.candidate.webSha, null, now, null, { ...c, catalogRef: manifest.ref }) : null;
+  const configuration = !!(files && targetBound(config) && isTrustedBrowserSavedConfiguration(config) && sampled(config) &&
+    config.serviceId === fixed?.webServiceId && config.status === "MATCH" && config.staged === "EMPTY" &&
+    Array.isArray(config.reasons) && config.reasons.length === 0 &&
+    config.webDeploymentId === web.id && config.webSha === web.sha && config.apiDeploymentId === api.id && config.apiSha === api.sha &&
+    (devtest ? devtest.webOnlyPolicy?.configuration === "PASS" : /^[a-f0-9]{64}$/.test(config.configurationDigest)));
+  const healthy = !!(sameSource && isTrustedDevtestWebSmoke(smoke) && sampled(smoke) && smoke.targetId === fixed?.id &&
+    smoke.status === "PUBLIC_WEB_SMOKE_OK" && smoke.source === "FIXED_HTTPS_TLS" && smoke.authorizedToDeploy === false &&
+    matchesActive(after) && Date.parse(rail.observedAt) <= Date.parse(smoke.observedAt) &&
+    Date.parse(after.observedAt) >= Date.parse(smoke.observedAt));
+  const ready = files && rollback && configuration && healthy;
+  const data = files ? "NO_DATA_CHANGE_PASSIVE_WEB" : "UNKNOWN";
+  const checks = [
+    { id: "backup_coverage", status: data }, { id: "backup_integrity", status: data },
+    { id: "object_storage", status: data }, { id: "restore_test", status: data },
+    { id: "schema_compatibility", status: data },
+    { id: "web_configuration", status: configuration ? "PASS" : "UNKNOWN" },
+    { id: "recovery_and_rollback", status: rollback ? "PROVIDER_ROLLBACK_REPORTED" : "UNKNOWN" },
+  ];
+  const report = Object.freeze({ targetId: fixed?.id, projectId: fixed?.projectId, environmentId: fixed?.environmentId,
+    candidateSha: manifest.candidate.webSha, observedAt: now.toISOString(), expiresAt: null, storageExclusion: null,
+    provenance: ready ? "VERIFIED_PASSIVE_CATALOG_POLICY" : "UNVERIFIED",
+    evidenceDigest: ready ? createHash("sha256").update(JSON.stringify({ policy: "PASSIVE_CATALOG_WEB_ROLLBACK_V1", target: fixed,
+      manifest: offer.digest, apiId: api.id, webId: web.id, configuration: devtest?.evidenceDigest ?? config.configurationDigest,
+      ci: c?.diff.compatibility.reportDigest })).digest("hex") : null,
+    webOnlyPolicy: Object.freeze({ profile: "PASSIVE_CATALOG_WEB_ONLY", recoveryStatus: ready ? "SATISFIED" : "BLOCKED",
+      source: sameSource ? "PASS" : "UNKNOWN", files: files ? "PASS" : "UNKNOWN",
+      rollback: rollback ? "PROVIDER_AVAILABLE" : "UNKNOWN", configuration: configuration ? "PASS" : "UNKNOWN",
+      configurationReasons: devtest?.webOnlyPolicy?.configurationReasons ?? config?.reasons ?? [],
+      health: healthy ? "PASS" : "UNKNOWN", restorePolicy: "PASSIVE_CATALOG_WEB_ROLLBACK_V1", restore: "NOT_TESTED",
+      schema: data, storage: data }),
+    checks: Object.freeze(checks), verdict: "BLOCKED" as const, authorizedToDeploy: false as const,
+  });
   if (ready) verifiedRecovery.add(report);
   return report;
 }

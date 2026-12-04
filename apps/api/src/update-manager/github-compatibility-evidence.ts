@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { request } from 'node:https';
 import { inflateRawSync } from 'node:zlib';
-import { catalogSourceForTarget } from './approved-read-only-targets';
+import { passiveCatalogSource } from './approved-read-only-targets';
 import { readGitHubApiJson as get } from './github-candidate';
 import {
   evidenceArchivePath, isApprovedEvidenceRef, legacyDevtestCandidateRef as CANDIDATE_REF, readPolicyData, readVerifierPolicy,
@@ -11,8 +11,8 @@ import {
 
 const ROOT = '/repos/' + REPO, BRANCH = 'codex/devtest-web-compatibility-ci';
 const runTitle = (candidate: string, ref: string) => {
-  const instance = ref === catalogSourceForTarget('commercial')?.ref ? 'Commercial'
-    : ref === catalogSourceForTarget('client-production')?.ref ? 'Client Production' : 'DevTest';
+  const target = passiveCatalogSource(ref)?.targetId;
+  const instance = target === 'commercial' ? 'Commercial' : target === 'client-production' ? 'Client Production' : 'DevTest';
   return `${instance} Web compatibility: ${candidate}`;
 };
 const TESTS = ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'];
@@ -23,7 +23,7 @@ const integer = (v: any) => Number.isSafeInteger(v) && v > 0;
 const hash = (v: Buffer | string) => createHash('sha256').update(v).digest('hex');
 const capabilities = new WeakSet<object>();
 export const isTrustedGitHubCompatibility = (v: unknown) => !!v && typeof v === 'object' && capabilities.has(v);
-export type CompatibilityObservation = Readonly<{ status: 'VERIFIED' | 'BLOCKED'; reason: string; candidateSha: string; candidateRef: string; apiSha: string; runId: number | null; reportDigest: string | null; coverage: readonly string[]; observedAt: string; source: 'GITHUB_ACTIONS'; authorizedToDeploy: false }>;
+export type CompatibilityObservation = Readonly<{ status: 'VERIFIED' | 'BLOCKED'; reason: string; candidateSha: string; candidateRef: string; apiSha: string; webBaselineSha?: string; runId: number | null; reportDigest: string | null; coverage: readonly string[]; observedAt: string; source: 'GITHUB_ACTIONS'; authorizedToDeploy: false }>;
 
 const approvedRun = (run: any, candidate: string, ref: string) => object(run) && integer(run.id) && integer(run.workflow_id) && run.repository?.id === ID && run.repository?.full_name === REPO && run.head_repository?.id === ID && run.head_repository?.full_name === REPO && sha(run.head_sha) && run.head_branch === BRANCH && run.path === WORKFLOW && run.event === 'workflow_dispatch' && run.display_title === runTitle(candidate, ref) && integer(run.run_attempt);
 
@@ -73,14 +73,17 @@ function availableArtifact(artifact: any, run: any, now: number) {
 }
 
 /** Pure shape/binding validation is not a trust capability. */
-export function validateCompatibilityReport(report: any, run: any, jobs: any, artifact: any, candidate: string, apiSha: string, now: number, ref: string, acceptsWorkflow: (ref: string, digest: unknown) => boolean): string | null {
+export function validateCompatibilityReport(report: any, run: any, jobs: any, artifact: any, candidate: string, apiSha: string, now: number, ref: string, acceptsWorkflow: (ref: string, digest: unknown) => boolean, webBaselineSha?: string): string | null {
   if (!sha(candidate) || !sha(apiSha) || !approvedRun(run, candidate, ref) || run.status !== 'completed' || run.conclusion !== 'success') return 'WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL';
   if (!object(jobs) || jobs.total_count !== 1 || !Array.isArray(jobs.jobs) || jobs.jobs.length !== 1 || jobs.jobs[0].name !== 'verify' || jobs.jobs[0].run_id !== run.id || jobs.jobs[0].head_sha !== run.head_sha || jobs.jobs[0].status !== 'completed' || jobs.jobs[0].conclusion !== 'success') return 'REQUIRED_JOB_INCOMPLETE';
   const steps = jobs.jobs[0].steps;
   if (!Array.isArray(steps) || !STEPS.every(name => steps.filter((s: any) => s.name === name && s.status === 'completed' && s.conclusion === 'success').length === 1)) return 'REQUIRED_STEPS_INCOMPLETE';
   if (!availableArtifact(artifact, run, now)) return 'ARTIFACT_UNVERIFIED';
-  const p = report?.payload;
-  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateRef,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V3' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.candidateRef !== ref || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowSha !== run.head_sha || p.workflowPath !== WORKFLOW || !acceptsWorkflow(ref, p.workflowSha256) || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
+  const p = report?.payload, dynamic = !!passiveCatalogSource(ref);
+  const fields = 'apiSha,candidateRef,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version';
+  if (!object(p) || Object.keys(p).sort().join(',') !== fields + (dynamic ? ',webBaselineSha' : '') + ',workflowPath,workflowSha,workflowSha256' ||
+    report.digest !== hash(JSON.stringify(p)) || p.version !== (dynamic ? 'WEB_CATALOG_V1' : 'DEVTEST_WEB_API_V3') ||
+    dynamic && (!sha(webBaselineSha) || p.webBaselineSha !== webBaselineSha)  || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.candidateRef !== ref || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowSha !== run.head_sha || p.workflowPath !== WORKFLOW || !acceptsWorkflow(ref, p.workflowSha256) || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
   const generated = Date.parse(p.generatedAt), completed = Date.parse(jobs.jobs[0].completed_at), started = Date.parse(run.run_started_at), created = Date.parse(run.created_at);
   if (![generated, completed, started, created, now].every(Number.isFinite) || started < created || generated < started || generated > completed || generated > now || completed > now) return 'EVIDENCE_TIME_INVALID';
   if (!Array.isArray(p.coverage) || p.coverage.length !== 2 || p.coverage[0] !== 'CSS_ONLY' || p.coverage[1] !== 'REQUEST_CREATION_BASIC_V1' || !Array.isArray(p.tests) || p.tests.length !== TESTS.length || !TESTS.every(id => p.tests.filter((t: any) => object(t) && t.id === id && Object.keys(t).sort().join(',') === 'failed,id,passed,skipped' && integer(t.passed) && t.failed === 0 && t.skipped === 0).length === 1)) return 'REQUIRED_TEST_COVERAGE_MISSING';
@@ -153,11 +156,11 @@ function sanitizeReceipt(run: any, jobs: any, artifact: any, bytes: Buffer, now:
 type ArchiveOutput = { runId: number; save: (receipt: unknown) => void };
 
 /** Only the existing fixed-repository, authenticated transport can seal proof. */
-export async function collectGitHubCompatibility(candidate: string, apiSha: string, token: string, valid: () => boolean, ref = CANDIDATE_REF, archive?: ArchiveOutput): Promise<CompatibilityObservation> {
+export async function collectGitHubCompatibility(candidate: string, apiSha: string, token: string, valid: () => boolean, ref = CANDIDATE_REF, archive?: ArchiveOutput, webBaselineSha?: string): Promise<CompatibilityObservation> {
   const observed = Date.now();
   let runId: number | null = null;
   const result = (status: 'VERIFIED' | 'BLOCKED', reason: string, digest: string | null = null): CompatibilityObservation => {
-    const value: CompatibilityObservation = Object.freeze({ status, reason, candidateSha: candidate, candidateRef: ref, apiSha, runId,
+    const value: CompatibilityObservation = Object.freeze({ status, reason, candidateSha: candidate, candidateRef: ref, apiSha, ...(webBaselineSha && { webBaselineSha }), runId,
       reportDigest: digest, coverage: Object.freeze(status === 'VERIFIED' ? ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'] : []),
       observedAt: new Date(observed).toISOString(), source: 'GITHUB_ACTIONS', authorizedToDeploy: false });
     capabilities.add(value);
@@ -215,7 +218,7 @@ export async function collectGitHubCompatibility(candidate: string, apiSha: stri
     try { report = checkedReport(bytes, artifact); }
     catch (error) { return result('BLOCKED', error instanceof Error && error.message === 'ARTIFACT_DIGEST_MISMATCH' ? error.message : 'ARTIFACT_INVALID'); }
     const reason = validateCompatibilityReport(report, run, jobs, artifact, candidate, apiSha, checkedAt, ref,
-      (source, digest) => !!policy.pinsFor(source, digest));
+      (source, digest) => !!policy.pinsFor(source, digest), webBaselineSha);
     if (reason) return result('BLOCKED', reason);
     const pins = policy.pinsFor(ref, report.payload.workflowSha256)!;
     const verifierCommit = await get(`${ROOT}/git/commits/${report.payload.verifierSha}`, token);

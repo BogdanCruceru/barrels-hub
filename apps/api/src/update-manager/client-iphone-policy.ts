@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { WebBaseline } from './devtest-approval-store';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { inspectReadonlyStagedChanges } from './devtest-web-config-migration';
 import { isTrustedClientIphoneRouteHealth } from './https-health-collector';
@@ -16,6 +17,10 @@ export const CLIENT_IPHONE = Object.freeze({
     'apps/web/src/ios-input-zoom.browser.spec.ts': { sha: 'b85bad922a160835d1399fe78fde697cb86515be', status: 'added', additions: 204, deletions: 0 },
   }),
 });
+const historicalConfigurationBaseline: WebBaseline = {
+  webSha: CLIENT_IPHONE.baseline, apiSha: CLIENT_IPHONE.baseline,
+  webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId,
+};
 export const clientTarget = approvedWebOnlyTarget('client-production')!;
 const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const CLIENT_API_HOST = 'balanced-solace-production-8717.up.railway.app';
@@ -56,17 +61,17 @@ export function clientPrivateNetwork(raw: any) {
   const n = d.privateNetworks[0];
   return n?.projectId === t.projectId && n.environmentId === t.environmentId && n.dnsName === 'railway' && n.deletedAt === null && proofId(n.publicId) ? n : null;
 }
-function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: any, fallback: ReturnType<typeof missingPortProof>) {
+function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: any, fallback: ReturnType<typeof missingPortProof>, expected: WebBaseline) {
   if (typeof value !== 'string' || value.length > 2048 || !/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(value)) return null;
   const network = clientPrivateNetwork(evidence?.raw), d = evidence?.raw?.data, endpointRaw = evidence?.endpoint;
   if (!network || !object(endpointRaw) || Object.hasOwn(endpointRaw, 'errors')) return null;
   const t = clientTarget, api = d.api, active = api?.activeDeployments, original = snapshot.api?.activeDeployments;
   if (api?.serviceId !== t.apiServiceId || api.environmentId !== t.environmentId || !proofId(api.id) || !Array.isArray(active) || active.length !== 1 || !Array.isArray(original) || original.length !== 1) return null;
   const deployment = active[0], baseline = original[0], vars = d.apiSnapshot?.variables;
-  if (deployment?.id !== CLIENT_IPHONE.apiId || deployment.status !== 'SUCCESS' || deployment.meta?.commitHash !== CLIENT_IPHONE.baseline || baseline?.id !== deployment.id || baseline.status !== deployment.status || baseline.meta?.commitHash !== deployment.meta.commitHash) return null;
+  if (deployment?.id !== expected.apiDeploymentId || deployment.status !== 'SUCCESS' || deployment.meta?.commitHash !== expected.apiSha || baseline?.id !== deployment.id || baseline.status !== deployment.status || baseline.meta?.commitHash !== deployment.meta.commitHash) return null;
   if (!proofId(deployment.snapshotId) || d.apiSnapshot?.id !== deployment.snapshotId || !object(vars)) return null;
   // Snapshot variables are deployment-bound, unlike variables for a future deploy.
-  for (const [key, expected] of Object.entries({ RAILWAY_PROJECT_ID: t.projectId, RAILWAY_ENVIRONMENT_ID: t.environmentId, RAILWAY_SERVICE_ID: t.apiServiceId, RAILWAY_DEPLOYMENT_ID: deployment.id, RAILWAY_GIT_COMMIT_SHA: CLIENT_IPHONE.baseline })) if (Object.hasOwn(vars, key) && vars[key] !== expected) return null;
+  for (const [key, value] of Object.entries({ RAILWAY_PROJECT_ID: t.projectId, RAILWAY_ENVIRONMENT_ID: t.environmentId, RAILWAY_SERVICE_ID: t.apiServiceId, RAILWAY_DEPLOYMENT_ID: deployment.id, RAILWAY_GIT_COMMIT_SHA: expected.apiSha })) if (Object.hasOwn(vars, key) && vars[key] !== value) return null;
   const e = endpointRaw.data?.privateNetworkEndpoint;
   if (!object(e) || !proofId(e.publicId) || e.serviceInstanceId !== api.id || e.syncStatus !== 'ACTIVE' || e.deletedAt !== null || !(e.newDnsName === null || e.newDnsName === e.dnsName) || typeof e.dnsName !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(e.dnsName)) return null;
   const host = e.dnsName + '.' + network.dnsName + '.internal';
@@ -87,7 +92,7 @@ function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: an
   }
   const canonical = 'http://' + host + ':' + port + '/';
   if (value !== canonical && value + '/' !== canonical) return null;
-  return Object.freeze({ kind: 'RAILWAY_PRIVATE_HTTP', canonical, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, apiDeploymentId: deployment.id, apiSha: CLIENT_IPHONE.baseline, apiSnapshotId: deployment.snapshotId, apiInstanceId: api.id, privateNetworkId: network.publicId, endpointId: e.publicId, ...(portProof ? { portProof } : {}) });
+  return Object.freeze({ kind: 'RAILWAY_PRIVATE_HTTP', canonical, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, apiDeploymentId: deployment.id, apiSha: expected.apiSha, apiSnapshotId: deployment.snapshotId, apiInstanceId: api.id, privateNetworkId: network.publicId, endpointId: e.publicId, ...(portProof ? { portProof } : {}) });
 }
 export type ClientRejectedUriDiagnostic = Readonly<{
   form: 'HTTPS_URL' | 'HTTP_URL' | 'OTHER_SCHEME' | 'AUTHORITY' | 'SCHEME_RELATIVE' | 'UNKNOWN';
@@ -129,7 +134,7 @@ export type ClientTimeoutFallbackDiagnostic = Readonly<{
 }>;
 /** Narrow evidence for this field, not certification of the entire runtime.
  * The authenticated transport seals the report; caller JSON alone cannot. */
-function clientMetadataTimeout(data: any, web: Record<string, any>) {
+function clientMetadataTimeout(data: any, web: Record<string, any>, expected: WebBaseline) {
   const fail = (check: ClientTimeoutFallbackDiagnostic['check'], reason: ClientTimeoutFallbackDiagnostic['reason']) => Object.freeze({ evidence: null, failure: Object.freeze({ check, reason }) });
   const invalid = (value: unknown, type: 'string' | 'number' | 'object' = 'string', otherwise: ClientTimeoutFallbackDiagnostic['reason'] = 'MISMATCH'): ClientTimeoutFallbackDiagnostic['reason'] => value === undefined ? 'MISSING' : value === null ? 'NULL' : (type === 'object' ? !object(value) : typeof value !== type) ? 'INVALID_TYPE' : otherwise;
   const t = clientTarget, instance = data.web;
@@ -138,10 +143,10 @@ function clientMetadataTimeout(data: any, web: Record<string, any>) {
   if (!Array.isArray(instance.activeDeployments)) return fail('ACTIVE_DEPLOYMENTS', instance.activeDeployments === undefined ? 'MISSING' : instance.activeDeployments === null ? 'NULL' : 'INVALID_TYPE');
   if (instance.activeDeployments.length !== 1) return fail('ACTIVE_DEPLOYMENTS', 'NOT_SINGLE_ACTIVE');
   const deployment = instance.activeDeployments[0], meta = deployment?.meta;
-  if (deployment?.id !== CLIENT_IPHONE.webId) return fail('DEPLOYMENT_ID', invalid(deployment?.id));
+  if (deployment?.id !== expected.webDeploymentId) return fail('DEPLOYMENT_ID', invalid(deployment?.id));
   if (deployment.status !== 'SUCCESS') return fail('DEPLOYMENT_STATUS', invalid(deployment.status, 'string', 'NOT_SUCCESS'));
   if (!object(meta)) return fail('METADATA_OBJECT', invalid(meta, 'object'));
-  if (meta.commitHash !== CLIENT_IPHONE.baseline) return fail('COMMIT_SHA', invalid(meta.commitHash));
+  if (meta.commitHash !== expected.webSha) return fail('COMMIT_SHA', invalid(meta.commitHash));
   if (!object(meta.serviceManifest)) return fail('SERVICE_MANIFEST_OBJECT', invalid(meta.serviceManifest, 'object'));
   const deploy = meta.serviceManifest.deploy;
   if (!object(deploy)) return fail('MANIFEST_DEPLOY_OBJECT', invalid(deploy, 'object'));
@@ -193,9 +198,10 @@ export function matchesClientIphoneDiff(compare: any, base: string, candidate: s
 
 /** Sanitized inspection only. The authenticated transport, not caller JSON,
  * seals its result. Required response fields cannot be inferred from absence. */
-export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString(), internalRouteEvidence?: ClientInternalRouteEvidence) {
+export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString(), internalRouteEvidence?: ClientInternalRouteEvidence,
+  expected = historicalConfigurationBaseline) {
   const t = clientTarget, reasons: string[] = [], diagnostics: ClientConfigurationDiagnostic[] = [];
-  const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), diagnostics: Object.freeze([...diagnostics]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
+  const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), diagnostics: Object.freeze([...diagnostics]), observedAt, configurationDigest: digest, ...expected, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
   const d = raw?.data, s = settingsRaw?.data;
   const scope = (v: any) => v?.environment?.id === t.environmentId && v.environment.projectId === t.projectId && v?.service?.id === t.webServiceId && v.service.projectId === t.projectId;
   if (!object(raw) || Object.hasOwn(raw, 'errors') || !object(settingsRaw) || Object.hasOwn(settingsRaw, 'errors') || !scope(d) || !scope(s) || d?.apiService?.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) {
@@ -204,9 +210,9 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     if (!diagnostics.length) diagnostics.push(Object.freeze({ request: 'SNAPSHOT', field: 'response', reason: 'INVALID_RESPONSE', httpStatus: null }));
     return result();
   }
-  for (const [role, serviceId, id] of [['web', t.webServiceId, CLIENT_IPHONE.webId], ['api', t.apiServiceId, CLIENT_IPHONE.apiId]]) {
+  for (const [role, serviceId, id, revision] of [['web', t.webServiceId, expected.webDeploymentId, expected.webSha], ['api', t.apiServiceId, expected.apiDeploymentId, expected.apiSha]]) {
     const v = d[role!];
-    if (v?.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1 || v.activeDeployments[0]?.id !== id || v.activeDeployments[0]?.status !== 'SUCCESS' || v.activeDeployments[0]?.meta?.commitHash !== CLIENT_IPHONE.baseline) reasons.push('BASELINE_CHANGED');
+    if (v?.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1 || v.activeDeployments[0]?.id !== id || v.activeDeployments[0]?.status !== 'SUCCESS' || v.activeDeployments[0]?.meta?.commitHash !== revision) reasons.push('BASELINE_CHANGED');
   }
   try { if (inspectReadonlyStagedChanges(d, t.environmentId) !== 'EMPTY') reasons.push('STAGED_CHANGES'); }
   catch { reasons.push('STAGED_CHANGES'); }
@@ -215,7 +221,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const rendered = d.variablesForServiceDeployment;
   const apiHost = CLIENT_API_HOST;
   const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
-  const normalizedProxy = normalizeClientProxy(apiProxy) ?? normalizeClientPrivateProxy(apiProxy, d, internalRouteEvidence, missingPortProof(raw, settingsRaw, internalRouteEvidence, observedAt)), proxyMatches = normalizedProxy !== null;
+  const normalizedProxy = normalizeClientProxy(apiProxy) ?? normalizeClientPrivateProxy(apiProxy, d, internalRouteEvidence, missingPortProof(raw, settingsRaw, internalRouteEvidence, observedAt), expected), proxyMatches = normalizedProxy !== null;
   const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
   const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
   if (!proxyMatches || !apiUrlMatches) {
@@ -233,13 +239,13 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const canonical = (v: any) => v === 'Dockerfile.web' || v === '/Dockerfile.web';
   // Only an explicit null override may inherit proven active-deployment data.
   // Missing, malformed and out-of-range explicit settings never use a fallback.
-  const timeoutFallback = Object.hasOwn(settings, 'healthcheckTimeout') && settings.healthcheckTimeout === null && settings.healthcheckPath === '/' ? clientMetadataTimeout(d, web) : null;
+  const timeoutFallback = Object.hasOwn(settings, 'healthcheckTimeout') && settings.healthcheckTimeout === null && settings.healthcheckPath === '/' ? clientMetadataTimeout(d, web, expected) : null;
   const timeoutEvidence = validHealthTimeout(settings.healthcheckTimeout)
     ? Object.freeze({ source: 'SERVICE_INSTANCE' as const, value: settings.healthcheckTimeout })
     : timeoutFallback?.evidence ?? null;
   const effectiveTimeout = timeoutEvidence?.value ?? settings.healthcheckTimeout;
   if (web.source?.rootDirectory != null && web.source.rootDirectory !== '/') reasons.push('ROOT_DIRECTORY');
-  if (web.source?.commitSha != null && web.source.commitSha !== CLIENT_IPHONE.baseline) reasons.push('SOURCE_CHANGED');
+  if (web.source?.commitSha != null && web.source.commitSha !== expected.webSha) reasons.push('SOURCE_CHANGED');
   if (web.source?.repo !== 'BogdanCruceru/barrels-hub' || web.source?.branch !== CLIENT_IPHONE.sourceBranch) reasons.push('SOURCE_CHANGED');
   if (web.build?.builder !== 'DOCKERFILE' || !canonical(web.build?.dockerfilePath)) reasons.push('DOCKERFILE_SELECTION_UNVERIFIED');
   for (const name of ['rootDirectory', 'buildCommand', 'startCommand', 'preDeployCommand', 'healthcheckPath', 'healthcheckTimeout', 'restartPolicyType', 'restartPolicyMaxRetries', 'railwayConfigFile']) if (!Object.hasOwn(settings, name)) reasons.push('CONFIGURATION_INCOMPLETE');
@@ -261,7 +267,8 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key]) && !provenInheritedTimeout) reasons.push('CONFIGURATION_CONFLICT');
   }
   const policy = normalizedProxy?.kind === 'RAILWAY_PRIVATE_HTTP' ? 'portProof' in normalizedProxy ? 'CLIENT_IPHONE_CONFIGURATION_V4' : 'CLIENT_IPHONE_CONFIGURATION_V3' : 'CLIENT_IPHONE_CONFIGURATION_V2';
-  const fingerprint = { policy, target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence };
+  const fingerprint = { policy, target: t, baseline: expected.webSha, webDeploymentId: expected.webDeploymentId, apiDeploymentId: expected.apiDeploymentId,
+    ...(expected !== historicalConfigurationBaseline && { apiSha: expected.apiSha }), web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence };
   const digest = reasons.length ? null : policy === 'CLIENT_IPHONE_CONFIGURATION_V4' ? evidenceDigest(fingerprint) : createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex');
   return result(digest);
 }

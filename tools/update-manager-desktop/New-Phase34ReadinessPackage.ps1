@@ -79,7 +79,7 @@ $inventory = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object Ful
 $metadata = [ordered]@{
     schema = 1
     commit = $commit
-    mode = if ($DevtestWebCandidate) { 'CANDIDATE_DEVTEST_WEB_SINGLE_CONFIRMATION' }
+    mode = if ($DevtestWebCandidate) { 'CANDIDATE_WEB_ONLY_SINGLE_CONFIRMATION' }
         elseif ($PilotCandidate) { 'CANDIDATE_CSS_PILOT_DISABLED_BY_DEFAULT' }
         elseif ($OperationalCandidate) { 'CANDIDATE_OPERATIONAL_CATALOG_READ_ONLY' } else { 'CANDIDATE_PREVIEW_ONLY' }
     authorizedToDeploy = $false

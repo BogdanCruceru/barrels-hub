@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { APPROVED_READ_ONLY_TARGETS } from './approved-read-only-targets';
+import type { WebBaseline } from './devtest-approval-store';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { inspectReadonlyStagedChanges } from './devtest-web-config-migration';
 import { isTrustedCommercialIphoneRouteHealth } from './https-health-collector';
@@ -12,10 +13,11 @@ export function commercialConfigurationDigest(v:unknown):string{
   const sorted=(x:any):any=>Array.isArray(x)?x.map(sorted):obj(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sorted(x[k])])):x;
   return createHash('sha256').update(JSON.stringify(sorted(v))).digest('hex');
 }
-export function commercialBaseline(raw:any){
+export function commercialBaseline(raw:any, expected?: WebBaseline){
   const d=obj(raw)&&!Object.hasOwn(raw,'errors')?raw.data:null,t=commercialTarget;
   if(d?.environment?.id!==t.environmentId||d.environment.projectId!==t.projectId||d.service?.id!==t.webServiceId||d.service.projectId!==t.projectId||d.apiService?.id!==t.apiServiceId||d.apiService.projectId!==t.projectId)return null;
-  const active=(role:string,serviceId:string)=>{const s=d[role],a=s?.activeDeployments;return s?.serviceId===serviceId&&s.environmentId===t.environmentId&&Array.isArray(a)&&a.length===1&&uuid(a[0]?.id)&&a[0].status==='SUCCESS'&&a[0].meta?.commitHash===COMMERCIAL_IPHONE.baseline?a[0]:null;};
+  const active=(role:'api'|'web',serviceId:string)=>{const s=d[role],a=s?.activeDeployments;return s?.serviceId===serviceId&&s.environmentId===t.environmentId&&Array.isArray(a)&&a.length===1&&uuid(a[0]?.id)&&a[0].status==='SUCCESS'&&a[0].meta?.commitHash===(expected ? expected[role+'Sha' as 'apiSha'|'webSha'] : COMMERCIAL_IPHONE.baseline)&&
+    (!expected || a[0].id===expected[role+'DeploymentId' as 'apiDeploymentId'|'webDeploymentId'])?a[0]:null;};
   const web=active('web',t.webServiceId),api=active('api',t.apiServiceId);return web&&api&&web.id!==api.id?{web,api}:null;
 }
 export function commercialPrivateNetwork(raw:any){
@@ -34,12 +36,12 @@ function missingPortProof(raw:any,settings:any,evidence:CommercialInternalRouteE
   if(commercialConfigurationDigest(before)!==commercialConfigurationDigest(f.after))return null;
   return Object.freeze({source:'AUTHENTICATED_COMMERCIAL_TARGET_PORT_AND_WEB_READY',release:{baseline:f.release.baseline,candidate:f.release.candidate},stableConfigurationDigest:commercialConfigurationDigest(before),health:{source:h.source,path:h.path,httpStatus:h.httpStatus,contract:h.contract,noStore:h.noStore,runtimeAttribution:h.runtimeAttribution}});
 }
-function privateRoute(proxy:any,snapshot:any,evidence:any,fallback:ReturnType<typeof missingPortProof>){
-  const t=commercialTarget,b=commercialBaseline(snapshot),n=commercialPrivateNetwork(evidence?.raw),d=evidence?.raw?.data,e=evidence?.endpoint?.data?.privateNetworkEndpoint,a=d?.api,dep=a?.activeDeployments?.[0],vars=d?.apiSnapshot?.variables;
-  if(!b||!n||Object.hasOwn(evidence?.endpoint??{},'errors')||a?.serviceId!==t.apiServiceId||a.environmentId!==t.environmentId||!id(a.id)||!Array.isArray(a.activeDeployments)||a.activeDeployments.length!==1||dep?.id!==b.api.id||dep.status!=='SUCCESS'||dep.meta?.commitHash!==COMMERCIAL_IPHONE.baseline||!id(dep.snapshotId)||d.apiSnapshot?.id!==dep.snapshotId||!obj(vars))return false;
+function privateRoute(proxy:any,snapshot:any,evidence:any,fallback:ReturnType<typeof missingPortProof>,expected?:WebBaseline){
+  const t=commercialTarget,b=commercialBaseline(snapshot,expected),n=commercialPrivateNetwork(evidence?.raw),d=evidence?.raw?.data,e=evidence?.endpoint?.data?.privateNetworkEndpoint,a=d?.api,dep=a?.activeDeployments?.[0],vars=d?.apiSnapshot?.variables;
+  if(!b||!n||Object.hasOwn(evidence?.endpoint??{},'errors')||a?.serviceId!==t.apiServiceId||a.environmentId!==t.environmentId||!id(a.id)||!Array.isArray(a.activeDeployments)||a.activeDeployments.length!==1||dep?.id!==b.api.id||dep.status!=='SUCCESS'||dep.meta?.commitHash!==b.api.meta.commitHash||!id(dep.snapshotId)||d.apiSnapshot?.id!==dep.snapshotId||!obj(vars))return false;
   if(!obj(e)||!id(e.publicId)||e.serviceInstanceId!==a.id||e.syncStatus!=='ACTIVE'||e.deletedAt!==null||!(e.newDnsName===null||e.newDnsName===e.dnsName)||typeof e.dnsName!=='string'||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(e.dnsName))return false;
   const host=e.dnsName+'.railway.internal';
-  for(const [key,expected]of Object.entries({RAILWAY_PROJECT_ID:t.projectId,RAILWAY_ENVIRONMENT_ID:t.environmentId,RAILWAY_SERVICE_ID:t.apiServiceId,RAILWAY_DEPLOYMENT_ID:b.api.id,RAILWAY_GIT_COMMIT_SHA:COMMERCIAL_IPHONE.baseline,RAILWAY_PRIVATE_DOMAIN:host}))if(Object.hasOwn(vars,key)&&vars[key]!==expected)return false;
+  for(const [key,expected]of Object.entries({RAILWAY_PROJECT_ID:t.projectId,RAILWAY_ENVIRONMENT_ID:t.environmentId,RAILWAY_SERVICE_ID:t.apiServiceId,RAILWAY_DEPLOYMENT_ID:b.api.id,RAILWAY_GIT_COMMIT_SHA:b.api.meta.commitHash,RAILWAY_PRIVATE_DOMAIN:host}))if(Object.hasOwn(vars,key)&&vars[key]!==expected)return false;
   const domains=a.domains?.serviceDomains,matches=Array.isArray(domains)?domains.filter((v:any)=>v?.domain==='report-track-api-production.up.railway.app'):[];
   let port:string;
   if(Object.hasOwn(vars,'PORT')){
@@ -53,7 +55,7 @@ function privateRoute(proxy:any,snapshot:any,evidence:any,fallback:ReturnType<ty
   return proxy==='http://'+host+':'+port||proxy==='http://'+host+':'+port+'/';
 }
 type ConfigurationCheck = Readonly<{ field: string; status: 'PASS'|'MISSING_EVIDENCE'|'CONTRADICTORY_EVIDENCE'|'MISMATCH'; source: 'MATCHING_EVIDENCE'|'NATIVE_SETTINGS'|'SERVICE_SETTINGS'|'ACTIVE_MANIFEST'|null; historicalManifest?: 'PREVIOUS_DEPLOYMENT' }>;
-export function inspectCommercialConfigurationSettings(w:any,settings:any,active:any,observedAt:string){
+export function inspectCommercialConfigurationSettings(w:any,settings:any,active:any,observedAt:string,expectedWebSha:string=COMMERCIAL_IPHONE.baseline){
   const meta=active.meta;
   const reasons:string[]=[],checks:ConfigurationCheck[]=[];
   const record=(field:string,reason:string,status:ConfigurationCheck['status'],source:ConfigurationCheck['source']=null)=>{checks.push(Object.freeze({field,status,source}));if(status!=='PASS')reasons.push(reason)};
@@ -68,7 +70,7 @@ export function inspectCommercialConfigurationSettings(w:any,settings:any,active
   const resolved=meta.resolvedFileConfig;
   const resolvedManifest=obj(resolved?.config)&&Object.keys(resolved.config).length?resolved.config:obj(resolved?.fileManifest)?resolved.fileManifest:null;
   const resolvedShape=obj(resolved)&&['config','fileManifest'].every(k=>!Object.hasOwn(resolved,k)||resolved[k]===null||obj(resolved[k]));
-  const fileBound=resolvedShape&&file(resolved.configFile)==='/apps/web/railway.toml'&&resolvedManifest&&Object.keys(resolvedManifest).length>0&&manifest&&(!Object.hasOwn(resolved,'deploymentId')||resolved.deploymentId===active.id)&&(!Object.hasOwn(resolved,'commitHash')||resolved.commitHash===COMMERCIAL_IPHONE.baseline)&&subset(resolvedManifest,manifest)&&(!obj(resolved.config)||subset(resolved.config,manifest))&&(!obj(resolved.fileManifest)||subset(resolved.fileManifest,manifest));
+  const fileBound=resolvedShape&&file(resolved.configFile)==='/apps/web/railway.toml'&&resolvedManifest&&Object.keys(resolvedManifest).length>0&&manifest&&(!Object.hasOwn(resolved,'deploymentId')||resolved.deploymentId===active.id)&&(!Object.hasOwn(resolved,'commitHash')||resolved.commitHash===expectedWebSha)&&subset(resolvedManifest,manifest)&&(!obj(resolved.config)||subset(resolved.config,manifest))&&(!obj(resolved.fileManifest)||subset(resolved.fileManifest,manifest));
   if(!fileValues.length)record('CONFIG_FILE','CONFIGURATION_INCOMPLETE','MISSING_EVIDENCE');
   else if(fileValues.some(v=>v!==fileValues[0]))record('CONFIG_FILE','CONFIGURATION_CONFLICT','CONTRADICTORY_EVIDENCE');
   else if(legacy&&!(Date.parse(observedAt)<Date.UTC(2026,11,1)))record('CONFIG_FILE','EFFECTIVE_CONFIGURATION_UNVERIFIED','MISMATCH');
@@ -113,9 +115,9 @@ export function inspectCommercialConfigurationSettings(w:any,settings:any,active
   evaluate('RESTART_RETRIES','RESTART_POLICY',entries(native?.deploy?.restartPolicyMaxRetries,settings.restartPolicyMaxRetries,manifest?.deploy?.restartPolicyMaxRetries),v=>v===3);
   return {reasons,checks};
 }
-export function inspectCommercialIphoneConfiguration(raw:any,settingsRaw:any,observedAt=new Date().toISOString(),internal?:CommercialInternalRouteEvidence){
+export function inspectCommercialIphoneConfiguration(raw:any,settingsRaw:any,observedAt=new Date().toISOString(),internal?:CommercialInternalRouteEvidence,expected?:WebBaseline){
   let staged:'EMPTY'|'PRESENT'|'UNKNOWN'='UNKNOWN';
-  const t=commercialTarget,reasons:string[]=[],checks:ConfigurationCheck[]=[],b=commercialBaseline(raw),d=raw?.data,s=settingsRaw?.data,settings=s?.serviceInstance;
+  const t=commercialTarget,reasons:string[]=[],checks:ConfigurationCheck[]=[],b=commercialBaseline(raw,expected),d=raw?.data,s=settingsRaw?.data,settings=s?.serviceInstance;
   const result=(digest:string|null=null)=>Object.freeze({targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,status:reasons.length?'UNKNOWN' as const:'MATCH' as const,reasons:Object.freeze([...new Set(reasons)]),configurationChecks:Object.freeze(checks),observedAt,configurationDigest:digest,webDeploymentId:b?.web.id??null,webSha:b?.web.meta.commitHash??null,apiDeploymentId:b?.api.id??null,apiSha:b?.api.meta.commitHash??null,staged,authorizedToDeploy:false as const});
   if(!b||!obj(settingsRaw)||Object.hasOwn(settingsRaw,'errors')||s?.environment?.id!==t.environmentId||s.environment.projectId!==t.projectId||s.service?.id!==t.webServiceId||s.service.projectId!==t.projectId||settings?.serviceId!==t.webServiceId||settings.environmentId!==t.environmentId){reasons.push('IDENTITY_UNVERIFIED');return result();}
   try{const state=inspectReadonlyStagedChanges(d,t.environmentId);staged=state;if(state!=='EMPTY')reasons.push('STAGED_CHANGES')}catch{reasons.push('STAGED_CHANGES')}
@@ -127,10 +129,10 @@ export function inspectCommercialIphoneConfiguration(raw:any,settingsRaw:any,obs
   const publicBinding=matches.length===1&&Number.isInteger(matches[0].targetPort)&&matches[0].targetPort>=1&&matches[0].targetPort<=65535;
   const proxy=vars.API_PROXY_UPSTREAM,publicProxy=publicBinding&&typeof proxy==='string'&&/^https:\/\/report-track-api-production\.up\.railway\.app(?::443)?\/?$/i.test(proxy);
   const fallback=missingPortProof(raw,settingsRaw,internal,observedAt);
-  if(!publicProxy&&!privateRoute(proxy,raw,internal,fallback))reasons.push('COMMERCIAL_API_ROUTE_UNVERIFIED');
+  if(!publicProxy&&!privateRoute(proxy,raw,internal,fallback,expected))reasons.push('COMMERCIAL_API_ROUTE_UNVERIFIED');
   if(!['/api/v1','https://report-track-api-production.up.railway.app/api/v1','https://report-track-web-production.up.railway.app/api/v1'].includes(vars.VITE_API_URL))reasons.push('COMMERCIAL_API_ROUTE_UNVERIFIED');
   if(w.source?.repo!=='BogdanCruceru/barrels-hub'||w.source.branch!=='commercial/v20-tls-release-20261105')reasons.push('SOURCE_CHANGED');
-  const evaluated=inspectCommercialConfigurationSettings(w,settings,b.web,observedAt);reasons.push(...evaluated.reasons);checks.push(...evaluated.checks);
+  const evaluated=inspectCommercialConfigurationSettings(w,settings,b.web,observedAt,b.web.meta.commitHash);reasons.push(...evaluated.reasons);checks.push(...evaluated.checks);
   const stableInternal=internal?{raw:internal.raw,endpoint:internal.endpoint}:null;
-  return result(reasons.length?null:commercialConfigurationDigest({profile:'COMMERCIAL_IPHONE_CONFIGURATION_V2',target:t,release:COMMERCIAL_IPHONE,raw,settingsRaw,internal:stableInternal,portProof:fallback}));
+  return result(reasons.length?null:commercialConfigurationDigest({profile:'COMMERCIAL_IPHONE_CONFIGURATION_V2',target:t,release:expected??COMMERCIAL_IPHONE,raw,settingsRaw,internal:stableInternal,portProof:fallback}));
 }

@@ -23,11 +23,11 @@ export async function collectDevtestWebReview(
 ) {
   const { selection, catalog } = offer;
   const target = devtestOfferTarget(offer);
-  if (!target || catalog && catalogSourceForTarget(target.id)?.selection !== selection ||
+  if (!target || catalog && catalogSourceForTarget(target.id, catalog.manifest.ref)?.selection !== selection ||
       !catalog && selection === devtestCssCatalogSelection) return beforeSend("SOURCE_NOT_APPROVED");
   const [github, railway] = await Promise.all([
-    readVerifiedGitHubCandidate(target.id, selection, true),
-    collectDevtestProjectObservations(credential, "release", !!supersession, target.id),
+    readVerifiedGitHubCandidate(target.id, selection, true, catalog?.manifest.ref),
+    collectDevtestProjectObservations(credential, "release", !!supersession, target.id, catalog?.manifest.baseline),
   ]);
   if (!valid()) return beforeSend("FRESH_REVIEW_REQUIRED");
   if (supersession && unchangedDevtestWebBaseline(railway, supersession.baseline, supersession.dispatchAt) !== supersession.webCreatedAt)
@@ -36,8 +36,6 @@ export async function collectDevtestWebReview(
   if (!railway.history) return beforeSend("PROJECT_ROLLBACK_HISTORY_UNVERIFIED");
   if (railway.history.recent.some(item => ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "BUILDING", "DEPLOYING"].includes(item.status)))
     return beforeSend("RAILWAY_WEB_OPERATION_IN_PROGRESS");
-  if (!railway.savedConfiguration || railway.savedConfiguration.status === "UNKNOWN") return beforeSend("PROJECT_SAVED_CONFIGURATION_UNVERIFIED");
-  if (target.id === devtestWebTarget.id && (!railway.settings || railway.settings.dockerfileOverride === "UNKNOWN")) return beforeSend("PROJECT_DOCKERFILE_OVERRIDE_UNVERIFIED");
   if (github.status === "NOT_PUBLISHED") return beforeSend("SOURCE_NOT_APPROVED", true);
   if (!isTrustedGithubCandidate(github) || github.status !== "VERIFIED_SOURCE" || !github.sha) return beforeSend("GITHUB_EVIDENCE_REQUIRED");
   const named = namedReleaseCandidates(target.id).find(item => item.selection === selection);
@@ -47,8 +45,10 @@ export async function collectDevtestWebReview(
   if (catalog && (catalog.manifest.candidate.webSha !== github.sha ||
       catalog.manifest.baseline.webSha !== web.sha || catalog.manifest.baseline.apiSha !== api.sha))
     return beforeSend("CONDITIONS_CHANGED", true);
+  if (!railway.savedConfiguration || railway.savedConfiguration.status === "UNKNOWN") return beforeSend("PROJECT_SAVED_CONFIGURATION_UNVERIFIED");
+  if (target.id === devtestWebTarget.id && (!railway.settings || railway.settings.dockerfileOverride === "UNKNOWN")) return beforeSend("PROJECT_DOCKERFILE_OVERRIDE_UNVERIFIED");
   const [diff, smoke] = await Promise.all([
-    readVerifiedWebOnlyDiff(target.id, github, current, selection, undefined, valid),
+    readVerifiedWebOnlyDiff(target.id, github, current, selection, undefined, valid, catalog?.manifest.ref),
     collectWebOnlySmoke(target.id),
   ]);
   if (!valid()) return beforeSend("FRESH_REVIEW_REQUIRED");
@@ -78,7 +78,7 @@ export async function collectDevtestWebReview(
       savedConfiguration: railway.savedConfiguration, afterRailway: after, smoke, selection, sessionConnected: true },
   }, null);
   const stops = check.stops.filter(stop => !approvalStops.has(stop));
-  if (!check.evidenceHash || stops.length || (target.id === devtestWebTarget.id ? check.webOnlyPolicy?.healthMechanism !== "PUBLIC_TLS_SHELL_ASSET" : check.webOnlyPolicy?.health !== "PASS")) {
+  if (!check.evidenceHash || stops.length || (target.id === devtestWebTarget.id ? check.webOnlyPolicy?.healthMechanism !== "PUBLIC_TLS_SHELL_ASSET" && check.webOnlyPolicy?.health !== "PASS" : check.webOnlyPolicy?.health !== "PASS")) {
     return { ...beforeSend(stops[0] ?? "SAFETY_EVIDENCE_REQUIRED"), stops, recovery: check.webOnlyPolicy };
   }
   const baseline = { apiSha: api.sha, apiDeploymentId: api.id, webSha: web.sha, webDeploymentId: web.id };

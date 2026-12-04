@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence, isDevtestCatalogAccentDelta, isPassiveCandidateCss } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence, isDevtestCatalogAccentDelta, isPassiveCandidateCss, isPassiveCssValueDelta } from "./devtest-web-behavior";
 const candidate = "a".repeat(40), api = { id: "11111111-1111-4111-8111-111111111111", sha: "b".repeat(40) };
 const file = (filename = "apps/web/src/Feature.tsx", line = "return <form onSubmit={save}><button>Save</button></form>") => ({ filename, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+" + line });
 const diff = () => ({ candidateSha: candidate, apiSourceSha: api.sha, apiSourceDeploymentId: api.id, apiSourceParity: "MATCH", reviewedBuildInputs: "MATCH", webBehavior: classifyDevtestWebBehavior([file()]) });
@@ -13,6 +13,17 @@ describe("DevTest behavior risk policy, without an invented test producer", () =
   it('allows only unambiguous passive CSS text in complete blobs', () => {
     expect(isPassiveCandidateCss('body { color: navy; padding: 1rem; }')).toBe(true);
     for (const value of ['', '/* hidden */ body {}', 'x { background: url(x); }', '@import "x";', 'x { background: image-set("external"); }', 'x { background: paint(worklet); }', 'x { behavior: x; }', 'x { c: expression(x); }', 'x { c: u\\72l(x); }', 'x { content: "é"; }', '<script>']) expect(isPassiveCandidateCss(value)).toBe(false);
+  });
+  it("changes only existing literal CSS declarations while retaining complete legacy resources", () => {
+    const css = '/* unchanged legacy */\n.panel {\n  background-image: url(same.png);\n  padding: 4px;\n  color: #333;\n}\n';
+    const passive = css.replace('4px','6px').replace('#333','#112233');
+    expect(isPassiveCssValueDelta(css, passive)).toBe(true);
+    for (const candidate of [
+      passive.replace('same.png','new.png'), passive.replace('.panel','[data-value]'),
+      passive.replace('padding: 6px','--remote: 6px'), passive.replace('6px','expression(6)'),
+      passive.replace('#112233','var(--color)'), passive.replace('  color: #112233;\n',''),
+      passive + '@import "elsewhere.css";\n', passive.replace('6px','6px !important'),
+    ]) expect(isPassiveCssValueDelta(css, candidate)).toBe(false);
   });
   it("allows only the bounded accent width delta in a verified legacy CSS blob", () => {
     const before = "/* legacy */\n.inbox-communications {\n  gap: 4px;\n  border-inline-start: 4px solid var(--comm-accent);\n}\n";

@@ -11,8 +11,7 @@ import { readCommercialIphoneConfiguration, isTrustedCommercialIphoneConfigurati
 import { createBrowserOAuth, isTrustedBrowserSavedConfiguration } from './browser-oauth';
 import { collectCommercialIphoneRouteHealth } from './https-health-collector';
 
-function fixture(){
- const observedAt=new Date().toISOString();
+function fixture(observedAt=new Date().toISOString()){
  const webId='22222222-2222-4222-8222-222222222222',apiId='11111111-1111-4111-8111-111111111111';
  const scope={environment:{id:t.environmentId,projectId:t.projectId},service:{id:t.webServiceId,projectId:t.projectId}};
  const active=(serviceId:string,id:string)=>({serviceId,environmentId:t.environmentId,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:p.baseline}}]});
@@ -36,6 +35,16 @@ async function missingPortFixture(){
  return f;
 }
 describe('Commercial exact-release configuration with synthetic authenticated-source shapes',()=>{
+ it('binds native configuration to distinct current Web and API generations for passive catalog offers',()=>{
+  const f=fixture(), web=f.raw.data.web.activeDeployments[0], api=f.raw.data.api.activeDeployments[0];
+  const baseline={webDeploymentId:web.id,apiDeploymentId:api.id,webSha:'b'.repeat(40),apiSha:'a'.repeat(40)};
+  web.meta.commitHash=baseline.webSha;api.meta.commitHash=baseline.apiSha;
+  const read=()=>inspect(f.raw,f.settings,f.observedAt,undefined,baseline);
+  expect(read()).toMatchObject({status:'MATCH', ...baseline});
+  expect(f.assess().status).toBe('UNKNOWN');
+  api.id='99999999-9999-4999-8999-999999999999';
+  expect(read().status).toBe('UNKNOWN');
+ });
  it('keeps the observed unset settings and ten-retry baseline blocked, then accepts only the reviewed five-field saved update',()=>{
   const proposal=JSON.parse(readFileSync(resolve('../../tools/update-manager-browser/commercial-iphone-settings.changeset.json'),'utf8'));
   expect(proposal.state).toBe('LOCAL_ONLY_NOT_STAGED');expect(proposal.requiresSeparateAuthorization).toBe(true);expect(proposal.target).toEqual({projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId});expect(proposal.release).toEqual({baseline:p.baseline,candidate:p.candidate});
@@ -109,7 +118,7 @@ describe('Commercial exact-release configuration with synthetic authenticated-so
  it('requires explicit PORT and endpoint-to-active-service binding for an internal route',()=>{const f=fixture();f.raw.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='http://report-track-api.railway.internal:8080';expect(f.assess().status).toBe('MATCH');delete f.internal.raw.data.apiSnapshot.variables.PORT;expect(f.assess().reasons).toContain('COMMERCIAL_API_ROUTE_UNVERIFIED');f.internal.raw.data.apiSnapshot.variables.PORT='8080';f.internal.endpoint.data.privateNetworkEndpoint.serviceInstanceId='foreign';expect(f.assess().status).toBe('UNKNOWN');});
  it('requires full resolved legacy evidence and keeps the support deadline',()=>{const f=fixture();f.native.configFile='/apps/web/railway.toml';expect(f.assess().status).toBe('UNKNOWN');const manifest=structuredClone(f.native);f.raw.data.web.activeDeployments[0].meta.serviceManifest=manifest;f.raw.data.web.activeDeployments[0].meta.resolvedFileConfig={configFile:'/apps/web/railway.toml',config:manifest};expect(inspect(f.raw,f.settings,'2026-11-14T10:00:00.000Z').status).toBe('MATCH');expect(inspect(f.raw,f.settings,'2026-12-01T00:00:00.000Z').reasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');});
  it('recognizes the exact legacy path spelling and a partial file manifest without equating it to the whole service manifest',()=>{
-  const f=fixture();f.native.configFile='apps/web/railway.toml';const active=f.raw.data.web.activeDeployments[0],manifest=structuredClone(f.native);active.meta.serviceManifest=manifest;active.meta.resolvedFileConfig={deploymentId:active.id,commitHash:p.baseline,configFile:'/apps/web/railway.toml',fileManifest:{deploy:structuredClone(manifest.deploy)}};
+  const f=fixture('2026-11-14T10:00:00.000Z');f.native.configFile='apps/web/railway.toml';const active=f.raw.data.web.activeDeployments[0],manifest=structuredClone(f.native);active.meta.serviceManifest=manifest;active.meta.resolvedFileConfig={deploymentId:active.id,commitHash:p.baseline,configFile:'/apps/web/railway.toml',fileManifest:{deploy:structuredClone(manifest.deploy)}};
   f.settings.data.serviceInstance.rootDirectory=null;expect(f.assess().status).toBe('MATCH');expect(f.assess().configurationChecks.find(c=>c.field==='ROOT_DIRECTORY')?.source).toBe('ACTIVE_MANIFEST');active.meta.resolvedFileConfig.deploymentId='99999999-9999-4999-8999-999999999999';expect(f.assess().reasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');active.meta.resolvedFileConfig.deploymentId=active.id;active.meta.resolvedFileConfig.fileManifest.deploy.healthcheckTimeout=61;expect(f.assess().status).toBe('UNKNOWN');
   active.meta.resolvedFileConfig.fileManifest.deploy.healthcheckTimeout=60;active.meta.resolvedFileConfig.config='malformed';expect(f.assess().reasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');
  });

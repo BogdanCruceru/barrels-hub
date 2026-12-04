@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { catalogSourceForTarget, devtestCssCatalogRef } from './approved-read-only-targets';
+import { passiveCatalogSource, devtestCssCatalogRef } from './approved-read-only-targets';
 import { obj, sha, text } from './validator';
 
 export const verifierRepository = 'BogdanCruceru/barrels-hub';
@@ -11,7 +11,7 @@ const directory = 'devtest-web-evidence';
 function evidenceScope(ref: unknown) {
   if (ref === legacyDevtestCandidateRef) return 'legacy';
   if (ref === devtestCssCatalogRef) return 'css';
-  return ['commercial', 'client-production'].find(target => catalogSourceForTarget(target)?.ref === ref);
+  return passiveCatalogSource(ref)?.targetId;
 }
 export const isApprovedEvidenceRef = (ref: unknown): ref is string => !!evidenceScope(ref);
 const root = '/repos/' + verifierRepository;
@@ -44,7 +44,8 @@ export function parseVerifierPolicy(value: unknown) {
   for (const profile of value.profiles) {
     if (!obj(profile) || !keys(profile, 'candidateRef,files,trees,workflowSha256')) return null;
     const { files, trees } = profile;
-    if (!isApprovedEvidenceRef(profile.candidateRef) ||
+    if (typeof profile.candidateRef !== 'string' || !(isApprovedEvidenceRef(profile.candidateRef) ||
+        /^refs\/heads\/candidate\/web\/(development-test|commercial|client-production)\/\*$/.test(profile.candidateRef)) ||
         typeof profile.workflowSha256 !== 'string' || !digest.test(profile.workflowSha256) ||
         !pinMap(files, digest) || Object.hasOwn(files, verifierWorkflowPath) ||
         ![...testFiles, ...buildFiles].every(path => Object.hasOwn(files, path)) ||
@@ -58,14 +59,20 @@ export function parseVerifierPolicy(value: unknown) {
   return {
     legacySourceFiles: value.legacySourceFiles,
     revokedRuns: new Set<number>(value.revokedRuns),
-    pinsFor: (ref: string, digest: unknown) => typeof digest === 'string' ? profiles.get(ref + ':' + digest) : undefined,
+    pinsFor: (ref: string, digest: unknown) => {
+      if (typeof digest !== 'string') return undefined;
+      const scope = passiveCatalogSource(ref);
+      return profiles.get(ref + ':' + digest) ??
+        (scope ? profiles.get(`refs/heads/candidate/web/${scope.targetId}/*:${digest}`) : undefined);
+    },
   };
 }
 
 export function evidenceArchivePath(candidate: string, ref: string): string {
   const scope = evidenceScope(ref);
   if (!text(candidate, sha) || !scope) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
-  return `${directory}/archive/${scope}/${candidate}.json`;
+  const name = passiveCatalogSource(ref)?.name;
+  return `${directory}/archive/${scope}/${name ? name + '/' : ''}${candidate}.json`;
 }
 
 async function protectedRevision(read: GitHubJsonReader) {

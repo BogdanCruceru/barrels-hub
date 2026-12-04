@@ -214,6 +214,20 @@ describe('Client fixed Railway transport diagnostics without live access', () =>
     expect(isTrustedClientIphoneConfiguration(r)).toBe(true); expect(isTrustedClientIphoneConfiguration({...r})).toBe(false);
     expect(JSON.stringify(r)).not.toContain('isolated-fixture');expect(JSON.stringify(r)).not.toContain('isolated-private-variable');
   });
+  it('binds the project-backed Client configuration to the current Web and API generations independently', async () => {
+    const f=mockClientConfiguration();
+    const web=f.raw.data.web.activeDeployments[0], api=f.raw.data.api.activeDeployments[0];
+    const expected={webDeploymentId:'22222222-2222-4222-8222-222222222222',apiDeploymentId:'11111111-1111-4111-8111-111111111111',
+      webSha:'b'.repeat(40),apiSha:'a'.repeat(40)};
+    Object.assign(web,{id:expected.webDeploymentId,meta:{commitHash:expected.webSha}});
+    Object.assign(api,{id:expected.apiDeploymentId,meta:{commitHash:expected.apiSha}});
+    const observe=()=>readClientIphoneConfiguration('isolated-fixture',undefined,'project',undefined,expected);
+    const verified=await observe();
+    expect(verified).toMatchObject({status:'MATCH',...expected});
+    expect(isTrustedClientIphoneConfiguration(verified)).toBe(true);
+    api.meta.commitHash=expected.webSha;
+    expect(await observe()).toMatchObject({status:'UNKNOWN',reasons:expect.arrayContaining(['BASELINE_CHANGED'])});
+  });
   it('keeps the default OAuth adapter Bearer-only and does not reinterpret its credential',async()=>{
     mockClientConfiguration();const r=await readClientIphoneConfiguration('isolated-fixture');expect(r.status).toBe('MATCH');
     for(const [,options] of fixture.request.mock.calls){expect(Object.keys(options.headers).sort()).toEqual(['authorization','content-type']);expect(options.headers.authorization).toBe('Bearer isolated-fixture');}

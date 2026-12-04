@@ -3,9 +3,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { approvedWebOnlyTarget, catalogSourceForTarget } from "./approved-read-only-targets";
-import { CLIENT_IPHONE } from "./client-iphone-policy";
-import { COMMERCIAL_IPHONE } from "./commercial-iphone-preparation";
+import { approvedWebOnlyTarget, passiveCatalogSelection } from "./approved-read-only-targets";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createLocalStatusServer, type LiveOptions } from "./local-status-server";
 import { createOperationalReleaseCatalog } from "./operational-release-catalog";
@@ -19,12 +17,15 @@ vi.mock("./github-candidate", () => ({
   isTrustedWebOnlyDiff: (value: object) => f.trusted.has(value), readVerifiedGitHubCandidate: async () => f.github,
   readVerifiedWebOnlyDiff: async () => f.diff,
 }));
-vi.mock("./backup-recovery-evidence", () => ({ collectKnownDevtestChecksum: async () => null }));
+vi.mock("./backup-recovery-evidence", async original => ({
+  ...await original<typeof import("./backup-recovery-evidence")>(), collectKnownDevtestChecksum: async () => null,
+}));
 vi.mock("./github-compatibility-evidence", () => ({ isTrustedGitHubCompatibility: (value: object) => f.trusted.has(value) }));
 vi.mock("./browser-oauth", () => ({
   isTrustedBrowserObservation: (value: any, id: string) => f.trusted.has(value) && value.instanceId === id,
   isTrustedBrowserWebHistory: (value: object) => f.trusted.has(value),
   isTrustedBrowserSavedConfiguration: (value: object) => f.trusted.has(value),
+  isTrustedBrowserWebSettings: (value: object) => f.trusted.has(value),
   collectDevtestProjectObservations: async (token: string, _purpose: string, _check: boolean, id: string) => {
     expect(token).toBe("synthetic-" + id);
     expect(f.batch.railway.instanceId).toBe(id);
@@ -60,17 +61,19 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function setup(id: "commercial" | "client-production", file: string) {
-  const target = approvedWebOnlyTarget(id)!, { selection, ref } = catalogSourceForTarget(id)!;
-  const profile = id === "commercial" ? COMMERCIAL_IPHONE : CLIENT_IPHONE;
-  const apiId = "apiId" in profile ? profile.apiId : "11111111-1111-4111-8111-111111111111";
-  const webId = "webId" in profile ? profile.webId : "22222222-2222-4222-8222-222222222222";
+async function setup(id: "development-test" | "commercial" | "client-production", file: string) {
+  const target = approvedWebOnlyTarget(id)!;
+  const ref = `refs/heads/candidate/web/${id}/synthetic`;
+  const selection = passiveCatalogSelection;
+  const profile = { ref, baseline: "b".repeat(40), api: "d".repeat(40), candidate: "a".repeat(40) };
+  const apiId = "11111111-1111-4111-8111-111111111111";
+  const webId = "22222222-2222-4222-8222-222222222222";
   const observedAt = new Date(Date.now() - 3).toISOString();
   const scope = { targetId: id, projectId: target.projectId, environmentId: target.environmentId,
     source: "RAILWAY_PROJECT_TOKEN", provenance: "VERIFIED", authorizedToDeploy: false, observedAt };
   const manifest = makeCatalogFixture("first").manifest;
   Object.assign(manifest, { targetId: id, ref, sourceSha: profile.candidate });
-  manifest.baseline = { ...manifest.baseline, apiSha: profile.baseline, webSha: profile.baseline };
+  manifest.baseline = { ...manifest.baseline, apiSha: profile.api, webSha: profile.baseline };
   manifest.candidate = { ...manifest.baseline, webSha: profile.candidate };
   manifest.rollback = manifest.baseline;
   manifest.evidenceRefs.compatibility = "github-actions-42";
@@ -78,20 +81,25 @@ async function setup(id: "commercial" | "client-production", file: string) {
     observedAt, status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false });
   f.diff = sealed({ ...scope, ref, status: "WEB_FILES_ONLY", source: "GITHUB_API", baseSha: profile.baseline,
     candidateSha: profile.candidate, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId,
-    clientIphone: id === "client-production", commercialIphone: id === "commercial", reviewedCiFiles: 0,
-    reviewedBuildInputs: "MATCH", apiSourceParity: "MATCH", apiSourceSha: profile.baseline, apiSourceDeploymentId: apiId,
+    reviewedCiFiles: 0, passiveCss: "VERIFIED", webBehavior: { status:"BEHAVIOR", categories:["CSS"] },
+    reviewedBuildInputs: "MATCH", apiSourceParity: "MATCH", apiSourceSha: profile.api, apiSourceDeploymentId: apiId,
     compatibility: sealed({ status: "VERIFIED", candidateRef: ref, candidateSha: profile.candidate,
-      apiSha: profile.baseline, coverage: ["CSS_ONLY"], runId: 42 }) });
+      apiSha: profile.api, webBaselineSha: profile.baseline, reportDigest: "e".repeat(64), coverage: ["CSS_ONLY"], runId: 42 }) });
   f.batch = {
     railway: sealed({ ...scope, instanceId: id, services: {
-      api: { id: apiId, serviceId: target.apiServiceId, sha: profile.baseline, state: "SUCCESS" },
+      api: { id: apiId, serviceId: target.apiServiceId, sha: profile.api, state: "SUCCESS" },
       web: { id: webId, serviceId: target.webServiceId, sha: profile.baseline, state: "SUCCESS" },
     } }),
     history: sealed({ ...scope, serviceId: target.webServiceId, historyCoverage: "ORDERED_PREFIX",
-      current: { id: webId, sha: profile.baseline, canRollback: true }, recent: [] }),
+      current: { id: webId, sha: profile.baseline, canRollback: true }, recent: [],
+      rollback:"PROVIDER_AVAILABILITY_ONLY", previous:{ id:"99999999-9999-4999-8999-999999999999",
+        sha:"9".repeat(40),createdAt:new Date(Date.now()-60000).toISOString() } }),
     savedConfiguration: sealed({ ...scope, serviceId: target.webServiceId, status: "MATCH", staged: "EMPTY", reasons: [],
-      apiDeploymentId: apiId, apiSha: profile.baseline, webDeploymentId: webId, webSha: profile.baseline,
-      configurationDigest: "a".repeat(64) }),
+      apiDeploymentId: apiId, apiSha: profile.api, webDeploymentId: webId, webSha: profile.baseline,
+      configurationDigest: "a".repeat(64), effectiveDeploymentConfiguration: "UNKNOWN" }),
+    settings: sealed({ ...scope, serviceId: target.webServiceId, configFile: "UNSET", builder: "RAILPACK",
+      scope:"SERVICE_SETTINGS_ONLY", dockerfile:"EXPECTED_SERVICE_PATH", dockerfileOverride:"ABSENT",
+      preDeploy:"NONE", root:"ROOT" }),
   };
   f.smoke = sealed({ ...scope, expiresAt: observedAt, status: "PUBLIC_WEB_SMOKE_OK", source: "FIXED_HTTPS_TLS" });
   const control = {
@@ -103,7 +111,7 @@ async function setup(id: "commercial" | "client-production", file: string) {
     projectCredentialCheck: async () => {}, appSession: async () => { f.appReads++; return { token: "synthetic", userId: "synthetic" }; } };
   const devtest = { ...control, acquireExisting: async () => { throw Error("WRONG_TARGET"); } };
   const live: LiveOptions = { enabled: true, devtestProjectWeb: true, projectCredentials: devtest,
-    ...(id === "commercial" ? { commercial: instance } : { client: instance }) };
+    ...(id === "development-test" ? instance : id === "commercial" ? { commercial: instance } : { client: instance }) };
   const catalog = createOperationalReleaseCatalog(async location => ({ ...location, revision: "f".repeat(40),
     contents: JSON.stringify({ version: 1, offers: [{ id: manifest.releaseId, manifest }] }) }));
   const password = "A".repeat(43);
@@ -135,7 +143,23 @@ async function setup(id: "commercial" | "client-production", file: string) {
   return { send, server, apiId, webId, profile, selection };
 }
 
-it.each(["commercial", "client-production"] as const)("scopes approval, proof and restart reconciliation to %s", async id => {
+it("lists two new immutable Commercial offers without adding updater selections or accepting historical refs", async () => {
+  const manifests = ["new-style-one", "new-style-two", "legacy-style"].map((id, index) => {
+    const {manifest} = makeCatalogFixture("first");
+    manifest.releaseId = id;
+    manifest.targetId = "commercial";
+    manifest.ref = index === 2 ? "refs/heads/candidate/commercial-web-ios-1b91a58" : "refs/heads/candidate/web/commercial/" + id;
+    manifest.sourceSha = manifest.candidate.webSha = "def"[index]!.repeat(40);
+    manifest.evidenceRefs.compatibility = "github-actions-42";
+    return manifest;
+  });
+  const reader = createOperationalReleaseCatalog(async location => ({ ...location, revision:"f".repeat(40),
+    contents:JSON.stringify({ version:1, offers:manifests.map(manifest=>({id:manifest.releaseId,manifest})) }) }));
+  expect((await reader.list("commercial"))?.map(offer=>offer.manifest.releaseId)).toEqual(["new-style-one","new-style-two"]);
+  expect(await reader.list("client-production")).toEqual([]);
+});
+
+it.each(["development-test", "commercial", "client-production"] as const)("scopes approval, proof and restart reconciliation to %s", async id => {
   const root = mkdtempSync(join(tmpdir(), "web-catalog-"));
   roots.push(root);
   const file = join(root, "lab.sqlite");
@@ -144,7 +168,7 @@ it.each(["commercial", "client-production"] as const)("scopes approval, proof an
   const first = await setup(id, file);
   const list = await first.send("/release-catalog-operational?target=" + id);
   expect(list.data.offers).toHaveLength(1);
-  const other = await first.send("/release-catalog-operational?target=development-test");
+  const other = await first.send("/release-catalog-operational?target=" + (id === "development-test" ? "commercial" : "development-test"));
   expect(other.data.offers).toHaveLength(0);
   const path = "/web-only-oneclick?offer=" + list.data.offers[0].id;
   f.diff.compatibility.candidateRef = "refs/heads/codex/devtest-css-pilot";
@@ -153,6 +177,12 @@ it.each(["commercial", "client-production"] as const)("scopes approval, proof an
   f.batch.history.current.canRollback = false;
   expect((await first.send(path)).data).toMatchObject({ ready: false, stops: expect.arrayContaining(["WEB_ROLLBACK_UNVERIFIED"]) });
   f.batch.history.current.canRollback = true;
+  f.batch.savedConfiguration.staged = "PRESENT";
+  expect((await first.send(path)).data).toMatchObject({ ready: false, stops: expect.arrayContaining(["WEB_CONFIGURATION_UNVERIFIED"]) });
+  f.batch.savedConfiguration.staged = "EMPTY";
+  f.diff.passiveCss="UNKNOWN";
+  expect((await first.send(path)).data).toMatchObject({ ready:false, reason:"CATALOG_PASSIVE_CSS_UNVERIFIED" });
+  f.diff.passiveCss="VERIFIED";
   const review = (await first.send(path)).data;
   expect(review).toMatchObject({ target: { id }, ready: true, durableConfirmation: true });
   vi.setSystemTime(new Date(Date.now() + 2 * 60 * 60 * 1000));
@@ -168,11 +198,16 @@ it.each(["commercial", "client-production"] as const)("scopes approval, proof an
   const { profile, webId } = restarted;
   const observedAt = new Date().toISOString();
   f.batch.railway.observedAt = observedAt;
-  Object.assign(f.batch.railway.services.web, { id: receipt, sha: profile.candidate });
+  Object.assign(f.batch.railway.services.web, { id: receipt, sha: profile.candidate, state: "DEPLOYING" });
   Object.assign(f.batch.history, { observedAt, current: { id: receipt, sha: profile.candidate }, recent: [
-    { id: receipt, sha: profile.candidate, status: "SUCCESS", createdAt: journal.dispatchAt },
+    { id: receipt, sha: profile.candidate, status: "DEPLOYING", createdAt: journal.dispatchAt },
     { id: webId, sha: profile.baseline, status: "REMOVED", createdAt: new Date(Date.parse(journal.dispatchAt!) - 60000).toISOString() },
   ] });
+  const progress = await restarted.send("/web-only-result?id=" + journal.id);
+  expect(progress.data).toMatchObject({ providerDisposition: "IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED", providerDeploymentState: "DEPLOYING" });
+  expect(f.appReads).toBe(0);
+  f.batch.railway.services.web.state = "SUCCESS";
+  f.batch.history.recent[0].status = "SUCCESS";
   f.smoke.observedAt = observedAt;
   f.authenticated = sealed({ observedAt, expiresAt: observedAt, targetId: id, source: "FIXED_HTTPS_APP_SESSION",
     status: "AUTHENTICATED_SMOKE_OK", authorizedToDeploy: false });
@@ -181,7 +216,7 @@ it.each(["commercial", "client-production"] as const)("scopes approval, proof an
   expect((await restarted.send("/web-only-reconcile?id=" + journal.id, "POST")).data).toMatchObject({ state: "VERIFIED_SUCCESS" });
   expect(f.sends).toBe(1);
   expect(f.appReads).toBe(1);
-  expect(f.tokenReads).toBe(5);
+  expect(f.tokenReads).toBe(8);
 });
 
 it.each(["commercial", "client-production"] as const)("keeps an uncertain %s dispatch fenced after restart", async id => {

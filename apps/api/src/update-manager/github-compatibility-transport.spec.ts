@@ -7,7 +7,7 @@ vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 
 import { collectGitHubCompatibility, isTrustedGitHubCompatibility } from './github-compatibility-evidence';
-import { catalogSourceForTarget, devtestCssCatalogRef } from './approved-read-only-targets';
+import { passiveCatalogSource, devtestCssCatalogRef } from './approved-read-only-targets';
 import { evidenceArchivePath, legacyDevtestCandidateRef } from './github-verifier-policy';
 
 const seed = JSON.parse(readFileSync('../../tools/devtest-web-evidence/trust-policy-v1.json', 'utf8'));
@@ -31,7 +31,8 @@ function testPolicy() {
     revokedRuns: fixture.mode === 'revoked' ? [1] : [],
     profiles: versions.flatMap((version, index) => {
       const refs = index === 0 ? [legacyDevtestCandidateRef] : [legacyDevtestCandidateRef, devtestCssCatalogRef];
-      if (version.workflow === 'new workflow') refs.push(catalogSourceForTarget('commercial')!.ref, catalogSourceForTarget('client-production')!.ref);
+      if (version.workflow === 'new workflow') refs.push('refs/heads/candidate/web/commercial/*',
+        'refs/heads/candidate/web/client-production/*', 'refs/heads/candidate/web/development-test/*');
       return refs.map(candidateRef => {
         const css = candidateRef === devtestCssCatalogRef;
         const files = Object.fromEntries(Object.keys(seed.profiles[css && index === 3 ? 6 : 0].files)
@@ -105,8 +106,8 @@ beforeEach(() => {
     if (path.endsWith('/actions/workflows/devtest-web-compatibility.yml')) return { id: 2, path: p.workflowPath, state: 'active' };
     if (path.includes('/runs?')) {
       fixture.lists++;
-      const titlePrefix = p.candidateRef === catalogSourceForTarget('commercial')?.ref ? 'Commercial'
-        : p.candidateRef === catalogSourceForTarget('client-production')?.ref ? 'Client Production' : 'DevTest';
+      const scope = passiveCatalogSource(p.candidateRef)?.targetId;
+      const titlePrefix = scope === 'commercial' ? 'Commercial' : scope === 'client-production' ? 'Client Production' : 'DevTest';
       run.display_title = `${titlePrefix} Web compatibility: ${fixture.candidate}`;
       const other = { ...run, id: 3, display_title: `DevTest Web compatibility: ${fixture.api}` };
       const failed = { ...run, id: 2, conclusion: 'failure' };
@@ -165,10 +166,13 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     fixture.mode = '';
     expect((await read()).status).toBe('BLOCKED');
   });
-  it.each(['commercial','client-production'])('uses only the approved %s verifier revision without rebuilding', async target => {
-    const ref = catalogSourceForTarget(target)!.ref;
-    const read = (source = ref) => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true, source);
+  it.each(['commercial','client-production','development-test'])('uses only the approved %s verifier revision without rebuilding', async target => {
+    const ref = `refs/heads/candidate/web/${target}/synthetic`;
+    const base = '8'.repeat(40);
+    const read = (source = ref, baseline = base) => collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true, source, undefined, baseline);
     fixture.payload.candidateRef = ref;
+    fixture.payload.version = 'WEB_CATALOG_V1';
+    fixture.payload.webBaselineSha = base;
     fixture.payload.workflowSha256 = hash('new workflow');
     fixture.payload.verifierSha = '9'.repeat(40);
     fixture.bytes = zip({ payload: fixture.payload, digest: hash(JSON.stringify(fixture.payload)) });
@@ -176,6 +180,7 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     fixture.mode = 'new-qualification';
     expect(await read()).toMatchObject({status:'VERIFIED',candidateRef:ref});
     expect((await read(devtestCssCatalogRef)).status).toBe('BLOCKED');
+    expect((await read(ref, '7'.repeat(40))).reason).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH');
     fixture.wrongPin = true;
     expect((await read()).status).toBe('BLOCKED');
   });

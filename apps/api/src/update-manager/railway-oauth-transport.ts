@@ -1,3 +1,4 @@
+import type { WebBaseline } from './devtest-approval-store';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { COMMERCIAL_CONFIG_PATCH } from './commercial-web-config-migration';
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
@@ -81,7 +82,8 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
 // A progressing Client Web receipt is an observation, never installation or
 // reconciliation success. Other targets/SHAs and API states retain their gates.
-const clientWebDeploying = (targetId: string, status: unknown, commit: unknown) => status==='DEPLOYING' && (targetId==='client-production'&&commit===CLIENT_IPHONE.candidate||targetId==='commercial'&&commit===COMMERCIAL_IPHONE.candidate);
+const clientWebDeploying = (targetId: string, status: unknown, commit: unknown, progressingSha?: string) =>
+  status==='DEPLOYING' && (typeof progressingSha === "string" && sha.test(progressingSha) && commit === progressingSha || targetId==='client-production'&&commit===CLIENT_IPHONE.candidate||targetId==='commercial'&&commit===COMMERCIAL_IPHONE.candidate);
 type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
 export const OAUTH_DIAGNOSTICS = ["CALLBACK_REJECTED", "CALLBACK_TIMED_OUT", "TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
@@ -139,7 +141,7 @@ const fixedFetch: Fetcher = (input, init) => fixedApiFetch(input, init, false);
 // adapter; the shared OAuth adapter remains Bearer-only.
 const fixedClientProjectFetch: Fetcher = (input, init) => fixedApiFetch(input, init, true);
 const fixedCommercialProjectFetch: Fetcher = (input,init)=>fixedApiFetch(input,init,'commercial');
-async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean | 'commercial' | 'devtest' | 'commercial-web' | 'client-web'): Promise<Response> {
+async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean | 'commercial' | 'devtest' | 'commercial-web' | 'client-web', clientDeploymentId?: string): Promise<Response> {
   if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
   if (clientProject) {
@@ -148,7 +150,9 @@ async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fet
       : clientProject === 'commercial' ? isCommercialConfigurationBody(init.body)
       : clientProject === 'commercial-web' || clientProject === 'client-web'
         ? projectWebReadBodies(clientProject === 'commercial-web' ? "commercial" : "client-production").includes(init.body)
-        : CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) || isClientEndpointBody(init.body);
+        : CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) || isClientEndpointBody(init.body) ||
+          !!clientDeploymentId && uuid.test(clientDeploymentId) &&
+            init.body === JSON.stringify({ query: CLIENT_INTERNAL_API, variables: { ...clientInternalVariables, deploymentId: clientDeploymentId } });
     if (!allowed) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
@@ -249,14 +253,17 @@ const CLIENT_PROJECT_CONFIGURATION_BODIES = Object.freeze([
   JSON.stringify({ query: WEB_SETTINGS_QUERY, variables: { serviceId: clientTarget.webServiceId, environmentId: clientTarget.environmentId } }),
   JSON.stringify({ query: CLIENT_INTERNAL_API, variables: clientInternalVariables }),
 ]);
-export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer", release?: ClientIphoneRelease) {
+export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer", release?: ClientIphoneRelease, expected?: WebBaseline) {
   const t = clientTarget, observedAt = new Date().toISOString();
+  const internalVariables = expected ? { ...clientInternalVariables, deploymentId: expected.apiDeploymentId } : clientInternalVariables;
   let report: ReturnType<typeof inspectClientIphoneConfiguration>;
   const failed = (diagnostics: ClientConfigurationDiagnostic[]) => Object.freeze({ ...inspectClientIphoneConfiguration(null, null, observedAt), diagnostics: Object.freeze(diagnostics.map(v => Object.freeze(v))) });
   if (!/^[\x21-\x7e]{1,8192}$/.test(token)) {
     report = failed([{ request: 'CREDENTIAL', field: null, reason: 'CREDENTIAL_UNAVAILABLE', httpStatus: null }]);
   } else {
-    const reader = fetcher === fixedFetch && credentialKind === 'project' ? fixedClientProjectFetch : fetcher;
+    const reader: Fetcher = fetcher === fixedFetch && credentialKind === 'project'
+      ? expected ? (input, init) => fixedApiFetch(input, init, true, expected.apiDeploymentId) : fixedClientProjectFetch
+      : fetcher;
     const get = (query: string, variables: object) => json(reader, API_URL, { method: 'POST', headers: { ...(credentialKind === 'project' ? { 'Project-Access-Token': token } : { authorization: 'Bearer ' + token }), 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
     const reads = await Promise.allSettled([get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }), get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId })]);
     const diagnostics: ClientConfigurationDiagnostic[] = [];
@@ -274,7 +281,7 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
       const proxy = snapshot?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
       if (typeof proxy === 'string' && proxy.length <= 2048 && /^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(proxy)) {
         try {
-          const raw = await get(CLIENT_INTERNAL_API, clientInternalVariables), network = clientPrivateNetwork(raw);
+          const raw = await get(CLIENT_INTERNAL_API, internalVariables), network = clientPrivateNetwork(raw);
           if (network) internalRouteEvidence = { raw, endpoint: await get(CLIENT_INTERNAL_ENDPOINT, { environmentId: t.environmentId, api: t.apiServiceId, privateNetworkId: network.publicId }) };
           const vars = (raw as any)?.data?.apiSnapshot?.variables;
           if (internalRouteEvidence && fetcher === fixedFetch && isExactClientIphoneRelease(release) && vars && typeof vars === 'object' && !Array.isArray(vars) && !Object.hasOwn(vars, 'PORT')) {
@@ -285,7 +292,7 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
               const after = await Promise.all([
                 get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }),
                 get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId }),
-                get(CLIENT_INTERNAL_API, clientInternalVariables),
+                get(CLIENT_INTERNAL_API, internalVariables),
                 get(CLIENT_INTERNAL_ENDPOINT, { environmentId: t.environmentId, api: t.apiServiceId, privateNetworkId: network.publicId }),
               ]);
               internalRouteEvidence.fallback = { release: Object.freeze({ ...release! }), health, after: { snapshot: after[0], settings: after[1], raw: after[2], endpoint: after[3] } };
@@ -294,7 +301,7 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
         } catch { /* Missing/denied evidence blocks the route; no retry or raw error. */ }
       }
     }
-    report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt, internalRouteEvidence);
+    report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt, internalRouteEvidence, expected);
   }
   if (fetcher === fixedFetch) clientConfigurationProofs.add(report);
   return report;
@@ -366,13 +373,13 @@ function devtestProjectReadBodies() {
 /** Collect the exact existing read-only evidence with the environment-bound token.
  * The private adapter cannot send a mutation or a request for another target.
  */
-export async function readDevtestProjectEvidence(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release", checkDeployments = false) {
+export async function readDevtestProjectEvidence(token: string, purpose: "release" | "active" | "history" | "reconciliation" = "release", checkDeployments = false, progressingSha?: string) {
   const fetcher: Fetcher = (input, init) => fixedApiFetch(input, {
     ...init, headers: { "Project-Access-Token": token, "content-type": "application/json" },
   }, "devtest");
   const [active, history, settings, saved] = await Promise.all([
-    purpose !== "history" ? readActiveDeployments(token, "development-test", fetcher) : null,
-    purpose !== "active" ? readWebOnlyHistory(token, "development-test", fetcher) : null,
+    purpose !== "history" ? readActiveDeployments(token, "development-test", fetcher, progressingSha) : null,
+    purpose !== "active" ? readWebOnlyHistory(token, "development-test", fetcher, progressingSha) : null,
     purpose === "release" ? readDevtestWebSettingsInternal(token, fetcher, true, true) : null,
     purpose === "release" || purpose === "reconciliation"
       ? readSavedDevtestConfiguration(token, fetcher, purpose === "reconciliation" || checkDeployments) : null,
@@ -389,16 +396,22 @@ function projectWebReadBodies(targetId: "commercial" | "client-production") {
 }
 
 export async function readProjectWebEvidence(token: string, targetId: "commercial" | "client-production",
-  purpose: "release" | "active" | "history" | "reconciliation") {
+  purpose: "release" | "active" | "history" | "reconciliation", catalogBaseline?: Pick<WebBaseline, "apiSha" | "webSha">,
+  progressingSha?: string) {
   const fetcher: Fetcher = (input, init) => fixedApiFetch(input, {
     ...init, headers: { "Project-Access-Token": token, "content-type": "application/json" },
   }, targetId === "commercial" ? "commercial-web" : "client-web");
-  const [active, history, saved] = await Promise.all([
-    purpose !== "history" ? readActiveDeployments(token, targetId, fetcher) : null,
-    purpose !== "active" ? readWebOnlyHistory(token, targetId, fetcher) : null,
-    purpose === "release" ? targetId === "commercial" ? readCommercialIphoneConfiguration(token, undefined, COMMERCIAL_IPHONE)
-      : readClientIphoneConfiguration(token, undefined, "project", CLIENT_IPHONE) : null,
+  const [active, history] = await Promise.all([
+    purpose !== "history" ? readActiveDeployments(token, targetId, fetcher, progressingSha) : null,
+    purpose !== "active" ? readWebOnlyHistory(token, targetId, fetcher, progressingSha) : null,
   ]);
+  const api = active?.services.api, web = active?.services.web;
+  const expected = catalogBaseline && active?.diagnostics.length === 0 && api?.state === "SUCCESS" && web?.state === "SUCCESS" &&
+    api.sha === catalogBaseline.apiSha && web.sha === catalogBaseline.webSha
+    ? { apiSha: api.sha, webSha: web.sha, apiDeploymentId: api.id, webDeploymentId: web.id } : undefined;
+  const saved = purpose === "release" && (!catalogBaseline || expected) ?
+    targetId === "commercial" ? await readCommercialIphoneConfiguration(token, undefined, expected ? undefined : COMMERCIAL_IPHONE, expected)
+      : await readClientIphoneConfiguration(token, undefined, "project", expected ? undefined : CLIENT_IPHONE, expected) : null;
   return { active, history, saved, settings: null };
 }
 
@@ -514,7 +527,7 @@ export function createPersistentViewerOAuthTransport(fetcher: Fetcher = fixedTok
 }
 
 /** Internal backend operation. Never returns raw provider output or credentials. */
-export async function readActiveDeployments(token: string, instanceId: unknown, fetcher: Fetcher = fetch): Promise<ActiveReport> {
+export async function readActiveDeployments(token: string, instanceId: unknown, fetcher: Fetcher = fetch, progressingSha?: string): Promise<ActiveReport> {
   const startedAt = new Date().toISOString();
   const report: ActiveReport = { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: null, diagnostics: [], services: { api: null, web: null } };
   const add = (code: OAuthDiagnostic) => { if (!report.diagnostics.includes(code)) report.diagnostics.push(code); };
@@ -535,7 +548,7 @@ export async function readActiveDeployments(token: string, instanceId: unknown, 
       if (service.id !== serviceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== serviceId || instance.environmentId !== target.environmentId) { add("IDENTITY_MISMATCH"); continue; }
       if (!Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) { add("INCOMPLETE_RESPONSE"); continue; }
       const dep = instance.activeDeployments[0];
-      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || typeof dep.status !== 'string' || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash) || !(dep.status === "SUCCESS" || role === 'web' && clientWebDeploying(target.id, dep.status, dep.meta.commitHash))) { add("INCOMPLETE_RESPONSE"); continue; }
+      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || typeof dep.status !== 'string' || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash) || !(dep.status === "SUCCESS" || role === 'web' && clientWebDeploying(target.id, dep.status, dep.meta.commitHash, progressingSha))) { add("INCOMPLETE_RESPONSE"); continue; }
       report.services[role] = { id: dep.id, sha: dep.meta.commitHash, state: dep.status };
     } catch (error) { add(error instanceof PermissionDenied ? "PERMISSION_DENIED" : "GRAPHQL_FAILED"); }
   }
@@ -670,7 +683,7 @@ export async function readTrustedDevtestSelectionSettings(token: string): Promis
 }
 
 /** Provider-reported rollback availability, not a tested rollback or recovery approval. */
-export async function readWebOnlyHistory(token: string, targetId: unknown, fetcher: Fetcher = fetch): Promise<WebHistory> {
+export async function readWebOnlyHistory(token: string, targetId: unknown, fetcher: Fetcher = fetch, progressingSha?: string): Promise<WebHistory> {
   const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, recent: [], historyCoverage: "UNKNOWN", authorizedToDeploy: false });
   const target = approvedWebOnlyTarget(targetId);
   if (!target || typeof token !== "string" || !token || token.length > 8192) return unknown();
@@ -682,7 +695,7 @@ export async function readWebOnlyHistory(token: string, targetId: unknown, fetch
     const { service, environment, serviceInstance: instance, deployments } = raw.data;
     if (!object(service) || !object(environment) || !object(instance) || !object(deployments) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1 || !Array.isArray(deployments.edges) || deployments.edges.length < 1 || deployments.edges.length > 50) return unknown();
     const active = instance.activeDeployments[0];
-    if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash) || !(active.status === "SUCCESS" || clientWebDeploying(target.id, active.status, active.meta.commitHash))) return unknown();
+    if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash) || !(active.status === "SUCCESS" || clientWebDeploying(target.id, active.status, active.meta.commitHash, progressingSha))) return unknown();
     const nodes: { id: string; sha: string | null; status: string; createdAt: string; time: number; canRollback: boolean }[] = [];
     for (const edge of deployments.edges) {
       if (!object(edge) || !object(edge.node)) return unknown();
@@ -732,13 +745,13 @@ function isCommercialConfigurationBody(body:string){
   }catch{return false;}
 }
 /** Fixed Commercial reads only; the missing-PORT policy is exact-release scoped. */
-export async function readCommercialIphoneConfiguration(token:string,fetcher:Fetcher=fixedCommercialProjectFetch,release?:CommercialIphoneRelease){
+export async function readCommercialIphoneConfiguration(token:string,fetcher:Fetcher=fixedCommercialProjectFetch,release?:CommercialIphoneRelease,expected?:WebBaseline){
   const t=commercialTarget,observedAt=new Date().toISOString();let report=inspectCommercialIphoneConfiguration(null,null,observedAt);
   try{
     if(!/^[\x21-\x7e]{1,8192}$/.test(token)){report=Object.freeze({...report,reasons:Object.freeze(['CREDENTIAL_UNAVAILABLE'])});commercialConfigurationProofs.add(report);return report;}
     const get=(query:string,variables:object)=>json(fetcher,API_URL,{method:'POST',headers:{'Project-Access-Token':token,'content-type':'application/json'},body:JSON.stringify({query,variables})});
     const sample=async()=>{const [raw,settings]=await Promise.all([get(COMMERCIAL_SNAPSHOT,{projectId:t.projectId,environmentId:t.environmentId,web:t.webServiceId,api:t.apiServiceId,input:{projectId:t.projectId,environmentId:t.environmentId}}),get(WEB_SETTINGS_QUERY,{serviceId:t.webServiceId,environmentId:t.environmentId})]);let internal:{raw:any;endpoint:any}|undefined;
-      const b=commercialBaseline(raw),proxy=(raw as any)?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
+      const b=commercialBaseline(raw,expected),proxy=(raw as any)?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
       if(b&&typeof proxy==='string'&&/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(proxy)){const route=await get(COMMERCIAL_INTERNAL,{environmentId:t.environmentId,api:t.apiServiceId,deploymentId:b.api.id}),network=commercialPrivateNetwork(route);if(network)internal={raw:route,endpoint:await get(COMMERCIAL_ENDPOINT,{environmentId:t.environmentId,api:t.apiServiceId,privateNetworkId:network.publicId})};}
       return {raw,settings,internal};};
     const before=await sample();
@@ -749,7 +762,7 @@ export async function readCommercialIphoneConfiguration(token:string,fetcher:Fet
     if(commercialConfigurationDigest(before)!==commercialConfigurationDigest(after))report=Object.freeze({...report,reasons:Object.freeze(['CONFIGURATION_CHANGED'])});
     else {
       const internal:CommercialInternalRouteEvidence|undefined=before.internal?{...before.internal,...(health?.status==='PASS'?{fallback:{release:Object.freeze({baseline:release!.baseline,candidate:release!.candidate}),health,after}}:{})}:undefined;
-      report=inspectCommercialIphoneConfiguration(before.raw,before.settings,observedAt,internal);
+      report=inspectCommercialIphoneConfiguration(before.raw,before.settings,observedAt,internal,expected);
     }
   }catch{report=Object.freeze({...report,reasons:Object.freeze(['READ_FAILED'])});}
   commercialConfigurationProofs.add(report);return report;

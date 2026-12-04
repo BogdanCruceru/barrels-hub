@@ -41,7 +41,15 @@ export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Re
 });
 export const devtestCssCatalogSelection = "devtest-css-catalog-pilot";
 export const devtestCssCatalogRef = "refs/heads/codex/devtest-css-pilot";
-export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {
+export const passiveCatalogSelection = "web-catalog-passive";
+export function passiveCatalogSource(ref: unknown) {
+  if (typeof ref !== "string") return null;
+  const match = /^refs\/heads\/candidate\/web\/(development-test|commercial|client-production)\/([a-z0-9][a-z0-9-]{0,80})$/.exec(ref);
+  return match ? { targetId: match[1]!, name: match[2]! } : null;
+}
+export function approvedGitHubRef(instanceId: string, selection = "source", catalogRef?: string): string | null {
+  if (selection === passiveCatalogSelection)
+    return catalogRef && passiveCatalogSource(catalogRef)?.targetId === instanceId ? catalogRef : null;
   if (instanceId === "development-test" && selection === devtestCssCatalogSelection) return devtestCssCatalogRef;
   if (instanceId === COMMERCIAL_API_BEGIN.targetId && selection === COMMERCIAL_API_BEGIN.id) return COMMERCIAL_API_BEGIN.ref;
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return null;
@@ -51,12 +59,10 @@ export function approvedGitHubRef(instanceId: string, selection = "source"): str
 }
 
 /** Catalog sources use only reviewed selections, separate from metadata. */
-export function catalogSourceForTarget(targetId: unknown) {
-  const target = approvedWebOnlyTarget(targetId);
-  if (!target) return null;
-  if (target.id === "development-test") return { selection: devtestCssCatalogSelection, ref: devtestCssCatalogRef };
-  const named = namedReleaseCandidates(target.id).find(entry => entry.scope === "WEB_ONLY");
-  return named?.ref ? { selection: named.selection, ref: named.ref } : null;
+export function catalogSourceForTarget(targetId: string, ref: string) {
+  if (targetId === "development-test" && ref === devtestCssCatalogRef)
+    return { selection: devtestCssCatalogSelection, ref };
+  return passiveCatalogSource(ref)?.targetId === targetId ? { selection: passiveCatalogSelection, ref } : null;
 }
 
 /** Named discovery choices are configuration, not proof of publication or release approval. */

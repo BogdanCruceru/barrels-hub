@@ -1,4 +1,4 @@
-import { catalogSourceForTarget } from "./approved-read-only-targets";
+import { catalogSourceForTarget, passiveCatalogSource } from "./approved-read-only-targets";
 import { isTrustedWebOnlyDiff } from "./github-candidate";
 import { isTrustedGitHubCompatibility } from "./github-compatibility-evidence";
 import { catalogLocationFor, catalogTarget, parseCatalog, webManifest, type SyntheticCatalogSources } from "./release-catalog";
@@ -15,10 +15,10 @@ export function createOperationalReleaseCatalog(read: SyntheticCatalogSources["r
   return {
     async list(targetId: string = catalogTarget): Promise<OperationalCatalogOffer[] | null> {
       const current = await snapshot(targetId);
-      const source = catalogSourceForTarget(targetId);
-      if (!current || !source) return null;
+      if (!current) return null;
       return [...current.entries.values()].filter((manifest): manifest is ReleaseManifest =>
-        !!manifest && manifest.targetId === targetId && webManifest(manifest, source.ref) &&
+        !!manifest && manifest.targetId === targetId && !!catalogSourceForTarget(targetId, manifest.ref) &&
+        webManifest(manifest, manifest.ref) &&
         /^github-actions-[1-9][0-9]{0,15}$/.test(manifest.evidenceRefs.compatibility ?? "")).map(manifest =>
         ({ revision: current.revision, digest: releaseDigest(manifest), manifest }));
     },
@@ -43,15 +43,12 @@ export function catalogCssEvidenceIssue(offer: OperationalCatalogOffer, value: u
   if (diff.apiSourceParity !== "MATCH" || diff.apiSourceSha !== manifest.baseline.apiSha) return "CATALOG_API_PARITY_UNVERIFIED";
   if (diff.reviewedBuildInputs !== "MATCH") return "CATALOG_BUILD_INPUTS_UNVERIFIED";
   if (diff.reviewedCiFiles !== 0) return "CATALOG_BUILD_INPUTS_UNVERIFIED";
-  if (manifest.targetId === catalogTarget) {
-    if (diff.passiveCss !== "VERIFIED" || diff.webBehavior?.status !== "BEHAVIOR" ||
-      diff.webBehavior.categories.join() !== "CSS") return "CATALOG_PASSIVE_CSS_UNVERIFIED";
-  } else if (manifest.targetId === "commercial" ? diff.commercialIphone !== true : diff.clientIphone !== true) {
-    return "CATALOG_TARGET_RECOVERY_PROFILE_UNVERIFIED";
-  }
+  if (diff.passiveCss !== "VERIFIED" || diff.webBehavior?.status !== "BEHAVIOR" ||
+    diff.webBehavior.categories.join() !== "CSS") return "CATALOG_PASSIVE_CSS_UNVERIFIED";
   const proof = diff.compatibility;
   if (!isTrustedGitHubCompatibility(proof) || proof.status !== "VERIFIED") return "CATALOG_CI_EVIDENCE_UNVERIFIED";
   if (proof.candidateRef !== manifest.ref || proof.candidateSha !== manifest.candidate.webSha || proof.apiSha !== manifest.baseline.apiSha ||
+    (passiveCatalogSource(manifest.ref) && proof.webBaselineSha !== manifest.baseline.webSha) ||
     !proof.coverage.includes("CSS_ONLY") || manifest.evidenceRefs.compatibility !== "github-actions-" + proof.runId)
     return "CATALOG_CI_EVIDENCE_MISMATCH";
   return null;

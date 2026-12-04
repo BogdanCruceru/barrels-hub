@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { request } from "node:https";
-import { APPROVED_GITHUB_SOURCE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, devtestCssCatalogRef } from "./approved-read-only-targets";
+import { APPROVED_GITHUB_SOURCE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, passiveCatalogSelection, passiveCatalogSource, devtestCssCatalogRef } from "./approved-read-only-targets";
 import { COMMERCIAL_IPHONE, matchesCommercialIphoneDiff } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
-import { classifyDevtestWebBehavior, isDevtestCatalogAccentDelta, isPassiveCandidateCss } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, isDevtestCatalogAccentDelta, isPassiveCandidateCss, isPassiveCssValueDelta } from "./devtest-web-behavior";
 import { collectGitHubCompatibility } from "./github-compatibility-evidence";
 import { evidenceArchivePath, legacyDevtestCandidateRef, readVerifierPolicy } from './github-verifier-policy';
 import { matchesClientIphoneDiff } from './client-iphone-policy';
@@ -225,14 +225,16 @@ export async function withLocalGitHubReader<T>(read: (get: (path: string, limit?
   return read((path, limit) => readGitHubApiJson(path, token, limit));
 }
 /** Exports a local receipt only through the same authenticated CI reader used by Desktop. */
-export async function exportDevtestCompatibilityReceipt(candidate: string, apiSha: string, runId: number, profile: string) {
-  if (profile !== 'css' && profile !== 'legacy') throw Error('EVIDENCE_SOURCE_UNAPPROVED');
-  const ref = profile === 'css' ? devtestCssCatalogRef : legacyDevtestCandidateRef;
+export async function exportDevtestCompatibilityReceipt(candidate: string, apiSha: string, runId: number, profile: string,
+  sourceRef?: string, webBaselineSha?: string) {
+  const ref = profile === 'css' ? devtestCssCatalogRef : profile === 'legacy' ? legacyDevtestCandidateRef
+    : profile === 'catalog' && sourceRef && passiveCatalogSource(sourceRef) && sha(webBaselineSha) ? sourceRef : null;
+  if (!ref || (profile !== 'catalog' && (sourceRef !== undefined || webBaselineSha !== undefined))) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
   const path = evidenceArchivePath(candidate, ref);
   if (!sha(apiSha) || !Number.isSafeInteger(runId) || runId < 1) throw Error('EVIDENCE_SOURCE_UNAPPROVED');
   let receipt: unknown;
   const evidence = await collectGitHubCompatibility(candidate, apiSha, await credential(), () => true, ref,
-    { runId, save: value => { receipt = value; } });
+    { runId, save: value => { receipt = value; } }, webBaselineSha);
   if (evidence.status !== 'VERIFIED' || !receipt) throw Error(evidence.reason);
   return { path, receipt };
 }
@@ -244,10 +246,10 @@ async function apiRequestForSource(apiSha: string, candidate: string, token: str
 }
 
 /** The only verified path uses the fixed credential helper and TLS transport above. */
-export async function readVerifiedGitHubCandidate(instanceId: string = "development-test", selection: string = "source", operation = false): Promise<Evidence> {
+export async function readVerifiedGitHubCandidate(instanceId: string = "development-test", selection: string = "source", operation = false, catalogRef?: string): Promise<Evidence> {
   operation = operation && !!approvedWebOnlyTarget(instanceId);
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return unknown(instanceId, null);
-  const ref = approvedGitHubRef(instanceId, selection);
+  const ref = approvedGitHubRef(instanceId, selection, operation ? catalogRef : undefined);
   if (!ref) return unknown(instanceId, null, "CONFIGURATION_REQUIRED");
   // Paths derive only from the fixed registry, never from browser input.
   const refPath = `${REPO_PATH}/git/ref/${ref.slice("refs/".length)}`;
@@ -280,17 +282,19 @@ export async function readVerifiedGitHubCandidate(instanceId: string = "developm
 }
 
 /** Fixed target, current Railway Web SHA and allowlisted ref; never accepts JSON as proof. */
-async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number | undefined, validSession: () => boolean, commercialPreparation=false) {
+async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number | undefined, validSession: () => boolean, commercialPreparation=false, catalogRef?: string) {
   const target = commercialPreparation && targetId==='commercial' ? APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='commercial') : approvedWebOnlyTarget(targetId), gh = candidateProof as Evidence | undefined, rail = railwayProof as Record<string, any> | undefined;
   if (!target) return { status: "UNKNOWN" as const, authorizedToDeploy: false as const };
-  const ref = approvedGitHubRef(target.id, selection);
+  const ref = approvedGitHubRef(target.id, selection, catalogRef);
   const operation = rail?.source === "RAILWAY_PROJECT_TOKEN";
+  const passiveCatalog = selection === passiveCatalogSelection;
+  if (passiveCatalog && !operation) return { status: "UNKNOWN" as const, authorizedToDeploy: false as const };
   const now = Date.now(), fresh = (start: unknown, end: unknown) => typeof start === "string" && Number.isFinite(Date.parse(start)) && Date.parse(start) <= now &&
     (operation || typeof end === "string" && Number.isFinite(Date.parse(end)) && Date.parse(end) > now && Date.parse(end) - Date.parse(start) <= 30000 && Date.parse(end) <= (sessionExpiresAt ?? 0));
   const unknown = () => ({ status: "UNKNOWN" as const, authorizedToDeploy: false as const });
   if (!ref || !operation && (!Number.isSafeInteger(sessionExpiresAt) || (sessionExpiresAt ?? 0) <= now) || !validSession() || !gh || !isTrustedGithubCandidate(gh) || gh.instanceId !== target.id || gh.repository !== REPO || gh.ref !== ref || gh.status !== "VERIFIED_SOURCE" || !sha(gh.sha) || gh.authorizedToDeploy !== false || gh.approvedForRelease !== false || !fresh(gh.observedAt, gh.expiresAt) || !rail || !isTrustedBrowserObservation(rail, target.id) || rail.instanceId !== target.id || rail.projectId !== target.projectId || rail.environmentId !== target.environmentId || rail.source !== (operation ? "RAILWAY_PROJECT_TOKEN" : "RAILWAY_OAUTH") || rail.provenance !== "VERIFIED" || rail.authorizedToDeploy !== false || rail.services?.web?.serviceId !== target.webServiceId || rail.services?.web?.state !== "SUCCESS" || !sha(rail.services?.web?.sha) || !fresh(rail.observedAt, rail.expiresAt)) return unknown();
   const base = rail.services.web.sha as string, candidate = gh.sha, started = now;
-  if(commercialPreparation && (candidate!==COMMERCIAL_IPHONE.candidate || base!==COMMERCIAL_IPHONE.baseline || rail.services?.api?.serviceId!==target.apiServiceId || rail.services.api.state!=='SUCCESS' || !uuid(rail.services.api.id) || rail.services.api.sha!==COMMERCIAL_IPHONE.baseline))return unknown();
+  if(commercialPreparation && !passiveCatalog && (candidate!==COMMERCIAL_IPHONE.candidate || base!==COMMERCIAL_IPHONE.baseline || rail.services?.api?.serviceId!==target.apiServiceId || rail.services.api.state!=='SUCCESS' || !uuid(rail.services.api.id) || rail.services.api.sha!==COMMERCIAL_IPHONE.baseline))return unknown();
   if (base === candidate) return unknown();
   const expires = () => Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt ?? 0, started + 30000);
   const valid = () => validSession() && (operation || Date.now() < expires());
@@ -298,10 +302,11 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
   try {
     token = await credential();
     const repository = await api(REPO_PATH, token), path = `${REPO_PATH}/git/ref/${ref.slice("refs/".length)}`;
-    const compareLimit = target.id === "development-test" ? 2 * 1024 * 1024 : 131072;
+    const paged = target.id === "development-test" || passiveCatalog;
+    const compareLimit = paged ? 2 * 1024 * 1024 : 131072;
     const before = await api(path, token), first = await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100`, token, compareLimit);
     let compare: unknown = first;
-    if (target.id === "development-test") {
+    if (paged) {
       if (!obj(first) || !Number.isSafeInteger(first.total_commits) || (first.total_commits as number) < 1 || (first.total_commits as number) > MAX_DEVTEST_COMPARE_COMMITS || !Array.isArray(first.files) || first.files.length >= 300) return unknown();
       const pages: unknown[] = [first];
       for (let page = 2; page <= Math.ceil((first.total_commits as number) / COMPARE_PAGE_SIZE); page++) {
@@ -314,7 +319,7 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
     // approved CI inputs. API, contracts, manifests and arbitrary tools stay blocked.
     let reviewedCiFiles = 0;
     let legacyCiPolicy: Awaited<ReturnType<typeof readVerifierPolicy>> = null;
-    if (target.id === 'development-test' && obj(compare) && Array.isArray(compare.files) && assessDevtestWebDiff(compare, base, candidate) === 'BLOCKED') {
+    if (!passiveCatalog && target.id === 'development-test' && obj(compare) && Array.isArray(compare.files) && assessDevtestWebDiff(compare, base, candidate) === 'BLOCKED') {
       const ci = compare.files.filter((f: any) => obj(f) && (f.filename === '.github/workflows/devtest-web-compatibility.yml' || typeof f.filename === 'string' && f.filename.startsWith('tools/devtest-web-evidence/')));
       if (ci.length && ref !== devtestCssCatalogRef) {
         legacyCiPolicy = await readVerifierPolicy((path, limit) => api(path, token!, limit));
@@ -329,7 +334,7 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
         if (checked.every(Boolean)) { reviewedCiFiles = ci.length; const excluded = new Set(ci); compare = { ...compare, files: compare.files.filter(f => !excluded.has(f)) }; }
       }
     }
-    const status = assessDevtestWebDiff(compare, base, candidate, target.id === "development-test" ? MAX_DEVTEST_COMPARE_COMMITS : COMPARE_PAGE_SIZE);
+    const status = assessDevtestWebDiff(compare, base, candidate, paged ? MAX_DEVTEST_COMPARE_COMMITS : COMPARE_PAGE_SIZE);
     if (status === "UNKNOWN") return unknown();
     const apiService = rail.services?.api, apiBound = (target.id === "development-test" || operation) && status === "WEB_FILES_ONLY" && apiService?.serviceId === target.apiServiceId && apiService?.state === "SUCCESS" && uuid(apiService?.id) && sha(apiService?.sha);
     const apiSource = async (): Promise<"MATCH" | "DIFFERENT" | "UNKNOWN"> => {
@@ -339,19 +344,29 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
     };
     const clientIphone = target.id === "client-production" && matchesClientIphoneDiff(compare, base, candidate);
     const commercialIphone = commercialPreparation && matchesCommercialIphoneDiff(compare, base, candidate);
-    // Exact production profiles already prove the complete diff preserves build inputs.
-    const buildInputs = target.id === "development-test" && status === "WEB_FILES_ONLY"
+    // A complete passive-only diff preserves the current build inputs.
+    const webBehavior = paged && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null;
+    const buildInputs = passiveCatalog
+      ? Promise.resolve(webBehavior?.status === "BEHAVIOR" && webBehavior.categories.join() === "CSS" ? "MATCH" as const : "UNKNOWN" as const)
+      : target.id === "development-test" && status === "WEB_FILES_ONLY"
       ? readDevtestBuildTrees(candidate, token, valid)
       : Promise.resolve((clientIphone || commercialIphone) ? "MATCH" as const : "UNKNOWN" as const);
     const [reviewedBuildInputs, apiSourceParity, staticIcons] = await Promise.all([buildInputs, apiSource(),
-      target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestStaticIcons(compare, candidate, token, valid) : Promise.resolve(unknownStatic)]);
-    const webBehavior = target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null;
+      !passiveCatalog && target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestStaticIcons(compare, candidate, token, valid) : Promise.resolve(unknownStatic)]);
     let passiveCss: 'VERIFIED' | 'UNKNOWN' = 'UNKNOWN';
     if (webBehavior?.status === 'BEHAVIOR' && webBehavior.categories.includes('CSS') && obj(compare) && Array.isArray(compare.files)) {
       const cssFiles = compare.files.filter((f: any) => f.filename.endsWith('.css'));
       const css = await Promise.all(cssFiles.map(async (f: any) => {
         if (!sha(f.sha) || !valid()) return false;
         const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
+        if (passiveCatalog) {
+          if (f.status !== "modified" || f.previous_filename ||
+              !/^apps\/web\/src\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.css$/.test(f.filename)) return false;
+          const next = verifiedCssBlob(blob, f.sha);
+          const prior = await api(`${REPO_PATH}/contents/${f.filename}?ref=${base}`, token!, 512000);
+          const previous = prior?.type === "file" && prior.path === f.filename ? verifiedCssBlob(prior, prior.sha) : null;
+          return valid() && previous !== null && next !== null && isPassiveCssValueDelta(previous, next);
+        }
         if (blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 &&
           isPassiveCandidateCss(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')))) return true;
         if (ref !== devtestCssCatalogRef || status !== "WEB_FILES_ONLY" || webBehavior.categories.join() !== "CSS" ||
@@ -368,8 +383,10 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
       if (css.length && css.every(Boolean)) passiveCss = 'VERIFIED';
     }
     const compatibility = apiBound && (webBehavior?.status === "BEHAVIOR" || operation && target.id !== "development-test") &&
+      (!passiveCatalog || passiveCss === "VERIFIED") &&
       apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH"
-      ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, target.id !== "development-test" || ref === devtestCssCatalogRef ? ref : undefined) : null;
+      ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid, passiveCatalog || target.id !== "development-test" || ref === devtestCssCatalogRef ? ref : undefined,
+        undefined, passiveCatalog ? base : undefined) : null;
     const after = await api(path, token);
     if (!valid() || Date.now() < started || assessGitHubResponses(repository, before, after, ref) !== candidate ||
         (legacyCiPolicy && !await legacyCiPolicy.isCurrent())) return unknown();
@@ -379,8 +396,8 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
 }
 
 /** Compatibility wrapper for the existing DevTest dashboard. */
-export function readVerifiedWebOnlyDiff(targetId: unknown,candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number | undefined,validSession:()=>boolean){
-  return collectVerifiedWebOnlyDiff(targetId,candidateProof,railwayProof,selection,sessionExpiresAt,validSession,targetId==='commercial');
+export function readVerifiedWebOnlyDiff(targetId: unknown,candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number | undefined,validSession:()=>boolean,catalogRef?:string){
+  return collectVerifiedWebOnlyDiff(targetId,candidateProof,railwayProof,selection,sessionExpiresAt,validSession,targetId==='commercial',catalogRef);
 }
 /** Exact Commercial inventory proof; separate release and recovery gates remain mandatory. */
 export function readVerifiedCommercialIphoneDiff(candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number,validSession:()=>boolean){
