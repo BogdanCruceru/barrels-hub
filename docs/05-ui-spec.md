@@ -1,5 +1,20 @@
 # Specificația ecranelor
 
+## UX v24 — navigare și intervenție suplimentară, candidat local din 6 decembrie 2026
+
+**Stare locală.** Candidatul Web pornește din Development/Test Web `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, verificat împreună cu API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` și schema LEGACY v23. Handoverul local din 4 decembrie la revizia `49b1f0a` păstrează dovada tipului LEGACY și a registrului migrărilor. Compatibilitatea candidatului se bazează pe aceleași endpointuri și contracte.
+
+- **Înapoi** apare lângă titlu pe rutele autentificate, inclusiv în conversații. Taskul revine la lista, Inboxul sau Workloadul din care a fost deschis. Cererile își păstrează contextul listei, iar Informările păstrează lista activă sau arhivată și pagina acesteia. Aplicația păstrează filtrele, sortarea și poziția listelor la revenirea din detalii. Accesul direct, reîncărcarea și notificările folosesc destinații interne deterministe. Subsecțiunile administrative folosesc părintele existent. Acasă și autentificarea au propriile antete.
+- Bara principală folosește aceleași iconițe și aceeași structură în pagini și conversații. Destinațiile rămân cele disponibile rolului. Secțiunea activă și contoarele au spațiu propriu, inclusiv pe lățimi mici. Antetul navighează la **Acasă** prin router, cu denumire accesibilă și indicator de focus în ambele profiluri de brand.
+- **Intervenție suplimentară** deschide același formular C2 în Inbox și în detaliul Taskului. Capabilitatea serverului condiționează afișarea. Restrângerea păstrează datele pentru Taskul curent. **Renunță** cere confirmare când există date introduse. Termenul folosește pickerul comun. Confirmarea folosește aceeași tranzacție, validare și cheie de idempotency.
+- Garda comună folosește semnalele existente de draft, încărcare și operațiuni PWA. Un rezultat C2 incert rămâne vizibil și când o reîmprospătare a datelor înlocuiește panoul. În aceeași sesiune deschisă, reîncercarea explicită folosește cererea inițială și aceeași cheie. Verdictul și datele persistente vin de la backend. Sesiunea și datele introduse în formular rămân în custodia browserului folosit pentru lucru.
+
+**Verificare locală.** 589 de teste Web focalizate au trecut, inclusiv verificările de navigare, antet, C2, PWA, atașamente și fonturi iPhone. Cele 68 de teste API C2 existente au trecut pe PGlite temporar. Fluxurile de intervenție au avut cazuri independente în Inbox și Task Detail. Capturile cu date sintetice și verificările Chromium și WebKit au acoperit 320, 360 și 390 CSS px și desktop, cu Staff, manager și ambele profiluri.
+
+**Limită de acceptare PWA.** În Chromium local, workerul nou a așteptat pe durata ciornei. Coordonatorul a activat workerul după eliberarea gărzii. Atât baseline-ul, cât și candidatul au păstrat buildul anterior în tabul deschis în fereastra observată. Acceptarea fizică Android și iPhone și predarea automată în tabul deschis rămân de verificat.
+
+Rollbackul candidatului local înseamnă revenirea la commitul Web de bază. O eventuală revenire găzduită ar folosi Web `b2c6db1`, cu aprobare separată. Candidatul schimbă componente TypeScript și selectori CSS. Calificarea pentru distribuție este separată de verificarea locală.
+
 ## Fotografii în conversație · Slice C local
 
 Participanții pot alege una sau mai multe fotografii sau pot folosi camera. În conversația normală textul este opțional. Corectarea oficială cere motiv textual. Arhiva afișează numărul imaginilor distincte accesibile și folosește același viewer ca mesajul. [Drafturi, miniaturi și compatibilitate](TASK-CONVERSATION-PHOTOS-V22.md).

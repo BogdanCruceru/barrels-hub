@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { allowedPushNotificationTarget } from "./push-payload";
 import { pwaOperations } from "./pwa-update-safety";
+import { managedNavigationBlocker, NavigationLeaveGuard } from "./NavigationLeaveGuard";
 
 const notificationClick = "barrels:notification-click";
 const managed = "[data-navigation-draft], [data-pwa-draft]";
@@ -13,36 +14,28 @@ export function openForegroundNotification(url: string) {
 
 // SPA navigation unmounts only the current route. Other windows keep their editors,
 // durable recovery receipts, and their independent vote on a full PWA update.
-export function managedNavigationBlocker() {
-  if (pwaOperations.held) return "Actualizarea aplicației este în curs.";
-  if (pwaOperations.activeWrites) return "Se finalizează o operațiune în această fereastră.";
-  if (pwaOperations.uncertainWrite) return "Verifică rezultatul operațiunii neconfirmate.";
-  if (document.querySelector('[data-navigation-draft="true"], [data-pwa-draft="true"]:not([data-navigation-draft])'))
-    return draftMessage;
-  return null;
-}
-
-function navigationBlocker(edited: WeakSet<Element>) {
+function navigationBlocker(edited: WeakSet<Element>, explicitNavigation = false) {
   const reason = managedNavigationBlocker();
   if (reason) return reason;
   // Preserve drafts in older editors, including restored text and files selected
   // before the notification listener mounted. An empty control is safe to leave.
   const controls = document.querySelectorAll('input:not([type="hidden"]), textarea, select, .attachment-upload-item, [contenteditable="true"], .ant-select-selection-item, .ant-select-content-value');
   for (const control of controls) {
-    if (control.closest(managed) || control.closest(".report-filters") || control.matches('[type="search"]')) continue;
-    const hasDraft = edited.has(control) || control.matches(".attachment-upload-item, .ant-select-selection-item, .ant-select-content-value") ||
+    if (control.closest(managed) || control.closest(".report-filters, .task-filters, .attention-filters, .inbox-filters") || control.matches('[type="search"]')) continue;
+    const hasDraft = edited.has(control) || control.matches(".attachment-upload-item") ||
+      (!explicitNavigation && control.matches(".ant-select-selection-item, .ant-select-content-value")) ||
       (control instanceof HTMLTextAreaElement && !!control.value) ||
       (control instanceof HTMLInputElement && (
         control.type === "file" ? !!control.files?.length :
         ["checkbox", "radio"].includes(control.type) ? control.checked !== control.defaultChecked :
-        !["button", "submit", "reset", "search", "range", "color"].includes(control.type) && !!control.value)) ||
+        !explicitNavigation && !["button", "submit", "reset", "search", "range", "color"].includes(control.type) && !!control.value)) ||
       (control.matches('[contenteditable="true"]') && !!control.textContent);
-    if (hasDraft) return draftMessage;
+    if (hasDraft) return { message: draftMessage };
   }
   return null;
 }
 
-export function PushNavigation() {
+export function PushNavigation({ protectAppRoutes = false }: { protectAppRoutes?: boolean } = {}) {
   const navigate = useNavigate(),
     [pending, setPending] = useState<{ target: string; reason: string } | null>(null);
   const intent = useRef<string | null>(null);
@@ -75,6 +68,7 @@ export function PushNavigation() {
       document.removeEventListener("change", mark, true);
     };
   }, []);
+  const appBlockReason = useCallback(() => navigationBlocker(edited.current, true), []);
   const location = useLocation();
   const currentRoute = location.pathname + location.search + location.hash;
   const open = useCallback(
@@ -82,12 +76,12 @@ export function PushNavigation() {
       const reason = target !== currentRoute && navigationBlocker(edited.current);
       if (reason) {
         intent.current = target;
-        setPending(old => old?.target === target && old.reason === reason ? old : { target, reason });
+        setPending(old => old?.target === target && old.reason === reason.message ? old : { target, reason: reason.message });
         return;
       }
       intent.current = null;
       setPending(null);
-      if (target !== currentRoute) navigate(target);
+      if (target !== currentRoute) navigate(target, { state: { notificationNavigation: true } });
     },
     [currentRoute, navigate],
   );
@@ -110,7 +104,7 @@ export function PushNavigation() {
     // a click is pending, including saves that remove the entire composer.
     const observer = new MutationObserver(retry);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ["data-pwa-draft", "data-navigation-draft", "value", "contenteditable"] });
+      attributeFilter: ["data-pwa-draft", "data-navigation-draft", "data-navigation-pending", "data-navigation-uncertain", "value", "contenteditable"] });
     pwaOperations.navigationChanges.addEventListener("change", retry);
     document.addEventListener("input", retry);
     document.addEventListener("click", followLink, true);
@@ -148,8 +142,7 @@ export function PushNavigation() {
     sw.addEventListener("message", receive);
     return () => sw.removeEventListener("message", receive);
   }, [open]);
-  if (!pending) return null;
-  const notice = (
+  const notice = pending && (
     <aside ref={noticeElement} role="status" className="notification-navigation-notice">
       <p>{pending.reason}</p>
       <div className="action-row">
@@ -163,5 +156,8 @@ export function PushNavigation() {
     </aside>
   );
   const slot = document.getElementById("notification-navigation-status");
-  return slot ? createPortal(notice, slot) : notice;
+  return <>
+    {protectAppRoutes && <NavigationLeaveGuard getReason={appBlockReason} />}
+    {notice && (slot ? createPortal(notice, slot) : notice)}
+  </>;
 }

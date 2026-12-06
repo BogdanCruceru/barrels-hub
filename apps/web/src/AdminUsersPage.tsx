@@ -6,6 +6,7 @@ import {
   adminUpdateUserSchema,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { BackButton } from "./app-navigation";
 import { Link } from "react-router-dom";
 import {
   ApiError,
@@ -562,7 +563,7 @@ export function AdminUsersPage(): React.JSX.Element {
       <div className="admin-heading">
         <div>
           <p className="eyebrow">ADMINISTRARE · CORE</p>
-          <h1>Utilizatori și acces</h1>
+          <div className="page-title"><BackButton /><h1>Utilizatori și acces</h1></div>
           <p className="muted">
             {users.filter((user) => user.active).length} conturi active din {users.length}
           </p>

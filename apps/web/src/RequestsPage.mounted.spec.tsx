@@ -8,7 +8,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement, type ChangeEvent } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
@@ -26,6 +26,7 @@ import {
   flushReact,
   type MountedReact,
   mountReact,
+  runInAct,
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
@@ -998,26 +999,21 @@ describe("RequestsPage mounted attachment integration", () => {
       title: "Existing read task notification",
     };
     apiMocks.listInbox.mockResolvedValue([]);
-    apiMocks.listManagerNotifications.mockResolvedValue([
-      operationalNotification,
-      secondUnread,
-      existingRead,
-    ]);
-    apiMocks.markManagerNotificationRead.mockImplementation(
-      async (_token: string, notificationId: string) => ({
-        ...[operationalNotification, secondUnread].find((item) => item.id === notificationId)!,
-        read: true,
-        readAt: "2026-08-23T03:00:00.000Z",
-      }),
-    );
+    let notifications = [operationalNotification, secondUnread, existingRead];
+    apiMocks.listManagerNotifications.mockImplementation(async () => notifications);
+    apiMocks.markManagerNotificationRead.mockImplementation(async (_token: string, notificationId: string) => {
+      const updated = { ...notifications.find(item => item.id === notificationId)!, read: true, readAt: "2026-08-23T03:00:00.000Z" };
+      notifications = notifications.map(item => item.id === notificationId ? updated : item);
+      return updated;
+    });
 
-    const mounted = await mountReact(
-      createElement(
-        MemoryRouter,
-        { initialEntries: ["/inbox"] },
-        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
-      ),
-    );
+    const router = createMemoryRouter([{
+      path: "*",
+      element: createElement(AuthProvider, null, createElement(Routes, null,
+        createElement(Route, { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) }),
+        createElement(Route, { path: "/tasks", element: createElement("div", null, "Task detail") }))),
+    }], { initialEntries: ["/inbox"] });
+    const mounted = await mountReact(createElement(RouterProvider, { router }));
     mountedRoots.push(mounted);
     await flushReact();
 
@@ -1032,6 +1028,8 @@ describe("RequestsPage mounted attachment integration", () => {
       throw new Error("First open task button is missing.");
     }
     await dispatchClick(firstOpenButton);
+    expect(router.state.location.pathname).toBe("/tasks");
+    await runInAct(() => router.navigate(-1));
     await flushReact();
     expect(inboxItemTitles(mounted.container)).toEqual([
       secondUnread.title,
@@ -1046,6 +1044,8 @@ describe("RequestsPage mounted attachment integration", () => {
       throw new Error("Second open task button is missing.");
     }
     await dispatchClick(secondOpenButton);
+    expect(router.state.location.pathname).toBe("/tasks");
+    await runInAct(() => router.navigate(-1));
     await flushReact();
 
     expect(inboxItemTitles(mounted.container)).toEqual([]);

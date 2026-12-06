@@ -11,6 +11,8 @@ import type {
   TaskStatus,
 } from "@barrels/contracts";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { BackButton } from "./app-navigation";
 import {
   ApiError,
   exportTaskReport,
@@ -275,7 +277,15 @@ function ReportMobileCards({ rows }: { rows: TaskReportRowDto[] }): React.JSX.El
 }
 
 export function AdminReportsPage(): React.JSX.Element {
-  const [tab, setTab] = useState<"tasks" | "requests">("tasks");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "requests" ? "requests" : "tasks";
+  function setTab(next: "tasks" | "requests") {
+    if (next === tab) return;
+    const search = new URLSearchParams(params);
+    if (next === "requests") search.set("tab", next);
+    else search.delete("tab");
+    setParams(search, { replace: next === "tasks" });
+  }
   const switcher = (
     <div className="report-tabs" role="tablist" aria-label="Tip raport">
       <button
@@ -499,7 +509,7 @@ function TaskReportsContent({ headerActions }: { headerActions: ReactNode }): Re
       <div className="admin-heading report-page-heading">
         <div>
           <p className="eyebrow">ADMINISTRARE · RAPORT TASKURI</p>
-          <h1>Rapoarte</h1>
+          <div className="page-title"><BackButton /><h1>Rapoarte</h1></div>
           <p className="muted">
             Filtrează activitatea operațională și exportă rezultatele în Excel.
           </p>

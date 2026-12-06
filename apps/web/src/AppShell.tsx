@@ -8,13 +8,15 @@ import type {
   AttentionOverviewDto,
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview,
   subscribeReleaseCompatibility, supportsCommunications,
 } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
+import { AppBackNavigation, appNavigationState } from "./app-navigation";
+import { FollowUpFeedback } from "./FollowUpFeedback";
 import type { ShellCounters } from "./attention-overview";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
@@ -25,6 +27,20 @@ export function AppShell(): React.JSX.Element {
   const location = useLocation();
   const chatDetail = /^\/communications\/(?!new\/?$)[^/]+\/?$/.test(location.pathname);
   const shell = useRef<HTMLDivElement>(null);
+  const bottomNav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = bottomNav.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const resize = () => root.style.setProperty("--mobile-nav-height", Math.ceil(nav.getBoundingClientRect().height) + "px");
+    const observer = new ResizeObserver(resize);
+    observer.observe(nav, { box: "border-box" });
+    resize();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--mobile-nav-height");
+    };
+  }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
     const element = shell.current?.parentElement;
@@ -62,6 +78,9 @@ export function AppShell(): React.JSX.Element {
   });
   const showInbox = location.pathname.replace(/\/$/, "") === "/inbox";
   const route = location.pathname + location.search;
+  const navigationState = appNavigationState(location);
+  const path = location.pathname.replace(/\/$/, "") || "/";
+  const section = path.startsWith("/communications") ? "/inbox" : path === "/suggestions" ? "/" : path;
   const counterContext = JSON.stringify([
     window.location.origin, showInbox, auth.token,
     auth.principal?.userId,
@@ -284,10 +303,13 @@ export function AppShell(): React.JSX.Element {
     }
   };
 
-  return (
+  const layout = (
     <div ref={shell} className={chatDetail ? "app-shell chat-detail" : "app-shell"}>
       <header className="topbar">
-        <div className="topbar-brand">
+        <Link aria-label="Acasă" className="topbar-brand" to="/" state={navigationState}
+          onClick={event => {
+            if (path === "/" && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) event.preventDefault();
+          }}>
           {(brand.logo.compact || chatDetail) && (
             <img className={brand.logo.compact ? "topbar-logo" : "topbar-logo chat-mobile-logo"}
               src={brand.logo.src} alt={brand.logo.alt} />
@@ -296,19 +318,19 @@ export function AppShell(): React.JSX.Element {
             <p className="eyebrow">{brand.headerLabel}</p>
             <strong>{auth.principal?.displayName}</strong>
           </div>
-        </div>
+        </Link>
         <div className="topbar-actions">
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <>
               <div className="desktop-admin-actions">
                 <nav aria-label="Administrare" className="admin-navigation">
-                  <NavLink className="ghost admin-link" to="/admin/users">
+                  <NavLink className="ghost admin-link" state={navigationState} to="/admin/users">
                     Utilizatori
                   </NavLink>
-                  <NavLink className="ghost admin-link" to="/admin/organization">
+                  <NavLink className="ghost admin-link" state={navigationState} to="/admin/organization">
                     Organizare
                   </NavLink>
-                  <NavLink className="ghost admin-link" to="/admin/reports">
+                  <NavLink className="ghost admin-link" state={navigationState} to="/admin/reports">
                     Rapoarte
                   </NavLink>
                 </nav>
@@ -339,6 +361,7 @@ export function AppShell(): React.JSX.Element {
                       className="mobile-admin-menu-link"
                       onClick={() => setAdminMenuOpen(false)}
                       role="menuitem"
+                      state={navigationState}
                       to="/admin/users"
                     >
                       Utilizatori
@@ -347,6 +370,7 @@ export function AppShell(): React.JSX.Element {
                       className="mobile-admin-menu-link"
                       onClick={() => setAdminMenuOpen(false)}
                       role="menuitem"
+                      state={navigationState}
                       to="/admin/organization"
                     >
                       Organizare
@@ -355,6 +379,7 @@ export function AppShell(): React.JSX.Element {
                       className="mobile-admin-menu-link"
                       onClick={() => setAdminMenuOpen(false)}
                       role="menuitem"
+                      state={navigationState}
                       to="/admin/reports"
                     >
                       Rapoarte
@@ -390,13 +415,12 @@ export function AppShell(): React.JSX.Element {
         <CommunicationAlerts key={auth.principal.userId} signal={result?.communicationSignal}
           checkedAt={result?.communicationCheckedAt} />
       )}
-      <nav className="bottom-nav" aria-label="Navigație principală">
-        <NavLink to="/">{chatDetail && <ChatIcon name="home" />}Acasă</NavLink>
-        <NavLink to="/new">{chatDetail && <ChatIcon name="new" />}Creează</NavLink>
-        <NavLink to="/requests">{chatDetail && <ChatIcon name="requests" />}Cereri</NavLink>
-        <NavLink to="/tasks">
-          {chatDetail && <ChatIcon name="tasks" />}
-          Taskuri
+      <nav className="bottom-nav" aria-label="Navigație principală" ref={bottomNav}>
+        <BottomNavLink to="/" icon="home" active={section === "/"} state={navigationState}>Acasă</BottomNavLink>
+        <BottomNavLink to="/new" icon="new" active={section === "/new"} state={navigationState}>Creează</BottomNavLink>
+        <BottomNavLink to="/requests" icon="requests" active={section === "/requests"} state={navigationState}>Cereri</BottomNavLink>
+        <BottomNavLink to="/tasks" icon="tasks" active={section === "/tasks"} state={navigationState}>
+          <span>Taskuri</span>
           {currentCounters && taskSummary?.active ? (
             <span
               className={`task-badge ${taskSummary.overdue ? "overdue" : ""}`}
@@ -409,9 +433,9 @@ export function AppShell(): React.JSX.Element {
               {taskSummary.active}
             </span>
           ) : null}
-        </NavLink>
-        <NavLink to="/inbox" className={({ isActive }) => [isActive && "active", result?.communicationUnread && "has-communication-badge"].filter(Boolean).join(" ")}>
-          {chatDetail && <ChatIcon name="inbox" />}Inbox
+        </BottomNavLink>
+        <BottomNavLink to="/inbox" icon="inbox" active={section === "/inbox"} state={navigationState}>
+          <span>Inbox</span>
           <span className="inbox-tab-signals">
             {inboxSignalCount ? (
               <span className="notification-badge" title="Taskuri sau cereri de urmărit"
@@ -424,11 +448,12 @@ export function AppShell(): React.JSX.Element {
               </span>
             )}
           </span>
-        </NavLink>
-        {manager ? <NavLink to="/workload">{chatDetail && <ChatIcon name="workload" />}Workload</NavLink> : null}
+        </BottomNavLink>
+        {manager ? <BottomNavLink to="/workload" icon="workload" active={section === "/workload"} state={navigationState}>Workload</BottomNavLink> : null}
       </nav>
       <main className="content">
         <div id="notification-navigation-status" />
+        {auth.principal && auth.token && <FollowUpFeedback userId={auth.principal.userId} token={auth.token} />}
         {currentCounters && counterErrors.length > 0 ? (
           <p className="muted" role="status">
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.
@@ -448,4 +473,18 @@ export function AppShell(): React.JSX.Element {
 
     </div>
   );
+  return <AppBackNavigation manager={manager} key={auth.principal?.userId}>{layout}</AppBackNavigation>;
+}
+
+function BottomNavLink({ to, icon, active, state, children }: {
+  to: string;
+  icon: React.ComponentProps<typeof ChatIcon>["name"];
+  active: boolean;
+  state: ReturnType<typeof appNavigationState>;
+  children: React.ReactNode;
+}) {
+  return <Link to={to} state={state} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}>
+    <ChatIcon name={icon} />
+    {children}
+  </Link>;
 }

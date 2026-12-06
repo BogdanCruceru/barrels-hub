@@ -143,7 +143,7 @@ describe("Task read / purpose authority boundary through real HTTP client", () =
     expect(page.container.textContent).not.toContain(approval.title);
     expect(page.container.querySelector(".task-approvals")).toBeNull();
     expect(page.container.querySelector(".tasks-page > [role='alert']")?.textContent).toContain("nu mai ai acces");
-    expect(page.container.querySelector(".task-back-button")?.textContent).toBe("Înapoi la listă");
+    expect(page.container.querySelector(".app-back-button")?.getAttribute("aria-label")).toBe("Înapoi");
     expect(page.container.textContent).not.toContain("Nu există taskuri vizibile.");
     expect(count(approvalsPath)).toBe(1);
   });

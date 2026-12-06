@@ -54,8 +54,9 @@ function ExecutiveOnly({ children }: { children: React.JSX.Element }): React.JSX
   );
 }
 
-export function App(): React.JSX.Element {
-  return <><PushNavigation/><ApplicationRoutes/></>;
+export function App({ guardNavigation = false }: { guardNavigation?: boolean } = {}): React.JSX.Element {
+  const { status } = useAuth();
+  return <><PushNavigation protectAppRoutes={guardNavigation && status === "authenticated"} /><ApplicationRoutes/></>;
 }
 function ApplicationRoutes():React.JSX.Element {
   const auth = useAuth();
@@ -86,7 +87,7 @@ function ApplicationRoutes():React.JSX.Element {
         <Route element={<CommunicationsPage/>} path="communications"/>
         <Route element={<CommunicationsPage create/>} path="communications/new"/>
         <Route element={<CommunicationsPage/>} path="communications/:id"/>
-        <Route element={<CreateRequestPage />} path="new" />
+        <Route element={<CreateRequestPage key={new URLSearchParams(route.search).get("kind")} />} path="new" />
         <Route element={<RequestsPage />} path="requests" />
         <Route element={<RequestsPage inbox />} path="inbox" />
         <Route element={<TasksPage />} path="tasks" />

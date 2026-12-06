@@ -74,7 +74,7 @@ beforeAll(async () => {
         load(id) { if (id === "virtual:ios-input-fixture") return fixture; },
       },
     ],
-    optimizeDeps: { entries: [], include: ["react", "react-dom/client", "react-router-dom", "antd", "dayjs"] },
+    optimizeDeps: { entries: [], include: ["react", "react-dom/client", "react-router-dom", "antd", "dayjs", "zod"] },
     resolve: { alias: { "@barrels/contracts": resolve(process.cwd(), "../../packages/contracts/src/index.ts") } },
     define: { "import.meta.env.VITE_BRAND_PROFILE": JSON.stringify("barrel-hub") },
     server: { host: "127.0.0.1", port: 0, hmr: false },
@@ -116,9 +116,13 @@ describe("side-by-side deadline popup", () => {
       const input = f.page.locator(".assignment-deadline-picker input");
       await input.click();
       const popup = f.page.locator(".assignment-deadline-popup:visible");
+      // Wait for each header transition before selecting the exact date.
+      const january = 'td[title="2035-01-12"].ant-picker-cell-in-view';
+      await popup.locator(january).waitFor();
       await popup.locator(".ant-picker-header-next-btn").click();
+      await popup.locator('td[title="2035-02-12"].ant-picker-cell-in-view').waitFor();
       await popup.locator(".ant-picker-header-prev-btn").click();
-      await popup.locator(".ant-picker-cell-in-view").filter({ hasText: /^12$/ }).click();
+      await popup.locator(january).click();
       const times = popup.locator(".ant-picker-time-panel-column");
       await times.nth(0).getByText("16", { exact: true }).click();
       await times.nth(1).getByText("35", { exact: true }).click();

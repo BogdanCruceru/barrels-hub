@@ -3,7 +3,7 @@ import { Modal, Dropdown, Segmented } from "antd";
 import { messageDay, messageTime } from "./presentation";
 import { useVisibleRead } from "./useVisibleRead";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Link } from "react-router-dom";
+import { BackButton } from "../app-navigation";
 import type {
   CommunicationMessage,
   CommunicationSummary,
@@ -210,7 +210,7 @@ export function CommunicationThread({
   const wideTitle = (detail?.subject.length ?? 0) > 32;
   return (
     <section className="page communication-thread">
-      {!detail && <Link to="/communications">Informări</Link>}
+      {!detail && <div className="page-title"><BackButton /><h1>Informări</h1></div>}
       {error && (
         <p role="alert">
           {error} <button onClick={() => refresh.current()}>Reîncearcă</button>
@@ -219,9 +219,7 @@ export function CommunicationThread({
       {detail && (
         <>
           <div className={"communication-thread-bar" + (wideTitle ? " wide-title" : "")}>
-            <Link to="/communications" className="communication-back" aria-label="Înapoi la Informări">
-              <span aria-hidden="true">←</span><span className="back-label"> Informări</span>
-            </Link>
+            <BackButton />
             <div className="communication-thread-title">
               <h1 aria-label={detail.subject} title={detail.subject}>
                 <span className="full-subject">{detail.subject}</span>

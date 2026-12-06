@@ -1,4 +1,6 @@
 const paths = {
+  back: "M20 12H4m7-7-7 7 7 7",
+  chevron: "m6 9 6 6 6-6",
   home: "m2 11 10-8 10 8M5 10v11h14V10M10 21v-7h4v7",
   new: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 12h10m-5-5v10",
   requests: "M6 3h9l4 4v14H5V3h1Zm2 7h8m-8 4h6",

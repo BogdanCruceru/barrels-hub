@@ -793,7 +793,7 @@ describe("TasksPage Responsible Division classification", () => {
 
     const firstCard = await openTask(mounted, taskId);
     await dispatchClick(divisionToggle(divisionPanel(firstCard)));
-    await dispatchClick(exactButton(firstCard, "Înapoi la listă"));
+    await dispatchClick(firstCard.querySelector('button[aria-label="Înapoi"]')!);
     const secondCard = await openTask(mounted, secondTaskId);
     await dispatchClick(divisionToggle(divisionPanel(secondCard)));
     second.resolve(

@@ -196,14 +196,14 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
           expect(await page.getByRole('button',{name:'Reatribuie',exact:true}).count()).toBe(0);
           expect(await page.getByText('Istoric operațional',{exact:true}).count()).toBe(0);
           await page.screenshot({path:join(screenshots,`task-detail-${width}.png`),fullPage:true});
-          await page.getByRole('button',{name:'Înapoi la listă',exact:true}).click();
+          await page.getByRole('button',{name:'Înapoi',exact:true}).click();
           expect(await page.getByRole('searchbox').evaluate((el:HTMLInputElement)=>el.value)).toBe('răcire');
           await page.getByRole('button',{name:'Deschide taskul',exact:true}).waitFor();
         }else if(route==='/requests'){
           await page.getByRole('button',{name:'Deschide',exact:true}).click();
           await page.getByText(request.description,{exact:true}).waitFor();
           await page.getByRole('button',{name:'Închide',exact:true}).click();
-          expect(await page.getByText(request.description,{exact:true}).isVisible()).toBe(false);
+          await page.getByText(request.description,{exact:true}).waitFor({state:'hidden'});
         }else if(route==='/inbox'){
           await page.locator('article[aria-label^="Task atribuit"], article[aria-label^="Task nepreluat"]').waitFor();
           expect(await page.getByRole('heading',{name:'Informări',exact:true}).isVisible()).toBe(true);

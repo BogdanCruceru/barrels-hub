@@ -18,7 +18,8 @@ import type {
   WorkRequestStatus,
 } from "@barrels/contracts";
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { appNavigationState, BackButton } from "./app-navigation";
 import {
   ApiError,
   assignRequest,
@@ -888,6 +889,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const auth = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
   const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox);
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
@@ -909,9 +911,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
-  const [inboxReadFilter, setInboxReadFilter] = useState<InboxReadFilter>("UNREAD");
-  const [inboxCategoryFilter, setInboxCategoryFilter] = useState<InboxCategoryFilter>("ALL");
+  const inboxReadFilter = inboxReadFilterOptions.find(option => option.value === searchParams.get("read"))?.value ?? "UNREAD";
+  const inboxCategoryFilter = inboxCategoryFilterOptions.find(option => option.value === searchParams.get("category"))?.value ?? "ALL";
+  function setInboxFilter(key: "read" | "category", value: InboxReadFilter | InboxCategoryFilter) {
+    const next = new URLSearchParams(searchParams);
+    if (value === (key === "read" ? "UNREAD" : "ALL")) next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true, preventScrollReset: true });
+  }
   const conversationNotices = attention.data?.entries.filter(entry => entry.kind === "conversation" && entry.taskId) ?? [];
   const divisionOptionsCache = useRef(
     new Map<string, Promise<TaskAssignmentDivisionOptionDto[]>>(),
@@ -923,10 +930,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const replaceSearch = useRef(setSearchParams);
   replaceSearch.current = setSearchParams;
   // Object identity is a selection-context generation, not a polling counter.
-  const requestSelection = useRef({ focusedRequestId, expandedRequestId });
-  if (requestSelection.current.focusedRequestId !== focusedRequestId ||
-      requestSelection.current.expandedRequestId !== expandedRequestId) {
-    requestSelection.current = { focusedRequestId, expandedRequestId };
+  const requestSelection = useRef({ focusedRequestId });
+  if (requestSelection.current.focusedRequestId !== focusedRequestId) {
+    requestSelection.current = { focusedRequestId };
   }
 
   const loadDivisionOptions = useCallback(
@@ -966,22 +972,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       // Closing/clearing a selection leaves the global list applicable. Switching
       // to another detail does not: refresh again before reconciling that detail.
       const selectionChanged = (): boolean => selection !== requestSelection.current &&
-        Boolean(requestSelection.current.focusedRequestId || requestSelection.current.expandedRequestId);
+        Boolean(requestSelection.current.focusedRequestId);
       void loader(token).then(rows => {
         if (!active) return;
         if (selectionChanged()) { queued = true; return; }
         setItems(rows);
         setError("");
         divisionOptionsCache.current.clear();
-        const expanded = requestSelection.current.expandedRequestId;
-        const nextExpanded = expanded && rows.some(row => row.id === expanded) ? expanded : null;
         const params = new URLSearchParams(currentSearch.current);
         const focused = params.get("requestId");
         if (focused && !rows.some(row => row.id === focused)) {
           params.delete("requestId");
           replaceSearch.current(params, { replace: true });
         }
-        setExpandedRequestId(nextExpanded);
       }).catch((caught: unknown) => {
         if (!active) return;
         if (selectionChanged()) { queued = true; return; }
@@ -1270,8 +1273,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     const item = feedItem.item;
     const reporterDecision = inbox && isReporterDecision(item, auth.principal);
     const canExpand = !inbox;
-    const expanded =
-      canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
+    const expanded = canExpand && focusedRequestId === item.id;
     const showDetails = !canExpand || expanded;
     const detailsId = `request-details-${item.id}`;
 
@@ -1290,7 +1292,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           </span>
           <span>{item.code}</span>
         </div>
-        <h2>{item.title}</h2>
+        {expanded ? <div className="page-title"><BackButton /><h2>{item.title}</h2></div> : <h2>{item.title}</h2>}
         {inbox && reporterDecision ? <p className="inbox-purpose">{feedItem.unread ? "Informare" : "Istoric · citită"}</p> : null}
         {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
         {item.linkedApproval && auth.token && !reporterDecision && (
@@ -1305,16 +1307,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             aria-expanded={expanded}
             className="secondary compact"
             onClick={() => {
-              if (expanded) {
-                setExpandedRequestId(null);
-                if (focusedRequestId === item.id) {
-                  const next = new URLSearchParams(searchParams);
-                  next.delete("requestId");
-                  setSearchParams(next, { replace: true });
-                }
-              } else {
-                setExpandedRequestId(item.id);
-              }
+              const next = new URLSearchParams(searchParams);
+              if (expanded) next.delete("requestId");
+              else next.set("requestId", item.id);
+              setSearchParams(next, {
+                replace: expanded || Boolean(focusedRequestId),
+                preventScrollReset: true,
+                state: appNavigationState(location),
+              });
             }}
             type="button"
           >
@@ -1427,7 +1427,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   return (
     <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
-      <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+      <div className="page-title">
+        {(inbox || !items.some(item => item.id === focusedRequestId)) && <BackButton />}
+        <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+      </div>
 
 
       {searchParams.get("created") ? (
@@ -1452,7 +1455,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   aria-pressed={inboxReadFilter === option.value}
                   className={inboxReadFilter === option.value ? "active" : undefined}
                   key={option.value}
-                  onClick={() => setInboxReadFilter(option.value)}
+                  onClick={() => setInboxFilter("read", option.value)}
                   type="button"
                 >
                   {option.label}
@@ -1468,7 +1471,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   aria-pressed={inboxCategoryFilter === option.value}
                   className={inboxCategoryFilter === option.value ? "active" : undefined}
                   key={option.value}
-                  onClick={() => setInboxCategoryFilter(option.value)}
+                  onClick={() => setInboxFilter("category", option.value)}
                   type="button"
                 >
                   {option.label}
