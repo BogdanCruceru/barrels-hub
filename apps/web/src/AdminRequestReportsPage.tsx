@@ -12,6 +12,7 @@ import {
   workRequestStatuses,
 } from "@barrels/contracts";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { BackButton } from "./app-navigation";
 import {
   ApiError,
   exportRequestReport,
@@ -356,7 +357,7 @@ export function AdminRequestReportsPage({ headerActions }: { headerActions: Reac
       <div className="admin-heading report-page-heading">
         <div>
           <p className="eyebrow">ADMINISTRARE · RAPORT CERERI</p>
-          <h1>Rapoarte</h1>
+          <div className="page-title"><BackButton /><h1>Rapoarte</h1></div>
           <p className="muted">
             Starea curentă și deciziile istorice persistate. Toate reviziile sunt incluse.
           </p>

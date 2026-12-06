@@ -8,6 +8,7 @@ import type {
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { BackButton } from "./app-navigation";
 import {
   ApiError,
   createRequest,
@@ -101,7 +102,8 @@ export function CreateRequestPage(): React.JSX.Element {
   const { context, begin } = useSessionRequestGuard(auth.principal?.locationIds.join(","));
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialKind = (searchParams.get("kind") as WorkRequestKind | null) ?? "PROBLEM_REPORT";
+  const kindParam = searchParams.get("kind");
+  const initialKind = kindParam && Object.hasOwn(labels, kindParam) ? kindParam as WorkRequestKind : "PROBLEM_REPORT";
   const [kind, setKind] = useState<WorkRequestKind>(initialKind);
   const [optionsLoad, setOptionsLoad] = useState<{
     context: object; userId: string | undefined; status: "loading" | "ready" | "error";
@@ -119,7 +121,11 @@ export function CreateRequestPage(): React.JSX.Element {
   const draftLocationName = optionsLoad && optionsLoad.userId === userId
     ? optionsLoad.items.find((location) => location.id === locationId)?.name
     : undefined;
-  const setLocationId = (id: string) => setLocationDraft({ userId, id, initialized: true, accessChanged: false });
+  const [locationEdited, setLocationEdited] = useState(false);
+  const setLocationId = (id: string) => {
+    setLocationEdited(true);
+    setLocationDraft({ userId, id, initialized: true, accessChanged: false });
+  };
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [reportedSeverity, setReportedSeverity] = useState<"CRITICAL" | "HIGH" | "NORMAL" | "LOW">(
@@ -387,7 +393,7 @@ export function CreateRequestPage(): React.JSX.Element {
     return (
       <section className="form-page">
         <p className="eyebrow">CERERE NOUĂ</p>
-        <h1>{labels[kind]}</h1>
+        <div className="page-title"><BackButton /><h1>{labels[kind]}</h1></div>
         <SetupGuidance title="Nu ai acces la o locație pentru această cerere">
           <p>{executive ? "Crearea unei locații nu îți acordă automat acces operațional." : "Solicită unui administrator acces la locația potrivită."}</p>
           {executive ? <Link className="primary compact" to="/admin/users">Verifică accesul meu</Link> : null}
@@ -400,8 +406,14 @@ export function CreateRequestPage(): React.JSX.Element {
   return (
     <section className="form-page">
       <p className="eyebrow">CERERE NOUĂ</p>
-      <h1>{labels[kind]}</h1>
-      <form onSubmit={(event) => void submit(event)}>
+      <div className="page-title"><BackButton /><h1>{labels[kind]}</h1></div>
+      <form
+        data-navigation-draft={Boolean(locationEdited || kind !== initialKind || reportedSeverity !== "NORMAL" ||
+          title || description || requestedDecision || expectedBenefit ||
+          recommendationReason || recommendedAssigneeId || responsibleDivisionId || assigneeId || dueDate || photoStatus.selected)}
+        data-navigation-pending={pending || photoStatus.pending > 0}
+        onSubmit={(event) => void submit(event)}
+      >
         <label>
           Tipul cererii
           <select

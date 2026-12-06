@@ -1,4 +1,5 @@
 import { Button, Input, Modal } from "antd";
+import { BackButton } from "./app-navigation";
 import type { TaskConversationDto, TaskConversationMessageDto, TaskConversationMessageInput } from "@barrels/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
@@ -175,7 +176,8 @@ export function TaskConversation({ taskId, token, open, onOpen, onClose }: {
   if (!summary) return null;
   const viewportStyle = viewport ? { "--task-chat-viewport": `${viewport}px` } as CSSProperties : undefined;
   return (
-    <section className="task-conversation" aria-label="Conversație" data-pwa-draft={Boolean(draft || sending || retry)}>
+    <section className="task-conversation" aria-label="Conversație" data-pwa-draft={Boolean(draft || sending || retry)}
+      data-navigation-pending={sending} data-navigation-uncertain={Boolean(retry)}>
       <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
         <span className="task-conversation-heading">
           <strong>Conversație</strong>
@@ -199,7 +201,7 @@ export function TaskConversation({ taskId, token, open, onOpen, onClose }: {
         }}
         open={open}
         style={viewportStyle}
-        title="Conversație"
+        title={<div className="page-title"><BackButton />Conversație</div>}
         width={640}
         wrapClassName="task-conversation-overlay"
       >

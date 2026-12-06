@@ -1,4 +1,5 @@
 import { Button, Input, Modal } from "antd";
+import { BackButton } from "./app-navigation";
 import type { ConversationCorrectionInput, TaskConversationMessageInput, TaskDto, TaskTimelineEntryDto } from "@barrels/contracts";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -203,7 +204,9 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
 
   const style = height ? {"--task-chat-viewport":height + "px"} as CSSProperties : undefined;
   return <section className="task-conversation" aria-label={heading}
-    data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || uncertain || sending || recovery)}>
+    data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || uncertain || sending || recovery)}
+    data-navigation-pending={sending || photos.pending}
+    data-navigation-uncertain={Boolean(uncertain || recovery)}>
     {page ? <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
       <span className="task-conversation-heading"><strong>{heading}</strong>
         {!!page.unreadCount && <span className="task-conversation-unread">{page.unreadCount} necitite</span>}</span>
@@ -213,7 +216,7 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
     <Modal centered open={open} onCancel={onClose} footer={null} width={640} style={style} className="task-conversation-modal"
       wrapClassName="task-conversation-overlay" closable={{"aria-label":"Închide fereastra"}}
       afterOpenChange={visible => { if (visible && stick.current && log.current) log.current.scrollTop = log.current.scrollHeight; }}
-      title={correction && chat ? "Solicită corectare" : heading}>
+      title={<div className="page-title"><BackButton />{correction && chat ? "Solicită corectare" : heading}</div>}>
       <div className="task-conversation-body">
         <div ref={log} className="task-conversation-log task-timeline-log" aria-label="Cronologia Taskului" tabIndex={0}
           onScroll={() => { const box = log.current; if (box && !anchor.current) stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 32; }}>

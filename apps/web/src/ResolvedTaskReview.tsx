@@ -76,6 +76,7 @@ function Review({
     return () => { active.current = false; };
   }, []);
   const [created, setCreated] = useState<TaskFollowUpResultDto>();
+  const [unconfirmedVersion, setUnconfirmedVersion] = useState<string>();
   function begin(): boolean {
     if (decisionPending.current || created) return false;
     decisionPending.current = true; setPending(true); return true;
@@ -113,7 +114,8 @@ function Review({
     }
   }
 
-  const otherActionsDisabled = pending || correctionOpen || Boolean(created);
+  const otherActionsDisabled = pending || correctionOpen || Boolean(created) ||
+    Boolean(unconfirmedVersion && unconfirmedVersion === notification.taskUpdatedAt);
   return (
     <div className="verification-panel">
       {policy.canConfirmClose || policy.canReopen ? (
@@ -159,8 +161,10 @@ function Review({
       ) : null}
       {error ? <p className="error">{error}</p> : null}
       {!created && locationId && notification.taskUpdatedAt && notification.taskStatus === "RESOLVED" ? <TaskFollowUpForm
-        key={`${notification.taskId}:${notification.taskUpdatedAt}`} taskId={notification.taskId} locationId={locationId}
-        token={token} expectedTaskUpdatedAt={notification.taskUpdatedAt} pending={pending || correctionOpen} begin={begin} end={end} onCreated={recordFollowUp} /> : null}
+        key={`${notification.taskId}:${notification.taskUpdatedAt}`} userId={principal.userId} taskId={notification.taskId} locationId={locationId}
+        token={token} expectedTaskUpdatedAt={notification.taskUpdatedAt} pending={pending || correctionOpen}
+        begin={begin} end={end} onCreated={recordFollowUp}
+        onUnconfirmed={uncertain => setUnconfirmedVersion(uncertain ? notification.taskUpdatedAt : undefined)} /> : null}
       {created ? <p role="status">Lucrarea a fost acceptată. Taskul nou {created.task.code} a fost creat.</p> : null}
     </div>
   );

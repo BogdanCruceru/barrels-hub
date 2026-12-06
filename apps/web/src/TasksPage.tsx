@@ -18,7 +18,8 @@ import type {
 import { Button, Dropdown, Input, type MenuProps, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { importLegacyRecovery, listRecovery, reserveRecovery, terminalRecovery, releaseRecovery, watchRecovery, type RecoveryOperation } from "./reassignment-recovery-store";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { appNavigationState, BackButton, useAppBack } from "./app-navigation";
 import {
   adminCloseTask,
   ApiError,
@@ -1340,7 +1341,7 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
   const actorId = auth.principal?.userId;
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const navigate = useNavigate();
+  const back = useAppBack();
   const timeline = useSyncExternalStore(subscribeReleaseCompatibility, supportsTaskTimeline, supportsTaskTimeline);
   function openConversation(taskId: string, version?: string): void {
     const next = new URLSearchParams(searchParams);
@@ -1354,12 +1355,12 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
 
   function closeConversation(taskId: string): void {
     if (location.state?.conversationFromTask === taskId) {
-      void navigate(-1);
+      back();
     } else {
       const next = new URLSearchParams(searchParams);
       next.delete("conversation");
       next.delete("correctionVersion");
-      setSearchParams(next, { replace: true, state: location.state });
+      setSearchParams(next, { replace: true, state: appNavigationState(location) });
     }
   }
   const [items, setItems] = useState<TaskDto[]>([]);
@@ -1585,7 +1586,7 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
     const next = new URLSearchParams(searchParams);
     next.set("taskId", result.task.id);
     next.set("followUpCreated", result.task.code);
-    setSearchParams(next);
+    setSearchParams(next, { replace: true });
   }
 
   function recordResumePlanDecision(result: TaskResumePlanDecisionResultDto): void {
@@ -1674,14 +1675,6 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
     }
   }
 
-  function backToTaskList(): void {
-    const next = new URLSearchParams(searchParams);
-    next.delete("taskId");
-    next.delete("followUpCreated");
-    next.delete("conversation");
-    setSearchParams(next);
-  }
-
   function openTask(taskId: string): void {
     const nextSearchParams = new URLSearchParams(searchParams);
     nextSearchParams.set("taskId", taskId);
@@ -1726,7 +1719,7 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
   return (
     <section className={`tasks-page ${focusedTaskId ? "task-detail-page" : ""}`}>
       <div className="workflow-heading">
-        <h1>Taskuri</h1>
+        <div className="page-title">{!focusedTask && <BackButton />}<h1>Taskuri</h1></div>
         {!focusedTaskId && filters.sort === "attention" && attentionOverview.error ? <p role="alert">Prioritățile nu pot fi verificate momentan. Reîncarcă pagina.</p> : null}
         {!focusedTaskId && !loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
       </div>
@@ -1738,7 +1731,6 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
         <p>{currentCatalog.error}</p>
         <button type="button" className="secondary compact" onClick={() => void reloadFilterCatalog()}>Reîncarcă opțiunile</button>
       </div>}
-      {focusedTaskId && !focusedTask ? <button type="button" className="secondary compact task-back-button" onClick={backToTaskList}>Înapoi la listă</button> : null}
       {loading ? <p className="muted" role="status">Se încarcă…</p> : null}
       {taskUnavailable ? <p className="error" role="alert">Taskul selectat nu mai este disponibil sau nu mai ai acces la el.</p>
         : error ? <p className="error" role="alert">{error.message}</p> : null}
@@ -1800,14 +1792,13 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
               key={task.id}
               tabIndex={-1}
             >
-              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={backToTaskList}>Înapoi la listă</button> : null}
               {!isOpen || newTaskIds.has(task.id) ? (
                 <div className="request-meta">
                   {!isOpen ? <span>{task.code}</span> : null}
                   {newTaskIds.has(task.id) ? <em className="new-label">Nou</em> : null}
                 </div>
               ) : null}
-              <h2>{task.title}</h2>
+              {isOpen ? <div className="page-title"><BackButton /><h2>{task.title}</h2></div> : <h2>{task.title}</h2>}
               {!isOpen && filters.sort === "attention" && attentionOverview.data?.tasks.find(s=>s.task.id===task.id)?.reasons.length ? <p className="task-attention-reason">{attentionOverview.data.tasks.find(s=>s.task.id===task.id)?.reasons.join(" · ")}</p> : null}
               <div className="request-footer task-state-line">
                 <strong className="task-status">{statusLabels[task.status]}</strong>

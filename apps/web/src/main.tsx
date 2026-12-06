@@ -1,7 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
-import { ThreadLeaveGuard } from "./communications/ThreadLeaveGuard";
+import { createBrowserRouter, RouterProvider, ScrollRestoration } from "react-router-dom";
 import { startPwaUpdates } from "./pwa-updates";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
@@ -25,7 +24,7 @@ ReactDOM.createRoot(root).render(
 );
 
 function RoutedApp() {
-  return <AuthProvider><ThreadLeaveGuard /><App /></AuthProvider>;
+  return <AuthProvider><App guardNavigation /><ScrollRestoration /></AuthProvider>;
 }
 
 startReleaseChecks();

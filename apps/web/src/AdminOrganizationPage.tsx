@@ -1,5 +1,7 @@
 import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@barrels/contracts";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { appNavigationState, BackButton } from "./app-navigation";
 import {
   ApiError,
   activateAdminDivision,
@@ -184,7 +186,16 @@ function StatusBadge({ active }: { active: boolean }): React.JSX.Element {
 export function AdminOrganizationPage(): React.JSX.Element {
   const auth = useAuth();
   const { context, begin } = useSessionRequestGuard();
-  const [section, setSection] = useState<OrganizationSection>("locations");
+  const [params, setParams] = useSearchParams();
+  const route = useLocation();
+  const section: OrganizationSection = params.get("tab") === "divisions" ? "divisions" : "locations";
+  function setSection(next: OrganizationSection) {
+    if (next === section) return;
+    const search = new URLSearchParams(params);
+    if (next === "divisions") search.set("tab", next);
+    else search.delete("tab");
+    setParams(search, { replace: next === "locations", state: appNavigationState(route) });
+  }
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
   const [mappings, setMappings] = useState<LocationDivisionDto[]>([]);
@@ -465,7 +476,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
       <div className="admin-heading">
         <div>
           <p className="eyebrow">ADMINISTRARE</p>
-          <h1>Organizare</h1>
+          <div className="page-title"><BackButton /><h1>Organizare</h1></div>
           <p className="muted">Locații, divizii și aria lor de operare.</p>
         </div>
       </div>
