@@ -1,5 +1,9 @@
 # Instance registry
 
+## Development/Test UX v24 Web · 2026-12-06
+
+Serviciul Web din `talented-wisdom` este SUCCESS la `52dab727`, deployment `81a503b9-9065-4ab7-8067-624b8f381101`. API rămâne la `66f6f45`, deployment `7aef6566-0375-4653-9d29-4bf2aba20307`. Schema este LEGACY v23. Rollbackul Web la `afa15db3-3564-4545-91c5-ef7ee1e33847` este disponibil. [Identități complete și controale observate](DEVTEST-UX-V24-RELEASE.md).
+
 ## Development/Test Task Push Android — 2026-11-19
 
 Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, hosts logical Development/Test. API deployment `0e619ebe-74f3-440f-9690-c88f0493498f` and Web deployment `1cd850a9-b5a0-41e9-835b-322ac7a2438c` are SUCCESS at `79c01fb178a66479c2ca0e54821401a21ba9aefc`. Supabase `ogjorcenpvkrknjvarve` retains PostgreSQL 17.6 LEGACY v21. Existing photos and Push remain enabled. No staged change or automatic deployment of the approved branch was observed. The three new Task Push types passed physical Android tests. See [exact execution, rollback and acceptance](TASK-PUSH-ANDROID-DEVTEST-20261119.md).

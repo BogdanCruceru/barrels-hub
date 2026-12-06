@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## UX v24 Web în Development/Test · 6 decembrie 2026
+
+Development/Test servește Web `52dab727` cu branding Barrels Hub. API `66f6f45` și LEGACY v23, ledger 1–23, au fost reconfirmate. Acceptarea manuală locală a trecut 9/9. Predarea PWA găzduită și navigarea verificată au trecut. Probele găzduite cu Taskuri eligibile și Informări necitite așteaptă fixture-uri QA, iar acceptarea fizică Android/iPhone rămâne deschisă. [Dovezi, revenire și acceptare](DEVTEST-UX-V24-RELEASE.md).
+
 ## Release B · candidat local, 30 noiembrie 2026
 
 Informările cu text, fotografii și documente PDF au fost implementate pe baza Release A. Acceptarea Product Owner și promovarea Development/Test sunt etape distincte. [Specificație livrată, pornire și probe locale](RELEASE-B-INFORMARI-v23.md).
