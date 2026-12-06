@@ -11,11 +11,14 @@ export function CommunicationReadControls({ token }: { token: string }) {
   const [selection, setSelection] = useState<CommunicationReadCutoff[] | null>(null);
   const [busy, setBusy] = useState(false), [feedback, setFeedback] = useState("");
   const running = useRef(false);
-  if (!writes || counters?.communicationHiddenUnread === undefined) return null;
-  const hasUnread = Boolean(counters.communicationUnread || counters.communicationHiddenUnread);
+  const canPrepare = writes && counters?.communicationHiddenUnread !== undefined &&
+    (counters.communicationHiddenUnread ||
+      (counters.communicationUnread !== undefined && counters.communicationUnread > 0));
+  const showButton = busy || canPrepare;
+  if (!showButton && selection === null && !feedback) return null;
 
   async function prepare() {
-    if (running.current) return;
+    if (!canPrepare || running.current) return;
     running.current = true;
     setBusy(true);
     setFeedback("");
@@ -34,7 +37,7 @@ export function CommunicationReadControls({ token }: { token: string }) {
     }
   }
   async function confirm() {
-    if (!selection || running.current) return;
+    if (!writes || !selection || running.current) return;
     running.current = true;
     setBusy(true);
     setFeedback("");
@@ -57,11 +60,11 @@ export function CommunicationReadControls({ token }: { token: string }) {
     }
   }
   return <div className="communication-read-control">
-    <button type="button" className="secondary compact" disabled={busy || !hasUnread}
-      onClick={() => void prepare()}>Marchează toate ca citite</button>
+    {showButton && <button type="button" className="secondary compact" disabled={busy}
+      onClick={() => void prepare()}>Marchează toate ca citite</button>}
     {!selection && feedback && <p role="status">{feedback}</p>}
     <Modal open={selection !== null} title="Marchează toate ca citite?"
-      okText="Confirmă" cancelText="Renunță" confirmLoading={busy}
+      okText="Confirmă" cancelText="Renunță" confirmLoading={busy} okButtonProps={{ disabled: !writes }}
       onOk={() => void confirm()} onCancel={() => { if (!busy) { setSelection(null); setFeedback(""); } }}>
       <p>Se marchează mesajele din toate conversațiile selectate, inclusiv cele arhivate și cele cu notificările oprite. Mesajele sosite după selectare rămân necitite.</p>
       {feedback && <p role="status">{feedback}</p>}

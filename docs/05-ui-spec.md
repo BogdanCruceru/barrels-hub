@@ -11,9 +11,15 @@
 
 **Verificare locală.** 589 de teste Web focalizate au trecut, inclusiv verificările de navigare, antet, C2, PWA, atașamente și fonturi iPhone. Cele 68 de teste API C2 existente au trecut pe PGlite temporar. Fluxurile de intervenție au avut cazuri independente în Inbox și Task Detail. Capturile cu date sintetice și verificările Chromium și WebKit au acoperit 320, 360 și 390 CSS px și desktop, cu Staff, manager și ambele profiluri. Review-ul consolidat a verificat citirea Informărilor și confirmarea închiderii Taskului în simulatorul completat, precum și închiderea conversației fără ciornă în ambele profiluri.
 
-**Verificare PWA.** În Chrome local, workerul nou a așteptat cât timp conversația avea o ciornă. O reîncărcare din pregătirea testului a intersectat rezervarea de actualizare a primei instalări în IndexedDB. După ce testul a așteptat eliberarea rezervării și confirmarea buildului inițial, trecerea de la baseline la candidat s-a făcut automat în același tab. Noul worker și pagina au raportat același marker, iar sesiunea a rămas activă. În Development/Test, predarea automată a trecut în două taburi Chrome autentificate după golirea ciornei sintetice și revenirea în prim-plan. Acceptarea pe Android și iPhone rămâne deschisă. [Verificarea găzduită și probele rămase](DEVTEST-UX-V24-RELEASE.md).
+**Verificare PWA.** În Chrome local, workerul nou a așteptat cât timp conversația avea o ciornă. O reîncărcare din pregătirea testului a intersectat rezervarea de actualizare a primei instalări în IndexedDB. După ce testul a așteptat eliberarea rezervării și confirmarea buildului inițial, trecerea de la baseline la candidat s-a făcut automat în același tab. Noul worker și pagina au raportat același marker, iar sesiunea a rămas activă. În Development/Test, predarea automată a trecut în două taburi Chrome autentificate după golirea ciornei sintetice și revenirea în prim-plan. Product Owner a confirmat acceptarea fizică Android și iPhone pentru NAV‑01–NAV‑06. [Registrul Development/Test](DEVTEST-UX-V24-RELEASE.md).
 
 Rollbackul candidatului local înseamnă revenirea la commitul Web de bază. O eventuală revenire găzduită ar folosi Web `b2c6db1`, cu aprobare separată. Candidatul schimbă componente TypeScript și selectori CSS. Calificarea pentru distribuție este separată de verificarea locală.
+
+### NAV‑07 · Afișarea acțiunilor de citire în masă
+
+În cardul **Conversații** din Inbox și pe pagina **Informări**, acțiunea **Marchează toate ca citite** apare când selecția existentă are cel puțin o conversație necitită eligibilă. Selecția include conversațiile arhivate sau cu notificările oprite, chiar dacă badge-ul pentru conversații active afișează zero. La zero eligibile, cardul Inbox păstrează contorul și legătura, iar zona acțiunii eliberează spațiul. Un contor aflat în curs de încărcare sau indisponibil are un mesaj propriu.
+
+**Marchează toate informările ca citite** folosește contorul separat de informări operaționale. Filtrele de afișare păstrează selecția existentă de citire în masă. Indiferent de suprafață, un răspuns confirmat actualizează afișarea prin mecanismul de revalidare existent. Operațiunea în curs și mesajele de rezultat sau eroare rămân vizibile la schimbarea contoarelor.
 
 ## Fotografii în conversație · Slice C local
 

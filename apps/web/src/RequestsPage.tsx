@@ -37,6 +37,7 @@ import {
   markRequestDecisionRead,
   takeRequestForReview,
   subscribeReleaseCompatibility,
+  supportsCommunications,
   supportsTaskTimeline,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -892,6 +893,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const location = useLocation();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
   const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox);
+  const communicationsAvailable = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
+  const communicationUnread = attention.data?.communicationUnread;
+  const showCommunications = communicationsAvailable || communicationUnread !== undefined;
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const noticeToken = inbox ? auth.token : undefined;
@@ -1492,15 +1496,17 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       <div className={inbox ? "inbox-list" : "request-list"}>
         {inbox ? [
           ...actionableFeedItems.map(renderFeedItem),
-          attention.data?.communicationUnread !== undefined && (
+          showCommunications && (
             <section key="communications" className="inbox-communications" aria-label="Conversații">
               <Link to="/communications"><strong>Conversații</strong>
-                <span>{unreadConversations(attention.data.communicationUnread)} ›</span></Link>
+                <span>{communicationUnread !== undefined
+                  ? unreadConversations(communicationUnread)
+                  : attention.error ? "Contor indisponibil" : "Se verifică…"} ›</span></Link>
               {auth.token && <CommunicationReadControls key={auth.principal?.userId} token={auth.token} />}
             </section>
           ),
           <h2 className="inbox-information-heading" key="information-heading">
-            {attention.data?.communicationUnread === undefined ? "Informări" : "Informări operaționale"}
+            {showCommunications ? "Informări operaționale" : "Informări"}
           </h2>,
           auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
           assignmentNotices.error ? <p role="alert" key="assignment-error">Informările de atribuire și progres nu pot fi verificate.</p> : null,

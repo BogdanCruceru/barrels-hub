@@ -72,7 +72,13 @@ Serviciul Push a înregistrat patru trimiteri `SENT` pentru fiecare conversație
 4. Ca Manager, în Inbox deschide cardul exact al taskului rezervat Inbox. Intervenție suplimentară pornește restrânsă, se deschide și se restrânge din nou fără trimiterea formularului. Apasă o dată Confirmă și închide. Așteptat, taskul iese din Acțiuni de făcut, contorul scade cu unu și rezolvarea și confirmarea rămân vizibile în istoricul Inbox.
 5. În Task Detail deschide al doilea task al telefonului și repetă proba de expandare, restrângere și închidere. Așteptat, taskul rămâne `RESOLVED` cu decizia `CLOSED`, cererea trece în `CLOSED`, nota de rezolvare și confirmarea rămân vizibile, iar contorul Inbox scade cu încă unu.
 
-Acceptarea fizică Android și iPhone este în așteptarea confirmării Product Owner. Operațiunile de acceptare găzduită au vizat exclusiv Development/Test.
+Product Owner a confirmat NAV‑01–NAV‑06 pe Android și iPhone fizice, cu PWA PASS în limitele probelor deja consemnate. Starea datelor QA și pașii de mai sus descriu predarea înaintea acceptării fizice. Operațiunile de acceptare găzduită au vizat exclusiv Development/Test.
+
+## NAV‑07 · Afișarea acțiunilor de citire în masă
+
+Observația Product Owner a fost că Inbox afișa acțiunea **Marchează toate ca citite** și când selecția era goală. În Inbox și în Informări, NAV‑07 arată acțiunea numai când contorul canonic indică necitite eligibile, inclusiv în arhivă și pe Mute. Pentru Inbox, cardul Conversații rămâne vizibil în timpul revalidării. Informările operaționale își folosesc în continuare contorul separat. Confirmarea selecției, mesajele de rezultat și erorile rămân vizibile la revalidarea contoarelor.
+
+Verificările locale au trecut. Typecheck Web și buildurile production/PWA au trecut pentru Barrels Hub și Report & Track. Cele 202 teste din 10 suite focalizate au trecut. Matricea locală cu date sintetice a trecut pe toate cele trei suprafețe în patru configurații Staff și Manager, desktop și mobil, Chromium și WebKit. Capturile confirmă că acțiunile ascunse nu rezervă spațiu. Candidatul păstrează API-ul LEGACY v23 și mecanismul de rollback Web.
 
 ## Revenire
 

@@ -20,6 +20,7 @@ import {
 } from "./test/mounted-react";
 const api = vi.hoisted(() => ({
   getAttentionOverview: vi.fn(),
+  supportsCommunications: vi.fn(),
   markInformationRead: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
@@ -83,6 +84,7 @@ beforeEach(() => {
     actionCount: 1,
     unreadInformationCount: 0,
   };
+  api.supportsCommunications.mockReturnValue(false);
   api.getAttentionOverview.mockImplementation(async () => structuredClone(overview));
   api.markInformationRead.mockImplementation(async (_token, items) => ({
     results: items.map((i: any) => ({ ...i, status: "read" })),
@@ -125,6 +127,23 @@ describe("integrated action classification and information read UX", () => {
     expect(mounted.container.textContent).not.toContain("0 de rezolvat");
     expect(mounted.container.textContent).not.toContain("0 necitite");
     expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("nu pot fi verificate");
+  });
+
+  it("keeps the conversation link on verified zero and an unavailable Inbox count", async () => {
+    api.supportsCommunications.mockReturnValue(true);
+    overview = { ...overview, communicationUnread: 0, communicationHiddenUnread: false };
+    mounted = await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox /></MemoryRouter>);
+    await flushReact();
+    const card = () => mounted!.container.querySelector(".inbox-communications")!;
+    expect(card().querySelector('a[href="/communications"]')?.textContent).toContain("0 conversații necitite");
+    expect(card().querySelector("button")).toBeNull();
+
+    api.getAttentionOverview.mockRejectedValue(new Error("Synthetic unavailable counter"));
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    await flushReact();
+    expect(card().querySelector('a[href="/communications"]')?.textContent).toContain("Contor indisponibil");
+    expect(card().querySelector("button")).toBeNull();
+    expect(mounted.container.querySelector(".inbox-information-heading")?.textContent).toBe("Informări operaționale");
   });
 
   it("places general conversations before operational information and keeps its unread total separate", async () => {
@@ -272,6 +291,26 @@ describe("integrated action classification and information read UX", () => {
       "1 neconfirmate",
     );
   });
+  it("keeps operational bulk read pending and preserves a failure when the counter becomes unknown", async () => {
+    overview = { ...overview, unreadInformationCount: 1,
+      entries: [{ kind: "manager", id: noticeId, action: false, read: false }] };
+    let reject!: (reason: Error) => void;
+    api.markInformationRead.mockReturnValueOnce(new Promise<never>((_, fail) => { reject = fail; }));
+    mounted = await mountReact(<InformationReadControls token="synthetic" overview={overview} />);
+    await dispatchClick(button("Marchează toate informările ca citite"));
+    await mounted.rerender(<InformationReadControls token="synthetic" />);
+    const pending = button("Marchează toate informările ca citite");
+    expect(pending.disabled).toBe(true);
+    await dispatchClick(pending);
+    expect(api.markInformationRead).toHaveBeenCalledTimes(1);
+    expect(mounted.container.textContent).not.toContain("0 necitite");
+    reject(new Error("Synthetic transport failure"));
+    await flushReact();
+    expect(mounted.container.querySelector("button")).toBeNull();
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("1 neconfirmate");
+    expect(overview.entries[0]!.read).toBe(false);
+  });
+
   it("bulk read errors leave data available for retry and double clicks are coalesced", async () => {
     overview = {
       ...overview,

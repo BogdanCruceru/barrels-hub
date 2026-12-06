@@ -2,7 +2,7 @@
 
 ## UX v24 Web în Development/Test · 6 decembrie 2026
 
-Development/Test servește Web `52dab727` cu branding Barrels Hub. API `66f6f45` și LEGACY v23, ledger 1–23, au fost reconfirmate. Acceptarea manuală locală a trecut 9/9. Predarea PWA găzduită și navigarea verificată au trecut. Probele găzduite cu Taskuri eligibile și Informări necitite așteaptă fixture-uri QA, iar acceptarea fizică Android/iPhone rămâne deschisă. [Dovezi, revenire și acceptare](DEVTEST-UX-V24-RELEASE.md).
+Baseline-ul Development/Test pentru NAV‑07 este Web `52dab727`, Barrels Hub, cu API `66f6f45` și schema LEGACY v23, ledger 1–23. Acceptarea locală a trecut 9/9, iar acceptarea găzduită și fizică Android și iPhone a trecut pentru NAV‑01–NAV‑06. Predarea PWA a trecut în limitele consemnate. [Starea NAV‑07, dovezile și revenirea](DEVTEST-UX-V24-RELEASE.md).
 
 ## Release B · candidat local, 30 noiembrie 2026
 
