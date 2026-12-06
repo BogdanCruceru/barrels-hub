@@ -6,6 +6,14 @@ NAV-01–NAV-08 cover contextual navigation, logo to Home, work-in-progress prot
 
 The installed Update Manager build is `9b3086093ba55ac9ec7cccfd3d9a3f5bbe324c73` as recorded in the 4 December handover. The passive Web catalog covers eligible offers for the three instances. UX v24 contains TypeScript changes and used controlled Railway Web releases. Dynamic API + Web installation, Recovery Engine execution and automatic migrations are inactive. Release & Recovery Optimization remains suspended. `UPDATE-MANAGER-RECOVERY-HANDOVER-20261204.md` is retained in the local documentation commit `49b1f0aa6dbf490efad1b895a367136f919450c1`.
 
+## Independent AI verification — 7 December 2026
+
+The Product Owner approved selective, on-demand Railway Cloud Agent second opinions under the [canonical permanent policy](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#independent-ai-verification--railway-cloud-agent) mirrored in `COMMON-AGENTS.md`. Reuse DevTest — AI Technical Diagnostic in Development/Test only (Run as Railway, APPROVE_EDITS, `enabled=false`, no active automatic triggers); no edit approval or cross-instance access. Its accepted objective modes are `MONITORING`, `INCIDENT_DIAGNOSIS`, `CODE_REVIEW` and `UPDATE_DIAGNOSIS`. This is independent consultation, not a release gate, automated remediation or proof of isolation.
+
+Five manual runs: Monitoring accepted (44.8 s, $0.14); Historical Incident Diagnosis 5/10 FAIL (31.3 s, $0.11); optimized retest of the same case 8.5/10 PASS (26.0 s, $0.08, not independent validation); UNKNOWN Diagnosis 7/10 FAIL (24.6 s, $0.07); Independent Code Review 4.5/10 FAIL (35.7 s, $0.10). Threshold 8/10. Total task time 162.4 s; aggregate token cost $0.50, approximately $0.01 compute. Monitoring lacked full health evidence; incident diagnosis and review missed specific checks or root cause, and false positives occurred. No mutations or unauthorized access were observed, but complete credential isolation was not established. The prior residual-risk acceptance was limited to the supervised experiments.
+
+Experiment 5 was a feasibility review, not another execution: at the recorded date a native threshold-alert trigger required Pro, so retain Hobby's existing notifications and manual diagnosis rather than adding recurrent work or upgrading. [Canonical results and remaining limits](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#railway-cloud-agents-evaluation--7-december-2026). The complete existing evaluation record `RAILWAY_CLOUD_AGENTS_EVALUATION_20261207.md` is retained; no additional Project Source is needed. Tests, verified evidence, instance isolation and rule 14 remain authoritative; no Update Manager or Recovery Engine change is implied.
+
 ## Earlier Project Source preserved in full
 
 # Release B v23 · Accepted baseline · 1 December 2026

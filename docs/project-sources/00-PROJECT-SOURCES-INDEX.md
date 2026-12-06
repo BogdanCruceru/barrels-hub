@@ -10,6 +10,12 @@
 
 Commercial is empty and unused by customers as confirmed by the Product Owner. Cases without eligible fixtures remain **NOT TESTED**. Client Production acceptance is read-only under rule 14 with zero test records and operational writes. All three releases used the controlled Railway Web path with a verified prior complete Web image. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Update Manager Release & Recovery Optimization remains suspended. [Current state](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances) · [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web recovery](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback) · [Rule 14](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
 
+## Independent AI verification — 7 December 2026
+
+Independent Railway Cloud Agent verification is an optional, evidence-based second opinion, not a release condition. The permanent rules are in [AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#independent-ai-verification--railway-cloud-agent) and their `COMMON-AGENTS.md` mirror. [AI project orientation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md#independent-ai-verification--7-december-2026) and [the canonical five-run evaluation and limitations](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#railway-cloud-agents-evaluation--7-december-2026) are summarized in `COMMON-AI-PROJECT-CONTEXT.md`. The existing cumulative report `RAILWAY_CLOUD_AGENTS_EVALUATION_20261207.md` remains intact; do not duplicate it.
+
+This documentation revision affects only three existing Project Sources: `COMMON-AGENTS.md`, `COMMON-AI-PROJECT-CONTEXT.md` and this index. The other fourteen sources retain their existing content. Use the verified immutable published main revision for replacement, retain the previous downloads, upload each cumulative replacement before removing the old attachment, reload and verify its downloaded SHA-256, then retire only the verified superseded attachment. No application, deployment, agent execution, permissions or automation configuration change is part of this documentation revision.
+
 ## Active source inventory for this revision
 
 17 distinct sources, including all seven historical sources.
@@ -23,8 +29,8 @@ Commercial is empty and unused by customers as confirmed by the Product Owner. C
 | `COMMON-ARCHITECTURE.md` | Architecture and v23 application boundaries |
 | `COMMON-PERMISSIONS.md` | Roles, participant authorization and rule 14 |
 | `COMMON-RELEASE-RECOVERY.md` | Release, recovery and eligible images |
-| `COMMON-AGENTS.md` | Operating authority, progress and Client Production rule 14 |
-| `COMMON-AI-PROJECT-CONTEXT.md` | Current operational context and verified baselines |
+| `COMMON-AGENTS.md` | Operating authority, progress, Client Production rule 14 and optional independent AI verification |
+| `COMMON-AI-PROJECT-CONTEXT.md` | Current operational context, verified baselines and dated Railway Agent evaluation |
 | `00-PROJECT-SOURCES-INDEX.md` | Current index and dated source history |
 | `HISTORY-AND-MIGRATION-2026-10-27.md` | Historical source |
 | `CURRENT-STATE-2026-10-27.md` | Historical source |

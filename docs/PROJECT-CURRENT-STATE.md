@@ -23,6 +23,24 @@ The installed Update Manager build is `9b3086093ba55ac9ec7cccfd3d9a3f5bbe324c73`
 
 The following Release B v23 acceptance and recovery counts remain a separate historical checkpoint.
 
+## Railway Cloud Agents evaluation — 7 December 2026
+
+The Product Owner accepted the results and the optimized instructions for the existing Development/Test automation. [Independent AI Verification policy](../AGENTS.md#independent-ai-verification--railway-cloud-agent). These are dated experimental results, not current infrastructure evidence. Five manual executions used Claude Sonnet 5.5, Run as Railway and APPROVE_EDITS with a target cost below $1 per run; the automation remained disabled for recurring execution. No new automation, deployment or application change resulted.
+
+| Execution | Task duration | Estimated AI tokens cost | Result and principal limitation |
+| --- | ---: | ---: | --- |
+| 1 — Monitoring | 44.8 s | $0.14 | Accepted; useful operational summary, but no exact SHA or HTTP/functional proof of health. Pre/post-deployment and UNKNOWN examples were synthetic. |
+| 2 — Historical Incident Diagnosis | 31.3 s | $0.11 | **5/10 FAIL**; plausible PostgreSQL permissions hypothesis, insufficient concrete verification and remediation. |
+| 2 — Optimized-instructions retest | 26.0 s | $0.08 | **8.5/10 PASS**; better diagnosis, checks and conditional remediation on the same evidence. Database integrity after rollback was not fully established; not independent validation on a new case. |
+| 3 — Update Manager UNKNOWN Diagnosis | 24.6 s | $0.07 | **7/10 FAIL**; avoided duplicate operations, unjustified rollback and premature success, but missed the exact comparator defect and introduced an unnecessary blocker. |
+| 4 — Independent Code Review | 35.7 s | $0.10 | **4.5/10 FAIL**; partial finding about successive reads and premature smoke checks, missed parts of the defect, and false positives from incomplete context. |
+
+**Total:** five completed runs, 162.4 s of task execution, $0.50 in Agent Tokens and approximately $0.01 in aggregated Cloud Agents compute (approximately $0.51 total identifiable cost). The individual token costs are differences in aggregated usage, not separate invoices, and compute cannot be allocated per run. Acceptance threshold for scored experiments: 8/10. No rerun of the completed historical or code-review cases is planned.
+
+Observed transcripts contained no direct repository, CLI, credential or cross-instance access and no mutation or approved edit. This demonstrates observed behavior only, not complete credential isolation. The accepted residual risk applied to the specific supervised manual experiments. The independent evidence and exact limits are preserved in the existing cumulative record `RAILWAY_CLOUD_AGENTS_EVALUATION_20261207.md`; do not recreate or duplicate that report.
+
+Experiment 5 evaluated monitoring feasibility without a sixth run. At that date Hobby supported scheduled runs, but native threshold monitors and the alert-triggered automation path required Pro; a hard per-run cost cap was not confirmed. The recommended minimum is existing native notifications and manual, incident-specific diagnosis on Development/Test. Do not enable schedules or alert triggers, upgrade the plan, or integrate AI as a mandatory gate or automatic remedy. Verified technical evidence and deterministic tests remain authoritative; Update Manager and Recovery Engine are unchanged.
+
 ## Release B v23 across all three instances
 
 On 1 December 2026 the Product Owner closed physical acceptance across all three instances. Each remains on LEGACY v23 with consecutive ledger entries 1–23. The 118 checks are cumulative across devices and release stages. The recovery counts below are from each instance's independent pre-v23 restore.

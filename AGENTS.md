@@ -31,6 +31,32 @@ Product Owner policy, effective 29 November 2026.
 
     Release authorization grants no permission to create test data. Each exception requires separate, explicit and prior Product Owner approval. If an executor accidentally creates QA data, stop writes immediately, report the exact records and effects, and request remediation authority. Preserve records and audit history. Never delete records automatically.
 
+## Independent AI Verification — Railway Cloud Agent
+
+Product Owner policy, effective 7 December 2026.
+
+ChatGPT Work may recommend Railway Cloud Agent as an independent source of analysis and verification when risk, complexity or uncertainty justifies a second opinion. Recommended uses are:
+
+- Verification of solutions proposed by Work.
+- Additional review of code implemented by Codex.
+- Diagnosis of technical incidents.
+- Review of deployment and migration plans.
+- Investigation of UNKNOWN operations in Update Manager.
+- Identification of overlooked risks or missing safeguards.
+
+Permanent rules:
+
+1. Reuse the existing **DevTest — AI Technical Diagnostic** automation, scoped exclusively to Development/Test. Do not create a second automation or separately launch a standalone agent for this workflow.
+2. Keep Run as Railway, APPROVE_EDITS and `enabled=false`. Keep scheduled and automatic triggers inactive; do not add bootstrap, credentials or expand access.
+3. Use the agent selectively, on demand, within the exact authorized scope, with checks of the intended target and authority, supervised manual execution and an appropriate time and cost budget. The residual risk accepted for earlier manual experiments is not standing authority for new or unattended operations. APPROVE_EDITS does not certify complete credential isolation.
+4. Provide the original relevant evidence, preferably without the other agents' conclusions. Minimize and anonymize material as appropriate; never disclose secrets or protected customer data. Supply scoped code/evidence rather than unnecessary direct repository access.
+5. Never approve edits requested by the agent. Its purpose is diagnosis and recommendations, not remediation. Stop on unauthorized access or attempted modifications.
+6. Verify its findings independently against technical evidence. Separate confirmed findings, hypotheses and insufficient evidence; check false positives and specific proposed fixes before accepting them.
+7. Do not make the agent's opinion a mandatory release gate.
+8. Agreement between agents does not replace tests, exact-target evidence or mandatory security, compatibility, recovery and release gates. For UNKNOWN operations, reconcile the original operation without duplicate dispatch, unjustified rollback or premature success; an AI report grants no operation authority.
+9. Preserve rule 14 for Client Production and isolation between all three instances. The Development/Test agent has no authority to operate on Commercial or Client Production.
+10. Avoid duplicate checks and assess the benefit against time and cost. Invoke a second opinion when it can materially improve the decision, not as routine overhead.
+
 ## Update distribution policy - 2026-11-14
 
 - Recommend Update Manager first for the exact instances and changes it actually supports and finds eligible. Follow the [canonical distribution and reconciliation workflow](docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Unsupported categories remain blocked; a manual deployment is not an automatic bypass.
