@@ -973,8 +973,19 @@ export function getTaskFollowUpOptions(token: string, taskId: string): Promise<T
   return request(`/requests/tasks/${taskId}/follow-up-options`, authorized(token));
 }
 
-export function createTaskFollowUp(token: string, taskId: string, input: TaskFollowUpInput): Promise<TaskFollowUpResultDto> {
-  return request(`/requests/tasks/${taskId}/follow-up`, authorized(token, { body: JSON.stringify(input), method: "POST" }));
+export async function createTaskFollowUp(token: string, taskId: string, input: TaskFollowUpInput): Promise<TaskFollowUpResultDto> {
+  const receipt = `follow-up/${taskId}/${input.idempotencyKey}`;
+  try {
+    return await request(`/requests/tasks/${taskId}/follow-up`, {
+      ...authorized(token, { body: JSON.stringify(input), method: "POST" }),
+      pwaReceipt: receipt,
+    });
+  } catch (error) {
+    // The existing endpoint returns the original result for the same key.
+    // These responses are definitive rejections of the submitted command.
+    if (error instanceof ApiError && [400, 409, 422].includes(error.status)) pwaOperations.confirm(receipt);
+    throw error;
+  }
 }
 
 export function listTaskOperationalHistory(

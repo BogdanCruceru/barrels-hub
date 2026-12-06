@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { pwaOperations } from "../pwa-update-safety";
 import { enableReactActEnvironment, mountReact, runInAct } from "../test/mounted-react";
-import { ThreadLeaveGuard } from "./ThreadLeaveGuard";
+import { managedNavigationBlocker, NavigationLeaveGuard } from "../NavigationLeaveGuard";
 
 it("protects the reply on link and history navigation, including an upload, and allows explicit discard", async () => {
   const restore = enableReactActEnvironment();
@@ -12,7 +12,7 @@ it("protects the reply on link and history navigation, including an upload, and 
   const path = "/communications/example";
   const router = createMemoryRouter([{
     path: "*",
-    element: <><ThreadLeaveGuard /><section data-navigation-draft="true" /></>,
+    element: <><NavigationLeaveGuard getReason={managedNavigationBlocker} /><section data-navigation-draft="true" /></>,
   }], { initialEntries: ["/communications", path] });
   const view = await mountReact(<RouterProvider router={router} />);
   try {

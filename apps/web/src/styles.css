@@ -272,7 +272,7 @@ textarea:focus {
 }
 .app-shell {
   min-height: 100vh;
-  padding-bottom: 84px;
+  padding-bottom: 0;
 }
 .topbar {
   display: flex;
@@ -290,7 +290,11 @@ textarea:focus {
   align-items: center;
   gap: 14px;
   min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
 }
+.topbar-brand:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
 .topbar-logo {
   width: 72px;
   height: 58px;
@@ -398,24 +402,83 @@ textarea:focus {
   position: fixed;
   inset: auto 0 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  padding: 9px 8px max(9px, env(safe-area-inset-bottom));
-  border-top: 1px solid #ddd5c9;
-  background: #fffdf8ee;
-  backdrop-filter: blur(16px);
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 1px;
+  padding: 3px max(2px, env(safe-area-inset-right, 0px)) calc(3px + var(--mobile-safe-area, env(safe-area-inset-bottom, 0px))) max(2px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--brand-border, #ddd5c9);
+  background: var(--brand-surface, #fffdf8);
+  z-index: 10;
 }
 .bottom-nav a {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  border-radius: 10px;
-  padding: 10px 6px;
+  justify-content: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 1px;
+  border-radius: 8px;
+  padding: 3px 1px;
   color: #67716b;
   text-align: center;
-  font-size: 0.78rem;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: 0.74rem;
   font-weight: 700;
+  line-height: 1.15;
 }
+.bottom-nav .chat-icon,
+.app-back-button .chat-icon,
+.follow-up-toggle .chat-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.bottom-nav a:focus-visible, .app-back-button:focus-visible, .follow-up-toggle:focus-visible {
+  outline: 2px solid var(--brand-primary, #356c54);
+  outline-offset: 2px;
+}
+.bottom-nav a:focus-visible { outline-offset: -2px; }
+.bottom-nav a.active:focus-visible { outline-color: currentColor; }
+.bottom-nav :is(.task-badge, .notification-badge, .communication-nav-badge) {
+  height: auto;
+  min-height: 16px;
+  min-width: 0;
+  padding: 1px 3px;
+  line-height: 1.1;
+}
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.page-title > :is(h1, h2) { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.app-back-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--brand-primary, #263b31);
+  background: var(--brand-surface, #fffdf8);
+  border: 1px solid var(--brand-border, #d6cec2);
+  border-radius: 8px;
+}
+.app-back-button:hover { border-color: currentColor; }
+.follow-up-disclosure { min-width: 0; }
+.follow-up-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  text-align: left;
+}
+.follow-up-toggle[aria-expanded="true"] > .chat-icon:last-child { transform: rotate(180deg); }
+.follow-up-panel .action-row { flex-wrap: wrap; }
+.follow-up-panel .action-row button { min-height: 44px; height: auto; white-space: normal; }
 .task-badge,
 .notification-badge {
   min-width: 19px;
@@ -2785,7 +2848,6 @@ textarea:focus {
 .workflow-heading .list-result-count { margin: 0; }
 :is(.tasks-page, .requests-page, .workload-page) h1 { font-size: 2rem; line-height: 1.15; }
 .task-detail-page .workflow-heading { margin-bottom: 8px; }
-.task-detail-page .task-back-button { margin: 0 0 8px; }
 .task-detail-page .task-context { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 12px 0; }
 .task-detail-page .task-context dt { font-size: .76rem; }
 .task-detail-page .task-context dd { font-size: .9rem; }
@@ -2882,12 +2944,9 @@ textarea:focus {
 .attention-reasons { margin: 4px 0; gap: 4px 12px; }
 .attention-reasons li { border: 0; border-radius: 0; padding: 0; font-weight: 700; color: #844016; }
 .inbox-activity { margin-top: 12px; }
-.inbox-information-heading { font-size: 1.1rem; margin: 16px 0 0; }
-.inbox-information-heading, .workload-page .task-attention > h2 { font-size: 1.1rem; margin: 8px 0; }
+.inbox-information-heading { font-size: 1.1rem; }
+.workload-page .task-attention > h2 { font-size: 1.1rem; margin: 8px 0; }
 .inbox-list > .task-attention > h2 { font-size: .95rem; margin: 10px 0 6px; }
-.inbox-active-filters { font-size: .85rem; margin: 4px 0 10px; }
-.bottom-nav:has(a[href="/workload"]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.bottom-nav a { min-height: 44px; }
 @media (min-width: 720px) {
   .app-shell { padding-bottom: 0; }
   .bottom-nav { position: static; inset: auto; width: min(900px, calc(100% - 32px)); margin: 12px auto 0; transform: none; border-radius: 12px; box-shadow: none; }
@@ -2906,26 +2965,19 @@ textarea:focus {
   .task-card:not(.focused-task) > .task-open-button, .attention-card > .ant-btn { margin-top: 8px; width: 100%; }
   .attention-filters { grid-template-columns: minmax(0, 1fr) auto; }
   .attention-card > :is(.task-summary, .attention-reasons) { margin: 6px 0; }
-  .bottom-nav:has(a[href="/workload"]) a { padding: 8px 2px; font-size: .69rem; gap: 3px; }
   .task-detail-page .task-state-line time { flex-basis: auto; }
 }
 
 .task-open-button { background: #fffdf8; border: 1px solid #bcb4a8; }
 
-/* Keep fixed mobile navigation visually separate and reserve its safe-area space. */
+/* Reserve the measured bar height, including badges, wrapped rows and safe area. */
 @media (max-width: 719px) {
   html {
     --mobile-safe-area: env(safe-area-inset-bottom, 0px);
-    scroll-padding-bottom: calc(84px + var(--mobile-safe-area));
+    --mobile-nav-clearance: max(var(--mobile-nav-height, 0px), calc(76px + var(--mobile-safe-area)));
+    scroll-padding-bottom: var(--mobile-nav-clearance);
   }
-  .app-shell {
-    padding-bottom: calc(84px + var(--mobile-safe-area));
-  }
-  .bottom-nav {
-    padding-bottom: max(9px, var(--mobile-safe-area));
-    background: var(--brand-surface, #fffdf8);
-    z-index: 10;
-  }
+  .app-shell:not(.chat-detail) { padding-bottom: var(--mobile-nav-clearance); }
 }
 
 /* Reading a message never dims an outstanding operation. */
@@ -2936,12 +2988,13 @@ textarea:focus {
 
 /* Compact system notices and Inbox summaries; preserve 44px touch targets. */
 .release-safety-notice { padding: 10px 16px; background: #fff3d6; color: #513b13; font-size: .9rem; overflow-wrap: anywhere; }
-.inbox-page > h1 { margin-bottom: 8px; }
+.inbox-page > .page-title { margin-bottom: 8px; }
 .inbox-page .inbox-activity { margin-top: 0; }
 .inbox-section-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .inbox-section-summary > :is(h2, p) { margin: 0; }
-.inbox-no-actions { margin: 6px 0; font-size: .9rem; }
 .inbox-page .inbox-filter-details { margin: 4px 0 0; }
+.inbox-filter-values { margin-inline-start: .5rem; font-size: .85rem; font-weight: normal; }
+.inbox-filter-details[open] .inbox-filter-values { display: none; }
 .inbox-page .inbox-list { gap: 10px; }
 .inbox-page .information-read-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0; }
 .inbox-page .information-read-toolbar > p { margin: 0; }

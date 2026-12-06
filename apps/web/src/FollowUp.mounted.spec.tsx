@@ -8,6 +8,7 @@ import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
 import { RequestsPage } from "./RequestsPage";
+import { FollowUpFeedback } from "./FollowUpFeedback";
 import { TasksPage } from "./TasksPage";
 import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, flushReact, mountReact, runInAct, type MountedReact } from "./test/mounted-react";
 const api = vi.hoisted(() => ({ getMe: vi.fn(), getTaskFollowUpOptions: vi.fn(), createTaskFollowUp: vi.fn(),
@@ -51,7 +52,7 @@ beforeEach(() => {
 afterEach(async () => { await mounted?.unmount(); mounted = undefined; localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); restore(); });
 async function settle() { for (let n = 0; n < 6; n++) await flushReact(); }
 function button(text: string, root: ParentNode = mounted!.container): HTMLButtonElement {
-  const node = [...root.querySelectorAll("button")].find(node => node.textContent?.trim() === text);
+  const node = [...root.querySelectorAll("button")].find(node => node.textContent?.trim() === text || node.getAttribute("aria-label") === text);
   if (!(node instanceof HTMLButtonElement)) throw new Error(`Missing button: ${text}`); return node;
 }
 async function text(selector: string, value: string) {
@@ -76,7 +77,12 @@ async function deadline(hour = "11") {
   }
   await dispatchClick(button("OK", popup)); await settle();
 }
+async function openForm() {
+  if (!mounted!.container.querySelector(".follow-up-panel")) await dispatchClick(button("Intervenție suplimentară"));
+  await settle();
+}
 async function fill(assignee = task.assigneeName) {
+  await openForm();
   await text('.follow-up-panel textarea', "Intervenție suplimentară");
   await select("Divizia responsabilă pentru intervenție", "Tehnic");
   await select("Executant pentru intervenție", assignee); await deadline();
@@ -93,7 +99,10 @@ async function page(surface: "inbox" | "task", selectedTaskId = task.id) {
 describe("C2B shared resolved review", () => {
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)("uses authoritative capability for eligible %s", async role => {
     await review({ ...principal, roles: [role] });
-    expect(mounted!.container.textContent).toContain("Este necesară o intervenție suplimentară?");
+    expect(button("Intervenție suplimentară").getAttribute("aria-expanded")).toBe("false");
+    expect(mounted!.container.querySelector(".follow-up-panel")).toBeNull();
+    await openForm();
+    expect(mounted!.container.textContent).toContain("Lucrarea actuală va fi acceptată");
     expect(api.getTaskFollowUpOptions).toHaveBeenCalledWith("test-token", task.id);
     expect(mounted!.container.textContent).toContain("Confirmă și închide");
     expect(mounted!.container.textContent).toContain("Solicită corectare");
@@ -128,7 +137,7 @@ describe("C2B shared resolved review", () => {
     expect(mounted!.container.querySelector(".follow-up-panel")).toBeNull();
   });
   it("requires all fields and explains past deadline, clearing the error for future time", async () => {
-    await review(); expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
+    await review(); await openForm(); expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
     await text(".follow-up-panel textarea", "Instrucțiune"); expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
     await select("Divizia responsabilă pentru intervenție", "Tehnic"); expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
     await select("Executant pentru intervenție", task.assigneeName); expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
@@ -144,13 +153,21 @@ describe("C2B shared resolved review", () => {
     await review(principal, { onFollowUpCreated: created }); await fill(); await dispatchClick(button("Acceptă și creează task follow-up")); await settle();
     expect(created).not.toHaveBeenCalled(); expect(mounted!.container.textContent).not.toContain("a fost creat.");
     expect(mounted!.container.querySelector(".follow-up-panel [role=alert]")).not.toBeNull();
-    expect(button("Confirmă și închide").disabled).toBe(false);
-    await dispatchClick(button("Acceptă și creează task follow-up")); await settle();
+    expect(button("Confirmă și închide").disabled).toBe(status === 500);
+    expect(button("Intervenție suplimentară").disabled).toBe(status === 500);
+    expect(button("Renunță").disabled).toBe(status === 500);
+    await dispatchClick(button(status === 500 ? "Reîncearcă aceeași intervenție" : "Acceptă și creează task follow-up"));
+    await settle();
     expect(api.createTaskFollowUp.mock.calls[1]![2]).toEqual(api.createTaskFollowUp.mock.calls[0]![2]);
+    if (status === 500) {
+      api.createTaskFollowUp.mockResolvedValue(result);
+      await dispatchClick(button("Reîncearcă aceeași intervenție"));
+      await settle();
+    }
   });
   it("requires an eligible assignee and allows retry after eligibility loading fails", async () => {
     api.listAssignmentEligibleAssignees.mockRejectedValueOnce(new ApiError("Unavailable", 500));
-    await review(); await text(".follow-up-panel textarea", "Instrucțiune");
+    await review(); await openForm(); await text(".follow-up-panel textarea", "Instrucțiune");
     await select("Divizia responsabilă pentru intervenție", "Tehnic"); await deadline();
     expect(mounted!.container.textContent).toContain("Executanții eligibili nu au putut fi încărcați.");
     expect(button("Acceptă și creează task follow-up").disabled).toBe(true);
@@ -160,7 +177,7 @@ describe("C2B shared resolved review", () => {
   });
   it("does not submit when the selected division has no eligible executors", async () => {
     api.listAssignmentEligibleAssignees.mockResolvedValue([]);
-    await review(); await text(".follow-up-panel textarea", "Instrucțiune");
+    await review(); await openForm(); await text(".follow-up-panel textarea", "Instrucțiune");
     await select("Divizia responsabilă pentru intervenție", "Tehnic"); await deadline();
     expect(mounted!.container.textContent).toContain("Nu există executanți eligibili în divizia selectată.");
     await dispatchClick(button("Acceptă și creează task follow-up")); expect(api.createTaskFollowUp).not.toHaveBeenCalled();
@@ -177,18 +194,69 @@ describe("C2B shared resolved review", () => {
     expect(mounted!.container.querySelector(".follow-up-panel")).toBeNull();
     expect(api.createTaskFollowUp).not.toHaveBeenCalled();
   });
-  it("drops stale completion when the Task version changes and unlocks the new review", async () => {
+  it("keeps the original pending result visible if a Task refresh replaces its review", async () => {
     let complete!: (value: typeof result) => void;
     api.createTaskFollowUp.mockReturnValueOnce(new Promise(done => { complete = done; }));
-    const created = vi.fn(); await review(principal, { onFollowUpCreated: created }); await fill();
+    const created = vi.fn();
+    const render = (taskUpdatedAt: string) => <MemoryRouter>
+      <ResolvedTaskReview notification={{ ...notification, taskUpdatedAt }} principal={principal}
+        token="test-token" locationId={locationId} onFollowUpCreated={created} />
+      <FollowUpFeedback userId={principal.userId} token="test-token" />
+    </MemoryRouter>;
+    mounted = await mountReact(render(task.updatedAt));
+    await settle(); await fill();
     await dispatchClick(button("Acceptă și creează task follow-up"));
-    await mounted!.rerender(createElement(ResolvedTaskReview, { notification: { ...notification, taskUpdatedAt: "2026-10-03T08:15:00Z" },
-      principal, token: "test-token", locationId, onFollowUpCreated: created })); await settle();
-    expect(button("Confirmă și închide").disabled).toBe(false);
-    expect(mounted!.container.querySelector<HTMLTextAreaElement>(".follow-up-panel textarea")!.value).toBe("");
+    await mounted.rerender(render("2026-10-03T08:15:00Z")); await settle();
+    expect(mounted.container.textContent).toContain("Se verifică rezultatul intervenției suplimentare.");
+    expect(mounted.container.querySelector(".follow-up-toggle")).toBeNull();
     await runInAct(() => complete(result)); await settle();
     expect(created).not.toHaveBeenCalled();
-    expect(mounted!.container.textContent).not.toContain("Taskul nou BT-102 a fost creat.");
+    expect(mounted.container.textContent).toContain("Taskul nou BT-102 a fost creat.");
+    await dispatchClick(button("Închide"));
+    expect(button("Intervenție suplimentară").getAttribute("aria-expanded")).toBe("false");
+    await openForm();
+    expect(mounted.container.querySelector<HTMLTextAreaElement>(".follow-up-panel textarea")!.value).toBe("");
+  });
+
+  it("replays the exact operation after the former review disappears following an uncertain response", async () => {
+    const view = (showReview: boolean) => <MemoryRouter>
+      {showReview && <ResolvedTaskReview notification={notification} principal={principal}
+        token="test-token" locationId={locationId} />}
+      <FollowUpFeedback userId={principal.userId} token="test-token" />
+    </MemoryRouter>;
+    api.createTaskFollowUp.mockRejectedValueOnce(new ApiError("Response lost", 503));
+    mounted = await mountReact(view(true));
+    await settle(); await fill();
+    await dispatchClick(button("Acceptă și creează task follow-up")); await settle();
+    await mounted.rerender(view(false)); await settle();
+    expect(mounted.container.textContent).toContain("Rezultatul rămâne neconfirmat.");
+    await dispatchClick(button("Reîncearcă aceeași intervenție")); await settle();
+    expect(api.createTaskFollowUp.mock.calls[1]).toEqual(api.createTaskFollowUp.mock.calls[0]);
+    expect(mounted.container.textContent).toContain("Taskul nou BT-102 a fost creat.");
+    await dispatchClick(button("Închide"));
+  });
+  it.each(["inbox", "task"] as const)("keeps and explicitly discards a follow-up draft on %s", async surface => {
+    await page(surface);
+    const disclosure = button("Intervenție suplimentară");
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(mounted!.container.querySelector(".follow-up-panel")).toBeNull();
+    await fill();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await dispatchClick(disclosure);
+    expect(mounted!.container.querySelector(".follow-up-panel")).toBeNull();
+    expect(mounted!.container.querySelector('[data-navigation-draft="true"]')).not.toBeNull();
+    await dispatchClick(disclosure);
+    expect(mounted!.container.querySelector<HTMLTextAreaElement>(".follow-up-panel textarea")?.value).toBe("Intervenție suplimentară");
+    expect(button("Acceptă și creează task follow-up").disabled).toBe(false);
+    await dispatchClick(button("Renunță"));
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    confirm.mockReturnValue(true);
+    await dispatchClick(button("Renunță"));
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    await openForm();
+    expect(mounted!.container.querySelector<HTMLTextAreaElement>(".follow-up-panel textarea")?.value).toBe("");
+    expect(api.createTaskFollowUp).not.toHaveBeenCalled();
+    expect(api.verifyTaskResolution).not.toHaveBeenCalled();
   });
   it.each(["inbox", "task"] as const)("creates and opens canonical child from %s, then preserves it after refresh", async surface => {
     await page(surface); await fill();
@@ -207,7 +275,7 @@ describe("C2B shared resolved review", () => {
     expect(mounted!.container.querySelectorAll(".task-card")).toHaveLength(1);
     expect(mounted!.container.querySelector(`#task-${task.id}`)).toBeNull();
     expect(mounted!.container.querySelector(".verification-panel")).toBeNull();
-    await dispatchClick(button("Înapoi la listă")); await settle();
+    await dispatchClick(button("Înapoi")); await settle();
     expect(mounted!.container.querySelectorAll(`#task-${child.id}`)).toHaveLength(1);
     expect(mounted!.container.querySelectorAll(`#task-${task.id}`)).toHaveLength(1);
   });

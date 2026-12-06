@@ -1,6 +1,5 @@
-import { unreadConversations } from "./communications/presentation";
 import { CommunicationReadControls } from "./communications/CommunicationReadControls";
-import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls } from "./attention-overview";
+import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls, unreadItemLabel } from "./attention-overview";
 import type {
   AuthPrincipal,
   ManagerNotificationDto,
@@ -18,7 +17,8 @@ import type {
   WorkRequestStatus,
 } from "@barrels/contracts";
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { appNavigationState, BackButton } from "./app-navigation";
 import {
   ApiError,
   assignRequest,
@@ -36,6 +36,7 @@ import {
   markRequestDecisionRead,
   takeRequestForReview,
   subscribeReleaseCompatibility,
+  supportsCommunications,
   supportsTaskTimeline,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -888,8 +889,12 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const auth = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
   const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox);
+  const communicationsAvailable = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
+  const communicationUnread = attention.data?.communicationUnread;
+  const showCommunications = communicationsAvailable || communicationUnread !== undefined;
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const noticeToken = inbox ? auth.token : undefined;
@@ -909,9 +914,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
-  const [inboxReadFilter, setInboxReadFilter] = useState<InboxReadFilter>("UNREAD");
-  const [inboxCategoryFilter, setInboxCategoryFilter] = useState<InboxCategoryFilter>("ALL");
+  const inboxReadFilter = inboxReadFilterOptions.find(option => option.value === searchParams.get("read"))?.value ?? "UNREAD";
+  const inboxCategoryFilter = inboxCategoryFilterOptions.find(option => option.value === searchParams.get("category"))?.value ?? "ALL";
+  function setInboxFilter(key: "read" | "category", value: InboxReadFilter | InboxCategoryFilter) {
+    const next = new URLSearchParams(searchParams);
+    if (value === (key === "read" ? "UNREAD" : "ALL")) next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true, preventScrollReset: true });
+  }
   const conversationNotices = attention.data?.entries.filter(entry => entry.kind === "conversation" && entry.taskId) ?? [];
   const divisionOptionsCache = useRef(
     new Map<string, Promise<TaskAssignmentDivisionOptionDto[]>>(),
@@ -923,10 +933,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const replaceSearch = useRef(setSearchParams);
   replaceSearch.current = setSearchParams;
   // Object identity is a selection-context generation, not a polling counter.
-  const requestSelection = useRef({ focusedRequestId, expandedRequestId });
-  if (requestSelection.current.focusedRequestId !== focusedRequestId ||
-      requestSelection.current.expandedRequestId !== expandedRequestId) {
-    requestSelection.current = { focusedRequestId, expandedRequestId };
+  const requestSelection = useRef({ focusedRequestId });
+  if (requestSelection.current.focusedRequestId !== focusedRequestId) {
+    requestSelection.current = { focusedRequestId };
   }
 
   const loadDivisionOptions = useCallback(
@@ -966,22 +975,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       // Closing/clearing a selection leaves the global list applicable. Switching
       // to another detail does not: refresh again before reconciling that detail.
       const selectionChanged = (): boolean => selection !== requestSelection.current &&
-        Boolean(requestSelection.current.focusedRequestId || requestSelection.current.expandedRequestId);
+        Boolean(requestSelection.current.focusedRequestId);
       void loader(token).then(rows => {
         if (!active) return;
         if (selectionChanged()) { queued = true; return; }
         setItems(rows);
         setError("");
         divisionOptionsCache.current.clear();
-        const expanded = requestSelection.current.expandedRequestId;
-        const nextExpanded = expanded && rows.some(row => row.id === expanded) ? expanded : null;
         const params = new URLSearchParams(currentSearch.current);
         const focused = params.get("requestId");
         if (focused && !rows.some(row => row.id === focused)) {
           params.delete("requestId");
           replaceSearch.current(params, { replace: true });
         }
-        setExpandedRequestId(nextExpanded);
       }).catch((caught: unknown) => {
         if (!active) return;
         if (selectionChanged()) { queued = true; return; }
@@ -1200,6 +1206,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     (inboxReadFilter === "ALL" || entry.unread === (inboxReadFilter === "UNREAD")));
   const informationLoaded = !pageLoading && !error &&
     Boolean(attention.data && assignmentNotices.data && justificationNotices.data);
+  const allCategoriesUnread = inboxReadFilter === "UNREAD" && inboxCategoryFilter === "ALL";
+  const showEmptyInformation = informationLoaded && informationalFeedItems.length === 0 &&
+    !(allCategoriesUnread && attention.data?.unreadInformationCount === 0);
 
   function renderFeedItem(feedItem: InboxFeedItem): React.JSX.Element | null {
     if (feedItem.kind === "assignment") {
@@ -1270,8 +1279,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     const item = feedItem.item;
     const reporterDecision = inbox && isReporterDecision(item, auth.principal);
     const canExpand = !inbox;
-    const expanded =
-      canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
+    const expanded = canExpand && focusedRequestId === item.id;
     const showDetails = !canExpand || expanded;
     const detailsId = `request-details-${item.id}`;
 
@@ -1290,7 +1298,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           </span>
           <span>{item.code}</span>
         </div>
-        <h2>{item.title}</h2>
+        {expanded ? <div className="page-title"><BackButton /><h2>{item.title}</h2></div> : <h2>{item.title}</h2>}
         {inbox && reporterDecision ? <p className="inbox-purpose">{feedItem.unread ? "Informare" : "Istoric · citită"}</p> : null}
         {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
         {item.linkedApproval && auth.token && !reporterDecision && (
@@ -1305,16 +1313,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             aria-expanded={expanded}
             className="secondary compact"
             onClick={() => {
-              if (expanded) {
-                setExpandedRequestId(null);
-                if (focusedRequestId === item.id) {
-                  const next = new URLSearchParams(searchParams);
-                  next.delete("requestId");
-                  setSearchParams(next, { replace: true });
-                }
-              } else {
-                setExpandedRequestId(item.id);
-              }
+              const next = new URLSearchParams(searchParams);
+              if (expanded) next.delete("requestId");
+              else next.set("requestId", item.id);
+              setSearchParams(next, {
+                replace: expanded || Boolean(focusedRequestId),
+                preventScrollReset: true,
+                state: appNavigationState(location),
+              });
             }}
             type="button"
           >
@@ -1427,7 +1433,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   return (
     <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
-      <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+      <div className="page-title">
+        {(inbox || !items.some(item => item.id === focusedRequestId)) && <BackButton />}
+        <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+      </div>
 
 
       {searchParams.get("created") ? (
@@ -1439,46 +1448,51 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           <h2>Acțiuni de făcut</h2>
           {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
         </div>
-        {attention.data?.actionCount === 0 ? <p className="muted inbox-no-actions">Nu ai acțiuni restante.</p> : null}
         {attention.error ? <p role="alert">Acțiunile nu pot fi verificate momentan. Încearcă din nou mai târziu.</p> : null}
         <details className="secondary-details inbox-filter-details">
-        <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
-        <div className="inbox-filters">
-          <fieldset aria-label="Filtru stare" className="inbox-filter-group">
-            <legend className="inbox-filter-label">Stare informări</legend>
-            <div className="inbox-filter-options">
-              {inboxReadFilterOptions.map((option) => (
-                <button
-                  aria-pressed={inboxReadFilter === option.value}
-                  className={inboxReadFilter === option.value ? "active" : undefined}
-                  key={option.value}
-                  onClick={() => setInboxReadFilter(option.value)}
-                  type="button"
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset aria-label="Filtru categorie" className="inbox-filter-group">
-            <legend className="inbox-filter-label">Categorie:</legend>
-            <div className="inbox-filter-options">
-              {inboxCategoryFilterOptions.map((option) => (
-                <button
-                  aria-pressed={inboxCategoryFilter === option.value}
-                  className={inboxCategoryFilter === option.value ? "active" : undefined}
-                  key={option.value}
-                  onClick={() => setInboxCategoryFilter(option.value)}
-                  type="button"
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        </div>
+          <summary>
+            Filtre{" "}
+            {inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? (
+              <span className="inbox-filter-values muted">
+                {inboxReadFilterOptions.find(option => option.value === inboxReadFilter)?.label} · {inboxCategoryFilterOptions.find(option => option.value === inboxCategoryFilter)?.label}
+              </span>
+            ) : null}
+          </summary>
+          <div className="inbox-filters">
+            <fieldset aria-label="Filtru stare" className="inbox-filter-group">
+              <legend className="inbox-filter-label">Stare informări</legend>
+              <div className="inbox-filter-options">
+                {inboxReadFilterOptions.map((option) => (
+                  <button
+                    aria-pressed={inboxReadFilter === option.value}
+                    className={inboxReadFilter === option.value ? "active" : undefined}
+                    key={option.value}
+                    onClick={() => setInboxFilter("read", option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset aria-label="Filtru categorie" className="inbox-filter-group">
+              <legend className="inbox-filter-label">Categorie:</legend>
+              <div className="inbox-filter-options">
+                {inboxCategoryFilterOptions.map((option) => (
+                  <button
+                    aria-pressed={inboxCategoryFilter === option.value}
+                    className={inboxCategoryFilter === option.value ? "active" : undefined}
+                    key={option.value}
+                    onClick={() => setInboxFilter("category", option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
         </details>
-        {inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? <p className="inbox-active-filters" role="status">Filtre active: {inboxReadFilterOptions.find(option => option.value === inboxReadFilter)?.label} · {inboxCategoryFilterOptions.find(option => option.value === inboxCategoryFilter)?.label}</p> : null}
         </section>
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
@@ -1489,23 +1503,36 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       <div className={inbox ? "inbox-list" : "request-list"}>
         {inbox ? [
           ...actionableFeedItems.map(renderFeedItem),
-          attention.data?.communicationUnread !== undefined && (
+          showCommunications && (
             <section key="communications" className="inbox-communications" aria-label="Conversații">
               <Link to="/communications"><strong>Conversații</strong>
-                <span>{unreadConversations(attention.data.communicationUnread)} ›</span></Link>
-              {auth.token && <CommunicationReadControls key={auth.principal?.userId} token={auth.token} />}
+                <span>{communicationUnread !== undefined
+                  ? unreadItemLabel(communicationUnread)
+                  : attention.error ? "Contor indisponibil" : "Se verifică…"} <span aria-hidden="true">›</span></span></Link>
+              {auth.token && <CommunicationReadControls dismissSuccess key={auth.principal?.userId} token={auth.token} />}
             </section>
           ),
-          <h2 className="inbox-information-heading" key="information-heading">
-            {attention.data?.communicationUnread === undefined ? "Informări" : "Informări operaționale"}
-          </h2>,
-          auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
+          <div className="information-read-toolbar" key="information-heading">
+            <div className="inbox-section-summary">
+              <h2 className="inbox-information-heading">
+                {showCommunications ? "Informări operaționale" : "Informări"}
+              </h2>
+              {auth.token ? (
+                <p className="muted">
+                  {attention.data ? unreadItemLabel(attention.data.unreadInformationCount)
+                    : attention.error ? "Contor indisponibil" : "Se verifică informările…"}
+                </p>
+              ) : null}
+            </div>
+            {auth.token ? <InformationReadControls token={auth.token} overview={attention.data} /> : null}
+          </div>,
           assignmentNotices.error ? <p role="alert" key="assignment-error">Informările de atribuire și progres nu pot fi verificate.</p> : null,
           justificationNotices.error ? <p role="alert" key="justification-error">Notificările de justificare nu pot fi încărcate.</p> : null,
           noticeError ? <p role="alert" key="notice-open-error">{noticeError}</p> : null,
-          informationLoaded && informationalFeedItems.length === 0 ? (
+          showEmptyInformation ? (
             <p className="muted inbox-empty" key="empty-information">
-              {information.length === 0 ? "Nu ai informări." : "Nu există informări pentru filtrele selectate."}
+              {information.length || attention.data?.unreadInformationCount
+                ? "Nu există informări pentru filtrele selectate." : "Nu ai informări."}
             </p>
           ) : null,
           ...informationalFeedItems.map(renderFeedItem),

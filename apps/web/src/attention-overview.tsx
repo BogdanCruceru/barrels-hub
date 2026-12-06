@@ -3,6 +3,7 @@ import type { AttentionOverviewDto, AttentionNoticeRef, TaskSummaryDto, ManagerN
 import { useOutletContext } from "react-router-dom";
 import { getAttentionOverview, markInformationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
+import { useReadFeedback } from "./read-feedback";
 
 export interface ShellCounters {
   communicationUnread?:number;
@@ -84,6 +85,10 @@ export function useAttentionOverview(token?: string | null, includeConversation 
   const own = useTaskAccessData<AttentionOverviewDto>(shared ? undefined : token, load);
   return shared || own;
 }
+export function unreadItemLabel(count: number) {
+  return count + (count === 1 ? " necitită" : " necitite");
+}
+
 export function InformationReadButton({
   token,
   item,
@@ -93,8 +98,8 @@ export function InformationReadButton({
   item: AttentionNoticeRef;
   onDone?: () => void;
 }) {
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useReadFeedback();
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -105,19 +110,19 @@ export function InformationReadButton({
   async function read() {
     if (busy) return;
     setBusy(true);
-    setMessage("");
+    setMessage(null);
     try {
       const result = await markInformationRead(token, [item]);
       if (active.current)
         setMessage(
           result.results[0]?.status === "read"
-            ? "Marcată ca citită."
-            : "Starea s-a schimbat. Reîncarcă informările.",
+            ? { text: "Marcată ca citită.", confirmed: true }
+            : { text: "Starea s-a schimbat. Reîncarcă informările.", confirmed: false },
         );
       onDone?.();
       window.dispatchEvent(new Event("barrels:notifications-changed"));
     } catch {
-      if (active.current) setMessage("Citirea nu a fost confirmată. Reîncearcă.");
+      if (active.current) setMessage({ text: "Citirea nu a fost confirmată. Reîncearcă.", confirmed: false });
     } finally {
       if (active.current) setBusy(false);
     }
@@ -143,14 +148,14 @@ export function InformationReadControls({
   token: string;
   overview?: AttentionOverviewDto;
 }) {
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useReadFeedback();
   const running = useRef(false);
   const markAll = useCallback(async () => {
     if (running.current || !overview) return;
     running.current = true;
     setBusy(true);
-    setMessage("");
+    setMessage(null);
     // Freeze the explicit selection: later arrivals can never enter this operation.
     const selected = overview.entries
       .filter((e) => !e.action && !e.read)
@@ -166,20 +171,18 @@ export function InformationReadControls({
         failed += selected.slice(i, i + 100).length;
       }
     }
-    setMessage(
-      `${read} informări marcate ca citite.${failed ? ` ${failed} neconfirmate; reîncarcă lista înainte de a reîncerca.` : ""}`,
-    );
+    const success = read === 1 ? "1 informare marcată ca citită." : read + " informări marcate ca citite.";
+    const unconfirmed = failed === 1 ? "1 informare neconfirmată." : failed + " informări neconfirmate.";
+    setMessage({
+      text: failed ? success + " " + unconfirmed + " Reîncarcă lista înainte de a reîncerca." : success,
+      confirmed: failed === 0 && read > 0,
+    });
     setBusy(false);
     running.current = false;
     window.dispatchEvent(new Event("barrels:notifications-changed"));
   }, [overview, token]);
   return (
-    <div className="information-read-toolbar">
-      <p>
-        {overview
-          ? `${overview.unreadInformationCount} ${overview.unreadInformationCount === 1 ? "necitită" : "necitite"}`
-          : "Se verifică informările…"}
-      </p>
+    <>
       {busy || Boolean(overview?.unreadInformationCount) ? <button
         type="button"
         className="secondary"
@@ -189,6 +192,6 @@ export function InformationReadControls({
         Marchează toate informările ca citite
       </button> : null}
       {message ? <p role="status">{message}</p> : null}
-    </div>
+    </>
   );
 }

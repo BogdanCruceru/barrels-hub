@@ -425,7 +425,7 @@ describe("TasksPage mounted attachment integration", () => {
   }
 
   async function returnToTaskList(mounted: MountedReact) {
-    await dispatchClick(exactButton(mounted.container, "Înapoi la listă"));
+    await dispatchClick(mounted.container.querySelector('button[aria-label="Înapoi"]')!);
     await flushReact();
     expect(mounted.container.querySelector(".focused-task")).toBeNull();
   }
@@ -807,7 +807,7 @@ describe("TasksPage mounted attachment integration", () => {
       expect(ids(page)).toEqual([]);
       expect(page.container.querySelector(".tasks-page > [role='alert']")?.textContent).toContain("nu mai ai acces");
       expect(page.container.textContent).not.toContain("Preserved implementation draft");
-      await dispatchClick(exactButton(page.container, "Înapoi la listă"));
+      await dispatchClick(page.container.querySelector('button[aria-label="Înapoi"]')!);
       expect(ids(page)).toEqual(["second"]);
       expect(apiMocks.listTasks).toHaveBeenCalledTimes(3);
     });

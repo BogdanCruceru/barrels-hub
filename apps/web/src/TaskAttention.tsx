@@ -1,7 +1,8 @@
 import { InformationReadButton } from "./attention-overview";
 import { Button, Input, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { BackButton } from "./app-navigation";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import { listManagerialWorkload } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
@@ -58,10 +59,15 @@ export function TaskAttention({ token }: { token: string }): React.JSX.Element {
     error: boolean;
     loaded: boolean;
   }>({ token, items: [], error: false, loaded: false });
-  const [query, setQuery] = useState(""),
-    [location, setLocation] = useState(""),
-    [category, setCategory] = useState("all");
+  const route = useLocation();
   const navigate = useNavigate();
+  const filtersState: { query?: string; location?: string; category?: string } = route.state?.workloadFilters ?? {};
+  const { query = "", location = "", category = "all" } = filtersState;
+  function setFilters(next: typeof filtersState) {
+    void navigate({ pathname: route.pathname, search: route.search }, {
+      replace: true, preventScrollReset: true, state: { workloadFilters: next },
+    });
+  }
   const epoch = useRef(0);
   useEffect(() => {
     ++epoch.current;
@@ -130,7 +136,7 @@ export function TaskAttention({ token }: { token: string }): React.JSX.Element {
             aria-label="Caută în Workload"
             placeholder="Caută taskul"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => setFilters({ ...filtersState, query: e.target.value })}
             style={{ width: "100%" }}
           />
           <details className="secondary-details">
@@ -139,7 +145,7 @@ export function TaskAttention({ token }: { token: string }): React.JSX.Element {
           <Select
             aria-label="Locație Workload"
             value={location}
-            onChange={setLocation}
+            onChange={(value) => setFilters({ ...filtersState, location: value })}
             style={{ width: "100%" }}
             options={[
               { value: "", label: "Toate locațiile" },
@@ -149,7 +155,7 @@ export function TaskAttention({ token }: { token: string }): React.JSX.Element {
           <Select
             aria-label="Categorie Workload"
             value={category}
-            onChange={setCategory}
+            onChange={(value) => setFilters({ ...filtersState, category: value })}
             style={{ width: "100%" }}
             options={[
               { value: "all", label: "Toate situațiile" },
@@ -158,7 +164,7 @@ export function TaskAttention({ token }: { token: string }): React.JSX.Element {
           />
           </div>
           </details>
-          {query || location || category !== "all" ? <Button onClick={() => {setQuery("");setLocation("");setCategory("all");}}>Resetează filtrele</Button> : null}
+          {query || location || category !== "all" ? <Button onClick={() => setFilters({})}>Resetează filtrele</Button> : null}
       </div>
       {state.error ? (
         <p role="alert">Datele nu pot fi verificate. Informațiile anterioare au fost ascunse.</p>
@@ -192,7 +198,7 @@ export function ManagerialWorkloadPage(): React.JSX.Element {
   const auth = useAuth();
   return (
     <section className="workload-page">
-      <h1>Workload managerial</h1>
+      <div className="page-title"><BackButton /><h1>Workload managerial</h1></div>
       {auth.token ? <TaskAttention key={auth.token} token={auth.token} /> : null}
     </section>
   );

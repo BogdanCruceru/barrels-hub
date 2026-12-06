@@ -314,6 +314,8 @@ export function CommunicationComposer({
     <section
       className={"communication-composer mode-" + kind.toLowerCase()}
       data-pwa-draft={dirty}
+      data-navigation-pending={busy}
+      data-navigation-uncertain={uncertain}
       data-navigation-draft={Boolean(subject || body || files.length || busy || uncertain || confirmed)}
       data-pwa-clean-communication={!dirty}
       aria-busy={busy}

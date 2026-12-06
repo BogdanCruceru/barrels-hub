@@ -8,7 +8,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement, type ChangeEvent } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
@@ -26,6 +26,7 @@ import {
   flushReact,
   type MountedReact,
   mountReact,
+  runInAct,
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
@@ -998,26 +999,21 @@ describe("RequestsPage mounted attachment integration", () => {
       title: "Existing read task notification",
     };
     apiMocks.listInbox.mockResolvedValue([]);
-    apiMocks.listManagerNotifications.mockResolvedValue([
-      operationalNotification,
-      secondUnread,
-      existingRead,
-    ]);
-    apiMocks.markManagerNotificationRead.mockImplementation(
-      async (_token: string, notificationId: string) => ({
-        ...[operationalNotification, secondUnread].find((item) => item.id === notificationId)!,
-        read: true,
-        readAt: "2026-08-23T03:00:00.000Z",
-      }),
-    );
+    let notifications = [operationalNotification, secondUnread, existingRead];
+    apiMocks.listManagerNotifications.mockImplementation(async () => notifications);
+    apiMocks.markManagerNotificationRead.mockImplementation(async (_token: string, notificationId: string) => {
+      const updated = { ...notifications.find(item => item.id === notificationId)!, read: true, readAt: "2026-08-23T03:00:00.000Z" };
+      notifications = notifications.map(item => item.id === notificationId ? updated : item);
+      return updated;
+    });
 
-    const mounted = await mountReact(
-      createElement(
-        MemoryRouter,
-        { initialEntries: ["/inbox"] },
-        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
-      ),
-    );
+    const router = createMemoryRouter([{
+      path: "*",
+      element: createElement(AuthProvider, null, createElement(Routes, null,
+        createElement(Route, { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) }),
+        createElement(Route, { path: "/tasks", element: createElement("div", null, "Task detail") }))),
+    }], { initialEntries: ["/inbox"] });
+    const mounted = await mountReact(createElement(RouterProvider, { router }));
     mountedRoots.push(mounted);
     await flushReact();
 
@@ -1032,6 +1028,8 @@ describe("RequestsPage mounted attachment integration", () => {
       throw new Error("First open task button is missing.");
     }
     await dispatchClick(firstOpenButton);
+    expect(router.state.location.pathname).toBe("/tasks");
+    await runInAct(() => router.navigate(-1));
     await flushReact();
     expect(inboxItemTitles(mounted.container)).toEqual([
       secondUnread.title,
@@ -1046,6 +1044,8 @@ describe("RequestsPage mounted attachment integration", () => {
       throw new Error("Second open task button is missing.");
     }
     await dispatchClick(secondOpenButton);
+    expect(router.state.location.pathname).toBe("/tasks");
+    await runInAct(() => router.navigate(-1));
     await flushReact();
 
     expect(inboxItemTitles(mounted.container)).toEqual([]);
@@ -1287,7 +1287,7 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("shows one simple message when the whole Inbox is empty", async () => {
+  it("uses the verified counters without redundant empty messages in the default Inbox", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     const mounted = await mountReact(
       createElement(
@@ -1299,10 +1299,10 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    const emptyMessage = mounted.container.querySelector(".inbox-empty");
-    expect(emptyMessage?.textContent).toBe("Nu ai informări.");
-    expect(mounted.container.querySelector(".inbox-list")?.contains(emptyMessage)).toBe(true);
-    expect(mounted.container.querySelectorAll(".inbox-empty")).toHaveLength(1);
+    expect(mounted.container.textContent).toContain("0 de rezolvat");
+    expect(mounted.container.textContent).toContain("0 necitite");
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    expect(mounted.container.querySelector(".inbox-filter-values")?.textContent).toContain("Necitite · Toate");
     expect(mounted.container.querySelector(".empty")).toBeNull();
     expect(mounted.container.textContent).not.toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
@@ -1340,11 +1340,11 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("waits for assignment notifications before declaring the whole Inbox empty", async () => {
+  it("waits for assignment notifications before explaining an empty Inbox history", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     let resolveNotices!: (items: []) => void;
     apiMocks.listTaskAssignmentNotifications.mockReturnValue(new Promise<[]>(resolve => { resolveNotices = resolve; }));
-    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox?read=ALL"] },
       createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
     mountedRoots.push(mounted);
     await flushReact();

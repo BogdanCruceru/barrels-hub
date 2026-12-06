@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import "./communications.css";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { CommunicationSummary } from "@barrels/contracts";
 import {
   canWriteCommunications,
@@ -10,6 +10,7 @@ import {
   supportsCommunications,
 } from "../api";
 import { useAuth } from "../auth";
+import { BackButton, useAppBack } from "../app-navigation";
 import { pwaOperations } from "../pwa-update-safety";
 import { CommunicationComposer } from "./CommunicationComposer";
 import { CommunicationThread } from "./CommunicationThread";
@@ -23,7 +24,7 @@ export function SuggestionsPage() {
   const available = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
   return (
     <section className="page">
-      <h1>Sugestii și informări</h1>
+      <div className="page-title"><BackButton /><h1>Sugestii și informări</h1></div>
       <div className="action-grid">
         <Link className="action-card suggestion" to="/new?kind=SUGGESTION">
           <strong>Sugestie</strong>
@@ -54,16 +55,16 @@ export function CommunicationsPage({ create = false }: { create?: boolean }) {
   if (!auth.token || !auth.principal) return null;
   if (!available)
     return (
-      <p>
-        Informările sunt indisponibile momentan. <Link to="/">Acasă</Link>
-      </p>
+      <section className="page">
+        <div className="page-title"><BackButton /><h1>{create ? "Informare nouă" : "Informări"}</h1></div>
+        <p>Informările sunt indisponibile momentan.</p>
+      </section>
     );
   const props = { token: auth.token, userId: auth.principal.userId, writes };
   if (create)
     return (
       <section className="page">
-        <Link to="/communications">Informări</Link>
-        <h1>Informare nouă</h1>
+        <div className="page-title"><BackButton /><h1>Informare nouă</h1></div>
         {writes ? (
           <CommunicationComposer
             {...props}
@@ -91,9 +92,18 @@ function CommunicationList({
   userId: string;
   writes: boolean;
 }) {
-  const [archived, setArchived] = useState(false),
-    [items, setItems] = useState<CommunicationSummary[]>([]),
-    [offset, setOffset] = useState(0);
+  const [search, setSearch] = useSearchParams();
+  const back = useAppBack();
+  const archived = search.get("archived") === "1";
+  const pageOffset = Number(search.get("offset"));
+  const offset = Number.isSafeInteger(pageOffset) && pageOffset > 0 ? pageOffset : 0;
+  const [items, setItems] = useState<CommunicationSummary[]>([]);
+  function setOffset(value: number) {
+    const next = new URLSearchParams(search);
+    if (value) next.set("offset", String(value));
+    else next.delete("offset");
+    setSearch(next, { replace: true });
+  }
   const [error, setError] = useState(""),
     [refresh, reload] = useState(0),
     [loading, setLoading] = useState(true),
@@ -156,7 +166,7 @@ function CommunicationList({
   };
   return (
     <section className="page">
-      <h1>Informări</h1>
+      <div className="page-title"><BackButton /><h1>Informări</h1></div>
       <div className="communication-actions">
         {writes && (
           <Link className="primary" to="/communications/new">
@@ -165,10 +175,7 @@ function CommunicationList({
         )}
         <button
           className="secondary"
-          onClick={() => {
-            setArchived(!archived);
-            setOffset(0);
-          }}
+          onClick={() => { if (archived) back(); else setSearch({ archived: "1" }); }}
         >
           {archived ? "Lista principală" : "Arhivate"}
         </button>
@@ -192,7 +199,7 @@ function CommunicationList({
         )
       )}
       {items.map((item) => (
-        <Link className="communication-row" key={item.id} to={"/communications/" + item.id}>
+        <Link className="communication-row" key={item.id} to={"/communications/" + item.id + (archived ? "?archived=1" : "")}>
           <span className="communication-row-title">
             <strong>{item.subject}</strong>
             {item.unread > 0 && (
@@ -211,7 +218,7 @@ function CommunicationList({
           </small>
         </Link>
       ))}
-      {offset > 0 && <button onClick={() => setOffset(offset - 30)}>Înapoi</button>}
+      {offset > 0 && <button onClick={() => setOffset(Math.max(0, offset - 30))}>Pagina anterioară</button>}
       {items.length === 30 && <button onClick={() => setOffset(offset + 30)}>Mai departe</button>}
     </section>
   );

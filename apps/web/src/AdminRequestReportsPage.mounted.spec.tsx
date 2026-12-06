@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from "react-router-dom";
 import type { RequestReportPage, RequestReportRow } from "@barrels/contracts";
 import { workRequestStatuses } from "@barrels/contracts";
 import { readFileSync } from "node:fs";
@@ -167,7 +168,7 @@ async function settle() {
   for (let i = 0; i < 5; i++) await flushReact();
 }
 async function open() {
-  mounted = await mountReact(<AdminReportsPage />);
+  mounted = await mountReact(<MemoryRouter><AdminReportsPage /></MemoryRouter>);
   await settle();
   await dispatchClick(button("Cereri"));
   await settle();
@@ -205,7 +206,7 @@ afterEach(async () => {
 });
 describe("Request Reporting mounted UI", () => {
   it("keeps the active report switcher in either header and Export after Apply/Reset", async () => {
-    mounted = await mountReact(<AdminReportsPage />);
+    mounted = await mountReact(<MemoryRouter><AdminReportsPage /></MemoryRouter>);
     await settle();
     for (const active of ["Taskuri", "Cereri", "Taskuri"]) {
       await dispatchClick(button(active));
@@ -513,7 +514,7 @@ describe("Request Reporting mounted UI", () => {
     expect(button("Exportă Excel").disabled).toBe(true);
   });
   it("both tabs start without results; a filtered request renders compact desktop/mobile history", async () => {
-    mounted = await mountReact(<AdminReportsPage />);
+    mounted = await mountReact(<MemoryRouter><AdminReportsPage /></MemoryRouter>);
     await settle();
     expect(mocks.getTaskReport).not.toHaveBeenCalled();
     expect(mocks.getRequestReport).not.toHaveBeenCalled();

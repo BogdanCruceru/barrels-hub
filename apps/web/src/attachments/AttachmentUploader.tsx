@@ -657,6 +657,8 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   return (
     <section
       className="attachment-uploader"
+      data-navigation-draft={items.some(item => item.state === "SELECTED" || item.state === "LOCAL_ERROR")}
+      data-navigation-pending={items.some(item => ["INITIATING", "UPLOADING", "FINALIZING"].includes(item.state))}
       aria-label={
         targetType === "request"
           ? "Adaugă fotografii la sesizare"
