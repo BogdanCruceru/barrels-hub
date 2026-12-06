@@ -21,6 +21,8 @@ function navigationBlocker(edited: WeakSet<Element>, explicitNavigation = false)
   // before the notification listener mounted. An empty control is safe to leave.
   const controls = document.querySelectorAll('input:not([type="hidden"]), textarea, select, .attachment-upload-item, [contenteditable="true"], .ant-select-selection-item, .ant-select-content-value');
   for (const control of controls) {
+    // Ant Design uses a hidden textarea to measure auto-sized editors.
+    if (control.matches('textarea[name="hiddenTextarea"][aria-hidden="true"]')) continue;
     if (control.closest(managed) || control.closest(".report-filters, .task-filters, .attention-filters, .inbox-filters") || control.matches('[type="search"]')) continue;
     const hasDraft = edited.has(control) || control.matches(".attachment-upload-item") ||
       (!explicitNavigation && control.matches(".ant-select-selection-item, .ant-select-content-value")) ||
