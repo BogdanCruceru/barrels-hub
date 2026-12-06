@@ -2,7 +2,7 @@
 
 ## Development/Test UX v24 Web · 2026-12-06
 
-La instalarea inițială UX v24, serviciul Web din `talented-wisdom` a trecut în SUCCESS la `52dab727`, deployment `81a503b9-9065-4ab7-8067-624b8f381101`. API rămâne la `66f6f45`, deployment `7aef6566-0375-4653-9d29-4bf2aba20307`. Schema este LEGACY v23. Rollbackul Web la `afa15db3-3564-4545-91c5-ef7ee1e33847` este disponibil. [Identități complete și controale observate](DEVTEST-UX-V24-RELEASE.md).
+Serviciul Web din `talented-wisdom` servește NAV‑07 `9b098cd`, deployment `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` SUCCESS. API `66f6f45` rămâne activ la `7aef6566-0375-4653-9d29-4bf2aba20307`, cu schema LEGACY v23. Rollbackul Web disponibil este instalarea inițială UX v24 la `52dab727`, deployment `81a503b9-9065-4ab7-8067-624b8f381101`. [Identități complete și controale observate](DEVTEST-UX-V24-RELEASE.md).
 
 ## Development/Test Task Push Android — 2026-11-19
 

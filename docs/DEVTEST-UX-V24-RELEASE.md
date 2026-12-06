@@ -80,6 +80,50 @@ Observația Product Owner a fost că Inbox afișa acțiunea **Marchează toate c
 
 Verificările locale au trecut. Typecheck Web și buildurile production/PWA au trecut pentru Barrels Hub și Report & Track. Cele 202 teste din 10 suite focalizate au trecut. Matricea locală cu date sintetice a trecut pe toate cele trei suprafețe în patru configurații Staff și Manager, desktop și mobil, Chromium și WebKit. Capturile confirmă că acțiunile ascunse nu rezervă spațiu. Candidatul păstrează API-ul LEGACY v23 și mecanismul de rollback Web.
 
-## Revenire
+### Deployment NAV‑07 și integritate
+
+| Reper | Valoare |
+| --- | --- |
+| Baseline Web | `52dab7272bd0492a6bcd059e9f52bf032768604d` · `81a503b9-9065-4ab7-8067-624b8f381101` |
+| Candidat și Web activ | `9b098cd1505ce782fd87983fb43ba4a512849f98` · `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` · SUCCESS |
+| Digest Web activ | `sha256:03de7ff2c6b87dac7945e24f508aa896027b0d57ef61899738e6f1a18cfc7ca7` |
+| Execuție | Push normal pe `codex/global-navigation-v24`. GitHub a confirmat SHA-ul și zero rulări aplicabile. Railway a acceptat o instalare Web exactă la 16:27:59 EET și a raportat SUCCESS la 16:28:30 EET. |
+| API și DB | API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023`, deployment `7aef6566-0375-4653-9d29-4bf2aba20307`, SUCCESS. Schema LEGACY v23 și registrul 1–23 reconfirmate. |
+| Configurație | WEB_ONLY. Amprente Web, API, variabile și manifest Web egale înainte și după. Proxy same-origin, profil Barrels Hub, Edge Rules, watch paths și lipsa declanșatorului automat confirmate. |
+| Disponibilitate | 32 de eșantioane între 16:27:08 și 16:28:46 EET, toate sănătoase pentru HTML, readiness API direct și prin Web. Downtime observat 0. |
+| Asset-uri | Marker PWA `853b6bd8-bcfe-4e95-bdc7-f3cf3251ca7e`. HTML, `/assets/index-CEQDKMn3.js`, `/assets/index-Bc5ROcQQ.css` și `/sw.js` HTTP 200. Workerul poartă același marker și ambele asset-uri. Manifest Barrels Hub cu `standalone`. |
+
+În fereastra inspectată, logurile relevante au avut zero HTTP 5xx și zero erori de pornire. Caddy a raportat avertismentele de TLS intern și formatare. Telemetria HTTP a înregistrat și cereri întrerupte de clienți la navigare. Metadatele de control Railway au confirmat aceleași deploymenturi active pentru Commercial și Client Production de ambele părți ale rolloutului Development/Test.
+
+### Acceptare găzduită NAV‑07
+
+| Suprafață | Rezultat |
+| --- | --- |
+| A · Inbox, Conversații | PASS. Manager a văzut cardul și accesul la zero, fără acțiune. Mesajul sintetic a adus cardul și badge-ul principal la 1 și a afișat acțiunea. După o citire în masă confirmată de API, contorul a revenit la zero, iar acțiunea a dispărut. |
+| B · Pagina Informări | PASS. Acțiunea a apărut la același mesaj și a dispărut după citire. Firul și mesajul au rămas în listă. Cursorul canonic Manager a trecut de la 1 la 2. |
+| C · Inbox, Informări operaționale | PASS. Un mesaj de chat în taskul tehnic a generat exact o informare pentru Manager. Acțiunea a apărut la 1, a rămas dezactivată pe durata cererii și a dispărut la zero. Feedbackul confirmat a rămas vizibil. Contoarele Conversații și Acțiuni de făcut au rămas fiecare la 0 pe acest parcurs. |
+
+Datele probei au constat dintr-un răspuns în firul `QA-UX24 Tehnic - Informări` (`0eb607f6-faf5-4d83-862c-0decc81f040c`, mesaj `437a6264-64a4-4664-acbb-581dec170e4e`) și un mesaj de chat în taskul existent `BT-2026-0061` (`6f2369e1-87a5-4749-a2c0-5610daaeb4c6`, mesaj `73dbea4a-07f9-45b9-8bec-418737b1c056`). Notificarea `ce9753c3-a258-4243-9c4d-5fe2a5c900b5` era singura necitită eligibilă și a fost confirmată canonic la 16:40:04 EET. Taskul a rămas `RESOLVED`. Firele Android și iPhone, taskurile lor și datele operaționale reale au fost păstrate.
+
+**PWA.** Sesiunile autentificate au rămas funcționale, inclusiv Manager pe interfața nouă. Cele două taburi Staff cu markerul anterior `3a4a0d9b-ea39-476a-9cf3-91d47ca90f19` au afișat mesajul de actualizare amânată. Trecerea automată la noul marker a rămas neconfirmată pe acele taburi în intervalul observat. Proba găzduită cu două taburi de la instalarea inițială este consemnată mai sus.
+
+### Checklist fizic NAV‑07
+
+| Telefon | Fir de Informări | Chat pentru informarea operațională |
+| --- | --- | --- |
+| Android | **QA-UX24 Android - Informări și Push** · `b8308d42-2dc2-47e8-b89a-cb73825be23e` | **QA-UX24 Android - Task Detail** · `BT-2026-0063` · `d84bfc88-acea-4b2d-9913-900dd9217c00` |
+| iPhone | **QA-UX24 iPhone - Informări și Push** · `2f738c35-affd-4989-adb9-177bb365059b` | **QA-UX24 iPhone - Task Detail** · `BT-2026-0065` · `57accd98-e6f5-47c6-abf8-277d7cf1c4d9` |
+
+1. În PWA Development/Test, verifică Informări și cardul Conversații ca `Staff Barrels Pub`. La zero necitite eligibile, acțiunea lipsește, iar cardul și contorul rămân. Ca `Bogdan Cruceru`, verifică și starea zero în Informări operaționale.
+2. Ca Manager, trimite un singur mesaj sintetic în firul telefonului curent. Ca Staff, așteaptă 1 necitită și acțiunea de citire în ambele suprafețe. Citește firul QA, apoi verifică revenirea la zero și dispariția acțiunii. Acțiunile în masă se folosesc numai când selecția conține exclusiv date QA.
+3. Ca Staff, trimite un singur mesaj sintetic în conversația taskului rezervat telefonului curent. Ca Manager, verifică informarea din Inbox, apariția acțiunii operaționale, apoi citește informarea QA. Contorul operațional revine la zero și își ascunde acțiunea. Contoarele pentru Conversații și Acțiuni de făcut își păstrează valorile.
+
+Acceptarea fizică NAV‑07 așteaptă confirmarea Product Owner.
+
+### Revenire pentru NAV‑07
+
+Railway confirmă că deploymentul Web `81a503b9-9065-4ab7-8067-624b8f381101`, snapshot `7b7a9106-4bd6-465e-b9bf-dab4fe2cee9a`, poate fi reactivat. Imaginea completă la `52dab7272bd0492a6bcd059e9f52bf032768604d` are digestul `sha256:ca445d3e60dbdc003fc559fd058701cfb08f367054d3894dc24cdc2ea640d095`. Revenirea se execută numai cu autorizarea aplicabilă și se verifică prin marker, asset-uri și readiness Web și API.
+
+## Revenire pentru instalarea inițială UX v24
 
 Railway raportează disponibil pentru rollback deploymentul `afa15db3-3564-4545-91c5-ef7ee1e33847`, SHA `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, digest `sha256:5555487126fb0c1cd05769364c54ea4a9004e15e6ecd65356f40861c55e15b83`. După autorizarea aplicabilă, restabilește imaginea Web completă cu HTML, asset-uri și worker. Verifică brandingul Barrels Hub, proxy-ul către API-ul activ, aceeași configurație de rețea și readiness direct/proxiat. Compatibilitatea imaginii vechi este dovedită de funcționarea anterioară cu același API și LEGACY v23. [Procedura Railway de identificare și instalare](https://docs.railway.com/integrations/api/manage-services#deploy-a-service)

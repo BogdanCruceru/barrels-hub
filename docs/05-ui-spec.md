@@ -17,6 +17,7 @@ Rollbackul candidatului local înseamnă revenirea la commitul Web de bază. O e
 
 ### NAV‑07 · Afișarea acțiunilor de citire în masă
 
+Development/Test servește NAV‑07 la `9b098cd`. [Dovezi de release și checklist fizic](DEVTEST-UX-V24-RELEASE.md#checklist-fizic-nav07).
 În cardul **Conversații** din Inbox și pe pagina **Informări**, acțiunea **Marchează toate ca citite** apare când selecția existentă are cel puțin o conversație necitită eligibilă. Selecția include conversațiile arhivate sau cu notificările oprite, chiar dacă badge-ul pentru conversații active afișează zero. La zero eligibile, cardul Inbox păstrează contorul și legătura, iar zona acțiunii eliberează spațiul. Un contor aflat în curs de încărcare sau indisponibil are un mesaj propriu.
 
 **Marchează toate informările ca citite** folosește contorul separat de informări operaționale. Filtrele de afișare păstrează selecția existentă de citire în masă. Indiferent de suprafață, un răspuns confirmat actualizează afișarea prin mecanismul de revalidare existent. Operațiunea în curs și mesajele de rezultat sau eroare rămân vizibile la schimbarea contoarelor.
