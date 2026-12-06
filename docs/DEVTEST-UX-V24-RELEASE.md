@@ -28,14 +28,14 @@ HTML, JS, CSS, service worker, manifest și readiness direct/proxiat au returnat
 | NAV‑01 | PASS. Sugestii și informări, lista Informări, Inbox și Task Detail au trecut la release. Revenirea la Inbox a păstrat `read=ALL`. În verificarea funcțională găzduită, Înapoi din conversația `QA-UX24 Tehnic - Informări` a revenit la lista `/communications`, cu firul vizibil în listă. |
 | NAV‑02 | PASS la release pentru cele șase iconițe Manager, secțiunea activă, Workload, valorile afișate în Inbox și bara mobilă emulată fără overflow. |
 | NAV‑03 | PASS. Logo-ul din conversația `QA-UX24 Tehnic - Informări` a deschis Acasă cu sesiunea Manager păstrată. |
-| NAV‑04 Inbox | NOT TESTED. `BT-2026-0060` este alocat și trebuie raportat ca rezolvat de Staff pentru a apărea formularul de verificare Manager. |
-| NAV‑04 Task Detail | NOT TESTED. Aceeași condiție pentru `BT-2026-0061`. |
-| NAV‑05 | NOT TESTED pentru citire și tranziția contoarelor. Informarea tehnică are un mesaj, iar cursorul destinatarului Staff este 0. De comparat badge-ul conversației, Inbox și cardul Acasă înainte și după deschiderea exactă a firului tehnic. |
-| NAV‑06 Inbox | NOT TESTED. După raportarea de către Staff, verifică închiderea `BT-2026-0060` prin Inbox, cererea `BH-2026-0071`, istoricul și contorul de rezolvat. |
-| NAV‑06 Task Detail | NOT TESTED. După raportarea de către Staff, verifică închiderea `BT-2026-0061` prin Task Detail, cererea `BH-2026-0072`, istoricul și contorul de rezolvat. |
+| NAV‑04 Inbox | PASS pe `BT-2026-0060`. Intervenție suplimentară a pornit restrânsă, a afișat instrucțiunea, divizia, executantul, termenul și acțiunea de trimitere când a fost extinsă. La restrângere, câmpurile au dispărut. |
+| NAV‑04 Task Detail | PASS pe `BT-2026-0061`. Aceleași câmpuri, aceeași stare inițială și aceeași revenire la starea restrânsă. Acțiunea de creare a fost inactivă cu formularul gol pe ambele suprafețe. |
+| NAV‑05 | PASS. Staff a citit numai `QA-UX24 Tehnic - Informări`. Badge-ul firului a dispărut, iar Inbox, bara de navigare și Acasă au trecut de la 3 la 2 conversații necitite. Cursorul canonic al firului tehnic a trecut de la 0 la 1. Firele Android și iPhone au fiecare un mesaj, cu cursorul Staff la 0. |
+| NAV‑06 Inbox | PASS pe `BT-2026-0060` / `BH-2026-0071`. Managerul a confirmat la 15:37:40 EET. Contorul de rezolvat a trecut de la 6 la 5, iar Inbox a marcat notificarea de rezolvare drept citită și problema închisă. |
+| NAV‑06 Task Detail | PASS pe `BT-2026-0061` / `BH-2026-0072`. Managerul a confirmat la 15:39:58 EET. Task Detail a păstrat nota Staff și a afișat confirmarea Managerului. La revenirea în Inbox, contorul a trecut de la 5 la 4, iar ambele confirmări tehnice erau vizibile. |
 | Conversație de Task fără ciornă | PASS la release. Taskul QA istoric `BT-2026-0059` / `BH-2026-0070` a deschis și închis conversația fără avertisment suplimentar și a revenit la Inbox. |
 
-Verdict funcțional găzduit **PARTIAL**. Singura intervenție cerută Product Owner pentru reluarea probelor este autentificarea contului existent `Staff Barrels Pub` în tabul Development/Test separat. `Bogdan Cruceru` (`EXECUTIVE_MANAGER`) este contul de verificare managerială, iar `Staff Barrels Pub` (`STAFF`) este executantul eligibil în `Test Slice 1 / Sala de mese`.
+**DEVTEST UX v24 — FUNCTIONALLY VERIFIED & READY FOR PHYSICAL ACCEPTANCE.** Cele două taskuri tehnice au aceeași stare canonică `RESOLVED` cu decizia managerială `CLOSED`, iar cererile sunt `CLOSED`. Pentru fiecare task, auditul păstrează o rezolvare `task.resolve` de la Staff, urmată de o singură confirmare `task.closed` de la Manager. Au rămas intacte notele de rezolvare și istoricul. Probele de deschidere și restrângere au lăsat zero taskuri de intervenție suplimentară.
 
 ## PWA
 
@@ -43,34 +43,36 @@ Marker anterior `128b409b-e087-4e5a-8dcf-fd8c79c5014b`. Marker nou `3a4a0d9b-ea3
 
 ## Date QA și acceptare fizică
 
-Prin fluxurile aplicației Development/Test au fost create șase cereri cu șase taskuri alocate, plus trei conversații cu câte un mesaj și un singur destinatar. Verificarea read-only a confirmat perechile cerere–task, alocarea exactă către Staff și termenul comun 10 decembrie 2026 la 00:00, ora Bucureștiului. Toate taskurile sunt `ASSIGNED`, cu cererea `ASSIGNED` și fără decizie managerială. Cele trei conversații sunt necitite pentru Staff. Seturile Android și iPhone sunt create și rezervate. Pentru NAV‑04 și NAV‑06 mai trebuie ca Staff să marcheze taskurile rezolvate, cu o notă sintetică, astfel încât Managerul să le poată verifica.
+Prin fluxurile aplicației Development/Test au fost create șase cereri cu șase taskuri, plus trei conversații cu câte un mesaj și un singur destinatar. `Staff Barrels Pub` (`STAFF`) a raportat rezolvarea celor șase taskuri din `Test Slice 1 / Sala de mese`. `Bogdan Cruceru` (`EXECUTIVE_MANAGER`) a confirmat numai cele două taskuri tehnice.
 
-| Set | Suprafață | Task | Cerere | Titlu exact |
-| --- | --- | --- | --- | --- |
-| Tehnic | Inbox | `BT-2026-0060` | `BH-2026-0071` | QA-UX24 Tehnic - Inbox |
-| Tehnic | Task Detail | `BT-2026-0061` | `BH-2026-0072` | QA-UX24 Tehnic - Task Detail |
-| Android | Inbox | `BT-2026-0062` | `BH-2026-0073` | QA-UX24 Android - Inbox |
-| Android | Task Detail | `BT-2026-0063` | `BH-2026-0074` | QA-UX24 Android - Task Detail |
-| iPhone | Inbox | `BT-2026-0064` | `BH-2026-0075` | QA-UX24 iPhone - Inbox |
-| iPhone | Task Detail | `BT-2026-0065` | `BH-2026-0076` | QA-UX24 iPhone - Task Detail |
+**Android și iPhone sunt pregătite.** Cele patru taskuri rezervate și cererile asociate sunt `RESOLVED`. Fiecare are o notă de rezolvare și o intrare de audit Staff. Decizia Managerului este încă necompletată. Cele două conversații rezervate sunt necitite, câte una pentru fiecare telefon.
 
-| Set | Conversație exactă | ID |
-| --- | --- | --- |
-| Tehnic | QA-UX24 Tehnic - Informări | `0eb607f6-faf5-4d83-862c-0decc81f040c` |
-| Android | QA-UX24 Android - Informări și Push | `b8308d42-2dc2-47e8-b89a-cb73825be23e` |
-| iPhone | QA-UX24 iPhone - Informări și Push | `2f738c35-affd-4989-adb9-177bb365059b` |
+| Set | Suprafață | Task | Cerere | Titlu exact | UUID task | Stare |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tehnic | Inbox | `BT-2026-0060` | `BH-2026-0071` | QA-UX24 Tehnic - Inbox | `bf77f1e0-5097-4d27-a537-d212a3b60c70` | `RESOLVED`, decizie și cerere `CLOSED` |
+| Tehnic | Task Detail | `BT-2026-0061` | `BH-2026-0072` | QA-UX24 Tehnic - Task Detail | `6f2369e1-87a5-4749-a2c0-5610daaeb4c6` | `RESOLVED`, decizie și cerere `CLOSED` |
+| Android | Inbox | `BT-2026-0062` | `BH-2026-0073` | QA-UX24 Android - Inbox | `a2602da0-8717-422e-9660-ba1d80119c42` | `RESOLVED`, în așteptarea verificării Manager |
+| Android | Task Detail | `BT-2026-0063` | `BH-2026-0074` | QA-UX24 Android - Task Detail | `d84bfc88-acea-4b2d-9913-900dd9217c00` | `RESOLVED`, în așteptarea verificării Manager |
+| iPhone | Inbox | `BT-2026-0064` | `BH-2026-0075` | QA-UX24 iPhone - Inbox | `7ac39e43-714a-4f5f-ad21-2d57e2cd5769` | `RESOLVED`, în așteptarea verificării Manager |
+| iPhone | Task Detail | `BT-2026-0065` | `BH-2026-0076` | QA-UX24 iPhone - Task Detail | `57accd98-e6f5-47c6-abf8-277d7cf1c4d9` | `RESOLVED`, în așteptarea verificării Manager |
 
-Pentru fiecare conversație, serviciul Push a înregistrat patru trimiteri `SENT` către subscripțiile active ale Staff, cu ruta exactă a firului. Android și iPhone au fost expediate în același minut, la 15:15 EET. Notificarea afișează mesajul generic „Mesaj nou”. Primirea și atingerea notificării pe telefoane rămân de confirmat fizic.
+| Set | Conversație exactă | ID | Stare Staff |
+| --- | --- | --- | --- |
+| Tehnic | QA-UX24 Tehnic - Informări | `0eb607f6-faf5-4d83-862c-0decc81f040c` | Citită |
+| Android | QA-UX24 Android - Informări și Push | `b8308d42-2dc2-47e8-b89a-cb73825be23e` | Necitită |
+| iPhone | QA-UX24 iPhone - Informări și Push | `2f738c35-affd-4989-adb9-177bb365059b` | Necitită |
+
+Serviciul Push a înregistrat patru trimiteri `SENT` pentru fiecare conversație, cu ruta exactă a firului și destinatarul Staff. Notificările Android și iPhone au fost expediate în același minut, la 15:15 EET, și afișează mesajul generic „Mesaj nou”. Primirea și atingerea notificării pe telefoane se verifică la acceptarea fizică.
 
 ### Checklist Product Owner
 
-1. Rulează mai întâi Android, apoi iPhone. În PWA instalată folosește `Staff Barrels Pub` pentru Informări și `Bogdan Cruceru` pentru verificarea taskurilor. Folosește pe fiecare telefon doar setul din tabelul său. [Development/Test](https://barrelsweb-production.up.railway.app/)
-2. Ca Staff, notează contorul Informări din Inbox și cel de pe cardul Sugestii și informări de pe Acasă. Deschide notificarea de test cu destinație identificabilă pentru telefonul curent. Dacă notificările vechi sunt imposibil de deosebit, folosește un singur mesaj QA nou trimis de Manager în firul aceluiași telefon chiar înaintea probei și atinge noua notificare. Așteptat, se deschide titlul exact, dispare badge-ul de necitite al firului, iar contoarele scad cu o conversație. Firul celuilalt telefon rămâne disponibil.
-3. Deschide din lista Informări firul de probă și apasă Înapoi. Așteptat, revii în aceeași listă. Redeschide același fir, apasă logo-ul și verifică Acasă cu sesiunea păstrată. Pe ecranul mobil verifică bara de jos, zona de siguranță a ecranului și revenirea după închiderea tastaturii.
-4. După pregătirea rezolvărilor Staff, intră ca Manager. În Inbox deschide cardul exact al taskului rezervat Inbox. Intervenție suplimentară pornește restrânsă, se deschide la apăsare și se poate restrânge din nou fără trimiterea formularului. Apasă Confirmă și închide o dată. Așteptat, taskul iese din elementele de rezolvat, contorul scade cu unu și istoricul păstrează rezolvarea și confirmarea.
-5. În Task Detail deschide al doilea task al telefonului și repetă proba de restrângere, deschidere și închidere. Așteptat, taskul rămâne `RESOLVED` cu decizia `CLOSED`, cererea trece în `CLOSED`, iar istoricul rămâne disponibil.
+1. Rulează mai întâi Android, apoi iPhone, în PWA instalată. Pe fiecare telefon folosește numai setul lui. Autentifică rolul Staff cu `Staff Barrels Pub` pentru Informări și rolul Manager cu `Bogdan Cruceru` pentru taskuri. [Development/Test](https://barrelsweb-production.up.railway.app/)
+2. Ca Staff, notează contorul Informări în Inbox, pe iconița Inbox și pe Acasă. Atinge notificarea firului rezervat telefonului curent. Dacă notificările vechi sunt indistincte, folosește o notificare declanșată de un singur mesaj QA nou trimis de Manager în firul aceluiași telefon chiar înainte de probă. Așteptat, se deschide titlul exact, dispare badge-ul firului și contoarele scad cu o conversație. Firul celuilalt telefon rămâne disponibil.
+3. Deschide firul de probă din lista Informări și apasă Înapoi. Așteptat, revii în listă. Redeschide același fir și apasă logo-ul. Așteptat, revii la Acasă cu sesiunea păstrată. Pe ecranul mobil verifică bara de jos, zona de siguranță a ecranului și revenirea după închiderea tastaturii. Cu Manager verifică și intrarea Workload.
+4. Ca Manager, în Inbox deschide cardul exact al taskului rezervat Inbox. Intervenție suplimentară pornește restrânsă, se deschide și se restrânge din nou fără trimiterea formularului. Apasă o dată Confirmă și închide. Așteptat, taskul iese din Acțiuni de făcut, contorul scade cu unu și rezolvarea și confirmarea rămân vizibile în istoricul Inbox.
+5. În Task Detail deschide al doilea task al telefonului și repetă proba de expandare, restrângere și închidere. Așteptat, taskul rămâne `RESOLVED` cu decizia `CLOSED`, cererea trece în `CLOSED`, nota de rezolvare și confirmarea rămân vizibile, iar contorul Inbox scade cu încă unu.
 
-Acceptarea fizică Android și iPhone este în așteptarea confirmării Product Owner. Operațiunile acestei verificări au vizat exclusiv Development/Test.
+Acceptarea fizică Android și iPhone este în așteptarea confirmării Product Owner. Operațiunile de acceptare găzduită au vizat exclusiv Development/Test.
 
 ## Revenire
 
