@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CommunicationReadControls } from "./CommunicationReadControls";
 import { communicationApi } from "../api";
 import { type ShellCounters, useShellCounters } from "../attention-overview";
-import { dispatchClick, enableReactActEnvironment, mountReact } from "../test/mounted-react";
+import { advanceTimers, dispatchClick, enableReactActEnvironment, mountReact } from "../test/mounted-react";
 
 vi.mock("../api", () => ({
   communicationApi: vi.fn(), canWriteCommunications: () => true,
@@ -108,6 +108,32 @@ it("confirms hidden unreads and retries the same snapshot independently of opera
   } finally {
     window.removeEventListener("barrels:notifications-changed", operational);
     await view.unmount();
+    restore();
+  }
+});
+
+it("releases the Inbox feedback space after success and keeps errors available", async () => {
+  const restore = enableReactActEnvironment();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.mocked(useShellCounters).mockReturnValue(snapshot(1));
+  vi.mocked(communicationApi).mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce([{ id: "thread", through: 2 }]).mockResolvedValueOnce({ saved: true });
+  const control = <CommunicationReadControls dismissSuccess token="synthetic" />;
+  const view = await mountReact(control);
+  try {
+    await dispatchClick(bulkButton(view.container)!);
+    await advanceTimers(8000);
+    expect(view.container.querySelector('[role="status"]')?.textContent).toContain("nu au putut fi verificate");
+    await dispatchClick(bulkButton(view.container)!);
+    await dispatchClick(view.container.querySelector('[role="dialog"] button')!);
+    vi.mocked(useShellCounters).mockReturnValue(snapshot(0));
+    await view.rerender(control);
+    expect(view.container.querySelector('[role="status"]')?.textContent).toContain("a fost salvată");
+    await advanceTimers(8000);
+    expect(view.container.querySelector(".communication-read-control")).toBeNull();
+  } finally {
+    await view.unmount();
+    vi.useRealTimers();
     restore();
   }
 });

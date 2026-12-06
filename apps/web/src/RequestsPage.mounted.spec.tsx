@@ -1287,7 +1287,7 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("shows one simple message when the whole Inbox is empty", async () => {
+  it("uses the verified counters without redundant empty messages in the default Inbox", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     const mounted = await mountReact(
       createElement(
@@ -1299,10 +1299,10 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    const emptyMessage = mounted.container.querySelector(".inbox-empty");
-    expect(emptyMessage?.textContent).toBe("Nu ai informări.");
-    expect(mounted.container.querySelector(".inbox-list")?.contains(emptyMessage)).toBe(true);
-    expect(mounted.container.querySelectorAll(".inbox-empty")).toHaveLength(1);
+    expect(mounted.container.textContent).toContain("0 de rezolvat");
+    expect(mounted.container.textContent).toContain("0 necitite");
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    expect(mounted.container.querySelector(".inbox-filter-values")?.textContent).toContain("Necitite · Toate");
     expect(mounted.container.querySelector(".empty")).toBeNull();
     expect(mounted.container.textContent).not.toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
@@ -1340,11 +1340,11 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("waits for assignment notifications before declaring the whole Inbox empty", async () => {
+  it("waits for assignment notifications before explaining an empty Inbox history", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     let resolveNotices!: (items: []) => void;
     apiMocks.listTaskAssignmentNotifications.mockReturnValue(new Promise<[]>(resolve => { resolveNotices = resolve; }));
-    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox?read=ALL"] },
       createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
     mountedRoots.push(mounted);
     await flushReact();

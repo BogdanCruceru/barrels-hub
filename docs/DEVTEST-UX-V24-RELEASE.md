@@ -124,6 +124,19 @@ Acceptarea fizică NAV‑07 așteaptă confirmarea Product Owner.
 
 Railway confirmă că deploymentul Web `81a503b9-9065-4ab7-8067-624b8f381101`, snapshot `7b7a9106-4bd6-465e-b9bf-dab4fe2cee9a`, poate fi reactivat. Imaginea completă la `52dab7272bd0492a6bcd059e9f52bf032768604d` are digestul `sha256:ca445d3e60dbdc003fc559fd058701cfb08f367054d3894dc24cdc2ea640d095`. Revenirea se execută numai cu autorizarea aplicabilă și se verifică prin marker, asset-uri și readiness Web și API.
 
+## NAV‑08 · Compactarea Inbox
+
+Candidatul Web local pornește de la NAV‑07 activ `9b098cd1505ce782fd87983fb43ba4a512849f98`. Development/Test servește în continuare NAV‑07. Compactarea folosește contoarele și acțiunile existente. [Specificația de afișare](05-ui-spec.md).
+
+| Probă locală | Rezultat |
+| --- | --- |
+| Regresie focalizată | 139/139 teste din nouă suite. 14/14 scenarii Inbox din suita Chromium existentă. |
+| Build | Typecheck Web și build production/PWA PASS pentru Barrels Hub și Report & Track. |
+| Feedback pe build production | Avertismentul a rămas vizibil după opt secunde. Confirmarea la singular a dispărut, iar acțiunea a rămas ascunsă după revenirea la zero. |
+| Matrice înainte/după | 24/24 pe date sintetice. Staff și Manager, ambele profiluri, Chromium desktop la 1366 px și WebKit mobil la 320 și 390 px, cu 0, 1 sau 3 acțiuni și elemente necitite. |
+| Reducere măsurată | La zero, conținutul Inbox ocupă cu 168 CSS px mai puțin, dintre care 97 px până la finalul antetului Informări operaționale. Pentru 1 și 3 înregistrări, reducerea este de 69 CSS px pe mobil și 71 px pe desktop. |
+| Scop | WEB_ONLY, fără modificare de API, contract, permisiuni, schemă sau mecanism PWA. |
+
 ## Revenire pentru instalarea inițială UX v24
 
 Railway raportează disponibil pentru rollback deploymentul `afa15db3-3564-4545-91c5-ef7ee1e33847`, SHA `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, digest `sha256:5555487126fb0c1cd05769364c54ea4a9004e15e6ecd65356f40861c55e15b83`. După autorizarea aplicabilă, restabilește imaginea Web completă cu HTML, asset-uri și worker. Verifică brandingul Barrels Hub, proxy-ul către API-ul activ, aceeași configurație de rețea și readiness direct/proxiat. Compatibilitatea imaginii vechi este dovedită de funcționarea anterioară cu același API și LEGACY v23. [Procedura Railway de identificare și instalare](https://docs.railway.com/integrations/api/manage-services#deploy-a-service)

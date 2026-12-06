@@ -13,6 +13,7 @@ import type { AttentionOverviewDto, TaskDto } from "@barrels/contracts";
 import {
   mountReact,
   flushReact,
+  advanceTimers,
   dispatchClick,
   dispatchEventInAct,
   enableReactActEnvironment,
@@ -113,12 +114,12 @@ describe("integrated action classification and information read UX", () => {
     mounted=await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox/></MemoryRouter>);
     await flushReact();
     expect(mounted.container.querySelector(".inbox-section-summary > .muted")?.textContent).toBe(`${count} de rezolvat`);
-    expect(mounted.container.querySelector(".information-read-toolbar > p")?.textContent).toBe(`${count} ${count===1?"necitită":"necitite"}`);
+    expect(mounted.container.querySelector(".information-read-toolbar .inbox-section-summary > p")?.textContent).toBe(`${count} ${count===1?"necitită":"necitite"}`);
     expect(mounted.container.textContent).not.toContain("Indicatorul din meniu");
     expect(mounted.container.textContent).not.toContain("Citirea nu rezolvă acțiunile");
     if (count === 0) expect(mounted.container.querySelector('.information-read-toolbar button')).toBeNull();
     else expect(button("Marchează toate informările ca citite").disabled).toBe(false);
-    expect(mounted.container.textContent?.includes("Nu ai acțiuni restante.")).toBe(count===0);
+    expect(mounted.container.textContent).not.toContain("Nu ai acțiuni restante.");
   });
   it("does not present an unavailable attention snapshot as zero outstanding actions", async()=>{
     api.getAttentionOverview.mockRejectedValue(new Error("Synthetic unavailable snapshot"));
@@ -135,7 +136,7 @@ describe("integrated action classification and information read UX", () => {
     mounted = await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox /></MemoryRouter>);
     await flushReact();
     const card = () => mounted!.container.querySelector(".inbox-communications")!;
-    expect(card().querySelector('a[href="/communications"]')?.textContent).toContain("0 conversații necitite");
+    expect(card().querySelector('a[href="/communications"]')?.textContent).toContain("0 necitite");
     expect(card().querySelector("button")).toBeNull();
 
     api.getAttentionOverview.mockRejectedValue(new Error("Synthetic unavailable counter"));
@@ -152,7 +153,7 @@ describe("integrated action classification and information read UX", () => {
     await flushReact();
     const link = mounted.container.querySelector('a[href="/communications"]')!;
     const heading = mounted.container.querySelector(".inbox-information-heading")!;
-    expect(link.textContent).toContain("2 conversații necitite");
+    expect(link.textContent).toContain("2 necitite");
     expect(heading.textContent).toBe("Informări operaționale");
     expect(link.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -288,7 +289,7 @@ describe("integrated action classification and information read UX", () => {
       { kind: "justification", id: later },
     ]);
     expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain(
-      "1 neconfirmate",
+      "1 informare neconfirmată.",
     );
   });
   it("keeps operational bulk read pending and preserves a failure when the counter becomes unknown", async () => {
@@ -307,9 +308,32 @@ describe("integrated action classification and information read UX", () => {
     reject(new Error("Synthetic transport failure"));
     await flushReact();
     expect(mounted.container.querySelector("button")).toBeNull();
-    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("1 neconfirmate");
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("1 informare neconfirmată.");
     expect(overview.entries[0]!.read).toBe(false);
   });
+
+  it.each([[1, "1 informare marcată ca citită."], [3, "3 informări marcate ca citite."]])(
+    "dismisses the confirmed bulk result for %i items after the feedback interval",
+    async (count, success) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        overview = { ...overview, unreadInformationCount: count, entries: Array.from({ length: count },
+          (_, index) => ({ kind: "manager", id: "qa-" + index, action: false, read: false })) };
+        mounted = await mountReact(<InformationReadControls token="synthetic" overview={overview} />);
+        await dispatchClick(button("Marchează toate informările ca citite"));
+        await mounted.rerender(<InformationReadControls token="synthetic" overview={{ ...overview, unreadInformationCount: 0 }} />);
+        const feedback = () => mounted!.container.querySelector('[role="status"]');
+        expect(mounted.container.querySelector("button")).toBeNull();
+        expect(feedback()?.textContent).toBe(success);
+        await advanceTimers(7999);
+        expect(feedback()?.textContent).toBe(success);
+        await advanceTimers(1);
+        expect(feedback()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("bulk read errors leave data available for retry and double clicks are coalesced", async () => {
     overview = {
@@ -322,7 +346,7 @@ describe("integrated action classification and information read UX", () => {
     await dispatchClick(button("Marchează toate informările ca citite"));
     await flushReact();
     expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain(
-      "neconfirmate",
+      "neconfirmată",
     );
     expect(button("Marchează toate informările ca citite").disabled).toBe(false);
     expect(overview.entries[0]!.read).toBe(false);

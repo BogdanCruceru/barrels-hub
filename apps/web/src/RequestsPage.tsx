@@ -1,6 +1,5 @@
-import { unreadConversations } from "./communications/presentation";
 import { CommunicationReadControls } from "./communications/CommunicationReadControls";
-import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls } from "./attention-overview";
+import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls, unreadItemLabel } from "./attention-overview";
 import type {
   AuthPrincipal,
   ManagerNotificationDto,
@@ -1207,6 +1206,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     (inboxReadFilter === "ALL" || entry.unread === (inboxReadFilter === "UNREAD")));
   const informationLoaded = !pageLoading && !error &&
     Boolean(attention.data && assignmentNotices.data && justificationNotices.data);
+  const allCategoriesUnread = inboxReadFilter === "UNREAD" && inboxCategoryFilter === "ALL";
+  const showEmptyInformation = informationLoaded && informationalFeedItems.length === 0 &&
+    !(allCategoriesUnread && attention.data?.unreadInformationCount === 0);
 
   function renderFeedItem(feedItem: InboxFeedItem): React.JSX.Element | null {
     if (feedItem.kind === "assignment") {
@@ -1446,46 +1448,51 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           <h2>Acțiuni de făcut</h2>
           {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
         </div>
-        {attention.data?.actionCount === 0 ? <p className="muted inbox-no-actions">Nu ai acțiuni restante.</p> : null}
         {attention.error ? <p role="alert">Acțiunile nu pot fi verificate momentan. Încearcă din nou mai târziu.</p> : null}
         <details className="secondary-details inbox-filter-details">
-        <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
-        <div className="inbox-filters">
-          <fieldset aria-label="Filtru stare" className="inbox-filter-group">
-            <legend className="inbox-filter-label">Stare informări</legend>
-            <div className="inbox-filter-options">
-              {inboxReadFilterOptions.map((option) => (
-                <button
-                  aria-pressed={inboxReadFilter === option.value}
-                  className={inboxReadFilter === option.value ? "active" : undefined}
-                  key={option.value}
-                  onClick={() => setInboxFilter("read", option.value)}
-                  type="button"
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset aria-label="Filtru categorie" className="inbox-filter-group">
-            <legend className="inbox-filter-label">Categorie:</legend>
-            <div className="inbox-filter-options">
-              {inboxCategoryFilterOptions.map((option) => (
-                <button
-                  aria-pressed={inboxCategoryFilter === option.value}
-                  className={inboxCategoryFilter === option.value ? "active" : undefined}
-                  key={option.value}
-                  onClick={() => setInboxFilter("category", option.value)}
-                  type="button"
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        </div>
+          <summary>
+            Filtre{" "}
+            {inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? (
+              <span className="inbox-filter-values muted">
+                {inboxReadFilterOptions.find(option => option.value === inboxReadFilter)?.label} · {inboxCategoryFilterOptions.find(option => option.value === inboxCategoryFilter)?.label}
+              </span>
+            ) : null}
+          </summary>
+          <div className="inbox-filters">
+            <fieldset aria-label="Filtru stare" className="inbox-filter-group">
+              <legend className="inbox-filter-label">Stare informări</legend>
+              <div className="inbox-filter-options">
+                {inboxReadFilterOptions.map((option) => (
+                  <button
+                    aria-pressed={inboxReadFilter === option.value}
+                    className={inboxReadFilter === option.value ? "active" : undefined}
+                    key={option.value}
+                    onClick={() => setInboxFilter("read", option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset aria-label="Filtru categorie" className="inbox-filter-group">
+              <legend className="inbox-filter-label">Categorie:</legend>
+              <div className="inbox-filter-options">
+                {inboxCategoryFilterOptions.map((option) => (
+                  <button
+                    aria-pressed={inboxCategoryFilter === option.value}
+                    className={inboxCategoryFilter === option.value ? "active" : undefined}
+                    key={option.value}
+                    onClick={() => setInboxFilter("category", option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
         </details>
-        {inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? <p className="inbox-active-filters" role="status">Filtre active: {inboxReadFilterOptions.find(option => option.value === inboxReadFilter)?.label} · {inboxCategoryFilterOptions.find(option => option.value === inboxCategoryFilter)?.label}</p> : null}
         </section>
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
@@ -1500,21 +1507,32 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             <section key="communications" className="inbox-communications" aria-label="Conversații">
               <Link to="/communications"><strong>Conversații</strong>
                 <span>{communicationUnread !== undefined
-                  ? unreadConversations(communicationUnread)
-                  : attention.error ? "Contor indisponibil" : "Se verifică…"} ›</span></Link>
-              {auth.token && <CommunicationReadControls key={auth.principal?.userId} token={auth.token} />}
+                  ? unreadItemLabel(communicationUnread)
+                  : attention.error ? "Contor indisponibil" : "Se verifică…"} <span aria-hidden="true">›</span></span></Link>
+              {auth.token && <CommunicationReadControls dismissSuccess key={auth.principal?.userId} token={auth.token} />}
             </section>
           ),
-          <h2 className="inbox-information-heading" key="information-heading">
-            {showCommunications ? "Informări operaționale" : "Informări"}
-          </h2>,
-          auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
+          <div className="information-read-toolbar" key="information-heading">
+            <div className="inbox-section-summary">
+              <h2 className="inbox-information-heading">
+                {showCommunications ? "Informări operaționale" : "Informări"}
+              </h2>
+              {auth.token ? (
+                <p className="muted">
+                  {attention.data ? unreadItemLabel(attention.data.unreadInformationCount)
+                    : attention.error ? "Contor indisponibil" : "Se verifică informările…"}
+                </p>
+              ) : null}
+            </div>
+            {auth.token ? <InformationReadControls token={auth.token} overview={attention.data} /> : null}
+          </div>,
           assignmentNotices.error ? <p role="alert" key="assignment-error">Informările de atribuire și progres nu pot fi verificate.</p> : null,
           justificationNotices.error ? <p role="alert" key="justification-error">Notificările de justificare nu pot fi încărcate.</p> : null,
           noticeError ? <p role="alert" key="notice-open-error">{noticeError}</p> : null,
-          informationLoaded && informationalFeedItems.length === 0 ? (
+          showEmptyInformation ? (
             <p className="muted inbox-empty" key="empty-information">
-              {information.length === 0 ? "Nu ai informări." : "Nu există informări pentru filtrele selectate."}
+              {information.length || attention.data?.unreadInformationCount
+                ? "Nu există informări pentru filtrele selectate." : "Nu ai informări."}
             </p>
           ) : null,
           ...informationalFeedItems.map(renderFeedItem),

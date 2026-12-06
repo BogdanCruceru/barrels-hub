@@ -2944,10 +2944,9 @@ textarea:focus {
 .attention-reasons { margin: 4px 0; gap: 4px 12px; }
 .attention-reasons li { border: 0; border-radius: 0; padding: 0; font-weight: 700; color: #844016; }
 .inbox-activity { margin-top: 12px; }
-.inbox-information-heading { font-size: 1.1rem; margin: 16px 0 0; }
-.inbox-information-heading, .workload-page .task-attention > h2 { font-size: 1.1rem; margin: 8px 0; }
+.inbox-information-heading { font-size: 1.1rem; }
+.workload-page .task-attention > h2 { font-size: 1.1rem; margin: 8px 0; }
 .inbox-list > .task-attention > h2 { font-size: .95rem; margin: 10px 0 6px; }
-.inbox-active-filters { font-size: .85rem; margin: 4px 0 10px; }
 @media (min-width: 720px) {
   .app-shell { padding-bottom: 0; }
   .bottom-nav { position: static; inset: auto; width: min(900px, calc(100% - 32px)); margin: 12px auto 0; transform: none; border-radius: 12px; box-shadow: none; }
@@ -2993,8 +2992,9 @@ textarea:focus {
 .inbox-page .inbox-activity { margin-top: 0; }
 .inbox-section-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .inbox-section-summary > :is(h2, p) { margin: 0; }
-.inbox-no-actions { margin: 6px 0; font-size: .9rem; }
 .inbox-page .inbox-filter-details { margin: 4px 0 0; }
+.inbox-filter-values { margin-inline-start: .5rem; font-size: .85rem; font-weight: normal; }
+.inbox-filter-details[open] .inbox-filter-values { display: none; }
 .inbox-page .inbox-list { gap: 10px; }
 .inbox-page .information-read-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0; }
 .inbox-page .information-read-toolbar > p { margin: 0; }

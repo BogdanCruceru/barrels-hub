@@ -4,12 +4,14 @@ import type { CommunicationReadCutoff } from "@barrels/contracts";
 import { canWriteCommunications, communicationApi, subscribeReleaseCompatibility } from "../api";
 import { useShellCounters } from "../attention-overview";
 import { pwaOperations } from "../pwa-update-safety";
+import { useReadFeedback } from "../read-feedback";
 
-export function CommunicationReadControls({ token }: { token: string }) {
+export function CommunicationReadControls({ token, dismissSuccess = false }: { token: string; dismissSuccess?: boolean }) {
   const counters = useShellCounters();
   const writes = useSyncExternalStore(subscribeReleaseCompatibility, canWriteCommunications);
   const [selection, setSelection] = useState<CommunicationReadCutoff[] | null>(null);
-  const [busy, setBusy] = useState(false), [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useReadFeedback(dismissSuccess);
   const running = useRef(false);
   const canPrepare = writes && counters?.communicationHiddenUnread !== undefined &&
     (counters.communicationHiddenUnread ||
@@ -21,16 +23,16 @@ export function CommunicationReadControls({ token }: { token: string }) {
     if (!canPrepare || running.current) return;
     running.current = true;
     setBusy(true);
-    setFeedback("");
+    setFeedback(null);
     try {
       const rows = await communicationApi<CommunicationReadCutoff[]>(token, "/read-selection");
       if (rows.length) setSelection(rows);
       else {
-        setFeedback("Toate conversațiile sunt la zi.");
+        setFeedback({ text: "Toate conversațiile sunt la zi.", confirmed: true });
         window.dispatchEvent(new Event("barrels:communications-changed"));
       }
     } catch {
-      setFeedback("Conversațiile necitite nu au putut fi verificate. Reîncearcă.");
+      setFeedback({ text: "Conversațiile necitite nu au putut fi verificate. Reîncearcă.", confirmed: false });
     } finally {
       running.current = false;
       setBusy(false);
@@ -40,16 +42,16 @@ export function CommunicationReadControls({ token }: { token: string }) {
     if (!writes || !selection || running.current) return;
     running.current = true;
     setBusy(true);
-    setFeedback("");
+    setFeedback(null);
     const receipt = "communication-bulk-read:" + crypto.randomUUID();
     try {
       for (let start = 0; start < selection.length; start += 500) {
         await communicationApi(token, "/read-selection", { threads: selection.slice(start, start + 500) }, receipt);
       }
       setSelection(null);
-      setFeedback("Marcarea conversațiilor accesibile a fost salvată.");
+      setFeedback({ text: "Marcarea conversațiilor accesibile a fost salvată.", confirmed: true });
     } catch {
-      setFeedback("Marcarea nu a fost confirmată. Poți reîncerca aceeași selecție.");
+      setFeedback({ text: "Marcarea nu a fost confirmată. Poți reîncerca aceeași selecție.", confirmed: false });
     } finally {
       // Repeating the frozen sequence bounds is safe after an interrupted response.
       pwaOperations.confirm(receipt);
@@ -65,7 +67,7 @@ export function CommunicationReadControls({ token }: { token: string }) {
     {!selection && feedback && <p role="status">{feedback}</p>}
     <Modal open={selection !== null} title="Marchează toate ca citite?"
       okText="Confirmă" cancelText="Renunță" confirmLoading={busy} okButtonProps={{ disabled: !writes }}
-      onOk={() => void confirm()} onCancel={() => { if (!busy) { setSelection(null); setFeedback(""); } }}>
+      onOk={() => void confirm()} onCancel={() => { if (!busy) { setSelection(null); setFeedback(null); } }}>
       <p>Se marchează mesajele din toate conversațiile selectate, inclusiv cele arhivate și cele cu notificările oprite. Mesajele sosite după selectare rămân necitite.</p>
       {feedback && <p role="status">{feedback}</p>}
     </Modal>

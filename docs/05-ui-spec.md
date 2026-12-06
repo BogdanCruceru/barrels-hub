@@ -22,6 +22,14 @@ Development/Test servește NAV‑07 la `9b098cd`. [Dovezi de release și checkli
 
 **Marchează toate informările ca citite** folosește contorul separat de informări operaționale. Filtrele de afișare păstrează selecția existentă de citire în masă. Indiferent de suprafață, un răspuns confirmat actualizează afișarea prin mecanismul de revalidare existent. Operațiunea în curs și mesajele de rezultat sau eroare rămân vizibile la schimbarea contoarelor.
 
+### NAV‑08 · Compactarea Inbox
+
+**Acțiuni de făcut** păstrează contorul canonic, inclusiv `0 de rezolvat`. **Filtre** afișează selecțiile curente în antet cât timp panoul este restrâns. La expandare, controalele existente arată selecția. Cardul **Conversații** păstrează accesul și folosește etichetele compacte `0 necitite`, `1 necitită` și echivalentele la plural.
+
+**Informări operaționale** pune titlul și contorul pe același rând, cu reflow la lățimi mici. Lista de informări necitite din toate categoriile își deduce starea goală din contorul confirmat la zero. În celelalte filtre rămâne explicația pentru lista goală, inclusiv când contorul și lista au arii diferite. Încărcarea și indisponibilitatea contorului au propriile mesaje.
+
+Confirmarea citirii folosește feedbackul accesibil existent, cu acord la singular și plural. Mesajele de succes din Inbox se retrag după opt secunde. Erorile, răspunsurile neconfirmate și semnalele pentru operațiuni active rămân afișate. Condițiile NAV‑07 pentru acțiunile de citire în masă și regulile de revalidare rămân în vigoare.
+
 ## Fotografii în conversație · Slice C local
 
 Participanții pot alege una sau mai multe fotografii sau pot folosi camera. În conversația normală textul este opțional. Corectarea oficială cere motiv textual. Arhiva afișează numărul imaginilor distincte accesibile și folosește același viewer ca mesajul. [Drafturi, miniaturi și compatibilitate](TASK-CONVERSATION-PHOTOS-V22.md).

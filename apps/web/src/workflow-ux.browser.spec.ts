@@ -136,15 +136,23 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
       expect(await f.page.getByText('Indicatorul din meniu numără acțiuni distincte restante, nu mesaje necitite.',{exact:true}).count()).toBe(0);
       expect(await f.page.getByText(/Citirea nu rezolvă acțiunile/).count()).toBe(0);
       expect(await f.page.locator('.task-inbox-item').count()).toBe(count);
-      expect(await f.page.getByText('Nu ai acțiuni restante.',{exact:true}).count()).toBe(count===0?1:0);
+      expect(await f.page.getByText('Nu ai acțiuni restante.',{exact:true}).count()).toBe(0);
       const heading=await f.page.getByRole('heading',{name:'Acțiuni de făcut',exact:true}).boundingBox();
       const summary=await f.page.getByText(`${count} de rezolvat`,{exact:true}).boundingBox();
       expect(Math.abs(heading!.y-summary!.y)).toBeLessThan(12);
+      const operationalHeading=await f.page.getByRole('heading',{name:'Informări',exact:true}).boundingBox();
+      const unread=await f.page.locator('.information-read-toolbar .inbox-section-summary p').boundingBox();
+      expect(Math.abs(operationalHeading!.y-unread!.y)).toBeLessThan(12);
       const filters=f.page.locator('.inbox-filter-details > summary');
+      const filterValues=filters.locator('.inbox-filter-values');
+      expect(await filterValues.isVisible()).toBe(true);
+      expect(await filterValues.textContent()).toContain('Necitite · Toate');
       expect((await filters.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await filters.focus(); await f.page.keyboard.press('Enter');
       expect(await f.page.locator('.inbox-filter-details').getAttribute('open')).not.toBeNull();
+      expect(await filterValues.isVisible()).toBe(false);
       await f.page.keyboard.press('Enter');
+      expect(await filterValues.isVisible()).toBe(true);
       const bulk=f.page.getByRole('button',{name:'Marchează toate informările ca citite',exact:true});
       if(count===0)expect(await bulk.count()).toBe(0);else expect(await bulk.isEnabled()).toBe(true);
       expect(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -211,7 +219,7 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
           const information=await page.getByRole('heading',{name:'Informări',exact:true}).boundingBox();
           expect(action!.y).toBeLessThan(information!.y);
           expect(await page.locator('.inbox-empty').count()).toBe(0);
-          await page.getByText(/^Filtre activitate/).click();
+          await page.locator('.inbox-filter-details > summary').click();
           await page.getByRole('button',{name:'Necitite',exact:true}).click();
           expect(await page.locator('article[aria-label^="Task atribuit"], article[aria-label^="Task nepreluat"]').isVisible()).toBe(true);
         }else{
