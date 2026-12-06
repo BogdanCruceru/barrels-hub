@@ -1,3 +1,17 @@
+# Client Production · UX v24 accepted · 6 December 2026
+
+Product Owner physical acceptance **20/20 PASS** (Android 10/10, iPhone 10/10). LEGACY v23, ledger 1–23. The release affected Web only.
+
+| Service or recovery | SHA | Railway deployment |
+| --- | --- | --- |
+| Active API | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` | `a6419a97-382d-43da-a4ce-a1b6629eb39b` |
+| Active Web | `2044e92bda39110290e698e739ba7456a09f2ed9` | `7076b7bb-9055-41fa-9ac9-81f5c3db5ac9` |
+| Prior Web eligible for rollback | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` | `e210f16f-1382-49b2-8c06-2a5d342fdf12` |
+
+Acceptance and hosted verification were read-only under rule 14. Zero QA records and zero operational test writes. Follow-up, confirm-close and counter changes after reading use local and reused evidence. The in-app PWA handoff retained Home and the session. The worker's activated state was not separately inspected. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/CLIENT-UX-V24-RELEASE.md) · [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web image and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
+## Earlier Project Source preserved in full
+
 # Client Production · Release B v23 · 1 December 2026
 
 Both services serve `13c524828814c96efcdf08d3a1524c6ccb2b9e6b`. API `a6419a97-382d-43da-a4ce-a1b6629eb39b`, Web `e210f16f-1382-49b2-8c06-2a5d342fdf12`, Barrels Hub PWA build `5e6eaeb7-d6ab-42b5-9a18-1094f5bacb17`. LEGACY v23, ledger 1–23, TLS verify-full, photos and Push delivery, private Storage. Android 11/11 and iPhone 11/11 passed. PWA update, session continuity and normal reopen passed. Automatic rollback handoff in an already-open PWA tab remains NOT OBSERVED. Apply rule 14 and limit claims to the reported actions.

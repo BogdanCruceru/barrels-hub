@@ -1,5 +1,19 @@
 # Controlled release and rollback
 
+## UX v24 Web rollback
+
+| Instance | Prior Web SHA | Railway deployment | Configuration snapshot | Full Web image |
+| --- | --- | --- | --- | --- |
+| Development/Test | `9b098cd1505ce782fd87983fb43ba4a512849f98` | `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` | `b808c5e0-b0c0-4404-8748-5f2fdc199a9b` | `sha256:03de7ff2c6b87dac7945e24f508aa896027b0d57ef61899738e6f1a18cfc7ca7` |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` | `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` | `39a8eb60-95d4-49d4-a29d-b14419ea7df1` | `sha256:756c6f86a96ea9b8b747b2aa5883d17c54506245d5f0d1c6df6154b7e0a47e21` |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` | `e210f16f-1382-49b2-8c06-2a5d342fdf12` | `3deb840f-5823-4215-927a-75f875857d4d` | `sha256:58846854157a63029d44056c9feb2b385ac9e6d944d957027c45d52b047aad3d` |
+
+Railway reported the three prior Web deployments eligible for rollback at the 6 December close-out. Their application images ran with the corresponding current v23 API and LEGACY schema. The Development/Test rollback is the NAV-07 Web release. Commercial preserves its direct API routing and Report & Track brand. Client preserves its same-origin API routing, Barrels Hub brand and renewable sessions.
+
+For an authorized rollback, select the exact prior complete Web image in Railway and preserve the existing configuration, active API and LEGACY v23 data. Check branding and API routing, HTML, manifest, marker, service worker, bundle, CSS and direct and proxied readiness. Verify an existing session within the applicable rules. Reconcile an uncertain result by service, deployment ID and SHA before retrying or rolling back.
+
+The protected Release B checkpoint restores remain evidence at their pre-v23 cutoffs and are separate from Web recovery. [Release B recovery evidence](BACKUP-RESTORE.md#release-b-v23-recovery-points) · [Current APIs and deployments](INSTANCE-REGISTRY.md#ux-v24-accepted-baselines)
+
 ## Maintenance by instance
 
 | Instance | Maintenance decision |

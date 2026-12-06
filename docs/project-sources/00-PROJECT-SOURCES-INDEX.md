@@ -1,3 +1,41 @@
+# Barrel Hub Instructor · UX v24 · 6 December 2026
+
+**NAV-01–NAV-08 accepted across all three instances.** The Product Owner confirmed 80/80 physical checks. Release B v23 separately recorded 118/118. The three databases retain LEGACY v23, ledger 1–23.
+
+| Instance | Active API SHA | Active Web SHA | UX v24 physical |
+| --- | --- | --- | --- |
+| Development/Test | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` | `bb54fa3e027689334461573e301315cb9e7aa626` | 44/44 PASS |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` | `d34b25bf6e8a49a85b6e3dda02e07db03b41fa72` | 16/16 PASS |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` | `2044e92bda39110290e698e739ba7456a09f2ed9` | 20/20 PASS |
+
+Commercial is empty and unused by customers as confirmed by the Product Owner. Cases without eligible fixtures remain **NOT TESTED**. Client Production acceptance is read-only under rule 14 with zero test records and operational writes. All three releases used the controlled Railway Web path with a verified prior complete Web image. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Update Manager Release & Recovery Optimization remains suspended. [Current state](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances) · [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web recovery](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback) · [Rule 14](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
+
+## Active source inventory for this revision
+
+17 distinct sources, including all seven historical sources.
+
+| Project Source | Scope |
+| --- | --- |
+| `BACKUP-RESTORE.md` | Verified recovery points and destinations |
+| `INSTANCE-DEVTEST.md` | Development/Test acceptance and deployed identities |
+| `INSTANCE-COMMERCIAL.md` | Commercial acceptance, limits and deployed identities |
+| `INSTANCE-CLIENT-PRODUCTION.md` | Client acceptance, rule 14 and deployed identities |
+| `COMMON-ARCHITECTURE.md` | Architecture and v23 application boundaries |
+| `COMMON-PERMISSIONS.md` | Roles, participant authorization and rule 14 |
+| `COMMON-RELEASE-RECOVERY.md` | Release, recovery and eligible images |
+| `COMMON-AGENTS.md` | Operating authority, progress and Client Production rule 14 |
+| `COMMON-AI-PROJECT-CONTEXT.md` | Current operational context and verified baselines |
+| `00-PROJECT-SOURCES-INDEX.md` | Current index and dated source history |
+| `HISTORY-AND-MIGRATION-2026-10-27.md` | Historical source |
+| `CURRENT-STATE-2026-10-27.md` | Historical source |
+| `WORK-INBOX-FINAL-DEVTEST-RELEASE-2026-10-27.txt` | Historical source |
+| `WORK-TASK-ATTENTION-INBOX-DEVTEST-RELEASE-2026-10-26.txt` | Historical source |
+| `WORK-PUSH-JUSTIFICATION-DEVTEST-RELEASE-2026-10-26.txt` | Historical source |
+| `WORK-MOBILE-NAV-DEVTEST-RELEASE-2026-10-23.txt` | Historical source |
+| `WORK-UX2-DEVTEST-RELEASE-2026-10-23.txt` | Historical source |
+
+## Earlier Project Source preserved in full
+
 # Barrel Hub Instructor · Release B v23 · 1 December 2026
 
 The three instances closed physical acceptance at **118/118 PASS**. Development/Test 60/60, Commercial 36/36 and Client Production 22/22. All three are on LEGACY v23, ledger 1–23. Automatic rollback handoff in an already-open Client PWA tab remains NOT OBSERVED. Informări stay outside Rapoarte. Voice is deferred. [Release B acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#release-b-v23-final-baseline)

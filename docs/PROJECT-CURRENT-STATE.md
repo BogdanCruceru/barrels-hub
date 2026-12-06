@@ -1,5 +1,28 @@
 # Barrel Hub operational state
 
+## UX v24 across all three instances
+
+The Product Owner accepted NAV-01–NAV-08 on physical Android and iPhone on 6 December 2026.
+
+| Instance | Android | iPhone | Physical total |
+| --- | ---: | ---: | ---: |
+| Development/Test | 22/22 | 22/22 | 44/44 PASS |
+| Commercial | 8/8 | 8/8 | 16/16 PASS |
+| Client Production | 10/10 | 10/10 | 20/20 PASS |
+| **UX v24 total** | **40/40** | **40/40** | **80/80 PASS** |
+
+The three controlled Web releases retained their API and LEGACY v23 ledger 1–23. No migrations were performed. The availability probes recorded zero downtime during the reported releases. [Verified deployments](INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web recovery](RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
+Development/Test supplied hosted functional evidence for contextual navigation, follow-up, reading, counters and resolution verification. Commercial supplied hosted navigation, Workload and Inbox checks. The Product Owner confirmed that Commercial is empty and unused by customers and accepted the physical checks with the scenarios lacking eligible fixtures marked **NOT TESTED**. Client supplied hosted read-only navigation, Workload, filters, counters and conditional actions. Follow-up, counter changes after reading and confirm-close rely on local and reused evidence under rule 14. Client QA records and operational test writes were zero. [Development/Test](DEVTEST-UX-V24-RELEASE.md) · [Commercial](COMMERCIAL-UX-V24-RELEASE.md) · [Client Production](CLIENT-UX-V24-RELEASE.md)
+
+Local tests and browser emulation cover both brand profiles, draft and upload guards, uncertain operations, parity between Inbox and Task Detail, conditional actions and eight-second success feedback. Physical acceptance records the checks confirmed by the Product Owner in each instance. [UX behaviour and measured Inbox layout](05-ui-spec.md#ux-v24--navigație-și-inbox) · [PWA observations and limits](PWA-AUTOMATIC-UPDATES.md#ux-v24-normal-update-handoff)
+
+### Update Manager and Recovery Engine
+
+The installed Update Manager build is `9b3086093ba55ac9ec7cccfd3d9a3f5bbe324c73` as recorded in the 4 December handover. The passive Web catalog covers eligible offers for the three instances. UX v24 contains TypeScript changes and used controlled Railway Web releases. Dynamic API + Web installation, Recovery Engine execution and automatic migrations are inactive. Release & Recovery Optimization remains suspended. `UPDATE-MANAGER-RECOVERY-HANDOVER-20261204.md` is retained in the local documentation commit `49b1f0aa6dbf490efad1b895a367136f919450c1`.
+
+The following Release B v23 acceptance and recovery counts remain a separate historical checkpoint.
+
 ## Release B v23 across all three instances
 
 On 1 December 2026 the Product Owner closed physical acceptance across all three instances. Each remains on LEGACY v23 with consecutive ledger entries 1–23. The 118 checks are cumulative across devices and release stages. The recovery counts below are from each instance's independent pre-v23 restore.

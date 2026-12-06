@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## UX v24 accepted on 6 December 2026
+
+All three instances have closed NAV-01–NAV-08. Product Owner physical acceptance is **80/80** across Development/Test, Commercial and Client Production. Each instance retains its LEGACY v23 API and database. Start with the [acceptance and limits](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances), [active deployments](INSTANCE-REGISTRY.md#ux-v24-accepted-baselines), [UX specification](05-ui-spec.md#ux-v24--navigație-și-inbox) and [Web recovery](RELEASE-ROLLBACK.md#ux-v24-web-rollback). The dated Release B v23 record below retains its separate physical and recovery evidence.
+
 ## Release B v23 accepted on 1 December 2026
 
 Development/Test, Commercial and Client Production completed their separate LEGACY v23 promotions and Product Owner device checks, with **118/118 PASS** across the release stages. The three independent v22 checkpoints restored 193 datasets and 67 private objects in total. Informări stay outside Rapoarte. Voice remains deferred. [Current state](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances) · [Installed baselines](INSTANCE-REGISTRY.md#release-b-v23-final-baseline)

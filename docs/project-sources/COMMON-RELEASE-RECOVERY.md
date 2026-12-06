@@ -1,3 +1,21 @@
+# UX v24 · Web release and recovery · 6 December 2026
+
+All three releases were Web-only. Keep each active API and its LEGACY v23 data in place. The three prior Web deployments remain eligible for rollback per Railway readback.
+
+| Instance | Prior Web SHA | Railway deployment | Configuration snapshot | Full Web image |
+| --- | --- | --- | --- | --- |
+| Development/Test | `9b098cd1505ce782fd87983fb43ba4a512849f98` | `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` | `b808c5e0-b0c0-4404-8748-5f2fdc199a9b` | `sha256:03de7ff2c6b87dac7945e24f508aa896027b0d57ef61899738e6f1a18cfc7ca7` |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` | `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` | `39a8eb60-95d4-49d4-a29d-b14419ea7df1` | `sha256:756c6f86a96ea9b8b747b2aa5883d17c54506245d5f0d1c6df6154b7e0a47e21` |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` | `e210f16f-1382-49b2-8c06-2a5d342fdf12` | `3deb840f-5823-4215-927a-75f875857d4d` | `sha256:58846854157a63029d44056c9feb2b385ac9e6d944d957027c45d52b047aad3d` |
+
+For an authorized rollback, select the exact prior complete Web image in Railway and preserve the existing configuration, active API and LEGACY v23 data. Check branding and API routing, HTML, manifest, marker, service worker, bundle, CSS and direct and proxied readiness. Verify an existing session within the applicable rules. Reconcile an uncertain result by service, deployment ID and SHA before retrying or rolling back.
+
+Normal PWA updates and rollback are separate observations. The automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Client checks remain read-only under rule 14. The Release B pre-v23 recovery points remain historical at their verified cutoffs. [Canonical rollback procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback) · [Recovery points](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#release-b-v23-recovery-points)
+
+The installed Update Manager build is `9b3086093ba55ac9ec7cccfd3d9a3f5bbe324c73` as recorded in the 4 December handover. The passive Web catalog covers eligible offers for the three instances. UX v24 contains TypeScript changes and used controlled Railway Web releases. Dynamic API + Web installation, Recovery Engine execution and automatic migrations are inactive. Release & Recovery Optimization remains suspended. `UPDATE-MANAGER-RECOVERY-HANDOVER-20261204.md` is retained in the local documentation commit `49b1f0aa6dbf490efad1b895a367136f919450c1`.
+
+## Earlier Project Source preserved in full
+
 # Release B v23 · Release and recovery · 1 December 2026
 
 Each protected LEGACY v22 checkpoint was encrypted, downloaded independently from its official Drive folder, and restored into isolated PostgreSQL and private Storage. Restored counts were 64 datasets and 28 objects for Development/Test, 64 and 4 for Commercial, and 65 and 35 for Client Production. Client synthetic preflight separately checked 32 datasets and two objects. The actual Client archive covers the 12:53:44 Bucharest cutoff. [Verified recovery points](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#release-b-v23-recovery-points)

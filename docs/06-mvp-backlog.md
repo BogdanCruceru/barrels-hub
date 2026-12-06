@@ -1,5 +1,9 @@
 # Backlog MVP
 
+## UX v24 — finalizat la 6 decembrie 2026
+
+NAV-01–NAV-08 sunt instalate și acceptate în Development/Test, Commercial și Client Production. Product Owner a confirmat **80/80** probe fizice UX v24. Verificarea Client rămâne read-only conform regulii 14, iar Commercial păstrează limitele documentate pentru probele fără date eligibile. [Acceptare și limite](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances)
+
 ## Situație după acceptarea Release B v23 — 1 decembrie 2026
 
 Informările, patch-ul PDF, protecția navigării din notificări și Compact Mobile Chat sunt instalate și acceptate pe cele trei instanțe. Informările nu sunt incluse în Rapoarte. Mesajele vocale sunt amânate. Handoff-ul automat de rollback PWA într-o filă Client deja deschisă rămâne neobservat. Verificările Client cu efecte secundare rămân sub regula 14. Lista v22 de mai jos păstrează starea de la acel checkpoint. [Starea actuală](PROJECT-CURRENT-STATE.md#release-b-v23-across-all-three-instances)
