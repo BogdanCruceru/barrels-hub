@@ -1,3 +1,13 @@
+# UX v24 · Accepted operational baseline · 6 December 2026
+
+The three independent instances each retain their LEGACY v23 API, database and ledger 1–23. UX v24 physical acceptance is **80/80**, split 44/44 Development/Test, 16/16 Commercial and 20/20 Client Production. Release B v23 retains its separate 118/118 record.
+
+NAV-01–NAV-08 cover contextual navigation, logo to Home, work-in-progress protection, follow-up and confirm-close parity, unread counters, conditional bulk-read actions and compact Inbox. NAV-05 and NAV-06 preview discrepancies came from the simulator. The false Task conversation draft warning was a real Web regression and was corrected. Commercial fixture limits and Client rule 14 still apply. [Canonical acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances) · [UX specification](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/05-ui-spec.md#ux-v24--navigație-și-inbox) · [Active baselines](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines)
+
+The installed Update Manager build is `9b3086093ba55ac9ec7cccfd3d9a3f5bbe324c73` as recorded in the 4 December handover. The passive Web catalog covers eligible offers for the three instances. UX v24 contains TypeScript changes and used controlled Railway Web releases. Dynamic API + Web installation, Recovery Engine execution and automatic migrations are inactive. Release & Recovery Optimization remains suspended. `UPDATE-MANAGER-RECOVERY-HANDOVER-20261204.md` is retained in the local documentation commit `49b1f0aa6dbf490efad1b895a367136f919450c1`.
+
+## Earlier Project Source preserved in full
+
 # Release B v23 · Accepted baseline · 1 December 2026
 
 All three instances have their own LEGACY v23 database and consecutive ledger 1–23. Development/Test serves API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` and Web `6ae21fb154db5c7036dc28fcc461cc0152683ed1` with 60/60 physical checks. Its stages were 14/14 original Release B, 7/7 PDF and notification patch, and 9/9 Compact Chat per platform. Commercial serves `785d3c958e4508307bda2c51384b5c5c7fee1361` on both services with 36/36. Client Production serves `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` on both services with 22/22. The physical totals accumulate to **118/118**.

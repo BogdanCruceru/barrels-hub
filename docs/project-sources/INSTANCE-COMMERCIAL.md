@@ -1,3 +1,17 @@
+# Commercial · UX v24 accepted · 6 December 2026
+
+Product Owner physical acceptance **16/16 PASS** (Android 8/8, iPhone 8/8). LEGACY v23, ledger 1–23. The release affected Web only.
+
+| Service or recovery | SHA | Railway deployment |
+| --- | --- | --- |
+| Active API | `785d3c958e4508307bda2c51384b5c5c7fee1361` | `a15679d2-c4a3-4fca-baf6-cd055125ca48` |
+| Active Web | `d34b25bf6e8a49a85b6e3dda02e07db03b41fa72` | `a4b718ef-38d3-45a1-81ff-4da9e76c3a29` |
+| Prior Web eligible for rollback | `785d3c958e4508307bda2c51384b5c5c7fee1361` | `6797c470-32a8-4dc7-8b9e-86cb49e78a7b` |
+
+The Product Owner confirms Commercial is empty and unused by customers. Simplified physical acceptance includes the documented fixture limits. Hosted cases without eligible fixtures remain NOT TESTED. In-app PWA handoff retained Inbox and the session. Native Chrome was NOT OBSERVED, and the worker's activated state was not separately inspected. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/COMMERCIAL-UX-V24-RELEASE.md) · [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web image and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
+## Earlier Project Source preserved in full
+
 # Commercial · Release B v23 · 1 December 2026
 
 Both services serve `785d3c958e4508307bda2c51384b5c5c7fee1361`. API `a15679d2-c4a3-4fca-baf6-cd055125ca48`, Web `6797c470-32a8-4dc7-8b9e-86cb49e78a7b`, Report & Track PWA build `e3d99894-ec79-4636-b635-e97a81d1e803`. LEGACY v23 and ledger 1–23, TLS verify-full, private Storage, photos and Push delivery. Android 18/18 and iPhone 18/18 passed. Independent recovery matched 64 datasets and four private objects. Technical downtime without formal maintenance applies while the Product Owner confirms there are no active users. Keep the compatible v23 API following COMMIT. [Commercial release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/COMMERCIAL-RELEASE-B-v23.md) · [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)

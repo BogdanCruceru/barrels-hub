@@ -1,5 +1,23 @@
 # Instance registry
 
+## UX v24 accepted baselines
+
+Railway readback on 6 December 2026 confirmed all six active deployments as SUCCESS. The three instances independently retain LEGACY v23, ledger 1–23, from their verified release records.
+
+| Instance | Active API SHA and deployment | Active Web SHA and deployment | Evidence |
+| --- | --- | --- | --- |
+| Development/Test | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` · `7aef6566-0375-4653-9d29-4bf2aba20307` | `bb54fa3e027689334461573e301315cb9e7aa626` · `639b27a3-68e7-4703-aab0-eab52b998ca0` | [Release record](DEVTEST-UX-V24-RELEASE.md) |
+| Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `a15679d2-c4a3-4fca-baf6-cd055125ca48` | `d34b25bf6e8a49a85b6e3dda02e07db03b41fa72` · `a4b718ef-38d3-45a1-81ff-4da9e76c3a29` | [Release record](COMMERCIAL-UX-V24-RELEASE.md) |
+| Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `a6419a97-382d-43da-a4ce-a1b6629eb39b` | `2044e92bda39110290e698e739ba7456a09f2ed9` · `7076b7bb-9055-41fa-9ac9-81f5c3db5ac9` | [Release record](CLIENT-UX-V24-RELEASE.md) |
+
+| Instance | Active Web image | PWA marker | Physical acceptance |
+| --- | --- | --- | ---: |
+| Development/Test | `sha256:87391e46fb1b1fb1660dfbeed23e04f6266596627070640871fd14da9abbaad6` | `0551fa26-8374-4a79-a40b-23d88ce93c68` | 44/44 PASS |
+| Commercial | `sha256:b0b8c32c3097fcf5bbf5fda2e855e5c53250df09d481ea9459b035857178c986` | `9b6e3e64-6eca-4849-b3dd-0b4e53637a04` | 16/16 PASS |
+| Client Production | `sha256:80d60312f748ed9592d7321011fbbdd172688914683c1df207a3e1c1109728cb` | `82433218-8979-4d01-b598-a29fd2ab9674` | 20/20 PASS |
+
+The Commercial API deployment above is the exact Railway readback. The physical totals belong to UX v24. The Release B v23 table below records its prior Web deployments and acceptance. [Acceptance](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances) · [Rollback images and snapshots](RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
 The [official backup locations](BACKUP-RESTORE.md#official-backup-locations) map each instance to its private Drive destination and verified Windows directory.
 
 ## Release B v23 final baseline

@@ -1,5 +1,15 @@
 # Automatic Web updates
 
+## UX v24 normal update handoff
+
+| Instance | Observed handoff | Limits |
+| --- | --- | --- |
+| Development/Test | Hosted automatic handoff PASS. The initial UX v24 release protected a synthetic draft and updated two Chrome tabs once safe. At NAV-08, native Chrome Manager picked up build `0551fa26-8374-4a79-a40b-23d88ce93c68`, with Inbox and session retained. | An older Staff tab in the in-app browser deferred the update. The internal cause was unconfirmed. Android and iPhone physical acceptance passed. |
+| Commercial | Automatic handoff PASS in the in-app browser. Build `9b6e3e64-6eca-4849-b3dd-0b4e53637a04` retained Inbox and the Administrator session. | Native Chrome **NOT OBSERVED**. Worker `activated` was not inspected separately in DevTools. Simplified physical acceptance passed with the recorded fixture limits. |
+| Client Production | Automatic handoff PASS in the in-app browser. Build `82433218-8979-4d01-b598-a29fd2ab9674` retained Home and the existing session and displayed the update notice. | Worker `activated` was not inspected separately in DevTools. Physical read-only acceptance passed under rule 14. |
+
+The observations cover normal Web updates. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED** from Release B. [Release records and acceptance](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances) · [Web recovery](RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
 ## Client Production Release B v23 physical acceptance
 
 The Product Owner confirmed update, session continuity and normal reopen on Android and iPhone. Automatic rollback handoff in an already-open Client PWA tab remains **NOT OBSERVED**. Preserve drafts and active operations during any separately authorized rollback. Check the restored full Web image, worker, assets and session once reopening is safe. [Client evidence](CLIENT-RELEASE-B-v23.md#physical-acceptance)

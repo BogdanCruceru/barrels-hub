@@ -1,3 +1,17 @@
+# Development/Test · UX v24 accepted · 6 December 2026
+
+Product Owner physical acceptance **44/44 PASS** (Android 22/22, iPhone 22/22). LEGACY v23, ledger 1–23. The release affected Web only.
+
+| Service or recovery | SHA | Railway deployment |
+| --- | --- | --- |
+| Active API | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` | `7aef6566-0375-4653-9d29-4bf2aba20307` |
+| Active Web | `bb54fa3e027689334461573e301315cb9e7aa626` | `639b27a3-68e7-4703-aab0-eab52b998ca0` |
+| Prior Web eligible for rollback | `9b098cd1505ce782fd87983fb43ba4a512849f98` | `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` |
+
+Hosted Development/Test probes verified navigation, follow-up, read counters, resolution, conditional bulk reading and Inbox compaction. The initial PWA test protected a draft and updated two tabs. NAV-08 passed native Chrome Manager handoff. An older Staff tab in the in-app browser deferred for an unconfirmed reason. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/DEVTEST-UX-V24-RELEASE.md) · [Registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v24-accepted-baselines) · [Web image and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v24-web-rollback)
+
+## Earlier Project Source preserved in full
+
 # Development/Test · Release B v23 · 1 December 2026
 
 API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` · deployment `fbe6244f-9cad-4f43-b777-bb4d0cefab35`. Web `6ae21fb154db5c7036dc28fcc461cc0152683ed1` · deployment `69cfe0fc-6cb2-4feb-880c-8cb1ef46c429` · PWA build `6fad3992-f2e1-49e2-8404-b87e0d951283`. LEGACY v23, ledger 1–23, Barrel Hub brand, TLS verify-full. The Product Owner accepted Android 30/30 and iPhone 30/30 across Release B, PDF/notification patch and Compact Chat. The independent pre-v23 restore matched 64 datasets and 28 private objects. A controlled Chrome open-tab update was observed for the Compact Chat build. The complete prior v23 Web image is the scoped Web rollback. [Installed baselines](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#release-b-v23-final-baseline) · [Verified recovery points](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#release-b-v23-recovery-points) · [Maintenance, recovery and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)

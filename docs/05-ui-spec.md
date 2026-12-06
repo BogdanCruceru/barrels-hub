@@ -1,5 +1,24 @@
 # Specificația ecranelor
 
+## UX v24 — navigație și Inbox
+
+NAV-01–NAV-08 sunt instalate și acceptate pe cele trei instanțe. [Starea și limitele probelor](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances)
+
+| Comportament | Specificație |
+| --- | --- |
+| NAV-01 · Înapoi contextual | Revine la lista de origine cu filtrele, căutarea, sortarea și contextul păstrate. Linkurile directe și din notificări au o destinație internă validată. |
+| NAV-02 · Navigație unificată | Iconițe și destinații consecvente pe mobil și desktop. Workload apare pentru rolurile eligibile. Badge-urile, zona de siguranță a ecranului și revenirea după tastatură păstrează controalele accesibile. |
+| NAV-03 · Logo către Acasă | Logo-ul instanței duce la Acasă în aceeași sesiune și același document, inclusiv din conversații. |
+| NAV-04 · Intervenție suplimentară | Formularul pornește restrâns în Inbox și Detalii task. Restrângerea păstrează datele introduse. Aceleași reguli de acces, validare, confirmare și reconciliere se aplică pe ambele suprafețe. |
+| NAV-05 · Contoare de necitite | Cursorul individual actualizează conversația, Inbox, Acasă și badge-ul principal. Contoarele pentru conversații, informări operaționale și acțiuni de rezolvat rămân independente. |
+| NAV-06 · Confirmă și închide | Inbox și Detalii task folosesc decizia managerială `CLOSED` pentru rezolvarea `RESOLVED`. Nota de rezolvare și confirmarea rămân în istoric. |
+| NAV-07 · Marcare în masă | Acțiunile din Inbox, Informări și Informări operaționale apar când există necitite eligibile. Cardurile, listele și istoricul rămân accesibile și la zero. |
+| NAV-08 · Inbox compact | Filtrele și contoarele au afișare compactă. Mesajele strict redundante sunt eliminate, iar stările de încărcare, filtrare, eroare, avertizare și rezultat incert rămân explicite. Confirmarea de succes dispare după opt secunde. |
+
+Ciornele, încărcările și operațiunile cu rezultat incert sunt protejate la navigare și predarea PWA. Regresia reală din conversația Task detecta eronat o ciornă la simpla deschidere și închidere. Remedierea păstrează avertismentul pentru editări reale. Abaterile NAV-05 și NAV-06 din preview proveneau din simulator. Backendul a păstrat contractele cursorului și deciziei manageriale.
+
+În comparațiile NAV-08 pe date sintetice, Inbox a ocupat cu **168 CSS px** mai puțin la zero și cu **69–71 CSS px** mai puțin când erau afișate elemente. Matricea a acoperit Staff și Manager, ambele profiluri de branding și dimensiunile testate în Chromium și WebKit. Valorile măsoară scenariile comparative. [Matricea și probele NAV-08](DEVTEST-UX-V24-RELEASE.md)
+
 ## 1. Principii UX
 
 - mobile-first pentru angajați și executanți;
