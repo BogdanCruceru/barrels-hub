@@ -1,3 +1,19 @@
+# Common release and recovery · UX v25 · 8 December 2026
+
+After COMMIT v24, keep v24 and all data. Reconcile uncertain state before retry. Use the exact v24 API image with `main-conversation-photo-rollback.js` and the target's compatible Web. It preserves authorized published media reads and suspends Task conversation attachment writes, processing and cleanup. Commercial keeps `verify-legacy-v24` and `verify-full` TLS. The old v23 API is ineligible. A live restore requires separate exact-target authorization. [Exact image pairs](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
+
+The pre-v24 cutoffs restored 68/68 datasets and 35/35 objects in Development/Test, 68/68 and 4/4 in Commercial, and 69/69 and 42/42 in Client Production. Each exact encrypted archive was downloaded independently from Drive, matched SHA-256 and was restored before COMMIT. API downtime was 16 min 43 s, 6 min 45 s and 6 min 40 s respectively. The 57 Client proxy errors occurred during the intervention. DPAPI CurrentUser worked from separate processes and at the Commercial and Client checkpoints without re-entry. Keep offline independent password custody and the masked fallback. [Archive hashes and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v25-pre-v24-recovery-points) · [Custody procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody)
+
+## Environment-specific proportionate risk — 8 December 2026
+
+- **Development/Test** uses the simplest sufficient checkpoint for the synthetic inventory, reuses matching tests and rehearsals and permits authorized technical downtime without a formal window. Verify each fresh cutoff where recovery policy requires it.
+- **Commercial** applies proportionate procedures for the real inventory while the Product Owner confirms no clients or real operational data. Reuse compatible Development/Test evidence and reevaluate when use changes.
+- **Client Production** keeps rule 14, read-only operational checks and the mandatory target-specific backup, migration, recovery and rollback checks.
+
+Before an additional backup, restore, audit or test, identify the concrete risk and release decision it can change, check the existing evidence and any changed conditions, and use the simplest sufficient method. Security, authorization, isolation, data integrity, schema compatibility and necessary migration protections apply across instances. A recovery exception or loss of data requires an explicit decision for the exact target and risk. The Development/Test purpose alone grants no permission to lose data. See COMMON-AGENTS for the complete 8 December policy.
+
+## Prior release and recovery evidence
+
 # UX v24 · Web release and recovery · 6 December 2026
 
 All three releases were Web-only. Keep each active API and its LEGACY v23 data in place. The three prior Web deployments remain eligible for rollback per Railway readback.

@@ -1,3 +1,13 @@
+# Client Production · UX v25 · 8 December 2026
+
+Current API and Web source `ff9762e5bde3d376f12ddaf4666e99f67e190a56`. API `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` and Web `492b5d8d-81b0-4bf6-a264-c042997ab718` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.
+
+Physical acceptance **12/12, Android 6/6 and iPhone 6/6 under rule 14. The release verified read-only behavior with zero QA data and zero operational test writes. The physical result establishes usable sessions and visual controls. Automatic handoff of an already-open PWA remains unobserved. The exact API image passed 20 PDF checks with qpdf 12.4.2.** Individually checked or unexecuted probes retain their recorded scope.
+
+The pre-v24 checkpoint independently restored 69/69 datasets and 42/42 objects. Observed API downtime was 6 min 40 s. Preserve v24 and published PDFs on compatible rollback. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/CLIENT-UX-V25-LEGACY-V24-RELEASE-20261208.md) · [Compatible rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24) · [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md)
+
+## Prior instance baselines and evidence
+
 # Client Production · UX v24 accepted · 6 December 2026
 
 Product Owner physical acceptance **20/20 PASS** (Android 10/10, iPhone 10/10). LEGACY v23, ledger 1–23. The release affected Web only.

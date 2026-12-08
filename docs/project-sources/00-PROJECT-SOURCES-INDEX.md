@@ -1,3 +1,17 @@
+# Barrel Hub Instructor · UX v25 · 8 December 2026
+
+**Current baseline: UX v25 accepted across all three instances.** The Product Owner confirmed 56/56 physical checks, Android 28/28 and iPhone 28/28. Local Home & Attachments passed 9/9 separately. Ledger 1–24 and LEGACY v24 were verified for each instance.
+
+| Instance | API and Web source | API deployment | Web deployment | Physical acceptance |
+| --- | --- | --- | --- | --- |
+| Development/Test | `083b355464c9dfb6022f87cd3b9f9147c3b65ec4` | `15e06003-db32-42f7-808b-1b69ea5315b7` | `edca7b0c-d146-4569-8fa0-88de7166b3dc` | 32/32, including PERF-01 16/16 |
+| Commercial | `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` | `410aeb22-8954-4d49-9a5a-97ebed606f3d` | `34b9781b-2ccc-4dce-9b67-ac2971500f6b` | 12/12, limitations accepted |
+| Client Production | `ff9762e5bde3d376f12ddaf4666e99f67e190a56` | `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` | `492b5d8d-81b0-4bf6-a264-c042997ab718` | 12/12, read-only under rule 14 |
+
+This revision updates the affected ten documents in the inventory below, including this index. The seven historical Project Sources retain their entries. Earlier UX v24 80/80 and Release B v23 118/118 remain separate. Use the dedicated instance sources for release constraints, the common recovery source for post-COMMIT compatibility, and `BACKUP-RESTORE.md` for pre-v24 checkpoint evidence and Windows DPAPI custody. [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md) · [Permanent engineering policy](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md)
+
+## Prior index and evidence
+
 # Barrel Hub Instructor · UX v24 · 6 December 2026
 
 **NAV-01–NAV-08 accepted across all three instances.** The Product Owner confirmed 80/80 physical checks. Release B v23 separately recorded 118/118. The three databases retain LEGACY v23, ledger 1–23.

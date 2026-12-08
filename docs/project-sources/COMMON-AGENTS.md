@@ -1,3 +1,25 @@
+# Common engineering rules · UX v25 · 8 December 2026
+
+Apply the environment-specific policy below before selecting extra checks. Confirm the exact target and risk and reuse valid evidence. Windows backup credentials are held by the authorized Windows user in separate DPAPI CurrentUser slots, with independent custody and a masked fallback. Check the selected local slot from the executor before downtime. The setup does not grant authorization for backup or restore. [Canonical AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Backup custody](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody)
+
+## Environment-specific proportionate risk — 8 December 2026
+
+**Development/Test.** Use this instance for development, experimentation and validation with synthetic data. It has no real operational customer data. Prefer fast, controlled delivery, the smallest sufficient set of checks and simple checkpoints and recovery. Reuse valid tests, simulations and evidence. Repeat backups, restores, audits or tests only when a concrete technical reason affects the decision. Authorized technical downtime needs no formal maintenance window. Treat a limitation as a release blocker when it affects a required control or recovery path. Record any accepted loss of synthetic data explicitly, with its exact scope and recovery consequences.
+
+**Commercial.** While the Product Owner confirms there are no active customers or real operational data, use the proportionate procedure for the actual inventory and activity. Reuse compatible Development/Test evidence for tests and migration rehearsals. Choose backup, recovery and any maintenance arrangements based on the real deployment. Deletion or loss of data requires its own authorization. Reevaluate the policy when customer use or real operational data begin.
+
+**Client Production.** Give real customer data first priority and apply rule 14 in full. Keep operational verification read-only under rule 14. Complete the target-specific backup, recovery, migration and rollback checks required by the risk. Reuse valid pre-production evidence for matching technical scenarios and keep the mandatory checks for the exact target.
+
+**Before any extra verification**, establish the concrete risk, whether valid evidence already exists, which changed conditions could invalidate it, whether a simpler check is sufficient and whether the result could change the decision. Run it only when it adds evidence that matters.
+
+Security, authorization, instance isolation, data integrity, schema compatibility and necessary migration protections apply in every instance. Each recovery exception requires an explicit decision for the specific risk, target and data at stake. The environment label grants no authority for data loss.
+
+## Windows archive password custody — 8 December 2026
+
+Configure one distinct archive passphrase per instance and generation in the masked Windows form. Prefer Windows DPAPI `CurrentUser` reuse from the actual executor. Keep independent recovery custody and the explicit masked fallback available. Keep passphrases out of logs, arguments, plaintext files and sources. Target authorization, independent download, restore evidence and protection requirements apply to each operation. [Canonical backup procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody)
+
+## Prior rules and records
+
 # Release B v23 · Permanent operating rules · 1 December 2026
 
 Development/Test permits technical downtime for an authorized release without a formal maintenance window. Commercial follows that approach while the Product Owner confirms no active users. Client Production requires maintenance and exact authority proportionate to active customer use and real risk. Apply the mandatory technical protections and keep rule 14 in force.

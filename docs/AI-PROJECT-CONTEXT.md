@@ -1,8 +1,14 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## UX v25 accepted on 8 December 2026
+
+All three instances run LEGACY v24, ledger 1–24. The Product Owner accepted 56/56 physical checks. UX v25 combines PERF-01, four direct Home actions, compatible historic navigation, private PDF attachments and direct attachment publication with confirmation and draft protections. Development/Test and Client use Barrels Hub. Commercial retains Report & Track. Apply rule 14 to Client checks. The close-out records the unconfirmed Staff, Commercial and PWA scenarios.
+
+Reuse the environment-specific risk policy and verify DPAPI custody from the actual executor before downtime. For a v24 incident, retain the schema and data and use the exact compatible images when authorized. [Close-out](UX-V25-CLOSEOUT-20261208.md) · [Registry](INSTANCE-REGISTRY.md#ux-v25-accepted-baselines) · [Attachment model](UX-V25-ATTACHMENTS.md) · [Backup and custody](BACKUP-RESTORE.md#windows-archive-password-custody)
+
 ## UX v24 accepted on 6 December 2026
 
-All three instances have closed NAV-01–NAV-08. Product Owner physical acceptance is **80/80** across Development/Test, Commercial and Client Production. Each instance retains its LEGACY v23 API and database. Start with the [acceptance and limits](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances), [active deployments](INSTANCE-REGISTRY.md#ux-v24-accepted-baselines), [UX specification](05-ui-spec.md#ux-v24--navigație-și-inbox) and [Web recovery](RELEASE-ROLLBACK.md#ux-v24-web-rollback). The dated Release B v23 record below retains its separate physical and recovery evidence.
+All three instances have closed NAV-01–NAV-08. Product Owner physical acceptance is **80/80** across Development/Test, Commercial and Client Production. At the UX v24 cutoff each instance used its LEGACY v23 API and database. See the [acceptance and limits](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances), [UX v24 deployments](INSTANCE-REGISTRY.md#ux-v24-accepted-baselines), [UX specification](05-ui-spec.md#ux-v24--navigație-și-inbox) and [Web recovery](RELEASE-ROLLBACK.md#ux-v24-web-rollback). The dated Release B v23 record below retains its separate physical and recovery evidence.
 
 ## Release B v23 accepted on 1 December 2026
 
@@ -31,6 +37,12 @@ Development/Test ran LEGACY v22 at the 26 November checkpoint. The Product Owner
 ## Application baseline on 20 November 2026
 
 Development/Test, Client Production and Commercial have accepted v21 installations on their separate LEGACY v21 databases. Consult the [installed SHAs and feature settings](INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026), [Task, Inbox and Push acceptance](PROJECT-CURRENT-STATE.md#accepted-task-workflows-on-20-november-2026) and [backup coverage and code rollback](RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback). The Supabase monitoring procedure and proposed Inbox optimizations from PR #3 continue to apply. [Usage monitoring](RELEASE-ROLLBACK.md#supabase-usage-monitoring) · [Inbox backlog](06-mvp-backlog.md#backlog-tehnic-pentru-inbox)
+
+## Environment-specific proportionate risk — 8 December 2026
+
+Start with the exact target, real data and customer activity. Development/Test is for synthetic development and validation and permits authorized technical downtime. Reuse valid evidence and select the smallest sufficient checkpoint and checks for the actual risk. Commercial can follow a simplified procedure while the Product Owner confirms no customers or operational data. Reassess upon a change in use and preserve existing data until the exact loss or deletion is authorized. Client Production keeps rule 14, read-only operational checks and its mandatory target-specific recovery and migration gates.
+
+Use an extra check only if it covers a concrete uncertainty and can affect the decision after considering the existing evidence, changes in conditions and a simpler sufficient option. Security, authorization, isolation, integrity and schema compatibility apply in all three instances. An exception for recovery or data loss requires an explicit, target-specific decision. [Permanent operating rules](../AGENTS.md#environment-specific-proportionate-risk--8-december-2026) · [Release and rollback](RELEASE-ROLLBACK.md#environment-specific-proportionate-risk--8-december-2026)
 
 ## Independent AI verification — 7 December 2026
 

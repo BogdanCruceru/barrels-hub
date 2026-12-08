@@ -1,3 +1,11 @@
+# Common authorization · UX v25 · 8 December 2026
+
+PDFs use the same parent request, location, Task, state, membership and participant rules as eligible photos. The backend checks the current authorized context at staging, publication and download. A conversation draft stays private to its author. Revocation prevents new signed reads. An already-issued read URL can remain usable for its 60-second lifetime. PDF content is private and served on demand with `private, no-store`. Informări keeps its separate participant rules. The photo/PDF limit and API access contexts remain isolated. [Attachment authorization](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-ATTACHMENTS.md#autorizare-procesare-și-stocare)
+
+The consolidated request query preserves creator, role, location, management scope, related-request and projected-field behavior. A same-context in-flight Web read provides no permission extension. Client Production operational probes remain read-only under rule 14. [PERF-01 authorization](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PERF-01-LOCAL-20261208.md) · [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md)
+
+## Prior authorization and evidence
+
 # Release B v23 · Informări permissions · 1 December 2026
 
 An active colleague may select active recipients on the same instance. History, media, signed downloads and participant listing require active participation. Only the active creator may add people or see individual unread status. Members manage only their own read cursor, Mute and archive preferences. Executive role, work membership, management scope and reporting access grant no implicit Informări access. Delivery rechecks eligibility. Apply Client Production rule 14, including side effects of reads. [Repository permissions](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#informări-în-release-b) · [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md)

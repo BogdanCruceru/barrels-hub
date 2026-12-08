@@ -1,3 +1,13 @@
+# Development/Test · UX v25 · 8 December 2026
+
+Current API and Web source `083b355464c9dfb6022f87cd3b9f9147c3b65ec4`. API `15e06003-db32-42f7-808b-1b69ea5315b7` and Web `edca7b0c-d146-4569-8fa0-88de7166b3dc` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.
+
+Physical acceptance **32/32, including PERF-01 16/16 and Home & Attachments 16/16. UX v25 local acceptance was 9/9 separately. The Product Owner described PERF-01 as considerably faster. PERF-01 hosted Staff Cereri and Inbox browser timings remain unconfirmed.** Individually checked or unexecuted probes retain their recorded scope.
+
+The pre-v24 checkpoint independently restored 68/68 datasets and 35/35 objects. Observed API downtime was 16 min 43 s. Preserve v24 and published PDFs on compatible rollback. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/DEVTEST-UX-V25-LEGACY-V24-RELEASE-20261208.md) · [Compatible rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24) · [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md)
+
+## Prior instance baselines and evidence
+
 # Development/Test · UX v24 accepted · 6 December 2026
 
 Product Owner physical acceptance **44/44 PASS** (Android 22/22, iPhone 22/22). LEGACY v23, ledger 1–23. The release affected Web only.

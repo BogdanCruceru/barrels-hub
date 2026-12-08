@@ -1,5 +1,18 @@
 # Specificația ecranelor
 
+## UX v25 — Acasă, navigație și atașamente
+
+Acasă afișează patru acțiuni egale, cu iconițe albe și întreaga suprafață apăsabilă. La 320–430 CSS px sunt în grila 2 × 2 de mai jos. Pe desktop pot ocupa un singur rând când există spațiu. Același comportament se aplică în Barrels Hub și Report & Track.
+
+| Rând | Stânga | Dreapta |
+| --- | --- | --- |
+| 1 | Raportează o problemă · roșu și avertizare | Informări · portocaliu și comunicare |
+| 2 | Solicită o aprobare · verde și aprobare | Sugestii · mov și bec |
+
+Acțiunile deschid direct formularul corespunzător sau Informări. Ruta istorică `/new` deschide Raportează o problemă implicit. `/suggestions` redirecționează către formularul Sugestii. Secțiunea Creează lipsește din bara comună. Staff are Acasă, Cereri, Taskuri și Inbox. Managerii eligibili au și Workload. Rapoartele, Administrarea și alte destinații depind de acces. Înapoi restabilește contextul. Filtrele de tip din Cereri și Rapoarte rămân disponibile.
+
+Controalele eligibile includ fotografiere, selecție fotografii și selecție PDF. Fotografiile păstrează previzualizarea. Documentele au nume, dimensiune și acțiuni autorizate de deschidere, descărcare și partajare la cerere. În conversații, selecția pornește transferul, afișează progresul și publică după confirmarea serverului, cu păstrarea textului aflat în editor. În formulare, fișierele pot fi eliminate înaintea confirmării finale. Transferul unei cereri noi începe când crearea explicită a obținut ID-ul. Finalizarea Taskului și corectarea oficială sunt confirmate separat. Garda de navigare și PWA păstrează ciornele, încărcările active și operațiunile incerte. [Comportament și autorizare](UX-V25-ATTACHMENTS.md)
+
 ## UX v24 — navigație și Inbox
 
 NAV-01–NAV-08 sunt instalate și acceptate pe cele trei instanțe. [Starea și limitele probelor](PROJECT-CURRENT-STATE.md#ux-v24-across-all-three-instances)
@@ -33,39 +46,18 @@ Ciornele, încărcările și operațiunile cu rezultat incert sunt protejate la 
 
 ## 2. Navigația angajatului
 
-Navigație recomandată:
+Destinațiile și acțiunile Acasă urmează specificația UX v25 de mai sus. Workload și destinațiile administrative păstrează regulile existente de acces.
 
-- Acasă;
-- De făcut;
-- Raportează;
-- Sesizările mele;
-- Notificări;
-- Profil.
+## 3. Ecran: formular de cerere
 
-Pe ecranul Acasă:
-
-- taskuri scadente sau întârziate;
-- sesizări care cer informații;
-- buton mare „Raportează o problemă”;
-- ultimele confirmări și notificări importante.
-
-## 3. Ecran: Creează o cerere
-
-Primul pas prezintă trei acțiuni clare:
-
-- Raportează o problemă;
-- Solicită o aprobare;
-- Trimite o sugestie.
-
-După selectare se afișează formularul specific tipului.
+Acțiunea Acasă stabilește tipul formularului. Trimiterea cererii rămâne explicită.
 
 ### Câmpuri inițiale
 
 - locație, precompletată;
-- tipul cererii;
 - categorie, cu opțiunea „Nu știu”;
 - descriere sau dictare;
-- fotografie, recomandată sau obligatorie după categorie;
+- fotografii și PDF-uri, conform regulilor existente pentru categorie;
 - impact observat;
 - zonă/echipament, dacă este relevant;
 - date de contact suplimentare, numai dacă sunt necesare.
@@ -75,11 +67,11 @@ Formularul de aprobare include decizia solicitată și justificarea. Formularul 
 ### Comportament
 
 - formularul se autosalvează local;
-- utilizatorul poate face mai multe fotografii;
-- imaginile sunt comprimate înainte de upload;
-- butonul Trimite rămâne dezactivat doar când lipsesc câmpuri obligatorii;
+- utilizatorul poate adăuga și elimina mai multe fotografii și PDF-uri înainte de trimitere;
+- previzualizarea fotografică și pregătirea documentelor au progres și erori vizibile;
+- butonul Trimite depinde de validare și de operațiunile active;
 - după trimitere se afișează codul sesizării și următorul pas;
-- dacă nu există conexiune, se afișează „Salvat pe telefon — se va trimite automat”.
+- la întreruperea conexiunii, starea nesalvată sau rezultatul incert rămâne vizibil pentru protecție și reconciliere.
 
 ## 4. Ecran: Detaliu sesizare
 
@@ -88,7 +80,7 @@ Ordinea informațiilor:
 1. cod, titlu, status și prioritate;
 2. locație și categorie;
 3. termen și responsabil;
-4. descriere și fotografii;
+4. descriere, fotografii și PDF-uri autorizate;
 5. taskuri asociate;
 6. comentarii;
 7. cronologie;
@@ -133,7 +125,7 @@ Fiecare card arată doar informația necesară: titlu, locație, prioritate, ter
 - acțiuni succesive „Confirmă preluarea” și „Începe lucrul”;
 - checklist;
 - explicația intervenției;
-- fotografii înainte/după, dacă sunt cerute;
+- dovezi înainte/după cu fotografii și PDF-uri eligibile;
 - cost și furnizor, dacă sunt activate;
 - opțiunea „Raportează blocaj” cu motiv obligatoriu și „Reia lucrul”;
 - acțiunea „Marchează rezolvat” cu explicație obligatorie;

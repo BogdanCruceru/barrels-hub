@@ -1,3 +1,15 @@
+# Common project orientation · UX v25 · 8 December 2026
+
+UX v25 passed 56/56 physical checks across three isolated LEGACY v24 instances. The package includes PERF-01, HOME-01/02 and ATTACH-01/02. Development/Test Railway `GET /requests` median was 2,183 → 90 ms (n=9/5) and `GET /requests/inbox` was 779.5 → 95 ms (n=4/5). These are historical observational samples. Locally the UX v25 comparison retained one PostgreSQL call for `GET /requests` and matched all nine access cases including revocation. Keep Staff, missing Commercial fixtures and Client rule 14 scope in mind. [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md) · [Canonical project context](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)
+
+## Environment-specific proportionate risk — 8 December 2026
+
+Development/Test contains synthetic test data and permits authorized downtime. Prefer the least work that establishes safety for the concrete change. Reuse valid tests, simulations and recovery evidence. Commercial can reuse compatible Development/Test evidence and use proportionate checks while the Product Owner confirms no clients or real operational data. Reevaluate when use changes and require authority for deletion or data loss. Client Production retains rule 14, read-only operational verification and its mandatory target-specific gates.
+
+For additional checks, identify the concrete risk, current evidence, any change that invalidates it, simpler options and the decision the result could change. Keep security, authorization, isolation, integrity, schema compatibility and necessary migration protections. Accept a recovery exception or loss of synthetic data only through a specific Product Owner decision. See the 8 December policy in COMMON-AGENTS and the application in COMMON-RELEASE-RECOVERY.
+
+## Prior orientation and evidence
+
 # UX v24 · Accepted operational baseline · 6 December 2026
 
 The three independent instances each retain their LEGACY v23 API, database and ledger 1–23. UX v24 physical acceptance is **80/80**, split 44/44 Development/Test, 16/16 Commercial and 20/20 Client Production. Release B v23 retains its separate 118/118 record.
