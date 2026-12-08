@@ -1,5 +1,13 @@
 # Specificația ecranelor
 
+## UX v25 local · Acasă și navigare
+
+Acasă prezintă patru acțiuni egale în ordinea **Raportează o problemă**, **Informări**, **Solicită o aprobare**, **Sugestii**. La 320–430 CSS px sunt afișate în două rânduri cu două coloane. La lățime suficientă se așază într-un singur rând în ambele profiluri. Badge-ul pentru Informări folosește contorul existent din bara comună.
+
+Acțiunile de creare deschid direct formularul cu tipul precizat de rută. **Informări** deschide lista existentă. Legătura istorică `/suggestions` conduce la formularul de sugestie. Legătura `/new` fără tip continuă să deschidă raportarea de probleme. Autentificarea păstrează rutele interne de creare recunoscute. **Înapoi** din formular revine la Acasă, iar din Informări poate reveni și în Inbox. Filtrele de tip din Cereri și Rapoarte rămân aplicabile.
+
+Bara comună mobil și desktop afișează **Acasă**, **Cereri**, **Taskuri** și **Inbox**, plus **Workload** pentru rolurile eligibile. Destinațiile administrative păstrează accesul specific rolului.
+
 ## UX v24 — navigare și intervenție suplimentară, Web Development/Test din 6 decembrie 2026
 
 **Stare Development/Test.** Web-ul implementat la `52dab727` pornește din Development/Test Web `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, verificat împreună cu API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` și schema LEGACY v23. Handoverul local din 4 decembrie la revizia `49b1f0a` păstrează dovada tipului LEGACY și a registrului migrărilor. Compatibilitatea candidatului se bazează pe aceleași endpointuri și contracte.

@@ -21,9 +21,9 @@ describe("authenticated back navigation", () => {
     ["/communications/t", "/communications"],
     ["/communications/new", "/communications"],
     ["/communications?archived=1&offset=30", "/communications"],
-    ["/communications", "/suggestions"],
+    ["/communications", "/"],
     ["/suggestions", "/"],
-    ["/new?kind=SUGGESTION", "/suggestions"],
+    ["/new?kind=SUGGESTION", "/"],
     ["/new?kind=APPROVAL_REQUEST", "/"],
     ["/admin/users", "/"],
     ["/admin/organization?tab=divisions", "/admin/organization"],
@@ -41,7 +41,9 @@ describe("authenticated back navigation", () => {
     ["/requests?requestId=r", "/requests"],
     ["/communications/t?archived=1", "/communications?archived=1&offset=30"],
     ["/communications/new", "/communications"],
-    ["/communications", "/suggestions"],
+    ["/communications", "/"],
+    ["/communications", "/inbox"],
+    ["/new?kind=SUGGESTION", "/"],
   ])("uses the observed predecessor from %s to %s", (source, previous) => {
     expect(backDestination(path(source), path(previous))).toBe(-1);
   });

@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes,useLocation } from "react-router-dom";
+import { workRequestKinds } from "@barrels/contracts";
 import {PushNavigation} from "./PushNavigation";
 import {allowedPushNotificationTarget} from "./push-payload";
 import { AdminOrganizationPage } from "./AdminOrganizationPage";
@@ -9,7 +10,7 @@ import { useAuth } from "./auth";
 import { CreateRequestPage } from "./CreateRequestPage";
 import { HomePage } from "./HomePage";
 import { LoginPage } from "./LoginPage";
-import {CommunicationsPage,SuggestionsPage} from "./communications/CommunicationsPage";
+import { CommunicationsPage } from "./communications/CommunicationsPage";
 import { RequestsPage } from "./RequestsPage";
 import { TasksPage } from "./TasksPage";
 import { ManagerialWorkloadPage } from "./TaskAttention";
@@ -58,10 +59,18 @@ export function App({ guardNavigation = false }: { guardNavigation?: boolean } =
   const { status } = useAuth();
   return <><PushNavigation protectAppRoutes={guardNavigation && status === "authenticated"} /><ApplicationRoutes/></>;
 }
+const authenticatedEntryPaths = ["/new", "/suggestions", "/communications", "/communications/new",
+  ...workRequestKinds.map(kind => `/new?kind=${kind}`)];
+
+function authenticatedEntry(value: unknown): string | null {
+  if (typeof value === "string" && authenticatedEntryPaths.includes(value)) return value;
+  return allowedPushNotificationTarget(value, window.location.origin);
+}
+
 function ApplicationRoutes():React.JSX.Element {
   const auth = useAuth();
   const route=useLocation();
-  const destination=allowedPushNotificationTarget(route.pathname+route.search,window.location.origin);
+  const destination = authenticatedEntry(route.pathname + route.search);
 
   if (auth.status === "checking") {
     return <main className="login-shell">Se verifică sesiunea…</main>;
@@ -80,10 +89,10 @@ function ApplicationRoutes():React.JSX.Element {
 
   return (
     <Routes>
-      <Route element={<Navigate replace to={allowedPushNotificationTarget(route.state?.destination,window.location.origin)??"/"} />} path="/login" />
+      <Route element={<Navigate replace to={authenticatedEntry(route.state?.destination) ?? "/"} />} path="/login" />
       <Route element={<AppShell />}>
         <Route element={<HomePage />} index />
-        <Route element={<SuggestionsPage/>} path="suggestions"/>
+        <Route element={<Navigate replace to="/new?kind=SUGGESTION" />} path="suggestions" />
         <Route element={<CommunicationsPage/>} path="communications"/>
         <Route element={<CommunicationsPage create/>} path="communications/new"/>
         <Route element={<CommunicationsPage/>} path="communications/:id"/>

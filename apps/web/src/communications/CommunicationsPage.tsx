@@ -16,35 +16,8 @@ import { CommunicationComposer } from "./CommunicationComposer";
 import { CommunicationThread } from "./CommunicationThread";
 import { CommunicationReadControls } from "./CommunicationReadControls";
 
-import { useShellCounters } from "../attention-overview";
-import { messageDay, messageTime, unreadConversations } from "./presentation";
+import { messageDay, messageTime } from "./presentation";
 
-export function SuggestionsPage() {
-  const unread = useShellCounters()?.communicationUnread ?? 0;
-  const available = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
-  return (
-    <section className="page">
-      <div className="page-title"><BackButton /><h1>Sugestii și informări</h1></div>
-      <div className="action-grid">
-        <Link className="action-card suggestion" to="/new?kind=SUGGESTION">
-          <strong>Sugestie</strong>
-          <small>Propune o idee pentru echipă sau locație</small>
-        </Link>
-        {available ? (
-          <Link className="action-card communication-entry" to="/communications">
-            <strong>Informări</strong>
-            <small>Conversații cu colegii</small>
-            {unread > 0 && (
-              <b className="communication-entry-count">{unreadConversations(unread)}</b>
-            )}
-          </Link>
-        ) : (
-          <p>Informările sunt indisponibile pe versiunea curentă a API-ului.</p>
-        )}
-      </div>
-    </section>
-  );
-}
 export function CommunicationsPage({ create = false }: { create?: boolean }) {
   const auth = useAuth(),
     available = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
