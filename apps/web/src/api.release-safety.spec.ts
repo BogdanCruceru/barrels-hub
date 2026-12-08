@@ -16,10 +16,27 @@ describe("readiness advisory gate",()=>{
     await expect(reassignTask("synthetic","task",{operationId:crypto.randomUUID(),assigneeId:crypto.randomUUID(),dueAt:"2031-01-01T00:00:00.000Z"})).rejects.toMatchObject({status:404});
     expect(fetchMock).toHaveBeenCalledTimes(2);expect(fetchMock.mock.calls[1]![0]).toMatch(/reassign-v19$/);
   });
+  it("shares only a pending background probe and starts a fresh read after it settles", async () => {
+    let finish!: (response: Response) => void;
+    const fetchMock = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const first = checkReleaseCompatibility();
+    expect(checkReleaseCompatibility()).toBe(first);
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    finish(new Response(JSON.stringify(ready)));
+    expect(await first).toBe(true);
+    expect(await checkReleaseCompatibility()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("does not let a late ready response override a newer maintenance check",async()=>{
     let finish!:(response:Response)=>void;
     vi.stubGlobal("fetch",vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce(new Response("{}",{status:503})));
-    const old=checkReleaseCompatibility();expect(await checkReleaseCompatibility()).toBe(false);
+    const old = checkReleaseCompatibility();
+    await Promise.resolve();
+    expect(await checkReleaseCompatibility({ fresh: true })).toBe(false);
     finish(new Response(JSON.stringify(ready)));expect(await old).toBe(false);expect(getReleaseCompatibility()).toBe("maintenance");
   });
 });
