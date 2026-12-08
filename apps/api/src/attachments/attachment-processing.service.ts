@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { conversationObjectKey, normalizedObjectKey } from "./attachment-object-keys";
+import { UnprocessableEntityException } from "@nestjs/common";
+import { validatePdf } from "../communications/pdf-security";
+import { conversationObjectKey, documentObjectKey, normalizedObjectKey } from "./attachment-object-keys";
 import {
   MAX_NORMALIZED_BYTES,
   MAX_PROCESSING_ATTEMPTS,
@@ -100,6 +102,8 @@ export class AttachmentProcessingService {
       return this.handleTransient(claim, "STAGING_READ_FAILED");
     }
 
+    if (claim.pdfFilename) return this.processDocument(claim, rawBytes);
+
     // A signed PUT may overwrite staging after finalize. Size fencing detects any
     // mutation that changes the finalized byte count before full image decoding.
     // A same-size overwrite remains possible until expiry; all resulting bytes still
@@ -183,6 +187,37 @@ export class AttachmentProcessingService {
     };
   }
 
+  private async processDocument(claim: AttachmentRecord, raw: Uint8Array): Promise<AttachmentProcessingResult> {
+    if (raw.byteLength !== claim.sizeBytes || raw.byteLength !== claim.declaredSizeBytes) {
+      return this.reject(claim, "INVALID_PDF");
+    }
+
+    try {
+      await validatePdf(raw);
+    } catch (error) {
+      return error instanceof UnprocessableEntityException
+        ? this.reject(claim, "INVALID_PDF")
+        : this.handleTransient(claim, "PDF_VALIDATION_UNAVAILABLE");
+    }
+
+    const available: AvailableAttachmentInput = {
+      availableAt: this.clock(),
+      detectedMimeType: "application/pdf",
+      normalizedMimeType: "application/pdf",
+      normalizedSizeBytes: raw.byteLength,
+      objectKey: documentObjectKey(claim.id),
+      sha256: createHash("sha256").update(raw).digest("hex"),
+    };
+    try {
+      const saved = await this.repository.markAvailable(claim.id, claim.processingAttemptCount, available,
+        () => this.storage.writeNormalized(available.objectKey, raw, available.normalizedMimeType));
+      if (saved) return { attachmentId: claim.id, cleanupPending: true, outcome: "AVAILABLE" };
+    } catch {
+      return this.reconcileAvailableTransition(claim, available);
+    }
+    return this.reconcileAvailableTransition(claim, available);
+  }
+
   private async reconcileAvailableTransition(
     claim: AttachmentRecord,
     input: AvailableAttachmentInput,
@@ -209,7 +244,7 @@ export class AttachmentProcessingService {
 
   private async reject(
     claim: AttachmentRecord,
-    failureCode: ImageProcessingErrorCode,
+    failureCode: ImageProcessingErrorCode | "INVALID_PDF",
   ): Promise<AttachmentProcessingResult> {
     try {
       const saved = await this.repository.markRejected(
@@ -232,7 +267,7 @@ export class AttachmentProcessingService {
 
   private async reconcileRejectedTransition(
     claim: AttachmentRecord,
-    failureCode: ImageProcessingErrorCode,
+    failureCode: ImageProcessingErrorCode | "INVALID_PDF",
   ): Promise<AttachmentProcessingResult> {
     const current = await this.safeFind(claim.id);
     if (current === null) {

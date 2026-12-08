@@ -12,6 +12,8 @@ import { verifySchemaMigrationV22, withoutV22AttachmentDelta } from "./schema-v2
 
 import { communicationTables, verifySchemaMigrationV23, withoutV23UserTrigger } from "./schema-v23";
 
+import { LEGACY_ATTACHMENT_SCHEMA_VERSION, verifySchemaMigrationV24 } from "./schema-v24";
+
 export const CURRENT_SCHEMA_VERSION = 23;
 export const CLEAN_BASELINE_ID = "report-track-clean-v16-v1";
 export const CLEAN_BASELINE_CHECKSUM =
@@ -182,7 +184,7 @@ async function ledger(db: SchemaExecutor): Promise<number[]> {
       (v, i) =>
         !Number.isInteger(v) ||
         v < 1 ||
-        v > CURRENT_SCHEMA_VERSION ||
+        v > LEGACY_ATTACHMENT_SCHEMA_VERSION ||
         (i > 0 && versions[i - 1] === v),
     )
   ) {
@@ -319,7 +321,8 @@ export async function classifySchema(
       if (versions.length >= 18) await verifySchemaMigrationV18(db, engine === "postgres");
       if (versions.length >= 19) await verifySchemaMigrationV19(db, engine === "postgres");
       if (versions.length >= 20) await verifySchemaMigrationV20(db, engine === "postgres");
-      if (versions.length === 23) await verifySchemaMigrationV23(db, engine === "postgres");
+      if (versions.length >= 23) await verifySchemaMigrationV23(db, engine === "postgres");
+      if (versions.length === LEGACY_ATTACHMENT_SCHEMA_VERSION) await verifySchemaMigrationV24(db);
       if (versions.length >= 22) await verifySchemaMigrationV22(db, engine === "postgres");
       else if (versions.length === 21) await verifySchemaMigrationV21(db, engine === "postgres");
     } else if (receipt.origin === "CLEAN_BASELINE") {
@@ -327,7 +330,7 @@ export async function classifySchema(
         receipt.baseline_id !== CLEAN_BASELINE_ID ||
         receipt.baseline_checksum !== CLEAN_BASELINE_CHECKSUM ||
         receipt.baseline_version !== 16 ||
-        !versions.length || versions.some((v, i) => v !== i + 17)
+        !versions.length || versions.some((v, i) => v > CURRENT_SCHEMA_VERSION || v !== i + 17)
       )
         initializationFailure("initialization_clean_history_invalid");
       if (!profile) {

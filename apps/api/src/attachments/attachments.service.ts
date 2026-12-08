@@ -25,6 +25,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { safeFilename } from "../communications/pdf-security";
 import { canReadConversationPhotos, canWriteConversationPhotos } from "./conversation-photo.policy";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -36,6 +37,7 @@ import {
   normalizeDeclaredMimeType,
 } from "./attachment-api.policy";
 import {
+  documentObjectKey,
   isCanonicalAttachmentId,
   normalizedObjectKey,
   conversationObjectKey,
@@ -136,6 +138,9 @@ export class AttachmentsService {
       }
       if (head.sizeBytes > MAX_RAW_BYTES) {
         throw new PayloadTooLargeException({ error: "attachment_too_large" });
+      }
+      if (attachment.pdfFilename && head.sizeBytes !== attachment.declaredSizeBytes) {
+        throw new BadRequestException({ error: "invalid_staging_object" });
       }
       sizeBytes = head.sizeBytes;
     }
@@ -348,16 +353,16 @@ export class AttachmentsService {
     }
 
     const mediaType = attachment.normalizedMimeType;
-    if (mediaType !== "image/jpeg" && mediaType !== "image/png") {
+    const pdf = mediaType === "application/pdf" && !!attachment.pdfFilename;
+    if (thumbnail && pdf) throw this.notFound("attachment_not_found");
+    if (!pdf && mediaType !== "image/jpeg" && mediaType !== "image/png") {
       throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
     }
     let expectedObjectKey: string;
     try {
-      expectedObjectKey = attachment.role === "CONVERSATION" ? conversationObjectKey(attachment.id) : normalizedObjectKey(
-        attachment.id,
-        attachment.processingAttemptCount,
-        mediaType,
-      );
+      expectedObjectKey = mediaType === "application/pdf" ? documentObjectKey(attachment.id)
+        : attachment.role === "CONVERSATION" ? conversationObjectKey(attachment.id)
+        : normalizedObjectKey(attachment.id, attachment.processingAttemptCount, mediaType);
     } catch {
       throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
     }
@@ -397,6 +402,7 @@ export class AttachmentsService {
       declaredMimeType?: string;
       declaredSizeBytes: number;
       idempotencyKey: string;
+      pdfFilename?: string;
       purpose?: AttachmentPurpose;
       role: AttachmentRole;
       taskId?: string;
@@ -405,17 +411,24 @@ export class AttachmentsService {
     principal: AuthPrincipal,
     runtime: EnabledAttachmentRuntime,
   ): Promise<InitiateAttachmentResponseDto> {
+    const declaredMimeType = normalizeDeclaredMimeType(input.declaredMimeType);
+    if (input.pdfFilename && (declaredMimeType !== "application/pdf" || !this.attachments.supportsDocuments)) {
+      throw new BadRequestException({ error: "attachment_pdf_unsupported" });
+    }
+    const pdfFilename = input.pdfFilename ? safeFilename(input.pdfFilename, "PDF") : undefined;
     const id = randomUUID();
     let upload: InitiateAttachmentResponseDto["upload"];
     const sign = async (record: AttachmentRecord) => {
       const key = this.expectedStagingKey(record);
-      try {
-        const signed = await runtime.storage.createSignedUpload(key);
-        upload = {expiresInSeconds: ATTACHMENT_UPLOAD_TTL_SECONDS, method: "PUT", url: signed.url};
-      } catch { throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" }); }
-      if (record.role === "CONVERSATION" && Date.parse(record.createdAt) <= Date.now() - 86_400_000) {
+      if ((record.role === "CONVERSATION" || record.pdfFilename) && Date.parse(record.createdAt) <= Date.now() - 86_400_000) {
         throw this.notFound("attachment_not_found");
       }
+      try {
+        const signed = record.pdfFilename
+          ? await runtime.storage.createSignedUpload(key, record.declaredSizeBytes)
+          : await runtime.storage.createSignedUpload(key);
+        upload = {expiresInSeconds: ATTACHMENT_UPLOAD_TTL_SECONDS, method: "PUT", url: signed.url};
+      } catch { throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" }); }
     };
     try {
       const attachment = await this.attachments.createInitiated({
@@ -430,10 +443,11 @@ export class AttachmentsService {
           ),
         caption: normalizeAttachmentCaption(input.caption),
         createdAt: new Date().toISOString(),
-        declaredMimeType: normalizeDeclaredMimeType(input.declaredMimeType),
+        declaredMimeType,
         declaredSizeBytes: input.declaredSizeBytes,
         id,
         idempotencyKey: input.idempotencyKey,
+        ...(pdfFilename ? { pdfFilename } : {}),
         purpose: input.purpose,
         role: input.role,
         stagingObjectKey: stagingObjectKey(id),

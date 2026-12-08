@@ -21,6 +21,7 @@ import { hasPhotoParticipant } from "./conversation-photo.policy";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_READ_PREDICATE_SQL } from "../authorization/task-read.policy";
 
 export const draftCleanupType = "attachment.conversation_draft_cleanup";
+export const documentDraftCleanupType = "attachment.document_draft_cleanup";
 const activeStatuses: AttachmentStatus[] = [
   "INITIATED",
   "UPLOADED",
@@ -46,6 +47,7 @@ export interface CreateInitiatedAttachmentInput {
   declaredSizeBytes: number;
   id: string;
   idempotencyKey: string;
+  pdfFilename?: string;
   purpose?: AttachmentPurpose;
   role: AttachmentRole;
   stagingObjectKey: string;
@@ -71,12 +73,12 @@ export interface MarkUploadedAttachmentOptions {
 export interface AvailableAttachmentInput {
   availableAt: string;
   detectedMimeType: string;
-  height: number;
+  height?: number;
   normalizedMimeType: string;
   normalizedSizeBytes: number;
   objectKey: string;
   sha256: string;
-  width: number;
+  width?: number;
 }
 
 export interface AttachmentRecord extends AttachmentDto {
@@ -117,6 +119,7 @@ interface AttachmentRow extends QueryResultRow {
   normalized_mime_type: string | null;
   normalized_size_bytes: string | number | null;
   object_key: string | null;
+  pdf_filename?: string | null;
   processing_attempt_count: number;
   processing_started_at: Date | string | null;
   rejected_at: Date | string | null;
@@ -174,6 +177,7 @@ function fromRow(row: AttachmentRow): AttachmentRecord {
     normalizedMimeType: row.normalized_mime_type ?? undefined,
     normalizedSizeBytes: optionalNumber(row.normalized_size_bytes),
     objectKey: row.object_key ?? undefined,
+    ...(row.pdf_filename ? { pdfFilename: row.pdf_filename } : {}),
     processingAttemptCount: row.processing_attempt_count,
     processingStartedAt: iso(row.processing_started_at),
     purpose: row.attachment_purpose ?? undefined,
@@ -206,6 +210,7 @@ function matchesInitiation(
     existing.blockageStartedAt === blockageStartedAt &&
     existing.declaredMimeType === input.declaredMimeType &&
     existing.declaredSizeBytes === input.declaredSizeBytes &&
+    existing.pdfFilename === input.pdfFilename &&
     existing.caption === input.caption
   );
 }
@@ -230,6 +235,8 @@ export function matchesAvailable(
 @Injectable()
 export class AttachmentsRepository {
   constructor(private readonly database: DatabaseService) {}
+
+  get supportsDocuments(): boolean { return this.database.supportsAttachmentDocuments; }
 
   async createInitiated(
     input: CreateInitiatedAttachmentInput,
@@ -279,13 +286,14 @@ export class AttachmentsRepository {
         throw new AttachmentLimitExceededError("Sunt permise maximum 10 fotografii.");
       }
 
+      const document = input.pdfFilename !== undefined;
       const saved = await transaction.query<AttachmentRow>(
         `INSERT INTO attachments
            (id, work_request_id, task_id, uploaded_by_user_id, idempotency_key,
             staging_object_key, declared_mime_type, declared_size_bytes, attachment_role,
-            attachment_purpose, blockage_started_at, caption, status, created_at, updated_at)
+            attachment_purpose, blockage_started_at, caption, status, created_at, updated_at${document ? ", pdf_filename" : ""})
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                 'INITIATED', $13, $13)
+                 'INITIATED', $13, $13${document ? ', $14' : ''})
          ON CONFLICT (uploaded_by_user_id, idempotency_key) DO NOTHING
          RETURNING *`,
         [
@@ -302,6 +310,7 @@ export class AttachmentsRepository {
           blockageStartedAt ?? null,
           input.caption ?? null,
           input.createdAt,
+          ...(document ? [input.pdfFilename] : []),
         ],
       );
       const row = saved.rows[0];
@@ -321,8 +330,11 @@ export class AttachmentsRepository {
         return record;
       }
       const record = fromRow(row);
-      if (record.role === "CONVERSATION") await transaction.query(`INSERT INTO outbox_events(id,aggregate_id,event_type,occurred_at,payload,deduplication_key)
-        VALUES($1,$2,$3,now()+interval '24 hours 610 seconds','{"v":1}'::jsonb,$4)`,[randomUUID(),record.id,draftCleanupType,draftCleanupType+":"+record.id]);
+      const cleanupType = record.role === "CONVERSATION" ? draftCleanupType
+        : record.pdfFilename ? documentDraftCleanupType : undefined;
+      if (cleanupType) await transaction.query(`INSERT INTO outbox_events(id,aggregate_id,event_type,occurred_at,payload,deduplication_key)
+        VALUES($1,$2,$3,now()+interval '24 hours 610 seconds','{"v":1}'::jsonb,$4)`,
+        [randomUUID(), record.id, cleanupType, cleanupType + ":" + record.id]);
       await this.insertAttachmentAuditEvent(transaction, "attachment.initiated", record, {
         declaredSizeBytes: record.declaredSizeBytes,
         purpose: record.purpose,
@@ -449,15 +461,27 @@ export class AttachmentsRepository {
     });
   }
 
-  async cleanConversationDraft(remove: (id:string) => Promise<void>): Promise<boolean> {
+  async cleanConversationDraft(remove: (id: string, pdf: boolean) => Promise<void>): Promise<boolean> {
+    return this.cleanDraft(draftCleanupType, remove);
+  }
+
+  async cleanDocumentDraft(remove: (id: string) => Promise<void>): Promise<boolean> {
+    return this.cleanDraft(documentDraftCleanupType, remove);
+  }
+
+  private async cleanDraft(type: typeof draftCleanupType | typeof documentDraftCleanupType,
+    remove: (id: string, pdf: boolean) => Promise<void>): Promise<boolean> {
+    const unpublished = type === draftCleanupType
+      ? "a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL"
+      : "a.pdf_filename IS NOT NULL AND a.attachment_role<>'CONVERSATION' AND a.status<>'AVAILABLE'";
     // Commit the cancellation before the first Storage delete. A crash can leave only an
     // unpublished cleanup event and private objects that are safe to delete on the next run.
     const id = await this.database.transaction(async tx => {
       const picked = await tx.query<{id:string}>(`SELECT a.id FROM outbox_events e JOIN attachments a ON a.id=e.aggregate_id
         WHERE e.event_type=$1 AND e.published_at IS NULL AND e.occurred_at<=clock_timestamp() AND
-          a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL AND a.status<>'PROCESSING'
+          ${unpublished} AND a.status<>'PROCESSING'
           AND (a.status='CANCELLED' OR a.created_at < clock_timestamp()-interval '24 hours 610 seconds')
-        ORDER BY e.occurred_at,e.id LIMIT 1 FOR UPDATE OF a,e SKIP LOCKED`,[draftCleanupType]);
+        ORDER BY e.occurred_at,e.id LIMIT 1 FOR UPDATE OF a,e SKIP LOCKED`, [type]);
       if (!picked.rows[0]) return;
       const id=picked.rows[0].id;
       await tx.query("UPDATE attachments SET status='CANCELLED',cancelled_at=COALESCE(cancelled_at,now()),updated_at=now() WHERE id=$1 AND status<>'CANCELLED'",[id]);
@@ -465,11 +489,13 @@ export class AttachmentsRepository {
     });
     if (!id) return false;
     return this.database.transaction(async tx => {
-      const due=await tx.query(`SELECT e.id FROM attachments a JOIN outbox_events e ON e.aggregate_id=a.id
-        WHERE a.id=$1 AND a.status='CANCELLED' AND a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL
-          AND e.event_type=$2 AND e.published_at IS NULL AND e.occurred_at<=now() FOR UPDATE OF a,e SKIP LOCKED`,[id,draftCleanupType]);
+      const due = await tx.query<{ id: string; pdf?: boolean }>(`SELECT e.id
+        ${this.supportsDocuments ? ", (a.pdf_filename IS NOT NULL) AS pdf" : ""}
+        FROM attachments a JOIN outbox_events e ON e.aggregate_id=a.id
+        WHERE a.id=$1 AND a.status='CANCELLED' AND ${unpublished}
+          AND e.event_type=$2 AND e.published_at IS NULL AND e.occurred_at<=now() FOR UPDATE OF a,e SKIP LOCKED`, [id, type]);
       if (!due.rows.length) return false;
-      await remove(id);
+      await remove(id, due.rows[0]?.pdf === true);
       await tx.query("UPDATE outbox_events SET published_at=now() WHERE id=$1",[due.rows[0]!.id]);
       return true;
     });
@@ -493,6 +519,9 @@ export class AttachmentsRepository {
         throw new AttachmentTargetNotFoundError("Atașamentul nu există.");
       }
       options.authorizeTarget?.(target);
+      if (current.pdfFilename && Date.parse(current.createdAt) <= Date.now() - 86_400_000) {
+        throw new AttachmentTargetNotFoundError();
+      }
       if (current.status === "CANCELLED") {
         throw new AttachmentTransitionConflictError("Atașamentul este anulat.");
       }
@@ -594,8 +623,16 @@ export class AttachmentsRepository {
     id: string,
     expectedAttempt: number,
     input: AvailableAttachmentInput,
+    writeDocument?: () => Promise<void>,
   ): Promise<AttachmentRecord | undefined> {
     return this.database.transaction(async (transaction) => {
+      if (writeDocument) {
+        const claim = await transaction.query(`SELECT id FROM attachments
+          WHERE id=$1 AND status='PROCESSING' AND processing_attempt_count=$2
+            AND pdf_filename IS NOT NULL AND conversation_message_id IS NULL FOR UPDATE`, [id, expectedAttempt]);
+        if (!claim.rows.length) return undefined;
+        await writeDocument();
+      }
       const result = await transaction.query<AttachmentRow>(
         `UPDATE attachments
          SET status = 'AVAILABLE', object_key = $3, detected_mime_type = $4,
@@ -611,8 +648,8 @@ export class AttachmentsRepository {
           input.detectedMimeType,
           input.normalizedMimeType,
           input.normalizedSizeBytes,
-          input.width,
-          input.height,
+          input.width ?? null,
+          input.height ?? null,
           input.sha256,
           input.availableAt,
         ],
@@ -628,7 +665,10 @@ export class AttachmentsRepository {
         if (!record || !matchesAvailable(record, input)) return undefined;
       }
       await this.ensureStagingCleanupEvent(transaction, record.id,
-        record.role === "CONVERSATION" ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
+        record.role === "CONVERSATION" || record.pdfFilename ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
+      if (record.pdfFilename && record.role !== "CONVERSATION") {
+        await this.completeDocumentDraftCleanup(transaction, record.id);
+      }
       return record;
     });
   }
@@ -656,7 +696,7 @@ export class AttachmentsRepository {
         }
       }
       await this.ensureStagingCleanupEvent(transaction, record.id,
-        record.role === "CONVERSATION" ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
+        record.role === "CONVERSATION" || record.pdfFilename ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
       return record;
     });
   }
@@ -746,14 +786,21 @@ export class AttachmentsRepository {
   }
 
 
-  async nextCleanupEventType(): Promise<string | undefined> {
+  async nextCleanupEventType(includeConversation = true): Promise<string | undefined> {
+    const documentClause = this.supportsDocuments ? `
+        OR (e.event_type=$4 AND a.pdf_filename IS NOT NULL AND a.attachment_role<>'CONVERSATION'
+          AND a.status NOT IN ('AVAILABLE','PROCESSING')
+          AND (a.status='CANCELLED' OR a.created_at < now()-interval '24 hours 610 seconds'))` : "";
     const result = await this.database.query<{event_type: string}>(`
       SELECT e.event_type FROM outbox_events e JOIN attachments a ON a.id=e.aggregate_id
       WHERE e.published_at IS NULL AND e.occurred_at<=now() AND (
-        (e.event_type=$1 AND a.status IN ('AVAILABLE','REJECTED','CANCELLED')) OR
-        (e.event_type=$2 AND a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL
-          AND a.status<>'PROCESSING' AND (a.status='CANCELLED' OR a.created_at < now()-interval '24 hours 610 seconds')))
-      ORDER BY e.occurred_at,e.id LIMIT 1`, [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE, draftCleanupType]);
+        (e.event_type=$1 AND ($3::boolean OR a.attachment_role<>'CONVERSATION')
+          AND a.status IN ('AVAILABLE','REJECTED','CANCELLED')) OR
+        (e.event_type=$2 AND $3::boolean AND a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL
+          AND a.status<>'PROCESSING' AND (a.status='CANCELLED' OR a.created_at < now()-interval '24 hours 610 seconds'))
+        ${documentClause})
+      ORDER BY e.occurred_at,e.id LIMIT 1`, [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE, draftCleanupType, includeConversation,
+      ...(this.supportsDocuments ? [documentDraftCleanupType] : [])]);
     return result.rows[0]?.event_type;
   }
 
@@ -835,6 +882,10 @@ export class AttachmentsRepository {
         transaction,
         record.id,
         CANCELLED_STAGING_CLEANUP_DELAY_SECONDS,
+      );
+      if (record.pdfFilename) await transaction.query(
+        "UPDATE outbox_events SET occurred_at=least(occurred_at,now()+interval '610 seconds') WHERE aggregate_id=$1 AND event_type=$2 AND published_at IS NULL",
+        [record.id, documentDraftCleanupType],
       );
       await this.insertAttachmentAuditEvent(transaction, "attachment.cancelled", record);
       return record;
@@ -941,6 +992,11 @@ export class AttachmentsRepository {
       throw new AttachmentTargetNotFoundError("Targetul nu există.");
     }
     return timestamp.toISOString();
+  }
+
+  private async completeDocumentDraftCleanup(tx: DatabaseTransaction, id: string): Promise<void> {
+    await tx.query("UPDATE outbox_events SET published_at=now() WHERE aggregate_id=$1 AND event_type=$2 AND published_at IS NULL",
+      [id, documentDraftCleanupType]);
   }
 
   private async ensureStagingCleanupEvent(

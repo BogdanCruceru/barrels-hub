@@ -32,7 +32,7 @@ function clearPhotoReceipt(slot: string | undefined, expected: string) {
 }
 
 function description(item: TaskTimelineEntryDto) {
-  return item.relatedMessageId ? "Task redeschis pe baza unui mesaj anterior." : item.text || (item.photoCount ? (item.photoCount === 1 ? "O fotografie" : item.photoCount+" fotografii") : "");
+  return item.relatedMessageId ? "Task redeschis pe baza unui mesaj anterior." : item.text || (item.photoCount ? (item.photoCount === 1 ? "Un atașament" : item.photoCount+" atașamente") : "");
 }
 
 function TimelineEntry({item,token}: {item:TaskTimelineEntryDto;token:string}) {
@@ -40,7 +40,7 @@ function TimelineEntry({item,token}: {item:TaskTimelineEntryDto;token:string}) {
     {item.kind !== "MESSAGE" && <strong>{labels[item.kind]}</strong>}
     <div className="task-conversation-meta"><strong>{item.authorName}</strong><time dateTime={item.at}>{timestamp(item.at)}</time></div>
     {description(item) && <p className="task-authored-text">{description(item)}</p>}
-    {!!item.photos?.length && <AttachmentGallery attachments={item.photos} token={token} ariaLabel="Fotografii în conversație"/>}
+    {!!item.photos?.length && <AttachmentGallery attachments={item.photos} token={token} ariaLabel="Atașamente în conversație"/>}
     {item.reassignedToName && <p>Executant nou: {item.reassignedToName}</p>}
     {item.followUpTaskId && <Link to={"/tasks?taskId=" + encodeURIComponent(item.followUpTaskId)}>Deschide Taskul suplimentar</Link>}
   </article>;

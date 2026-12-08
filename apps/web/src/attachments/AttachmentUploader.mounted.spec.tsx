@@ -558,7 +558,7 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     await flushReact();
 
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(mounted.container.textContent).toContain("Limita de 10 fotografii a fost atinsă.");
+    expect(mounted.container.textContent).toContain("Limita de 10 atașamente a fost atinsă.");
   });
 
   it("runs one complete happy path under StrictMode and stays stable on rerender", async () => {

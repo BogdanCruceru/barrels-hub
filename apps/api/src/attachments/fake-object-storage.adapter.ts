@@ -1,4 +1,4 @@
-import { conversationObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
+import { conversationObjectKey, documentObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
   type ObjectHead,
@@ -18,6 +18,10 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
   private readonly deletedStagingKeys: string[] = [];
   private readonly normalizedWriteCounts = new Map<string, number>();
   private readonly objects = new Map<string, FakeObject>();
+
+  override async deleteDraftDocument(id: string): Promise<void> {
+    this.objects.delete(documentObjectKey(id));
+  }
 
   override async deleteConversationDraftObjects(id: string): Promise<void> {
     this.objects.delete(conversationObjectKey(id));
