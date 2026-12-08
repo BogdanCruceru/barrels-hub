@@ -20,6 +20,7 @@ import {
   useAttachmentFeatureAvailability,
 } from "./attachment-feature-state";
 import { uploadFileToSignedUrl } from "./attachment-upload";
+import { attachmentUploadReceipt, pwaOperations } from "../pwa-update-safety";
 import {
   type AttachmentUploadConcurrencyCoordinator,
   createAttachmentUploadConcurrencyCoordinator,
@@ -31,6 +32,7 @@ import {
   requestAttachmentCapacity,
   safeAttachmentError,
   safeRejectedReason,
+  sameSelectedFile,
   type TaskUploadRole,
   validateSelectedFile,
 } from "./attachment-upload-state";
@@ -61,6 +63,7 @@ interface AttachmentUploaderBaseProps {
   preserveSelectedRequestItemsOnTargetChange?: boolean;
   refreshAttachments: () => Promise<void>;
   retainTerminalItems?: boolean;
+  retiredAttachmentIds?: readonly string[];
   retryAllLabel?: string;
   showCapacity?: boolean;
   startUploads?: boolean;
@@ -87,9 +90,14 @@ interface UploadLifecycleIdentity {
   targetType: "request" | "task";
 }
 
+function uploadPipelineKey(item: LocalUploadItem, lifecycle: UploadLifecycleIdentity): string {
+  return `${lifecycle.targetType}:${lifecycle.targetId}:${lifecycle.role}:${lifecycle.purpose ?? "none"}:${lifecycle.generation}:${item.clientItemId}`;
+}
+
 function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KiB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function visibleState(item: LocalUploadItem): string {
@@ -134,6 +142,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     preserveSelectedRequestItemsOnTargetChange = false,
     refreshAttachments,
     retainTerminalItems = false,
+    retiredAttachmentIds,
     retryAllLabel,
     showCapacity = true,
     startUploads = true,
@@ -304,7 +313,8 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       updateItem(item.clientItemId, { progress: undefined, state: "UPLOADING" });
       await uploadFileToSignedUrl({
         file: item.file,
-        onProgress: ({ percent }) => updateItem(item.clientItemId, { progress: percent }),
+          onProgress: ({ percent }) => updateItem(item.clientItemId, { progress: percent }),
+        receipt: attachmentUploadReceipt(response.attachment.id, "transfer"),
         signal,
         url: response.upload.url,
       });
@@ -383,7 +393,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
           error:
             item.purpose === "BLOCKAGE_EVIDENCE"
               ? "Taskul a fost blocat, dar fotografia nu a fost încărcată. Poți încerca din nou."
-              : safeAttachmentError(error),
+              : safeAttachmentError(error, item.declaredMimeType === "application/pdf"),
           retryAllowed: true,
           resumeMode: item.attachmentId ? "FINALIZE_FIRST" : "INITIATE",
           state: "LOCAL_ERROR",
@@ -419,7 +429,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         item.targetType === lifecycle.targetType,
     );
     for (const item of waiting) {
-      const pipelineKey = `${lifecycle.targetType}:${lifecycle.targetId}:${lifecycle.role}:${lifecycle.purpose ?? "none"}:${lifecycle.generation}:${item.clientItemId}`;
+      const pipelineKey = uploadPipelineKey(item, lifecycle);
       if (activeItemsRef.current.has(pipelineKey)) continue;
       if (!concurrencyCoordinator.tryAcquire(pipelineKey)) break;
       activeItemsRef.current.add(pipelineKey);
@@ -525,6 +535,13 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   }, [availability]);
 
   useEffect(() => {
+    if (!retiredAttachmentIds?.length) return;
+    for (const item of itemsRef.current) {
+      if (item.attachmentId && retiredAttachmentIds.includes(item.attachmentId)) removeItem(item.clientItemId);
+    }
+  }, [removeItem, retiredAttachmentIds]);
+
+  useEffect(() => {
     if (items.some((item) => item.state === "SELECTED")) startWaitingUploads();
   }, [items, startWaitingUploads]);
 
@@ -570,7 +587,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       ...itemsRef.current,
       ...peerLocalItems,
     ]);
-    const selected = Array.from(files);
+    const selected: File[] = [];
+    for (const file of Array.from(files)) {
+      if (itemsRef.current.some(item => item.state !== "CANCELLED" && item.state !== "REJECTED" && sameSelectedFile(item.file, file)) ||
+        selected.some(existing => sameSelectedFile(existing, file))) continue;
+      selected.push(file);
+    }
     const accepted = selected.slice(0, capacity);
     if (selected.length > capacity) {
       setSelectionError("Poți selecta numai fișierele care încap în limita de 10 atașamente.");
@@ -629,21 +651,33 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   );
 
   const cancel = async (item: LocalUploadItem): Promise<void> => {
-    if (!item.attachmentId) {
+    const reserveReceipt = attachmentUploadReceipt(item.idempotencyKey, "reserve");
+    if (!item.attachmentId && !pwaOperations.isUncertain(reserveReceipt)) {
       removeItem(item.clientItemId);
       return;
     }
     const lifecycle = lifecycleRef.current;
     if (!isPipelineCurrent(item, lifecycle)) return;
+    const pipelineKey = uploadPipelineKey(item, lifecycle);
+    if (item.state === "UPLOADING") abortControllersRef.current.get(pipelineKey)?.abort();
+    updateItem(item.clientItemId, { state: "FINALIZING" });
     try {
-      const cancelled = await cancelAttachment(token, item.attachmentId);
+      const id = item.attachmentId ?? (await initiate(item)).attachment.id;
+      if (!isPipelineCurrent(item, lifecycle)) return;
+      updateItem(item.clientItemId, { attachmentId: id });
+      const cancelled = await cancelAttachment(token, id);
       if (!isPipelineCurrent(item, lifecycle)) return;
       applyServerResult(item.clientItemId, cancelled);
       if (!isPipelineCurrent(item, lifecycle)) return;
       await refreshAttachments();
     } catch (error) {
       if (disableAttachmentFeatureIfUnavailable(error)) return;
-      updateItem(item.clientItemId, { error: safeAttachmentError(error), state: "LOCAL_ERROR" });
+      if (!item.attachmentId && !pwaOperations.isUncertain(reserveReceipt) &&
+        error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        removeItem(item.clientItemId);
+        return;
+      }
+      updateItem(item.clientItemId, { error: safeAttachmentError(error, item.declaredMimeType === "application/pdf"), state: "LOCAL_ERROR" });
     }
   };
 
@@ -687,10 +721,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         <label
           className={`secondary compact attachment-file-action${capacity === 0 ? " disabled" : ""}`}
         >
-          Fă fotografie
+          Fotografiază
           <input
             accept="image/*"
-            aria-label="Fă fotografie"
+            aria-label="Fotografiază"
             capture="environment"
             disabled={capacity === 0}
             onChange={(event) => {
@@ -703,7 +737,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         <label
           className={`secondary compact attachment-file-action${capacity === 0 ? " disabled" : ""}`}
         >
-          Alege din galerie
+          Alege fotografii
           <input
             accept={galleryAccept}
             aria-label="Alege fotografii din galerie"
@@ -776,8 +810,8 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
                   {!item.attachmentId &&
                   (item.state === "SELECTED" || item.state === "LOCAL_ERROR") ? (
                     <button
-                      className="ghost compact"
-                      onClick={() => removeItem(item.clientItemId)}
+                      className="secondary compact"
+                      onClick={() => void cancel(item)}
                       type="button"
                     >
                       Elimină selecția
@@ -785,12 +819,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
                   ) : null}
                   {item.attachmentId &&
                   (item.retryAllowed !== false || role === "CONVERSATION") &&
-                  ((role === "CONVERSATION" && item.state !== "CANCELLED") || item.state === "INITIATED" ||
-                    item.state === "UPLOADED" ||
+                  ((role === "CONVERSATION" && item.state !== "CANCELLED" && item.state !== "FINALIZING") || item.state === "INITIATED" ||
+                    item.state === "UPLOADING" || item.state === "UPLOADED" ||
                     item.state === "FAILED" ||
                     item.state === "LOCAL_ERROR") ? (
                     <button
-                      className="ghost compact"
+                      className="secondary compact"
                       onClick={() => void cancel(item)}
                       type="button"
                     >
