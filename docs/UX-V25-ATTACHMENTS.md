@@ -33,6 +33,8 @@ Garda de navigare și PWA păstrează protecția uploadurilor active, a ciornelo
 
 ## Verificare locală din 8 decembrie 2026
 
+Product Owner a confirmat acceptarea locală HOME & ATTACHMENTS **9/9 PASS** pentru candidatul `083b355464c9dfb6022f87cd3b9f9147c3b65ec4`. Pregătirea v24 și planul condiționat Development/Test sunt consemnate separat. [Pregătirea migrării și a release-ului](DEVTEST-UX-V25-LEGACY-V24-PREPARATION.md)
+
 - Testele Linux au exercitat PostgreSQL, validarea qpdf, cele trei tipuri de cereri, progresul și rezolvarea Taskului, mesajul mixt, retragerea accesului și expirarea ciornei. Migrarea a fost aplicată și verificată numai în baze sintetice izolate.
 - Chromium a verificat Acasă pe 320, 390, 430 și 1280 CSS px în ambele profiluri, inclusiv culorile, ordinea, destinațiile și lipsa scrollului orizontal. În fluxurile de atașare a verificat selecția mixtă, blocarea ieșirii în timpul transferului, reconcilierea cu un singur POST, textul rămas în editor și descărcarea PDF la cerere.
 - Probele HTTP pereche pe 128 de cereri au confirmat același contract pentru nouă cazuri de acces, inclusiv după revocare. Un apel PostgreSQL pentru GET `/requests` în ambele versiuni. Medianele locale au fost 11,87 ms pentru PERF-01 și 12,16 ms pentru UX v25. Cele 84 de traversări Chromium pereche au păstrat numărul median de apeluri pe fiecare destinație măsurată. Profilul mobil a folosit CPU 4× mai lent și 280 ms latență API injectată.
