@@ -1,6 +1,6 @@
 import type { AttachmentDto, WorkRequestKind } from "@barrels/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { listRequestAttachments } from "../api";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { listRequestAttachments, subscribeReleaseCompatibility, supportsAttachmentDocuments } from "../api";
 import { AttachmentUploader } from "./AttachmentUploader";
 import {
   disableAttachmentFeatureIfUnavailable,
@@ -100,7 +100,8 @@ export function InitialRequestPhotoUploader({
     return () => window.clearTimeout(timeout);
   }, [items, loadAttachments, requestId]);
 
-  const label = requestPhotoLabels[kind];
+  const documents = useSyncExternalStore(subscribeReleaseCompatibility, supportsAttachmentDocuments);
+  const label = documents ? (kind === "PROBLEM_REPORT" ? "Atașamente sesizare" : "Atașamente justificative") : requestPhotoLabels[kind];
   return (
     <section aria-label={label} className="initial-request-photo-uploader">
       <h2>{label}</h2>
@@ -117,7 +118,7 @@ export function InitialRequestPhotoUploader({
           refreshAttachments={loadAttachments}
           requestId={requestId ?? draftRequestTargetId}
           retainTerminalItems
-          retryAllLabel="Reîncearcă fotografiile"
+          retryAllLabel={documents ? "Reîncearcă fișierele" : "Reîncearcă fotografiile"}
           startUploads={Boolean(requestId)}
           token={token}
           visible

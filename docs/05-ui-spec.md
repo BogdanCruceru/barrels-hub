@@ -8,6 +8,10 @@ Acțiunile de creare deschid direct formularul cu tipul precizat de rută. **Inf
 
 Bara comună mobil și desktop afișează **Acasă**, **Cereri**, **Taskuri** și **Inbox**, plus **Workload** pentru rolurile eligibile. Destinațiile administrative păstrează accesul specific rolului.
 
+### Atașamente și publicare directă
+
+În candidatul local UX v25, selectorul oferă camera, fotografii și documente PDF în suprafețele care acceptă atașamente. PDF-urile apar cu nume și dimensiune și se preiau la cerere. În conversațiile Task și în răspunsurile din Informări, atașamentele confirmate se publică separat de textul rămas în editor. Formularele, deciziile și tranzițiile Taskului păstrează confirmarea explicită. [Suprafețe, permisiuni, recuperare și compatibilitate](UX-V25-ATTACHMENTS.md).
+
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
 ## Solicită corectare — Development/Test Web, 2026-11-19

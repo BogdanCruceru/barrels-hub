@@ -164,7 +164,7 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
 
   it("renders the single camera hint and explicit multiple gallery picker", async () => {
     const mounted = await mount();
-    const camera = mounted.container.querySelector('input[aria-label="Fă fotografie"]');
+    const camera = mounted.container.querySelector('input[aria-label="Fotografiază"]');
     const gallery = galleryInput(mounted.container);
     expect(camera).toBeInstanceOf(HTMLInputElement);
     expect(camera?.getAttribute("accept")).toBe("image/*");

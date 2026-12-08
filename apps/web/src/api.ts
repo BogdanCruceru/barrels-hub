@@ -1,4 +1,4 @@
-import { pwaOperations } from "./pwa-update-safety";
+import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -859,10 +859,7 @@ export function initiateRequestAttachment(
   requestId: string,
   input: RequestAttachmentInitiationInput,
 ): Promise<InitiateAttachmentResponseDto> {
-  return request<InitiateAttachmentResponseDto>(
-    `/attachments/requests/${requestId}/initiate`,
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
-  );
+  return reserveAttachment(token, `/attachments/requests/${requestId}/initiate`, input);
 }
 
 export function initiateTaskAttachment(
@@ -870,24 +867,64 @@ export function initiateTaskAttachment(
   taskId: string,
   input: TaskAttachmentInitiationInput,
 ): Promise<InitiateAttachmentResponseDto> {
-  return request<InitiateAttachmentResponseDto>(
-    `/attachments/tasks/${taskId}/initiate`,
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
-  );
+  return reserveAttachment(token, `/attachments/tasks/${taskId}/initiate`, input);
 }
 
-export function finalizeAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
-  return request<AttachmentDto>(
-    `/attachments/${attachmentId}/finalize`,
-    authorized(token, { method: "POST" }),
-  );
+async function reserveAttachment(
+  token: string,
+  path: string,
+  input: RequestAttachmentInitiationInput | TaskAttachmentInitiationInput,
+): Promise<InitiateAttachmentResponseDto> {
+  const receipt = attachmentUploadReceipt(input.idempotencyKey, "reserve");
+  try {
+    return await request<InitiateAttachmentResponseDto>(path, {
+      ...authorized(token, { body: JSON.stringify(input), method: "POST" }),
+      pwaReceipt: receipt,
+    });
+  } catch (failure) {
+    if (failure instanceof ApiError && ([400, 401, 403, 404, 422].includes(failure.status) ||
+        (failure.status === 409 && ["attachment_limit_reached", "attachment_idempotency_conflict"].includes(failure.stableCode ?? "")))) {
+      pwaOperations.confirm(receipt);
+    }
+    throw failure;
+  }
 }
 
-export function cancelAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
-  return request<AttachmentDto>(
-    `/attachments/${attachmentId}/cancel`,
-    authorized(token, { method: "POST" }),
-  );
+export async function finalizeAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
+  const finalizeReceipt = attachmentUploadReceipt(attachmentId, "finalize");
+  try {
+    const attachment = await request<AttachmentDto>(
+      `/attachments/${attachmentId}/finalize`,
+      { ...authorized(token, { method: "POST" }), pwaReceipt: finalizeReceipt },
+    );
+    pwaOperations.confirm(attachmentUploadReceipt(attachmentId, "transfer"));
+    return attachment;
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.stableCode === "staging_object_missing") {
+      pwaOperations.confirm(finalizeReceipt);
+    }
+    throw failure;
+  }
+}
+
+export async function cancelAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
+  const cancelReceipt = attachmentUploadReceipt(attachmentId, "cancel");
+  try {
+    const attachment = await request<AttachmentDto>(
+      `/attachments/${attachmentId}/cancel`,
+      { ...authorized(token, { method: "POST" }), pwaReceipt: cancelReceipt },
+    );
+    if (attachment.status === "CANCELLED") {
+      pwaOperations.confirm(attachmentUploadReceipt(attachmentId, "transfer"));
+      pwaOperations.confirm(attachmentUploadReceipt(attachmentId, "finalize"));
+    }
+    return attachment;
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.stableCode === "attachment_transition_conflict") {
+      pwaOperations.confirm(cancelReceipt);
+    }
+    throw failure;
+  }
 }
 
 export function listTaskAttachments(token: string, taskId: string): Promise<AttachmentDto[]> {

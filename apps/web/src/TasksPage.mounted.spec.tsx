@@ -2351,9 +2351,9 @@ describe("TasksPage mounted attachment integration", () => {
     expect(blockagePanel.textContent).toContain("Motivul blocajului:");
     expect(blockagePanel.textContent).toContain(blockedTask.blockReason);
     expect(blockagePanel.textContent).toContain("Fotografie pentru justificarea blocajului");
-    expect(blockagePanel.textContent).toContain("Fă fotografie");
-    expect(blockagePanel.textContent).toContain("Alege din galerie");
-    expect(blockagePanel.querySelector('input[aria-label="Fă fotografie"]')).toBeInstanceOf(
+    expect(blockagePanel.textContent).toContain("Fotografiază");
+    expect(blockagePanel.textContent).toContain("Alege fotografii");
+    expect(blockagePanel.querySelector('input[aria-label="Fotografiază"]')).toBeInstanceOf(
       HTMLInputElement,
     );
     expect(

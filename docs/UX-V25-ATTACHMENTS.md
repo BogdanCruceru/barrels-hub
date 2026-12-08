@@ -21,6 +21,23 @@ Fotografiile și PDF-urile pot folosi aceleași liste și mesaje. Viewerul foto 
 - Politicile existente protejează cererea și locația, accesul la Task, starea, rolul de execuție și participarea la conversație. Ciornele conversației sunt ale autorului. Mesajele publicate și atașamentele asociate sunt legate prin tranzacția și verificările existente. Expirarea și anularea curăță numai obiecte nepublicate. Curățarea ține cont de ultimul interval în care PUT-ul semnat poate fi folosit.
 - Dovezile din laborator includ PostgreSQL real pe date sintetice, qpdf din imaginea Linux existentă și adaptorul de obiecte de test. Testele adaptorului verifică semnarea și antetele. Previzualizarea Windows redă buildurile Web reale peste răspunsuri simulate, fără acces la infrastructura găzduită.
 
+## Atașare directă și recuperare
+
+În conversația obișnuită de Task, alegerea fișierelor pornește pipeline-ul existent. Mesajul cu atașamente este publicat după confirmarea disponibilității, pe baza unei singure chei de idempotency pentru selecția publicată. În Informări, răspunsul cu fișiere folosește aceeași regulă și confirmarea canonică pe care o folosește trimiterea existentă. Editorul își păstrează textul până la o trimitere inițiată explicit. Fișierele pregătite dintr-un lot parțial pot fi publicate separat, iar fișierele eșuate rămân disponibile pentru verificare, retry sau eliminare.
+
+Un răspuns pierdut la publicare cere verificarea recepției înainte de a retransmite. O recepție confirmată actualizează cronologia și contoarele prin mecanismul de revalidare existent. Reîncercarea explicită folosește aceeași cheie și aceleași fișiere. Browserul păstrează pentru recuperare identificatorul operațiunii. Textul și fișierele selectate rămân în editorul deschis. Închiderea forțată a aplicației poate pierde conținutul local care nu a ajuns la server.
+
+În formulare, fișierele pot fi adăugate sau eliminate înaintea confirmării. Pentru o cerere nouă, transferul începe când există ID-ul cererii create prin **Trimite cererea**. La un Task existent, transferul disponibil pentru rol pornește după selecție. Finalizarea Taskului, corectarea oficială și trimiterea unei Informări noi rămân acțiuni explicite. O Informare nouă poate pregăti fișierele în ciorna privată înainte să fie publicată.
+
+Garda de navigare și PWA păstrează protecția uploadurilor active, a ciornelor și a operațiunilor neconfirmate. Cheile etapelor permit închiderea incertitudinii după finalizare sau anulare confirmată. Anularea unui transfer oprește cererea locală când etapa permite. Backendul confirmă anularea în limitele regulilor existente și programează curățarea obiectului nepublicat.
+
+## Verificare locală din 8 decembrie 2026
+
+- Testele Linux au exercitat PostgreSQL, validarea qpdf, cele trei tipuri de cereri, progresul și rezolvarea Taskului, mesajul mixt, retragerea accesului și expirarea ciornei. Migrarea a fost aplicată și verificată numai în baze sintetice izolate.
+- Chromium a verificat Acasă pe 320, 390, 430 și 1280 CSS px în ambele profiluri, inclusiv culorile, ordinea, destinațiile și lipsa scrollului orizontal. În fluxurile de atașare a verificat selecția mixtă, blocarea ieșirii în timpul transferului, reconcilierea cu un singur POST, textul rămas în editor și descărcarea PDF la cerere.
+- Probele HTTP pereche pe 128 de cereri au confirmat același contract pentru nouă cazuri de acces, inclusiv după revocare. Un apel PostgreSQL pentru GET `/requests` în ambele versiuni. Medianele locale au fost 11,87 ms pentru PERF-01 și 12,16 ms pentru UX v25. Cele 84 de traversări Chromium pereche au păstrat numărul median de apeluri pe fiecare destinație măsurată. Profilul mobil a folosit CPU 4× mai lent și 280 ms latență API injectată.
+- Previzualizarea folosește date sintetice și buildurile Web/PWA. Verificarea camerei, a deschiderii și a partajării native pe dispozitive fizice rămâne parte din acceptarea noului candidat.
+
 ## Schemă și revenire
 
 `schema-v24.ts` adaugă coloana opțională `attachments.pdf_filename` și constrângeri pentru PDF-uri disponibile fără dimensiuni. Imaginile disponibile păstrează regula de lățime și înălțime. Migrarea verifică ledgerul LEGACY 1–23, regula de disponibilitate inițială, obiectele v22–v23 și constrângerile după aplicare. DDL-ul și înscrierea versiunii rulează în aceeași tranzacție. Fără indexuri, mutări de obiecte sau rescrierea fotografiilor istorice.

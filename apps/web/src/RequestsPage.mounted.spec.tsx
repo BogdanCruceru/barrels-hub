@@ -1463,7 +1463,7 @@ describe("RequestsPage mounted attachment integration", () => {
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
-    expect(mounted.container.querySelector('input[aria-label="Fă fotografie"]')).not.toBeNull();
+    expect(mounted.container.querySelector('input[aria-label="Fotografiază"]')).not.toBeNull();
     expect(
       mounted.container.querySelector('input[aria-label="Alege fotografii din galerie"]'),
     ).not.toBeNull();
