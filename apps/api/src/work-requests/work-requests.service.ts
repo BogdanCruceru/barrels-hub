@@ -55,7 +55,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { AuditService, OutboxService } from "../audit/audit.service";
+import { AuditService, OutboxService, type ApprovalDecisionComment } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { independentRequestAccess } from "../authorization/independent-request.policy";
@@ -352,21 +352,35 @@ export class WorkRequestsService {
   }
 
   async list(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    const visible: WorkRequestDto[] = [];
-    for (const request of await this.repository.list()) {
-      if (await this.repository.canReadRequest(principal, request)) visible.push(await this.projectRequest(request, principal));
+    const entries = await this.repository.listAuthorizedPostgres(principal.userId);
+    let visible: WorkRequestDto[];
+    if (entries) {
+      visible = entries.map(({ request, canManageIndependent, comment }) =>
+        this.projectRequestFields(request, principal.userId, canManageIndependent, comment));
+    } else {
+      visible = [];
+      for (const request of await this.repository.list()) {
+        if (await this.repository.canReadRequest(principal, request)) visible.push(await this.projectRequest(request, principal));
+      }
     }
     return visible.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   private async projectRequest(request: WorkRequestDto, principal: AuthPrincipal): Promise<WorkRequestDto> {
-    const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...visible } = request;
     const comment = request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
       ? await this.audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined;
-    const allowed = principal.userId === request.reporterId || principal.userId === comment?.actorId;
+    const canManageIndependent = !request.sourceTaskId &&
+      await this.repository.canAccessIndependentRequest(principal, request, "manage");
+    return this.projectRequestFields(request, principal.userId, canManageIndependent, comment);
+  }
+
+  private projectRequestFields(
+    request: WorkRequestDto, userId: string, canManageIndependent: boolean, comment?: ApprovalDecisionComment,
+  ): WorkRequestDto {
+    const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...visible } = request;
+    const allowed = userId === request.reporterId || userId === comment?.actorId;
     return { ...visible, ...(allowed && comment ? { decisionComment: comment.text, decisionCommentAuthorId: comment.actorId, decisionCommentAt: comment.decidedAt } : {}),
-      canManageIndependent: !request.sourceTaskId &&
-      await this.repository.canAccessIndependentRequest(principal, request, "manage") };
+      canManageIndependent };
   }
 
   async managementLocations(principal: AuthPrincipal): Promise<string[]> {
