@@ -1,3 +1,9 @@
+# Project context · published recovery tooling · 8 December 2026
+
+The approved Git revision `7f351400acb024c0ebb6ae334b3d070012827fc7` contains the Windows archive custody scripts, the Development/Test v24 custody adapter and the v23 checkpoint reader and Vault ACL helper used in UX v25. The release acceptance remains recorded in the UX v25 baseline below. Separate-process reuse and the masked fallback were demonstrated. Full Windows host restart and end-to-end recovery of current v24 data remain outside the verified scope. [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7) · [Backup procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md)
+
+## Earlier project orientation
+
 # Common project orientation · UX v25 · 8 December 2026
 
 UX v25 passed 56/56 physical checks across three isolated LEGACY v24 instances. The package includes PERF-01, HOME-01/02 and ATTACH-01/02. Development/Test Railway `GET /requests` median was 2,183 → 90 ms (n=9/5) and `GET /requests/inbox` was 779.5 → 95 ms (n=4/5). These are historical observational samples. Locally the UX v25 comparison retained one PostgreSQL call for `GET /requests` and matched all nine access cases including revocation. Keep Staff, missing Commercial fixtures and Client rule 14 scope in mind. [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md) · [Canonical project context](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)

@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Published archive custody and recovery components
+
+Prepare the approved checkout and executor before the maintenance decision. Verify the selected DPAPI slot or masked fallback, the isolated container and its 7-Zip codec, and the inputs for the exact authorized checkpoint. The Development/Test v24 adapter relies on the capture and independent transfer receipts. A successful custody marker still needs independent SHA-256 and isolated restore evidence for the fresh checkpoint. The v23 reader and Vault ACL helper retain their historical and isolated scope. [Custody and runtime](../tools/archive-custody/README.md) · [Recovery reader](../tools/recovery-v23/README.md) · [Backup procedure](BACKUP-RESTORE.md#windows-archive-password-custody)
+
 ## UX v25 rollback on LEGACY v24
 
 Keep ledger 1–24 and all data after the verified v24 COMMIT. Reconcile uncertain COMMIT, drain or deployment responses before any retry. The rollback entrypoint in the exact API image starts in `API_SCHEMA_POLICY=verify` and freezes Task conversation media writes, processing and cleanup. It preserves authorized access to published photos and PDFs, regular text and eligible operational attachments. Use the compatible Web image for the same target. Commercial also requires `COMMERCIAL_STARTUP_MODE=verify-legacy-v24` and its existing `verify-full` TLS configuration. Keep each target's normal release mode, routing, Storage, Push and authorization bindings.

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Backup and recovery tools on GitHub
+
+Use the archive custody scripts and the v23 recovery reader from reviewed Git revision `7f351400acb024c0ebb6ae334b3d070012827fc7`. Their Git dependencies travel with the checkout. The authorized operation supplies its own private Windows profile or manual custody, prepared runtime and protected checkpoint inputs. Keep the v23 reader evidence bound to the pre-v24 recovery profile. [Archive custody](../tools/archive-custody/README.md) · [Recovery reader](../tools/recovery-v23/README.md) · [Backup procedure](BACKUP-RESTORE.md)
+
 ## UX v25 accepted on 8 December 2026
 
 All three instances run LEGACY v24, ledger 1–24. The Product Owner accepted 56/56 physical checks. UX v25 combines PERF-01, four direct Home actions, compatible historic navigation, private PDF attachments and direct attachment publication with confirmation and draft protections. Development/Test and Client use Barrels Hub. Commercial retains Report & Track. Apply rule 14 to Client checks. The close-out records the unconfirmed Staff, Commercial and PWA scenarios.

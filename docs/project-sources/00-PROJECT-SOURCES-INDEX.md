@@ -1,3 +1,9 @@
+# Barrel Hub Instructor · backup and recovery tooling · 8 December 2026
+
+GitHub now holds the archive custody and v23 recovery components at `7f351400acb024c0ebb6ae334b3d070012827fc7`. This revision refreshes five existing Project Sources, including this index: `BACKUP-RESTORE.md`, `COMMON-AGENTS.md`, `COMMON-AI-PROJECT-CONTEXT.md` and `COMMON-RELEASE-RECOVERY.md`. The inventory continues to show 17 source names, including the seven historical sources. The UX v25 acceptance and installed LEGACY v24 baselines are documented in the prior index below. [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7) · [Current backup procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md)
+
+## Prior index and inventory
+
 # Barrel Hub Instructor · UX v25 · 8 December 2026
 
 **Current baseline: UX v25 accepted across all three instances.** The Product Owner confirmed 56/56 physical checks, Android 28/28 and iPhone 28/28. Local Home & Attachments passed 9/9 separately. Ledger 1–24 and LEGACY v24 were verified for each instance.
