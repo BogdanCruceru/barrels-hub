@@ -276,7 +276,7 @@ export function CommunicationComposer({
         }
       }
       if (!pending.current) {
-        if (kind === "FIRST" && selected.length && !draftExists.current) {
+        if (kind === "FIRST" && !draftExists.current) {
           await communicationApi(token, "/" + id + "/draft", {}, receipt + ":draft");
           draftExists.current = true;
         }
