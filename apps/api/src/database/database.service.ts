@@ -22,7 +22,7 @@ import { applySchemaMigrationV18, POSTGRES_SCHEMA_V18_LOCK_SQL } from "./schema-
 import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
 import { parseProviderProfile, verifyManagedApplication, type ManagedCleanProfile } from "./managed-clean-profile";
 import type { SchemaExecutor } from "./schema-contract";
-import { commercialStartupEnabled, verifyCommercialLegacyV23 } from "./commercial-startup";
+import { commercialStartupVersion, verifyCommercialLegacy } from "./commercial-startup";
 import {
   assertBootstrapDemoDisabled, assertExistingBootstrapDirectory, BootstrapError,
   bootstrapFailure, validateBootstrapBinding,
@@ -1201,21 +1201,23 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onModuleInit(): Promise<void> {
-    if (commercialStartupEnabled(this.config)) {
+    const commercialVersion = commercialStartupVersion(this.config);
+    if (commercialVersion !== undefined) {
       await this.connect();
       const client = await this.pool!.connect();
       let failed = false;
       try {
         await client.query("BEGIN READ ONLY");
         try {
-          await verifyCommercialLegacyV23({
+          await verifyCommercialLegacy({
             query: (sql, values) => client.query(sql, values ? [...values] : undefined),
             exec: async () => { throw new Error("COMMERCIAL_STARTUP_WRITE_BLOCKED"); },
-          });
+          }, commercialVersion);
         } finally { await client.query("ROLLBACK"); }
       } catch (error) { failed = true; throw error; }
       finally { client.release(failed); }
-      this.logger.log("Schema LEGACY v23 verificata fara initializare sau migrare.");
+      this.documentsEnabled = commercialVersion === LEGACY_ATTACHMENT_SCHEMA_VERSION;
+      this.logger.log(`Schema LEGACY v${commercialVersion} verificata fara initializare sau migrare.`);
       return;
     }
     const policy=schemaPolicy(this.config.get<unknown>("API_SCHEMA_POLICY"));

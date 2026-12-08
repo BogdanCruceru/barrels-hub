@@ -7,15 +7,15 @@ import { CLEAN_BASELINE_APPLICATION_TABLES, classifySchema, cleanBaselineContrac
 import { readSchemaContract, type SchemaExecutor } from "./schema-contract";
 
 /** Protects startup, while normal API operations can write once the API is serving. */
-export function commercialStartupEnabled(config: ConfigService): boolean {
+export function commercialStartupVersion(config: ConfigService): 23 | 24 | undefined {
   const mode = config.get<string>("COMMERCIAL_STARTUP_MODE");
   if (mode === undefined) {
     if (config.get<string>("RAILWAY_PROJECT_ID") === "e46cb947-e96d-4fbe-8812-cefb98b64425") {
       throw new Error("COMMERCIAL_STARTUP_MODE_REQUIRED");
     }
-    return false;
+    return undefined;
   }
-  if (mode !== "verify-legacy-v23") throw new Error("COMMERCIAL_STARTUP_MODE_INVALID");
+  if (mode !== "verify-legacy-v23" && mode !== "verify-legacy-v24") throw new Error("COMMERCIAL_STARTUP_MODE_INVALID");
   if (config.get<string>("DATA_STORE") !== "postgres" || config.get<string>("DATABASE_TLS_MODE") !== "verify-full" ||
       ![undefined, "verify"].includes(config.get<string>("API_SCHEMA_POLICY")))
     throw new Error("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
@@ -34,15 +34,15 @@ export function commercialStartupEnabled(config: ConfigService): boolean {
       throw new Error("COMMERCIAL_STORAGE_TARGET_REQUIRED");
     }
   }
-  return true;
+  return mode === "verify-legacy-v24" ? 24 : 23;
 }
 
-export async function verifyCommercialLegacyV23(db: SchemaExecutor): Promise<void> {
+export async function verifyCommercialLegacy(db: SchemaExecutor, version: 23 | 24): Promise<void> {
   const state = await classifySchema(db, "postgres");
-  if (state.origin !== "LEGACY" || state.version !== 23) throw new Error("COMMERCIAL_LEGACY_V23_REQUIRED");
+  if (state.origin !== "LEGACY" || state.version !== version) throw new Error(`COMMERCIAL_LEGACY_V${version}_REQUIRED`);
   verifyBaselineArtifact();
   const expected = cleanBaselineContract("postgres");
-  // classifySchema already verified the v22 and v23 changes and effective access.
+  // The legacy classifier verifies the v22/v23 changes and the exact v24 attachment constraints.
   const actual = withoutV22AttachmentDelta(withoutV23UserTrigger(await readSchemaContract(db, CLEAN_BASELINE_APPLICATION_TABLES)));
   const fields: Record<string, string[]> = {
     tables: ["name", "relkind", "relpersistence", "relrowsecurity", "relforcerowsecurity"],
@@ -54,7 +54,10 @@ export async function verifyCommercialLegacyV23(db: SchemaExecutor): Promise<voi
   for (const [section, keys] of Object.entries(fields)) {
     const reference = expected[section as keyof typeof expected] as Array<Record<string, unknown>>;
     const observed = actual[section] as Array<Record<string, unknown>>;
-    if (!reference.every(row => observed.some(item => keys.every(key => item[key] === row[key]))))
-      throw new Error(`COMMERCIAL_V23_CONTRACT_INVALID:${section}`);
+    const required = version === 24 && section === "constraints"
+      ? reference.filter(row => row.table_name !== "attachments" || row.name !== "attachments_available_check")
+      : reference;
+    if (!required.every(row => observed.some(item => keys.every(key => item[key] === row[key]))))
+      throw new Error(`COMMERCIAL_V${version}_CONTRACT_INVALID:${section}`);
   }
 }

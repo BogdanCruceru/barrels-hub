@@ -15,8 +15,9 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AppModule } from "../app.module";
 import { DatabaseService } from "./database.service";
-import { commercialStartupEnabled, verifyCommercialLegacyV23 } from "./commercial-startup";
+import { commercialStartupVersion, verifyCommercialLegacy } from "./commercial-startup";
 import { applySchemaMigrationV21 } from "./schema-v21";
+import { applySchemaMigrationV24 } from "./schema-v24";
 import { migrateCommercialSchema } from "./migrate-commercial-v20";
 import { PushDeliveryService } from "../push/push-delivery.service";
 import { WebPushSender } from "../push/web-push.sender";
@@ -55,16 +56,16 @@ describe.skipIf(!harness.target.allowed)("Commercial v23 startup over synthetic 
         exec: async (sql: string) => { await migration.query(sql); },
       };
       await migrateCommercialSchema(executor, created.databaseName);
-      await expect(verifyCommercialLegacyV23(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
+      await expect(verifyCommercialLegacy(executor, 23)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
       await migration.query("BEGIN");
       await applySchemaMigrationV21(executor, true);
       await migration.query("COMMIT");
-      await expect(verifyCommercialLegacyV23(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
+      await expect(verifyCommercialLegacy(executor, 23)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
       const { rows: [database] } = await migration.query<{ owner: string }>(
         "SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()",
       );
       await migrateLegacyDevTestSchema(executor, 22, created.databaseName, undefined, "commercial", database!.owner);
-      await expect(verifyCommercialLegacyV23(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
+      await expect(verifyCommercialLegacy(executor, 23)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
       await migrateLegacyDevTestSchema(executor, 23, created.databaseName, undefined, "commercial", database!.owner);
     } finally { migration.release(); }
     const ledger = (await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
@@ -199,11 +200,11 @@ describe.skipIf(!harness.target.allowed)("Commercial v23 startup over synthetic 
     try {
       await fixture.query("BEGIN");
       await fixture.query("DELETE FROM schema_migrations WHERE version=23");
-      await expect(verifyCommercialLegacyV23(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
+      await expect(verifyCommercialLegacy(executor, 23)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
       await fixture.query("ROLLBACK");
       await fixture.query("BEGIN");
       await fixture.query("DROP INDEX public.work_requests_v16_supersedes_unique");
-      await expect(verifyCommercialLegacyV23(executor)).rejects.toThrow("COMMERCIAL_V23_CONTRACT_INVALID:indexes");
+      await expect(verifyCommercialLegacy(executor, 23)).rejects.toThrow("COMMERCIAL_V23_CONTRACT_INVALID:indexes");
       await fixture.query("ROLLBACK");
     } finally { fixture.release(); }
     expect((await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
@@ -216,6 +217,31 @@ describe.skipIf(!harness.target.allowed)("Commercial v23 startup over synthetic 
     expect(bootstrap).not.toHaveBeenCalled();
     await failedApp.close();
     failValidation.mockRestore(); bootstrap.mockRestore();
+
+    const v24Config = new ConfigService({
+      DATA_STORE: "postgres", DATABASE_URL: target.toString(), DATABASE_TLS_MODE: "verify-full",
+      DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v24", API_SCHEMA_POLICY: "verify",
+    });
+    secured = new DatabaseService(v24Config);
+    await expect(secured.onModuleInit()).rejects.toThrow("COMMERCIAL_LEGACY_V24_REQUIRED");
+    expect(secured.supportsAttachmentDocuments).toBe(false);
+    await secured.onApplicationShutdown();
+    const v24 = await (initial as unknown as { pool: Pool }).pool.connect();
+    try {
+      await v24.query("BEGIN");
+      const schema = { query: (sql: string, values?: readonly unknown[]) => v24.query(sql, values ? [...values] : undefined),
+        exec: async (sql: string) => { await v24.query(sql); } };
+      await applySchemaMigrationV24(schema, true);
+      await expect(verifyCommercialLegacy(schema, 23)).rejects.toThrow("COMMERCIAL_LEGACY_V23_REQUIRED");
+      await v24.query("COMMIT");
+    } catch (error) {
+      await v24.query("ROLLBACK");
+      throw error;
+    } finally { v24.release(); }
+    secured = new DatabaseService(v24Config);
+    await secured.onModuleInit();
+    expect(secured.supportsAttachmentDocuments).toBe(true);
+    expect((await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows.slice(0, 23)).toEqual(ledger);
   }, 60_000);
 });
 
@@ -228,9 +254,9 @@ describe("Commercial startup side-effect guard", () => {
     expect(connection).not.toHaveBeenCalled();
   });
   it("requires the explicit verified TLS mode and leaves the default startup unchanged", () => {
-    expect(commercialStartupEnabled(new ConfigService({}))).toBe(false);
-    expect(() => commercialStartupEnabled(new ConfigService({ ...base, DATABASE_TLS_MODE: "" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
-    expect(() => commercialStartupEnabled(new ConfigService({ ...base, API_SCHEMA_POLICY: "apply" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
-    expect(() => commercialStartupEnabled(new ConfigService({ ...base, COMMERCIAL_STARTUP_MODE: "verify-legacy-v22" }))).toThrow("COMMERCIAL_STARTUP_MODE_INVALID");
+    expect(commercialStartupVersion(new ConfigService({}))).toBeUndefined();
+    expect(() => commercialStartupVersion(new ConfigService({ ...base, DATABASE_TLS_MODE: "" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
+    expect(() => commercialStartupVersion(new ConfigService({ ...base, API_SCHEMA_POLICY: "apply" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
+    expect(() => commercialStartupVersion(new ConfigService({ ...base, COMMERCIAL_STARTUP_MODE: "verify-legacy-v22" }))).toThrow("COMMERCIAL_STARTUP_MODE_INVALID");
   });
 });
