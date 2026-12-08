@@ -91,6 +91,8 @@ let releaseCheck = 0;
 let releaseCheckInFlight: Promise<boolean> | undefined;
 let timelineProtocol: boolean | undefined;
 let photoProtocol = false;
+let attachmentDocuments = false;
+export const supportsAttachmentDocuments = () => attachmentDocuments;
 let communicationProtocol=false;
 let communicationWrites=false;
 export const supportsCommunications=()=>communicationProtocol;
@@ -121,7 +123,7 @@ async function runReleaseCheck(version: number): Promise<boolean> {
   if (version !== releaseCheck) return false;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
-    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; communicationProtocol=false;communicationWrites=false; }
+    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; attachmentDocuments=false; communicationProtocol=false;communicationWrites=false; }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -134,6 +136,7 @@ async function runReleaseCheck(version: number): Promise<boolean> {
     const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
     if (version===releaseCheck) {communicationProtocol=compatible && value.protocols?.communications==="communications-v23";communicationWrites=value.protocols?.communicationWrites===true;}
     if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
+    if (version === releaseCheck) attachmentDocuments = compatible && value.protocols?.attachmentDocuments === "pdf-v24";
     if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
@@ -905,7 +908,7 @@ export function getTaskSourceReportAttachmentDownload(
 ): Promise<SignedDownloadResponseDto> {
   return request<SignedDownloadResponseDto>(
     `/attachments/tasks/${taskId}/source-report/${attachmentId}/download`,
-    authorized(token),
+    authorized(token, { cache: "no-store" }),
   );
 }
 
@@ -927,7 +930,7 @@ export function getAttachmentDownload(
 ): Promise<SignedDownloadResponseDto> {
   return request<SignedDownloadResponseDto>(
     `/attachments/${attachmentId}/download`,
-    authorized(token),
+    authorized(token, { cache: "no-store" }),
   );
 }
 

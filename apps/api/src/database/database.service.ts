@@ -2,6 +2,7 @@ import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
 import { applySchemaMigrationV22 } from "./schema-v22";
 import { applySchemaMigrationV23 } from "./schema-v23";
+import { LEGACY_ATTACHMENT_SCHEMA_VERSION } from "./schema-v24";
 import { applySchemaMigrationV21 } from "./schema-v21";
 import { connectionTag, safeReleaseErrorCode, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
@@ -1151,11 +1152,19 @@ export interface DatabaseTransaction {
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private release?: ReleaseState;
+  private documentsEnabled = false;
+  get supportsAttachmentDocuments(): boolean { return this.documentsEnabled; }
+
+  private isRuntimeSchemaReady(state: SchemaState): boolean {
+    return state.version === CURRENT_SCHEMA_VERSION ||
+      (state.origin === "LEGACY" && state.version === LEGACY_ATTACHMENT_SCHEMA_VERSION);
+  }
+
   attachRelease(release: ReleaseState): void { this.release=release; }
   get releaseReady(): boolean { return !this.release || this.release.ready; }
   async readiness(): Promise<boolean> {
     if (!this.enabled || !this.releaseReady) return false;
-    try { await this.query("SELECT 1"); return (await this.schemaState()).version===CURRENT_SCHEMA_VERSION; }
+    try { await this.query("SELECT 1"); return this.isRuntimeSchemaReady(await this.schemaState()); }
     catch { return false; }
   }
   private readonly logger = new Logger(DatabaseService.name);
@@ -1219,13 +1228,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.connect();
     if(policy==="verify") {
       const state=await this.schemaState();
-      if(state.version!==CURRENT_SCHEMA_VERSION) throw new Error("Schema startup verification requires the current schema; migration is not authorized.");
+      if(!this.isRuntimeSchemaReady(state)) throw new Error("Schema startup verification requires the current schema; migration is not authorized.");
+      this.documentsEnabled = state.version === LEGACY_ATTACHMENT_SCHEMA_VERSION;
       if(state.origin==="CLEAN_BASELINE") this.assertCleanDemoDisabled();
       return;
     }
     await this.withInitializationLock(async () => {
       const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
-      if (state.version === CURRENT_SCHEMA_VERSION) {
+      if (this.isRuntimeSchemaReady(state)) {
+        this.documentsEnabled = state.version === LEGACY_ATTACHMENT_SCHEMA_VERSION;
         if (state.origin === "CLEAN_BASELINE") this.assertCleanDemoDisabled();
         return;
       }
@@ -1444,7 +1455,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async hasSchemaCapability(version: number): Promise<boolean> {
-    if (!Number.isInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) return false;
+    if (!Number.isInteger(version) || version < 1 || version > LEGACY_ATTACHMENT_SCHEMA_VERSION) return false;
     try { return (await this.schemaState()).version >= version; }
     catch (error) { if (error instanceof InitializationError) return false; throw error; }
   }

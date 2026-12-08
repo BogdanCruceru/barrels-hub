@@ -34,7 +34,7 @@ function parseCursor(raw?: string): Cursor | undefined {
 }
 
 // Both branches are scoped before ordering. Audit metadata is never returned to the client.
-function pageSql(forward: boolean) {
+function pageSql(forward: boolean, documents: boolean) {
   const direction = forward ? "ASC" : "DESC";
   return `WITH task_audit AS MATERIALIZED (
     SELECT DISTINCT ON (metadata->>'operationalEventId') action,actor_id,metadata
@@ -81,7 +81,9 @@ function pageSql(forward: boolean) {
       (SELECT jsonb_agg(jsonb_build_object('id',f.id,'role','CONVERSATION','status','AVAILABLE','taskId',f.task_id,
         'conversationMessageId',f.conversation_message_id,'uploadedByUserId',f.uploaded_by_user_id,'uploaderName',a.display_name,
         'createdAt',f.created_at,'updatedAt',f.updated_at,'declaredMimeType',f.declared_mime_type,'declaredSizeBytes',f.declared_size_bytes,
-        'width',f.width,'height',f.height,'normalizedMimeType',f.normalized_mime_type) ORDER BY f.created_at,f.id)
+        'width',f.width,'height',f.height,'normalizedMimeType',f.normalized_mime_type)${documents
+          ? " || CASE WHEN f.pdf_filename IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('pdfFilename',f.pdf_filename,'normalizedSizeBytes',f.normalized_size_bytes) END"
+          : ""} ORDER BY f.created_at,f.id)
        FROM public.attachments f WHERE f.task_id=$1 AND f.conversation_message_id=p.message_id AND f.status='AVAILABLE') END AS photos,
     CASE WHEN $9::boolean AND NOT $8::boolean AND p.message_id IS NOT NULL THEN
       (SELECT count(*)::int FROM public.attachments f WHERE f.task_id=$1 AND f.conversation_message_id=p.message_id) END AS photo_count,
@@ -112,7 +114,7 @@ export class TaskTimelineService {
       [taskId, user.userId, this.config.get("TASK_CONVERSATION_ENABLED") === "true"])).rows[0];
       if (!access) throw new NotFoundException();
       const limit = history ? pageSize : 1;
-      const rows = (await tx.query<Row>(pageSql(after !== undefined), [taskId,user.userId,access.chat,
+      const rows = (await tx.query<Row>(pageSql(after !== undefined, this.db.supportsAttachmentDocuments), [taskId,user.userId,access.chat,
         cursor?.[0] ?? null,cursor?.[1] ?? null,cursor?.[2] ?? null,history ? limit+1 : 1,history && access.chat,photos && access.chat && canReadConversationPhotos(this.config)])).rows;
       const page = rows.slice(0,limit);
       if (!after) page.reverse();

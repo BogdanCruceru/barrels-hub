@@ -3,13 +3,15 @@ import type {
   AttachmentPurpose,
   InitiateAttachmentResponseDto,
 } from "@barrels/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ApiError,
   cancelAttachment,
   finalizeAttachment,
   initiateRequestAttachment,
   initiateTaskAttachment,
+  subscribeReleaseCompatibility,
+  supportsAttachmentDocuments,
 } from "../api";
 import { AttachmentGallery } from "./AttachmentGallery";
 import {
@@ -239,7 +241,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
           attachment.status === "REJECTED"
             ? safeRejectedReason(attachment.failureCode)
             : attachment.status === "FAILED"
-              ? "Fotografia nu a putut fi procesată."
+              ? attachment.pdfFilename ? "Documentul nu a putut fi verificat." : "Fotografia nu a putut fi procesată."
               : undefined,
         progress: attachment.status === "UPLOADED" ? 100 : undefined,
         state: localStateForAttachment(attachment.status),
@@ -255,6 +257,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         declaredMimeType: item.declaredMimeType,
         declaredSizeBytes: item.file.size,
         idempotencyKey: item.idempotencyKey,
+        ...(item.declaredMimeType === "application/pdf" ? { pdfFilename: item.file.name } : {}),
       };
       if (item.targetType === "task") {
         if (item.role === "REPORT") throw new Error("Invalid task attachment role.");
@@ -545,7 +548,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
           server.status === "REJECTED"
             ? safeRejectedReason(server.failureCode)
             : server.status === "FAILED"
-              ? "Fotografia nu a putut fi procesată."
+              ? server.pdfFilename ? "Documentul nu a putut fi verificat." : "Fotografia nu a putut fi procesată."
               : item.error;
         if (nextState === item.state && nextError === item.error) return [item];
         changed = true;
@@ -555,11 +558,13 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     });
   }, [attachments, retainTerminalItems, revokePreview]);
 
-  const selectFiles = (files: FileList | null): void => {
+  const documents = useSyncExternalStore(subscribeReleaseCompatibility, supportsAttachmentDocuments);
+
+  const selectFiles = (files: FileList | null, pdf = false): void => {
     const featureAvailable =
       availability === "enabled" ||
       (allowUnknownAvailability && availability === "unknown");
-    if (!files || !allowNewSelection || !featureAvailable) return;
+    if (!files || !allowNewSelection || !featureAvailable || (pdf && !documents)) return;
     setSelectionError("");
     const capacity = requestAttachmentCapacity(attachments, [
       ...itemsRef.current,
@@ -568,11 +573,11 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     const selected = Array.from(files);
     const accepted = selected.slice(0, capacity);
     if (selected.length > capacity) {
-      setSelectionError("Poți selecta numai fotografiile care încap în limita de 10.");
+      setSelectionError("Poți selecta numai fișierele care încap în limita de 10 atașamente.");
     }
     const next: LocalUploadItem[] = [];
     for (const file of accepted) {
-      const validationError = validateSelectedFile(file);
+      const validationError = validateSelectedFile(file, pdf);
       if (validationError) {
         setSelectionError(validationError.message);
         continue;
@@ -580,11 +585,11 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       const uploadIdentity = crypto.randomUUID();
       next.push({
         clientItemId: uploadIdentity,
-        declaredMimeType: declaredMimeTypeForFile(file),
+        declaredMimeType: pdf ? "application/pdf" : declaredMimeTypeForFile(file),
         file,
         idempotencyKey: uploadIdentity,
         lifecycleGeneration: lifecycleRef.current.generation,
-        previewObjectUrl: isHeicOrHeif(file) ? undefined : URL.createObjectURL(file),
+        previewObjectUrl: pdf || isHeicOrHeif(file) ? undefined : URL.createObjectURL(file),
         purpose,
         role,
         resumeMode: "INITIATE",
@@ -711,6 +716,22 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
             type="file"
           />
         </label>
+        {documents ? (
+          <label className={`secondary compact attachment-file-action${capacity === 0 ? " disabled" : ""}`}>
+            Alege documente PDF
+            <input
+              accept="application/pdf,.pdf"
+              aria-label="Alege documente PDF"
+              disabled={capacity === 0}
+              multiple
+              onChange={(event) => {
+                selectFiles(event.currentTarget.files, true);
+                event.currentTarget.value = "";
+              }}
+              type="file"
+            />
+          </label>
+        ) : null}
         {showCapacity ? (
           <span className="attachment-capacity">{capacity} din 10 locuri disponibile</span>
         ) : null}
@@ -724,17 +745,20 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         <ul className="attachment-upload-list" aria-live="polite">
           {items.map((item) => (
             <li className="attachment-upload-item" key={item.clientItemId}>
-              {item.previewObjectUrl ? (
+              {item.declaredMimeType === "application/pdf" ? (
+                <div className="attachment-heic-placeholder" aria-hidden="true">PDF</div>
+              ) : item.previewObjectUrl ? (
                 <img alt="Previzualizare fotografie selectată" src={item.previewObjectUrl} />
               ) : (
                 <div className="attachment-heic-placeholder">Fotografie HEIC selectată</div>
               )}
               <div className="attachment-upload-copy">
                 <strong>{visibleState(item)}</strong>
+                {item.declaredMimeType === "application/pdf" ? <span>{item.file.name}</span> : null}
                 <span>{formatBytes(item.file.size)}</span>
                 {item.state === "UPLOADING" && item.progress !== undefined ? (
                   <progress
-                    aria-label="Progres încărcare fotografie"
+                    aria-label={item.declaredMimeType === "application/pdf" ? "Progres încărcare PDF" : "Progres încărcare fotografie"}
                     max={100}
                     value={item.progress}
                   />

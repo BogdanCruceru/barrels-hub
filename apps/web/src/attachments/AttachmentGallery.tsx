@@ -1,5 +1,6 @@
 import type { AttachmentDto, SignedDownloadResponseDto } from "@barrels/contracts";
 import { conversationThumbnail } from "./conversation-thumbnail";
+import { PdfDocument } from "./PdfDocument";
 import { Image } from "antd";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAttachmentDownload, supportsConversationPhotos } from "../api";
@@ -297,7 +298,15 @@ function AttachmentItem({
 }): React.JSX.Element {
   return (
     <li className={`attachment-item attachment-status-${attachment.status.toLowerCase()}`} tabIndex={-1}>
-      {attachmentNeedsDownload(attachment) ? (
+      {attachment.pdfFilename && attachmentNeedsDownload(attachment) ? (
+        <PdfDocument
+          bytes={attachment.normalizedSizeBytes ?? attachment.declaredSizeBytes}
+          filename={attachment.pdfFilename}
+          id={attachment.id}
+          token={token}
+          downloadResolver={downloadResolver ?? getAttachmentDownload}
+        />
+      ) : attachmentNeedsDownload(attachment) ? (
         <SignedAttachmentImage
           {...photoActions}
           attachment={attachment}
@@ -313,6 +322,7 @@ function AttachmentItem({
       <div className="attachment-item-copy">
         <strong>{attachmentStatusLabels[attachment.status]}</strong>
         <small>{attachment.purpose === "BLOCKAGE_EVIDENCE" ? "Blocaj" : attachmentRoleLabels[attachment.role]} · {new Date(attachment.createdAt).toLocaleDateString("ro-RO")}{attachment.uploaderName ? " · " + attachment.uploaderName : ""}</small>
+        {attachment.pdfFilename && !attachmentNeedsDownload(attachment) ? <span>{attachment.pdfFilename}</span> : null}
         {attachment.caption ? <span>{attachment.caption}</span> : null}
         {attachment.status === "AVAILABLE" && attachment.width && attachment.height ? (
           <small>
@@ -371,7 +381,7 @@ function Gallery({
           },
         ];
 
-  const photos = groups.flatMap(group => group.attachments.filter(attachmentNeedsDownload));
+  const photos = groups.flatMap(group => group.attachments.filter(attachment => !attachment.pdfFilename && attachmentNeedsDownload(attachment)));
   const current = photos.findIndex(photo => photo.id === selectedId);
   const open = current >= 0;
   const active = open && previewPhoto?.id === selectedId ? previewPhoto : undefined;

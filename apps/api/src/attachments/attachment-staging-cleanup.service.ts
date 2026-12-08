@@ -1,5 +1,5 @@
 import { stagingObjectKey } from "./attachment-object-keys";
-import { draftCleanupType, type AttachmentsRepository } from "./attachments.repository";
+import { documentDraftCleanupType, draftCleanupType, type AttachmentsRepository } from "./attachments.repository";
 import type { ObjectStoragePort } from "./object-storage.port";
 
 export class AttachmentStagingCleanupService {
@@ -14,15 +14,15 @@ export class AttachmentStagingCleanupService {
   }
 
   async processNext(): Promise<"COMPLETED" | "IDLE"> {
-    if (this.conversationCleanup) {
-      const event = await this.repository.nextCleanupEventType();
+    if (this.conversationCleanup || this.repository.supportsDocuments) {
+      const event = await this.repository.nextCleanupEventType(this.conversationCleanup);
       if (!event) return "IDLE";
       if (event === draftCleanupType) {
-        const completed = await this.repository.cleanConversationDraft(async id => {
-          if (!this.storage.deleteConversationDraftObjects) throw new Error("Conversation draft cleanup unavailable");
-          await this.storage.deleteConversationDraftObjects(id);
-          await this.storage.deleteKnownStagingObject(stagingObjectKey(id));
-        });
+        const completed = await this.repository.cleanConversationDraft((id, pdf) => this.removeDraftObjects(id, pdf));
+        return completed ? "COMPLETED" : "IDLE";
+      }
+      if (event === documentDraftCleanupType) {
+        const completed = await this.repository.cleanDocumentDraft(id => this.removeDraftObjects(id, true));
         return completed ? "COMPLETED" : "IDLE";
       }
     }
@@ -30,5 +30,16 @@ export class AttachmentStagingCleanupService {
       key => this.storage.deleteKnownStagingObject(key), this.conversationCleanup,
     );
     return cleaned ? "COMPLETED" : "IDLE";
+  }
+
+  private async removeDraftObjects(id: string, pdf: boolean): Promise<void> {
+    if (pdf) {
+      if (!this.storage.deleteDraftDocument) throw new Error("Document draft cleanup unavailable");
+      await this.storage.deleteDraftDocument(id);
+    } else {
+      if (!this.storage.deleteConversationDraftObjects) throw new Error("Conversation draft cleanup unavailable");
+      await this.storage.deleteConversationDraftObjects(id);
+    }
+    await this.storage.deleteKnownStagingObject(stagingObjectKey(id));
   }
 }
