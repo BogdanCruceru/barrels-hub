@@ -16,7 +16,7 @@ import type {
   WorkRequestKind,
   WorkRequestStatus,
 } from "@barrels/contracts";
-import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { appNavigationState, BackButton } from "./app-navigation";
 import {
@@ -43,7 +43,7 @@ import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
-import { watchTaskAccess } from "./task-access-refresh";
+import { watchTaskAccess, type AccessRefreshReason } from "./task-access-refresh";
 import { JustificationNotice } from "./JustificationInbox";
 import { TaskAssignmentNotice } from "./TaskAttention";
 import { TaskSummary, taskStatusLabels } from "./TaskSummary";
@@ -901,20 +901,24 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const [items, setItems] = useState<WorkRequestDto[]>([]);
-  const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox);
+  const permissionScope = JSON.stringify([auth.principal?.userId, auth.principal?.roles, auth.principal?.locationIds]);
+  const requestScope = useMemo(() => ({}), [auth.token, permissionScope, inbox]);
+  const [itemScope, setItemScope] = useState(requestScope);
+  const [loadedItems, setItems] = useState<WorkRequestDto[]>([]);
+  const items = itemScope === requestScope ? loadedItems : [];
+  const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox, permissionScope);
   const communicationsAvailable = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
   const communicationUnread = attention.data?.communicationUnread;
   const showCommunications = communicationsAvailable || communicationUnread !== undefined;
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
-  const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
+  const [managerFeedScope, setManagerFeedScope] = useState(requestScope);
+  const [loadedManagerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
+  const managerNotifications = managerFeedScope === requestScope ? loadedManagerNotifications : [];
   const noticeToken = inbox ? auth.token : undefined;
-  const justificationNotices = useTaskAccessData(noticeToken, listJustificationNotifications);
-  const assignmentNotices = useTaskAccessData(noticeToken, listTaskAssignmentNotifications);
+  const justificationNotices = useTaskAccessData(noticeToken, listJustificationNotifications, permissionScope);
+  const assignmentNotices = useTaskAccessData(noticeToken, listTaskAssignmentNotifications, permissionScope);
   const noticeUserId = auth.principal?.userId;
-  const noticeGuard = useSessionRequestGuard(JSON.stringify([
-    location.key, auth.principal?.roles, auth.principal?.locationIds,
-  ]));
+  const noticeGuard = useSessionRequestGuard(JSON.stringify([location.key, permissionScope]));
   const openingNotice = useRef<{ context: object; key: string } | null>(null);
   const [pendingNotice, setPendingNotice] = useState<typeof openingNotice.current>(null);
   const [noticeFailure, setNoticeFailure] = useState<{ context: object; message: string }>();
@@ -973,22 +977,30 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     let active = true;
     let inFlight = false;
     let queued = false;
+    let revision = 0;
+    setItemScope(requestScope);
     setItems([]);
     setLoading(true);
     setError("");
     const loader = inbox ? listInbox : listRequests;
     const token = auth.token;
-    const refresh = (): void => {
-      // Ordinary hints coalesce without invalidating a valid response in flight.
-      if (inFlight) { queued = true; return; }
+    const refresh = (reason: AccessRefreshReason = "poll"): void => {
+      if (inFlight) {
+        // A missed access check still needs one later read. An ordinary
+        // poll does not invalidate the first authoritative response.
+        if (reason !== "poll") revision++;
+        queued = true;
+        return;
+      }
       inFlight = true;
+      const version = ++revision;
       const selection = requestSelection.current;
       // Closing/clearing a selection leaves the global list applicable. Switching
       // to another detail does not: refresh again before reconciling that detail.
       const selectionChanged = (): boolean => selection !== requestSelection.current &&
         Boolean(requestSelection.current.focusedRequestId);
       void loader(token).then(rows => {
-        if (!active) return;
+        if (!active || version !== revision) return;
         if (selectionChanged()) { queued = true; return; }
         setItems(rows);
         setError("");
@@ -1000,19 +1012,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           replaceSearch.current(params, { replace: true });
         }
       }).catch((caught: unknown) => {
-        if (!active) return;
+        if (!active || version !== revision) return;
         if (selectionChanged()) { queued = true; return; }
         setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată.");
       }).finally(() => {
         inFlight = false;
-        if (active) setLoading(false);
+        if (active && version === revision) setLoading(false);
         if (active && queued) { queued = false; refresh(); }
       });
     };
     refresh();
     const stop = watchRequestAccess(refresh);
     return () => { active = false; stop(); };
-  }, [auth.token, auth.principal?.userId, inbox]);
+  }, [auth.token, inbox, requestScope]);
 
   useEffect(() => {
     if (refreshKey) window.dispatchEvent(new Event("barrels:request-access-revalidate"));
@@ -1033,12 +1045,17 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     const token = auth.token;
     let active = true;
     let sequence = 0;
-    const invalidate = (): void => {
-      ++sequence;
-      setManagerNotifications([]);
-    };
-    invalidate();
-    const loadManagerNotifications = (): void => {
+    let inFlight = false;
+    let queued = false;
+    setManagerFeedScope(requestScope);
+    setManagerNotifications([]);
+    const loadManagerNotifications = (reason: AccessRefreshReason = "poll"): void => {
+      if (inFlight) {
+        if (reason !== "poll") sequence++;
+        queued = true;
+        return;
+      }
+      inFlight = true;
       const version = ++sequence;
       void listManagerNotifications(token)
         .then((notifications) => {
@@ -1047,23 +1064,27 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         })
         .catch((caught: unknown) => {
           if (active && version === sequence) {
-            invalidate();
+            setManagerNotifications([]);
             setError(caught instanceof Error ? caught.message : "Inboxul nu a putut fi încărcat.");
           }
         })
         .finally(() => {
-          if (active) setInboxFeedLoading(false);
+          inFlight = false;
+          if (active && version === sequence) setInboxFeedLoading(false);
+          if (active && queued) { queued = false; loadManagerNotifications(); }
         });
     };
     setInboxFeedLoading(true);
     loadManagerNotifications();
     const stop = watchTaskAccess(loadManagerNotifications);
+    const notificationsChanged = () => loadManagerNotifications("change");
+    window.addEventListener("barrels:notifications-changed", notificationsChanged);
     return () => {
       active = false;
-      ++sequence;
       stop();
+      window.removeEventListener("barrels:notifications-changed", notificationsChanged);
     };
-  }, [auth.principal?.userId, auth.token, inbox]);
+  }, [auth.principal?.userId, auth.token, inbox, requestScope]);
 
   useEffect(() => {
     if (!inbox || loading || inboxFeedLoading || !focusedTaskId) return;
@@ -1157,7 +1178,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     await openNotice(key, receipt, async current => {
       const taskId = kind === "justification"
         ? (await markJustificationNotificationRead(noticeToken, id, receipt)).taskId
-        : (await listTaskAssignmentNotifications(noticeToken)).find(notice => notice.id === id)?.task.id;
+        : (await assignmentNotices.read()).find(notice => notice.id === id)?.task.id;
       if (!taskId) {
         if (current()) (kind === "justification" ? justificationNotices : assignmentNotices).invalidate();
         throw new Error("Notificarea nu mai este disponibilă. Accesul va fi reverificat.");

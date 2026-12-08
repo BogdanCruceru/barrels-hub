@@ -700,7 +700,7 @@ function useReassignmentRecovery(actorId: string | undefined, token: string | nu
     try {
       const current=(await listRecovery(storeContext())).find(op=>op.operationId===operation.operationId);
       if(!active() || !current)return;
-      if(!await checkReleaseCompatibility()) {
+      if(!await checkReleaseCompatibility({ fresh: true })) {
         if(active())setMessage("Serviciul nu este disponibil. Reatribuirea este păstrată; verifică rezultatul după reconectare.");
         return;
       }
@@ -725,7 +725,7 @@ function useReassignmentRecovery(actorId: string | undefined, token: string | nu
   async function submit(taskId:string,assigneeId:string,dueAt:string):Promise<void> {
     if(!active() || storageInvalid)return;
     try {
-      if(!await checkReleaseCompatibility() || !active())return;
+      if(!await checkReleaseCompatibility({ fresh: true }) || !active())return;
       // Import this tab's legacy identity before atomically competing for the Task.
       await importLegacyRecovery(storeContext());
       if(!active())return;
@@ -1364,7 +1364,9 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
     }
   }
   const [items, setItems] = useState<TaskDto[]>([]);
-  const attentionOverview = useAttentionOverview(auth.token);
+  const attentionOverview = useAttentionOverview(auth.token, false, JSON.stringify([
+    auth.principal?.userId, auth.principal?.roles, auth.principal?.locationIds,
+  ]));
   const taskReadSequence = useRef(0);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<Error>();
