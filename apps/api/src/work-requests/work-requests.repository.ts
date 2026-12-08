@@ -21,14 +21,39 @@ import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
-import { independentRequestAccess, memoryRequestAccess, requestLocationAccess } from "../authorization/independent-request.policy";
-import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
+import {
+  INDEPENDENT_REQUEST_MANAGER_SQL,
+  INDEPENDENT_REQUEST_SCOPE_SQL,
+  independentRequestAccess,
+  memoryRequestAccess,
+  requestLocationAccess,
+} from "../authorization/independent-request.policy";
+import {
+  approvalDecisionAuditMatch,
+  readApprovalDecisionComment,
+  type ApprovalDecisionComment,
+  type AuditEvent,
+  type OutboxEvent,
+} from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
 
 const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('id',id,'reporterId',reporter_id)
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
     'reporterId', reporter_id, 'id', id) END AS payload`;
+
+interface AuthorizedRequestListEntry {
+  request: WorkRequestDto;
+  canManageIndependent: boolean;
+  comment?: ApprovalDecisionComment;
+}
+
+interface AuthorizedRequestListRow extends PayloadRow<WorkRequestDto> {
+  can_manage_independent: boolean;
+  decision_actor_id: string | null;
+  decision_comment: unknown;
+  decision_at: unknown;
+}
 
 // Task lifecycle owns only Task progress for linked approvals. Decision metadata,
 // status and approval timestamps belong exclusively to the dedicated decision route.
@@ -630,6 +655,41 @@ export class WorkRequestsRepository {
     }
     const id = this.idempotency.get(`${actorId}:${key}`);
     return id ? this.findById(id) : undefined;
+  }
+
+  async listAuthorizedPostgres(userId: string): Promise<AuthorizedRequestListEntry[] | undefined> {
+    if (!this.database?.enabled) return undefined;
+    // Access and the latest audit event must describe the same statement snapshot.
+    // Generic linked reads remain reporter-only and use the canonical approval location.
+    const result = await this.database.query<AuthorizedRequestListRow>(`
+      WITH scoped AS MATERIALIZED (
+        SELECT r.id, r.source_task_id, r.approval_location_id, r.reporter_id, r.payload, r.created_at,
+          CASE WHEN r.source_task_id IS NULL THEN ${INDEPENDENT_REQUEST_MANAGER_SQL} IS TRUE
+            ELSE false END AS can_manage_independent
+        FROM work_requests r JOIN users u ON u.id=$1 AND u.active=true
+        WHERE (${INDEPENDENT_REQUEST_SCOPE_SQL})
+          OR (r.source_task_id IS NOT NULL AND r.reporter_id=u.id
+            AND u.location_ids @> jsonb_build_array(r.approval_location_id::text))
+      ), visible AS (
+        SELECT id, source_task_id, created_at, can_manage_independent, ${requestReadProjection}
+        FROM scoped
+        WHERE reporter_id=$1 OR can_manage_independent
+      )
+      SELECT v.payload, v.can_manage_independent, decision.actor_id AS decision_actor_id,
+        decision.metadata->'decisionComment' AS decision_comment, decision.metadata->'decidedAt' AS decision_at
+      FROM visible v
+      LEFT JOIN LATERAL (
+        SELECT a.actor_id, a.metadata FROM audit_events a
+        WHERE v.payload->>'kind'='APPROVAL_REQUEST' AND v.payload->>'status' IN ('APPROVED','REJECTED')
+          AND ${approvalDecisionAuditMatch("v.id", "v.source_task_id")}
+        ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1
+      ) decision ON true
+      ORDER BY v.created_at DESC`, [userId]);
+    return result.rows.map(row => ({
+      request: row.payload,
+      canManageIndependent: row.can_manage_independent,
+      comment: readApprovalDecisionComment(row.decision_actor_id, row.decision_comment, row.decision_at),
+    }));
   }
 
   async list(): Promise<WorkRequestDto[]> {

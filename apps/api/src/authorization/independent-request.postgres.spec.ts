@@ -71,6 +71,71 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
       requestedDecision: request.requestedDecision, expectedBenefit: request.expectedBenefit };
     return { actor, personal, request, location, division, reporter, scope, key, input };
   }
+  type ListPhase = "load" | "access" | "projection" | "batch";
+
+  // Reference algorithm for GET /requests at 66f6f45. Keep the per-row
+  // checks here so fixture comparisons include every projected field and its order.
+  async function baselineList(principal: AuthPrincipal, phase?: (name: ListPhase) => void): Promise<WorkRequestDto[]> {
+    const audit = new AuditService(db);
+    const visible: WorkRequestDto[] = [];
+    phase?.("load");
+    for (const request of await repo.list()) {
+      phase?.("access");
+      if (!await repo.canReadRequest(principal, request)) continue;
+      phase?.("projection");
+      const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...fields } = request;
+      const comment = request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
+        ? await audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined;
+      const allowed = principal.userId === request.reporterId || principal.userId === comment?.actorId;
+      visible.push({
+        ...fields,
+        ...(allowed && comment ? { decisionComment: comment.text, decisionCommentAuthorId: comment.actorId, decisionCommentAt: comment.decidedAt } : {}),
+        canManageIndependent: !request.sourceTaskId && await repo.canAccessIndependentRequest(principal, request, "manage"),
+      });
+    }
+    return visible.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  async function expectEquivalentList(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
+    const actual = await service.list(principal);
+    const baseline = await baselineList(principal);
+    expect(actual.map(request => request.id)).toEqual(baseline.map(request => request.id));
+    expect(actual).toStrictEqual(baseline);
+    return actual;
+  }
+
+  it("list matches baseline for callers with different location/scopes and decision comment visibility", async () => {
+    const f = await fixture();
+    const scope = await f.scope();
+    const decisionMaker = await fixture(["EXECUTIVE_MANAGER"]);
+    const unrelated = await fixture(["DIVISION_MANAGER"]);
+    const time = new Date().toISOString();
+    await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=ANY($1::uuid[])",
+      [[decisionMaker.actor.userId, unrelated.actor.userId], JSON.stringify([f.location])]);
+    await repo.update({ ...f.request, status: "APPROVED", decisionComment: "obsolete payload comment" });
+    const audit = new AuditService(db);
+    await audit.record({
+      actorId: decisionMaker.actor.userId, action: "request.review_decided",
+      resourceType: "work_request", resourceId: f.request.id,
+      metadata: { decisionComment: "canonical comment", decidedAt: time },
+    });
+    const own = (await expectEquivalentList(f.personal)).find(request => request.id === f.request.id);
+    expect(own).toMatchObject({ reporterId: f.reporter, decisionComment: "canonical comment", canManageIndependent: false });
+    const managed = (await expectEquivalentList(f.actor)).find(request => request.id === f.request.id);
+    expect(managed).toMatchObject({ id: f.request.id, canManageIndependent: true });
+    expect(managed?.decisionComment).toBeUndefined();
+    const decided = (await expectEquivalentList(decisionMaker.actor)).find(request => request.id === f.request.id);
+    expect(decided).toMatchObject({ decisionComment: "canonical comment", decisionCommentAuthorId: decisionMaker.actor.userId });
+    expect((await expectEquivalentList(unrelated.actor)).map(row => row.id)).not.toContain(f.request.id);
+
+    await db.query("UPDATE user_management_scopes SET active=false WHERE id=$1", [scope]);
+    expect((await expectEquivalentList(f.actor)).map(row => row.id)).not.toContain(f.request.id);
+    await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.reporter]);
+    expect((await expectEquivalentList(f.personal)).map(row => row.id)).not.toContain(f.request.id);
+    await db.query("UPDATE users SET active=false WHERE id=$1", [decisionMaker.actor.userId]);
+    expect(await expectEquivalentList(decisionMaker.actor)).toEqual([]);
+  });
+
   const kinds = ["PROBLEM_REPORT", "APPROVAL_REQUEST", "SUGGESTION"] as const;
   async function assertHidden(f: Awaited<ReturnType<typeof fixture>>, actor = f.actor) {
     expect((await service.list(actor)).some(row => row.id === f.request.id)).toBe(false);
@@ -183,7 +248,14 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     await service.transitionTask(parent.id, { action: "ACKNOWLEDGE" }, f.personal);
     const approval = await linked.create(parent.id, { title: "Synthetic decision", description: "Local only",
       requestedDecision: "Permission", approvalAuthorityType: "EXECUTIVE", blocksCompletion: true }, randomUUID(), f.personal);
-    await linked.decide(parent.id, approval.id, { decision: "APPROVE", fulfillmentDivisionId: null }, f.actor);
+    await linked.decide(parent.id, approval.id, {
+      decision: "APPROVE", fulfillmentDivisionId: null, decisionComment: "Linked canonical comment",
+    }, f.actor);
+    const linkedRequest = (await expectEquivalentList(f.personal)).find(row => row.id === approval.id);
+    expect(linkedRequest).toMatchObject({
+      sourceTaskId: parent.id, decisionComment: "Linked canonical comment", canManageIndependent: false,
+    });
+    expect((await expectEquivalentList(f.actor)).map(row => row.id)).not.toContain(approval.id);
     const seen = await service.markDecisionRead(approval.id, f.personal);
     expect(seen.status).toBe("APPROVED");
     expect(seen.decisionReadAt).toEqual(expect.any(String));
@@ -193,6 +265,7 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     await db.query("UPDATE work_requests SET payload=payload-'decisionReadAt' WHERE id=$1", [approval.id]);
     await expect(service.markDecisionRead(approval.id, f.personal)).rejects.toMatchObject({ status: 404 });
     expect((await repo.findById(approval.id))?.decisionReadAt).toBeUndefined();
+    expect((await expectEquivalentList(f.personal)).map(row => row.id)).not.toContain(approval.id);
   });
 
   function barrier() {
@@ -489,4 +562,115 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     expect((await db.query("SELECT id FROM outbox_events WHERE payload->>'sourceEventId'=$1", [events[0]!.id])).rows).toHaveLength(1);
     expect((await repo.findById(approval.id))?.status).toBe("APPROVED");
   });
+
+  it("keeps GET /requests database round trips constant as authorized rows grow", async () => {
+    const f = await fixture(["EXECUTIVE_MANAGER"], "PROBLEM_REPORT");
+    const exec = db as unknown as { acquireConnection(): Promise<import("pg").PoolClient> };
+    const queries = db.query.bind(db);
+    const acquire = exec.acquireConnection.bind(db);
+    const evidence = [];
+
+    function aggregate(samples: Awaited<ReturnType<typeof measure>>[]) {
+      const center = (values: number[]) => Math.round(values.sort((a, b) => a - b)[1]! * 1000) / 1000;
+      return {
+        calls: samples[0]!.calls,
+        poolMs: center(samples.map(sample => sample.poolMs)),
+        queryIOms: center(samples.map(sample => sample.queryIOms)),
+        accessMs: center(samples.map(sample => sample.accessMs)),
+        projectionMs: center(samples.map(sample => sample.projectionMs)),
+        dtoAndSortMs: center(samples.map(sample => sample.dtoAndSortMs)),
+        serviceMs: center(samples.map(sample => sample.serviceMs)),
+        serializationMs: center(samples.map(sample => sample.serializationMs)),
+        bytes: samples[0]!.bytes,
+      };
+    }
+
+    async function measure(optimized: boolean) {
+      let phase: ListPhase = optimized ? "batch" : "load";
+      let sql: { text: string; args: readonly unknown[] } | undefined;
+      let calls = 0, poolMs = 0, queryMs = 0;
+      const phaseMs: Record<ListPhase, number> = { load: 0, access: 0, projection: 0, batch: 0 };
+      const acquisition = vi.spyOn(exec, "acquireConnection").mockImplementation(async () => {
+        const start = performance.now();
+        try { return await acquire(); }
+        finally { poolMs += performance.now() - start; }
+      });
+      const query = vi.spyOn(db, "query").mockImplementation(async (text, args = []) => {
+        const start = performance.now();
+        const checkedOutBefore = poolMs;
+        calls++;
+        if (optimized) sql = { text, args };
+        try { return await queries(text, args); }
+        finally {
+          const duration = performance.now() - start;
+          queryMs += duration;
+          phaseMs[phase] += duration - (poolMs - checkedOutBefore);
+        }
+      });
+      try {
+        const start = performance.now();
+        const result = await (optimized ? service.list(f.actor) : baselineList(f.actor, current => { phase = current; }));
+        const end = performance.now();
+        const serialized = JSON.stringify(result);
+        return {
+          result, sql, calls, poolMs, queryIOms: queryMs - poolMs,
+          accessMs: phaseMs.access, projectionMs: phaseMs.projection, dtoAndSortMs: end - start - queryMs,
+          serviceMs: end - start, serializationMs: performance.now() - end, bytes: Buffer.byteLength(serialized),
+        };
+      } finally {
+        query.mockRestore();
+        acquisition.mockRestore();
+      }
+    }
+
+    async function executionMs(text: string, args: readonly unknown[]) {
+      const result = await db.query<{ "QUERY PLAN": [{ "Execution Time": number }] }>(
+        "EXPLAIN (ANALYZE, FORMAT JSON) " + text, args,
+      );
+      return result.rows[0]!["QUERY PLAN"][0]["Execution Time"];
+    }
+
+    for (const [first, last] of [[1, 31], [32, 127], [128, 511]] as const) {
+      await db.query(`
+        WITH inserted AS (
+          INSERT INTO work_requests(id, reporter_id, idempotency_key, payload, created_at, updated_at)
+          SELECT id, $1, gen_random_uuid(), jsonb_build_object(
+            'id', id, 'code', 'PERF-'||n, 'kind','APPROVAL_REQUEST', 'status','APPROVED',
+            'title','Synthetic benchmark', 'description','Local test only',
+            'locationId',$2::text,'reporterId',$1::uuid,
+            'createdAt', to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'updatedAt', to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), at, at
+          FROM (
+            SELECT n, gen_random_uuid() AS id, TIMESTAMPTZ '2026-01-01 00:00:00Z' + n * INTERVAL '1 second' AS at
+            FROM generate_series($3::int,$4::int) AS n
+          ) source
+          RETURNING id, created_at
+        )
+        INSERT INTO audit_events(id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+        SELECT gen_random_uuid(), $5::uuid, 'request.review_decided', id, 'work_request', created_at,
+          jsonb_build_object('decisionComment','Synthetic decision', 'decidedAt','2026-01-01T00:00:00Z')
+        FROM inserted`, [f.reporter, f.location, first, last, f.actor.userId]);
+      const baseline = [], candidate = [];
+      for (let iteration = 0; iteration < 3; iteration++) {
+        baseline.push(await measure(false));
+        candidate.push(await measure(true));
+      }
+      expect(candidate[0]!.result).toHaveLength(last + 1);
+      expect(candidate.map(sample => sample.calls)).toEqual([1, 1, 1]);
+      expect(baseline[0]!.calls).toBeGreaterThan(last * 2);
+      for (let iteration = 0; iteration < 3; iteration++) {
+        expect(candidate[iteration]!.result).toStrictEqual(baseline[iteration]!.result);
+        expect(candidate[iteration]!.bytes).toBe(baseline[iteration]!.bytes);
+      }
+      const sql = candidate[0]!.sql!;
+      const endOfScope = sql.text.indexOf("), visible AS (");
+      const scoped = sql.text.slice(0, endOfScope) + ") SELECT id, can_manage_independent FROM scoped WHERE reporter_id=$1 OR can_manage_independent";
+      evidence.push({
+        visible: last + 1, baseline: aggregate(baseline), candidate: aggregate(candidate),
+        postgresBatchExecutionMs: await executionMs(sql.text, sql.args),
+        postgresScopeOnlyMs: await executionMs(scoped, sql.args),
+      });
+    }
+    console.info("PERF-01A", JSON.stringify(evidence));
+  }, 30_000);
 });

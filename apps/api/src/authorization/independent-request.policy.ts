@@ -17,20 +17,23 @@ export async function requestLocationAccess(db: DatabaseTransaction, userId: str
   return result.rows[0]?.allowed === true;
 }
 
+export const INDEPENDENT_REQUEST_SCOPE_SQL = `r.source_task_id IS NULL
+  AND r.payload->>'kind' IN ('PROBLEM_REPORT','APPROVAL_REQUEST','SUGGESTION')
+  AND u.location_ids @> jsonb_build_array(r.payload->>'locationId')`;
+
+export const INDEPENDENT_REQUEST_MANAGER_SQL = `(u.roles @> '["EXECUTIVE_MANAGER"]'::jsonb OR
+  (u.roles @> '["LOCATION_MANAGER"]'::jsonb AND EXISTS (
+    SELECT 1 FROM user_management_scopes s JOIN locations l ON l.id=s.location_id
+    WHERE s.user_id=u.id AND s.location_id::text=r.payload->>'locationId'
+      AND s.division_id IS NULL AND s.active=true AND l.active=true)))`;
+
 export async function independentRequestAccess(db: DatabaseTransaction, userId: string, requestId: string,
   purpose: "read" | "manage" | "personal" = "read"): Promise<boolean> {
-  const manager = `(u.roles @> '["EXECUTIVE_MANAGER"]'::jsonb OR
-    (u.roles @> '["LOCATION_MANAGER"]'::jsonb AND EXISTS (
-      SELECT 1 FROM user_management_scopes s JOIN locations l ON l.id=s.location_id
-      WHERE s.user_id=u.id AND s.location_id::text=r.payload->>'locationId'
-        AND s.division_id IS NULL AND s.active=true AND l.active=true)))`;
-  const grant = purpose === "manage" ? manager : purpose === "personal" ? "r.reporter_id=u.id"
-    : `(r.reporter_id=u.id OR ${manager})`;
+  const grant = purpose === "manage" ? INDEPENDENT_REQUEST_MANAGER_SQL : purpose === "personal" ? "r.reporter_id=u.id"
+    : `(r.reporter_id=u.id OR ${INDEPENDENT_REQUEST_MANAGER_SQL})`;
   const result = await db.query<{ allowed: boolean }>(`SELECT EXISTS (
     SELECT 1 FROM work_requests r JOIN users u ON u.id=$1
-    WHERE r.id=$2 AND r.source_task_id IS NULL AND u.active=true
-      AND r.payload->>'kind' IN ('PROBLEM_REPORT','APPROVAL_REQUEST','SUGGESTION')
-      AND u.location_ids @> jsonb_build_array(r.payload->>'locationId') AND ${grant}
+    WHERE r.id=$2 AND u.active=true AND ${INDEPENDENT_REQUEST_SCOPE_SQL} AND ${grant}
     ) AS allowed`, [userId, requestId]);
   return result.rows[0]?.allowed === true;
 }

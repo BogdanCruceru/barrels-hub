@@ -42,6 +42,28 @@ interface OccurredAtRow {
   occurred_at: Date | string;
 }
 
+export interface ApprovalDecisionComment {
+  text: string;
+  actorId: string;
+  decidedAt: string;
+}
+
+/** All callers pass fixed SQL expressions from the current statement. */
+export function approvalDecisionAuditMatch(requestIdSql: string, taskIdSql: string): string {
+  return `((${taskIdSql} IS NULL AND a.resource_type='work_request' AND a.resource_id=${requestIdSql}
+    AND a.action='request.review_decided')
+    OR (${taskIdSql} IS NOT NULL AND a.resource_type='task' AND a.resource_id=${taskIdSql}
+      AND a.action IN ('task.approval_approved','task.approval_rejected')
+      AND a.metadata->>'approvalRequestId'=${requestIdSql}::text))`;
+}
+
+export function readApprovalDecisionComment(
+  actorId: string | null | undefined, text: unknown, decidedAt: unknown,
+): ApprovalDecisionComment | undefined {
+  return typeof actorId === "string" && typeof text === "string" && typeof decidedAt === "string"
+    ? { text, actorId, decidedAt } : undefined;
+}
+
 @Injectable()
 export class AuditService {
   private readonly events: AuditEvent[] = [];
@@ -52,15 +74,12 @@ export class AuditService {
     if (index >= 0) this.events.splice(index, 1);
   }
 
-  async approvalDecisionComment(requestId: string, taskId?: string, transaction?: DatabaseTransaction): Promise<{ text: string; actorId: string; decidedAt: string } | undefined> {
+  async approvalDecisionComment(requestId: string, taskId?: string, transaction?: DatabaseTransaction): Promise<ApprovalDecisionComment | undefined> {
     let event: AuditEvent | undefined;
     if (this.database?.enabled) {
       const result = await (transaction ?? this.database).query<AuditRow>(
-        `SELECT * FROM audit_events WHERE
-          (($2::uuid IS NULL AND resource_type='work_request' AND resource_id=$1 AND action='request.review_decided')
-           OR ($2::uuid IS NOT NULL AND resource_type='task' AND resource_id=$2
-             AND action IN ('task.approval_approved','task.approval_rejected') AND metadata->>'approvalRequestId'=$1::text))
-          ORDER BY occurred_at DESC, id DESC LIMIT 1`, [requestId, taskId ?? null]);
+        `SELECT a.* FROM audit_events a WHERE ${approvalDecisionAuditMatch("$1::uuid", "$2::uuid")}
+          ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1`, [requestId, taskId ?? null]);
       const row = result.rows[0];
       if (row) event = { id: row.id, actorId: row.actor_id, action: row.action, resourceId: row.resource_id,
         resourceType: row.resource_type, occurredAt: new Date(row.occurred_at).toISOString(), metadata: row.metadata ?? undefined };
@@ -69,10 +88,7 @@ export class AuditService {
         ? item.resourceId === taskId && ["task.approval_approved", "task.approval_rejected"].includes(item.action) && item.metadata?.approvalRequestId === requestId
         : item.resourceId === requestId && item.action === "request.review_decided");
     }
-    const text = event?.metadata?.decisionComment;
-    const decidedAt = event?.metadata?.decidedAt;
-    return event && typeof text === "string" && typeof decidedAt === "string"
-      ? { text, actorId: event.actorId, decidedAt } : undefined;
+    return readApprovalDecisionComment(event?.actorId, event?.metadata?.decisionComment, event?.metadata?.decidedAt);
   }
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
