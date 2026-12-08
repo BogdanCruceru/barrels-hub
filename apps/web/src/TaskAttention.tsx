@@ -29,13 +29,14 @@ const assignmentLabels = {
 } as const;
 
 export function TaskAssignmentNotice({
-  item, token, read, showRead, busy, onOpen,
+  item, token, read, showRead, busy, opening = false, onOpen,
 }: {
   item: TaskAssignmentNotificationDto;
   token: string;
   read: boolean;
   showRead: boolean;
   busy: boolean;
+  opening?: boolean;
   onOpen(): void;
 }): React.JSX.Element {
   return (
@@ -47,7 +48,8 @@ export function TaskAssignmentNotice({
       <TaskSummary task={item.task} />
       <p>{read ? "Citită" : "Necitită"}</p>
       {showRead ? <InformationReadButton token={token} item={{ kind: "assignment", id: item.id }} /> : null}
-      <Button disabled={busy} onClick={onOpen}>Deschide taskul</Button>
+      <Button aria-busy={opening} disabled={busy} onClick={onOpen}>Deschide taskul</Button>
+      {opening ? <span className="muted" role="status">Se deschide notificarea…</span> : null}
     </article>
   );
 }

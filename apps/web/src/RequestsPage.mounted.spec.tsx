@@ -8,7 +8,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement, type ChangeEvent } from "react";
-import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Outlet, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
@@ -1078,46 +1078,121 @@ describe("RequestsPage mounted attachment integration", () => {
     ).toContain("Deschide taskul");
   });
 
-  it("marks an unread blockage notification and keeps task navigation working", async () => {
+  function managerOpenButton(mounted: MountedReact): HTMLButtonElement {
+    const button = [...mounted.container.querySelectorAll(".notification-card button")]
+      .find(candidate => candidate.textContent === "Deschide taskul");
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Missing operational Task navigation button.");
+    return button;
+  }
+
+  it("makes a failed or uncertain read explicit, leaves the route open, and retries through the same receipt", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
-    const mounted = await mountReact(
-      createElement(
-        MemoryRouter,
-        { initialEntries: ["/inbox"] },
-        createElement(
-          AuthProvider,
-          null,
-          createElement(
-            Routes,
-            null,
-            createElement(Route, {
-              element: createElement(RequestsPage, { inbox: true }),
-              path: "/inbox",
-            }),
-            createElement(Route, {
-              element: createElement("p", null, "Synthetic task route"),
-              path: "/tasks",
-            }),
-          ),
-        ),
-      ),
-    );
+    apiMocks.markManagerNotificationRead
+      .mockRejectedValueOnce(new ApiError("Accesul a fost refuzat.", 403))
+      .mockRejectedValueOnce(new TypeError("Network connection lost"))
+      .mockResolvedValueOnce({ ...operationalNotification, read: true });
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(Routes, null,
+        createElement(Route, { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) }),
+        createElement(Route, { path: "/tasks", element: createElement(CurrentAddress) }),
+      )),
+    ));
     mountedRoots.push(mounted);
     await flushReact();
 
-    const openButton = Array.from(mounted.container.querySelectorAll(".notification-card button")).find(b=>b.textContent==="Deschide taskul");
-    if (!(openButton instanceof HTMLButtonElement)) {
-      throw new Error("Operational task navigation button is missing.");
-    }
-    await dispatchClick(openButton);
+    await dispatchClick(managerOpenButton(mounted));
     await flushReact();
+    expect(mounted.container.querySelector("[role=alert]")?.textContent).toBe("Accesul a fost refuzat.");
+    expect(managerOpenButton(mounted).disabled).toBe(false);
+    await dispatchClick(managerOpenButton(mounted));
+    await flushReact();
+    expect(mounted.container.querySelector("[role=alert]")?.textContent).toContain("Citirea nu a putut fi confirmată.");
+    expect(mounted.container.querySelector(".notification-card.unread")).not.toBeNull();
+    expect(mounted.container.querySelector("[data-address]")).toBeNull();
 
-    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith(
-      "test-token",
-      operationalNotification.id,
-    );
-    expect(mounted.container.textContent).toContain("Synthetic task route");
+    await dispatchClick(managerOpenButton(mounted));
+    await flushReact();
+    const receipt = `inbox-read:${principal.userId}:manager:${operationalNotification.id}`;
+    expect(apiMocks.markManagerNotificationRead.mock.calls).toEqual([
+      ["test-token", operationalNotification.id, receipt],
+      ["test-token", operationalNotification.id, receipt],
+      ["test-token", operationalNotification.id, receipt],
+    ]);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).toBe(`?taskId=${operationalNotification.taskId}`);
+  });
+
+  it("does not override Back when an Inbox read settles after leaving the page", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+    let confirmRead!: (notification: ManagerNotificationDto) => void;
+    apiMocks.markManagerNotificationRead.mockImplementationOnce(() =>
+      new Promise<ManagerNotificationDto>(resolve => { confirmRead = resolve; }));
+    const router = createMemoryRouter([{
+      element: createElement(AuthProvider, null, createElement(Outlet)),
+      children: [
+        { path: "/", element: createElement("p", null, "Before Inbox") },
+        { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) },
+        { path: "/tasks", element: createElement(CurrentAddress) },
+      ],
+    }], { initialEntries: ["/", "/inbox"], initialIndex: 1 });
+    const mounted = await mountReact(createElement(RouterProvider, { router }));
+    mountedRoots.push(mounted);
+    await flushReact();
+    await dispatchClick(managerOpenButton(mounted));
+    await runInAct(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/");
+    await runInAct(() => confirmRead({ ...operationalNotification, read: true }));
+    await flushReact();
+    expect(router.state.location.pathname).toBe("/");
+    expect(mounted.container.textContent).toContain("Before Inbox");
+  });
+
+  it("marks an unread blockage notification and keeps task navigation working", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+    let confirmRead!: (notification: ManagerNotificationDto) => void;
+    apiMocks.markManagerNotificationRead.mockImplementationOnce(() =>
+      new Promise<ManagerNotificationDto>(resolve => { confirmRead = resolve; }));
+    const invalidate = vi.fn();
+    window.addEventListener("barrels:notifications-changed", invalidate);
+    try {
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/inbox"] },
+          createElement(AuthProvider, null, createElement(Routes, null,
+            createElement(Route, { element: createElement(RequestsPage, { inbox: true }), path: "/inbox" }),
+            createElement(Route, { element: createElement("p", null, "Synthetic task route"), path: "/tasks" }),
+          )),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+
+      const button = managerOpenButton(mounted);
+      await dispatchClick(button);
+      await flushReact();
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      expect(mounted.container.querySelector(".notification-card [role=status]")?.textContent)
+        .toBe("Se deschide notificarea…");
+      expect(mounted.container.querySelector(".notification-card.unread")).not.toBeNull();
+      expect(mounted.container.textContent).not.toContain("Synthetic task route");
+      expect(invalidate).not.toHaveBeenCalled();
+      await dispatchClick(button);
+      expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledTimes(1);
+      expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith(
+        "test-token", operationalNotification.id, `inbox-read:${principal.userId}:manager:${operationalNotification.id}`,
+      );
+
+      await runInAct(() => confirmRead({ ...operationalNotification, read: true }));
+      await flushReact();
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(mounted.container.textContent).toContain("Synthetic task route");
+    } finally {
+      window.removeEventListener("barrels:notifications-changed", invalidate);
+    }
   });
 
   it("opens the exact Task conversation from an unread resolution review in Inbox", async () => {
@@ -1143,7 +1218,9 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(open).toBeDefined();
     expect(panel.querySelector("textarea")).toBeNull();
     await dispatchClick(open!); await flushReact();
-    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith("test-token", resolved.id);
+    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith(
+      "test-token", resolved.id, `inbox-read:${principal.userId}:manager:${resolved.id}`,
+    );
     expect(mounted.container.querySelector("[data-address]")?.textContent).toBe(`?taskId=${resolved.taskId}&conversation=1`);
   });
 
@@ -1282,7 +1359,9 @@ describe("RequestsPage mounted attachment integration", () => {
       await dispatchClick(openButton);
       await flushReact();
 
-      expect(apiMocks.markRequestDecisionRead).toHaveBeenCalledWith("test-token", requestId);
+      expect(apiMocks.markRequestDecisionRead).toHaveBeenCalledWith(
+        "test-token", requestId, expect.stringMatching(new RegExp(`^inbox-read:[^:]+:decision:${requestId}$`)),
+      );
       expect(mounted.container.textContent).toContain("Synthetic request route");
     },
   );
