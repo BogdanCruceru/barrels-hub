@@ -225,7 +225,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     for (const other of paths.filter(other => other !== path)) expect(count(other)).toBe(1);
   });
 
-  it("treats navigation as a coalesced refresh, not as a new auth context", async () => {
+  it("keeps the existing counters across ordinary navigation without another read", async () => {
     await start();
     const link = mounted?.container.querySelector('a[href="/tasks"]');
     if (!link) throw new Error("Missing Task navigation");
@@ -234,7 +234,53 @@ describe("AppShell counter forward progress through real HTTP", () => {
     respond(paths[0], 0, 4);
     await flushReact();
     expect(badge(paths[0])).toBe("4");
-    expect(count(paths[0])).toBe(2);
+    expect(paths.map(count)).toEqual([1, 1, 1]);
+  });
+
+  it("requests only the detailed attention view on entering Inbox and drops the previous badge response", async () => {
+    await start();
+    respond(paths[0], 0, 4);
+    respond(paths[1], 0, 3);
+    await flushReact();
+    const inboxLink = mounted?.container.querySelector('a[href="/inbox"]');
+    if (!inboxLink) throw new Error("Missing Inbox navigation");
+    await dispatchClick(inboxLink);
+    expect(paths.map(count)).toEqual([1, 1, 1]);
+    expect(request(paths[2], 0).search.get("view")).toBe("badge");
+    respond(paths[2], 0, 9);
+    await flushReact();
+    expect(badge(paths[2])).toBeNull();
+    expect(paths.map(count)).toEqual([1, 1, 2]);
+    expect(request(paths[2], 1).search.has("view")).toBe(false);
+    respond(paths[2], 1, 2);
+    await flushReact();
+    expect(badge(paths[2])).toBe("2");
+    expect(badge(paths[0])).toBe("4");
+    const tasksLink = mounted?.container.querySelector('a[href="/tasks"]');
+    if (!tasksLink) throw new Error("Missing Task navigation");
+    await dispatchClick(tasksLink);
+    expect(paths.map(count)).toEqual([1, 1, 3]);
+    expect(request(paths[2], 2).search.get("view")).toBe("badge");
+  });
+
+  it("keeps the counter polling deadline across repeated Inbox navigation", async () => {
+    await start();
+    for (const path of paths) respond(path, 0, 1);
+    await flushReact();
+    const go = async (target: string) => {
+      const link = mounted?.container.querySelector(`a[href="${target}"]`);
+      if (!link) throw new Error(`Missing navigation to ${target}`);
+      await dispatchClick(link);
+    };
+    await advanceTimers(10_000);
+    await go("/inbox");
+    await advanceTimers(10_000);
+    await go("/tasks");
+    await advanceTimers(9_000);
+    await go("/inbox");
+    expect(paths.slice(0, 2).map(count)).toEqual([1, 1]);
+    await advanceTimers(1_000);
+    expect(paths.slice(0, 2).map(count)).toEqual([2, 2]);
   });
 
   it.each(["user", "session", "locations", "roles"])("invalidates previous %s context without accepting its late results", async change => {

@@ -88,6 +88,7 @@ const renewableApiUrl = "/api/v1";
 export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incompatible" | "unavailable";
 let releaseCompatibility: ReleaseCompatibility = "checking";
 let releaseCheck = 0;
+let releaseCheckInFlight: Promise<boolean> | undefined;
 let timelineProtocol: boolean | undefined;
 let photoProtocol = false;
 let communicationProtocol=false;
@@ -106,8 +107,18 @@ export function recoveryInstance(): string {
   if (url.username || url.password || url.search || url.hash) throw new Error("Unsafe API context");
   return url.href.replace(/\/$/, "");
 }
-export async function checkReleaseCompatibility(): Promise<boolean> {
+export function checkReleaseCompatibility({ fresh = false }: { fresh?: boolean } = {}): Promise<boolean> {
+  if (!fresh && releaseCheckInFlight) return releaseCheckInFlight;
   const version = ++releaseCheck;
+  const pending = Promise.resolve().then(() => runReleaseCheck(version)).finally(() => {
+    if (releaseCheckInFlight === pending) releaseCheckInFlight = undefined;
+  });
+  releaseCheckInFlight = pending;
+  return pending;
+}
+
+async function runReleaseCheck(version: number): Promise<boolean> {
+  if (version !== releaseCheck) return false;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
     if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; communicationProtocol=false;communicationWrites=false; }

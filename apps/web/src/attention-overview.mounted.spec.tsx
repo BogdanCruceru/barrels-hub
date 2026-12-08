@@ -2,7 +2,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { RequestsPage } from "./RequestsPage";
-import { InformationReadControls } from "./attention-overview";
+import { InformationReadControls, useTaskAccessData } from "./attention-overview";
 import {
   defaultTaskFilters,
   filterAndSortTasks,
@@ -108,6 +108,72 @@ const button = (name: string) => {
   if (!b) throw Error(`Missing ${name}`);
   return b;
 };
+describe("scoped in-flight task access", () => {
+  function probe() {
+    const replies: Array<(value: string) => void> = [];
+    const load = vi.fn((_token: string) => new Promise<string>(resolve => replies.push(resolve)));
+    let access!: ReturnType<typeof useTaskAccessData<string>>;
+    function View({ scope }: { scope: string }) {
+      access = useTaskAccessData("same-session", load, scope);
+      return <output>{access.data}</output>;
+    }
+    return { load, replies, View, read: () => access.read() };
+  }
+
+  it("reuses the current pending read and starts a fresh read after it settles", async () => {
+    const { load, replies, View, read } = probe();
+    mounted = await mountReact(<View scope="location-a" />);
+    await flushReact();
+    const first = read();
+    const second = read();
+    await flushReact();
+    expect(load).toHaveBeenCalledTimes(1);
+    replies[0]!("shared");
+    await expect(Promise.all([first, second])).resolves.toEqual(["shared", "shared"]);
+    await flushReact();
+    const fresh = read();
+    await flushReact();
+    expect(load).toHaveBeenCalledTimes(2);
+    replies[1]!("fresh");
+    await expect(fresh).resolves.toBe("fresh");
+    await flushReact();
+  });
+
+  it("drops the previous permission scope even when the session token is unchanged", async () => {
+    const { load, replies, View, read } = probe();
+    mounted = await mountReact(<View scope="location-a" />);
+    await flushReact();
+    const stale = expect(read()).rejects.toThrow("Accesul se reverifică");
+    await mounted.rerender(<View scope="location-b" />);
+    await flushReact();
+    expect(load).toHaveBeenCalledTimes(2);
+    const fresh = read();
+    replies[1]!("current");
+    await expect(fresh).resolves.toBe("current");
+    replies[0]!("late");
+    await stale;
+    await flushReact();
+    expect(mounted.container.textContent).toBe("current");
+  });
+
+  it("keeps only one follow-up when a revocation hint reaches an in-flight read", async () => {
+    const { load, replies, View, read } = probe();
+    mounted = await mountReact(<View scope="location-a" />);
+    await flushReact();
+    const stale = expect(read()).rejects.toThrow("Accesul se reverifică");
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    expect(load).toHaveBeenCalledTimes(1);
+    replies[0]!("revoked");
+    await stale;
+    await flushReact();
+    expect(mounted.container.textContent).toBe("");
+    expect(load).toHaveBeenCalledTimes(2);
+    replies[1]!("");
+    await flushReact();
+  });
+});
+
 describe("integrated action classification and information read UX", () => {
   it.each([0, 1, 3])("uses the backend counts and concise Romanian copy for %i items", async count => {
     overview = {...overview,actionCount:count,unreadInformationCount:count};
