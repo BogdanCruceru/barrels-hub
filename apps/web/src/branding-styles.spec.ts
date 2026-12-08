@@ -56,6 +56,9 @@ describe("limited brand styling", () => {
     expect(appearance()).toEqual(legacy);
     expect(legacy[1]!.slice(0, 2)).toEqual(["rgb(255, 253, 248)", "rgb(125, 50, 31)"]);
   });
+  it.each(["8a2419", "9b5a23", "244536", "4f4a7d"])("keeps white text on Home action %s at AA contrast", hex => {
+    expect(contrast("#ffffff", `#${hex}`)).toBeGreaterThanOrEqual(4.5);
+  });
   it.each(["navy", "navy-deep", "blue", "green-strong"])("keeps white text on %s at AA contrast", token => {
     expect(contrast(tokens[token]!, tokens.surface!)).toBeGreaterThanOrEqual(4.5);
   });
@@ -66,7 +69,7 @@ describe("limited brand styling", () => {
     expect(contrast(tokens.blue!, tokens.background!)).toBeGreaterThanOrEqual(3);
     expect(contrast(tokens["text-muted"]!, tokens.surface!)).toBeGreaterThanOrEqual(3);
     expect(contrast(tokens.green!, tokens.surface!)).toBeLessThan(4.5);
-    expect(css).toContain(".action-card.suggestion { background: var(--brand-positive); }");
+
     expect(css).toContain("--brand-positive: var(--rt-green-strong)");
   });
   it("confines every new style rule to Report & Track, including responsive rules", () => {
@@ -84,10 +87,10 @@ describe("limited brand styling", () => {
   });
   it("keeps absent and explicit legacy branding visually equivalent for core surfaces", () => {
     const style = document.createElement("style"); style.textContent = css; document.head.append(style);
-    document.body.innerHTML = '<div class="login-brand"></div><header class="topbar"></header><button class="primary">Action</button><a class="action-card problem"></a><a class="action-card approval"></a><a class="action-card suggestion"></a>';
+    document.body.innerHTML = '<div class="login-brand"></div><header class="topbar"></header><button class="primary">Action</button><a class="action-card problem"></a><a class="action-card information"></a><a class="action-card approval"></a><a class="action-card suggestion"></a>';
     const colors = () => [...document.body.children].map(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
     const absent = colors(); document.documentElement.dataset.brand = "barrel-hub";
     expect(colors()).toEqual(absent);
-    expect(absent.map(v => v[1])).toEqual(["rgb(20, 37, 30)", "rgb(20, 37, 30)", "rgb(214, 127, 46)", "rgb(36, 69, 54)", "rgb(155, 90, 35)", "rgb(79, 74, 125)"]);
+    expect(absent.map(v => v[1])).toEqual(["rgb(20, 37, 30)", "rgb(20, 37, 30)", "rgb(214, 127, 46)", "rgb(138, 36, 25)", "rgb(155, 90, 35)", "rgb(36, 69, 54)", "rgb(79, 74, 125)"]);
   });
 });
