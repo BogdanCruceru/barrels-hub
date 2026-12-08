@@ -1,3 +1,9 @@
+# Backup and recovery tools · 8 December 2026
+
+Use the reviewed GitHub checkout for Windows DPAPI CurrentUser custody. Select the authorized instance and credential generation, set it up in the masked form and verify that the actual executor can read the selected slot. Keep the matching historical passphrase in independent custody. On a replacement computer, use the authorized masked fallback, then configure a new local copy if required. The credential gives no authority for a backup or restore. [Engineering rules](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Custody procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody) · [Exact scripts](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/archive-custody)
+
+## Earlier operating rules
+
 # Common engineering rules · UX v25 · 8 December 2026
 
 Apply the environment-specific policy below before selecting extra checks. Confirm the exact target and risk and reuse valid evidence. Windows backup credentials are held by the authorized Windows user in separate DPAPI CurrentUser slots, with independent custody and a masked fallback. Check the selected local slot from the executor before downtime. The setup does not grant authorization for backup or restore. [Canonical AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Backup custody](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody)

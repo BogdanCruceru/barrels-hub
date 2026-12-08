@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Backup and recovery tool publication · 8 December 2026
+
+GitHub retains the verified archive custody scripts and the historical PDF reader and isolated Vault ACL helper at `7f351400acb024c0ebb6ae334b3d070012827fc7`. Focused checks from exported Git contents covered DPAPI across independent processes, the synthetic container guards, adapter receipt gates and S3 and Vault contracts. Earlier real checkpoint and masked fallback evidence remains tied to UX v25. The current schema and deployment evidence remains in the UX v25 record below. [Tooling and evidence](BACKUP-RESTORE.md#verified-use-and-source-custody) · [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7)
+
 ## UX v25 across all three instances
 
 The Product Owner accepted **56/56** physical checks, split 28/28 on Android and 28/28 on iPhone. Development/Test passed 32/32 including PERF-01, Commercial passed 12/12 with accepted fixture limits, and Client Production passed 12/12 read-only under rule 14. Local Home & Attachments acceptance passed 9/9 separately. UX v24 80/80 and Release B v23 118/118 remain separate historical results.

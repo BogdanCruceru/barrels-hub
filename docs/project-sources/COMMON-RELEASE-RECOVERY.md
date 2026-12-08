@@ -1,3 +1,9 @@
+# Published recovery components · 8 December 2026
+
+Use the exact reviewed GitHub tools for DPAPI and historical v23 recovery. Check access from the authorized Windows executor before downtime. The Development/Test v24 adapter consumes the authorized checkpoint's protected receipts. Preserve the proven bounds for optional historical PDF metadata and use Vault ACL reconciliation only on the prepared isolated database. Keep independent download, SHA-256 and readback verification as required by the release. Post-COMMIT recovery keeps v24 and its compatible image pair. [Archive custody](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/archive-custody) · [Reader and ACL helper](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/recovery-v23) · [Release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Earlier release and recovery records
+
 # Common release and recovery · UX v25 · 8 December 2026
 
 After COMMIT v24, keep v24 and all data. Reconcile uncertain state before retry. Use the exact v24 API image with `main-conversation-photo-rollback.js` and the target's compatible Web. It preserves authorized published media reads and suspends Task conversation attachment writes, processing and cleanup. Commercial keeps `verify-legacy-v24` and `verify-full` TLS. The old v23 API is ineligible. A live restore requires separate exact-target authorization. [Exact image pairs](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
