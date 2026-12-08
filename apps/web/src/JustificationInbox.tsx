@@ -11,13 +11,14 @@ const messages: Record<TaskJustificationNotificationDto["type"], string> = {
 };
 
 export function JustificationNotice({
-  item, token, actionable, showRead, busy, onOpen,
+  item, token, actionable, showRead, busy, opening = false, onOpen,
 }: {
   item: TaskJustificationNotificationDto;
   token: string;
   actionable: boolean;
   showRead: boolean;
   busy: boolean;
+  opening?: boolean;
   onOpen(): void;
 }): React.JSX.Element {
   return (
@@ -29,7 +30,8 @@ export function JustificationNotice({
       {item.reason ? <p style={{ whiteSpace: "pre-wrap" }}>{item.reason}</p> : null}
       {item.type === "JUSTIFICATION_REQUESTED" && item.state === "COMPLETED" ? <p>Justificare transmisă</p> : null}
       {showRead ? <InformationReadButton token={token} item={{ kind: "justification", id: item.id }} /> : null}
-      <Button disabled={busy} onClick={onOpen}>Deschide taskul</Button>
+      <Button aria-busy={opening} disabled={busy} onClick={onOpen}>Deschide taskul</Button>
+      {opening ? <span className="muted" role="status">Se deschide notificarea…</span> : null}
     </article>
   );
 }
