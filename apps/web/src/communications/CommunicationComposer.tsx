@@ -4,6 +4,7 @@ import { recipientCount } from "./presentation";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CommunicationWrite } from "@barrels/contracts";
 import { ApiError, communicationApi, recoveryInstance } from "../api";
+import { isPdfSelection, sameSelectedFile } from "../attachments/attachment-upload-state";
 import { pwaOperations } from "../pwa-update-safety";
 import { RecipientSelector, type RecipientSelection } from "./RecipientSelector";
 
@@ -12,10 +13,12 @@ function DraftFile({
   item,
   status,
   remove,
+  retry,
 }: {
   item: FileDraft;
   status: string;
   remove: () => void;
+  retry?: () => void;
 }) {
   const [preview, setPreview] = useState("");
   useEffect(() => {
@@ -45,6 +48,7 @@ function DraftFile({
       >
         Elimină
       </button>
+      {retry && <button type="button" className="secondary compact" onClick={retry}>Reîncearcă</button>}
     </li>
   );
 }
@@ -105,193 +109,260 @@ export function CommunicationComposer({
       onAttachmentMenuChange?.(false);
     };
   }, [menu, kind, onAttachmentMenuChange]);
-  const operation = useRef(crypto.randomUUID()),
-    pending = useRef<CommunicationWrite | undefined>(undefined),
-    sending = useRef(false);
-  const [activeFile, setActiveFile] = useState<string>(),
-    [failedFile, setFailedFile] = useState<string>();
-  const [rejectedFile, setRejectedFile] = useState<{ id: string; reason: string }>();
+  const operation = useRef(crypto.randomUUID());
+  const pending = useRef<{ write: CommunicationWrite; attachmentsOnly: boolean } | undefined>(undefined);
+  const sending = useRef(false);
+  const [activeFile, setActiveFile] = useState<string>();
+  const [cancellableFile, setCancellableFile] = useState<string>();
+  const [fileErrors, setFileErrors] = useState<Record<string, { message: string; retryable: boolean }>>({});
+  const activePut = useRef<AbortController | undefined>(undefined);
   const attempted = useRef(new Set<string>());
-  const ready = useRef(new Set<string>()),
-    draftExists = useRef(false);
-  const receipt =
-    "barrels:communication:" +
-    recoveryInstance() +
-    ":" +
-    userId +
-    ":" +
-    id +
-    ":" +
-    operation.current;
+  const ready = useRef(new Set<string>());
+  const draftExists = useRef(false);
+  const scope = "barrels:communication:" + recoveryInstance() + ":" + userId + ":" + id;
+  const receipt = scope + ":" + operation.current;
+  const mediaReceipt = (fileId: string) => scope + ":media:" + fileId;
+
   function choose(list: FileList | null, type: FileDraft["kind"]) {
-    if (!list?.length) return;
-    const next = Array.from(list);
-    if (next.length + files.length > 10 || next.some((f) => !f.size || f.size > 10485760)) {
-      setError("Maximum 10 fișiere și 10 MiB per fișier.");
+    if (!list?.length || sending.current || pending.current || uncertain) return;
+    const picked: File[] = [];
+    for (const file of Array.from(list)) {
+      if (!files.some(item => sameSelectedFile(item.file, file)) && !picked.some(item => sameSelectedFile(item, file))) {
+        picked.push(file);
+      }
+    }
+    const selected = picked.filter(file => file.size > 0 && file.size <= 10_485_760 &&
+      (type !== "PDF" || isPdfSelection(file))).slice(0, 10 - files.length);
+    const selectionError = selected.length !== picked.length
+      ? "Selectează fotografii sau PDF-uri valide. Limita este de 10 fișiere și 10 MiB per fișier."
+      : "";
+    if (!selected.length) {
+      setError(selectionError);
       return;
     }
-    setError("");
-    setFiles([...files, ...next.map((file) => ({ file, id: crypto.randomUUID(), kind: type }))]);
+    const batch = selected.map(file => ({ file, id: crypto.randomUUID(), kind: type }));
+    setFiles(previous => [...previous, ...batch]);
     showMenu(false);
+    void submit(kind === "REPLY" ? "attachments" : "prepare", batch, selectionError);
   }
-  async function removeFile(fileId: string) {
-    if (sending.current || uncertain) return;
-    if (attempted.current.has(fileId)) {
-      const key = receipt + ":" + fileId;
-      sending.current = true;
-      setBusy(true);
-      try {
-        await communicationApi(
-          token,
-          "/" + id + "/media/" + fileId + "/cancel",
-          {},
-          key + ":cancel",
-        );
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 404)) {
-          setError("Eliminarea nu a fost confirmată. Reîncearcă după reconectare.");
-          return;
-        }
-      } finally {
-        sending.current = false;
-        setBusy(false);
-      }
-      for (const phase of ["reserve", "put", "finish", "cancel"])
-        pwaOperations.confirm(key + ":" + phase);
-      attempted.current.delete(fileId);
-      ready.current.delete(fileId);
+
+  function removeLocalFile(fileId: string) {
+    attempted.current.delete(fileId);
+    ready.current.delete(fileId);
+    setFiles(current => current.filter(item => item.id !== fileId));
+    setFileErrors(current => {
+      const next = { ...current };
+      delete next[fileId];
+      return next;
+    });
+  }
+
+  async function cancelReservation(fileId: string) {
+    const key = mediaReceipt(fileId);
+    try {
+      await communicationApi(token, "/" + id + "/media/" + fileId + "/cancel", {}, key + ":cancel");
+    } catch (failure) {
+      if (!(failure instanceof ApiError && failure.status === 404)) throw failure;
     }
-    setFiles((current) => current.filter((item) => item.id !== fileId));
-    if (rejectedFile?.id === fileId) setRejectedFile(undefined);
-    setError("");
+    for (const phase of ["reserve", "put", "finish", "cancel"]) {
+      pwaOperations.confirm(key + ":" + phase);
+    }
+    removeLocalFile(fileId);
   }
-  const messageReady = kind === "ADDED" || !!body.trim() || files.length > 0;
-  const canSend =
-    !rejectedFile && messageReady &&
-    (kind !== "FIRST" || !!subject.trim()) &&
+
+  async function removeFile(fileId: string) {
+    if (sending.current || uncertain || pending.current) return;
+    if (!attempted.current.has(fileId)) {
+      removeLocalFile(fileId);
+      return;
+    }
+    sending.current = true;
+    setBusy(true);
+    try {
+      await cancelReservation(fileId);
+      setError("");
+    } catch {
+      setError("Eliminarea nu a fost confirmată. Reîncearcă după reconectare.");
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function prepareFile(item: FileDraft) {
+    if (ready.current.has(item.id)) return true;
+    const key = mediaReceipt(item.id);
+    const path = "/" + id + "/media/" + item.id;
+    setActiveFile(item.id);
+    attempted.current.add(item.id);
+    setFileErrors(current => {
+      const next = { ...current };
+      delete next[item.id];
+      return next;
+    });
+    try {
+      const upload = await communicationApi<{ ready: boolean; url?: string }>(
+        token,
+        "/" + id + "/media",
+        { id: item.id, kind: item.kind, filename: item.file.name, bytes: item.file.size },
+        key + ":reserve",
+      );
+      if (!upload.ready) {
+        if (!upload.url) throw new Error("Rezervarea nu a furnizat încărcarea.");
+        const transfer = new AbortController();
+        activePut.current = transfer;
+        setCancellableFile(item.id);
+        try {
+          await pwaOperations.run("PUT", async () => {
+            const response = await fetch(upload.url!, {
+              method: "PUT",
+              body: item.file,
+              credentials: "omit",
+              cache: "no-store",
+              referrerPolicy: "no-referrer",
+              signal: transfer.signal,
+            });
+            if (!response.ok) throw new Error("Încărcarea a eșuat.");
+          }, key + ":put");
+        } catch (failure) {
+          if (!transfer.signal.aborted) throw failure;
+          await cancelReservation(item.id);
+          return false;
+        } finally {
+          activePut.current = undefined;
+          setCancellableFile(undefined);
+        }
+        await communicationApi(token, path + "/finish", {}, key + ":finish");
+      }
+      for (const phase of ["reserve", "put", "finish"]) pwaOperations.confirm(key + ":" + phase);
+      ready.current.add(item.id);
+      return true;
+    } catch (failure) {
+      const rejected = failure instanceof ApiError && failure.status === 422;
+      setFileErrors(current => ({ ...current, [item.id]: {
+        message: rejected ? failure.message + " Elimină fișierul sau înlocuiește-l."
+          : "Pregătirea nu a fost confirmată. Verifică rețeaua și reîncearcă.",
+        retryable: !rejected,
+      } }));
+      return false;
+    } finally {
+      setActiveFile(undefined);
+    }
+  }
+
+  const messageReady = kind === "ADDED" || !!body.trim() || (kind === "FIRST" && files.length > 0);
+  const canSend = messageReady &&
+    (kind !== "FIRST" || (!!subject.trim() && files.every(file => ready.current.has(file.id)))) &&
     (kind === "REPLY" || !!recipients?.total);
   const needsConfirm = kind === "ADDED" || !!recipients?.criteria.all;
-  async function send() {
-    if (sending.current || (!canSend && !pending.current)) return;
-    if (needsConfirm && !confirmed && !pending.current) {
+
+  async function submit(mode: "primary" | "prepare" | "attachments" = "primary", selected = files, selectionError = "") {
+    if (sending.current || (!pending.current && mode === "primary" && !canSend)) return;
+    if (mode === "primary" && needsConfirm && !confirmed && !pending.current) {
       setConfirmed(true);
       return;
     }
     sending.current = true;
     setBusy(true);
-    setError("");
+    setError(selectionError);
     const marker = operation.current;
-    let uploading: string | undefined;
-    let validatingPdf = false;
     try {
-      if (uncertain) {
-        const known = await communicationApi<{ committed: boolean }>(
-          token,
-          "/" + id + "/receipts/" + marker,
-        );
+      if (pending.current && uncertain) {
+        const known = await communicationApi<{ committed: boolean }>(token, "/" + id + "/receipts/" + marker);
         if (known.committed) {
           pwaOperations.confirm(receipt);
           finish();
           return;
         }
       }
-      if (kind === "FIRST" && !draftExists.current) {
-        await communicationApi(token, "/" + id + "/draft", {}, receipt + ":draft");
-        draftExists.current = true;
-      }
-      for (const item of files) {
-        if (ready.current.has(item.id)) continue;
-        const key = receipt + ":" + item.id;
-        uploading = item.id;
-        setActiveFile(item.id);
-        setFailedFile(undefined);
-        attempted.current.add(item.id);
-        const upload = await communicationApi<{ ready: boolean; url?: string }>(
-          token,
-          "/" + id + "/media",
-          { id: item.id, kind: item.kind, filename: item.file.name, bytes: item.file.size },
-          key + ":reserve",
-        );
-        if (!upload.ready) {
-          if (!upload.url) throw Error("Rezervarea nu a furnizat încărcarea.");
-          await pwaOperations.run(
-            "PUT",
-            async () => {
-              const response = await fetch(upload.url!, {
-                method: "PUT",
-                body: item.file,
-                credentials: "omit",
-                cache: "no-store",
-                referrerPolicy: "no-referrer",
-              });
-              if (!response.ok) throw Error("Încărcarea a eșuat.");
-            },
-            key + ":put",
-          );
-          validatingPdf = item.kind === "PDF";
-          await communicationApi(
-            token,
-            "/" + id + "/media/" + item.id + "/finish",
-            {},
-            key + ":finish",
-          );
-          validatingPdf = false;
+      if (!pending.current) {
+        if (kind === "FIRST" && selected.length && !draftExists.current) {
+          await communicationApi(token, "/" + id + "/draft", {}, receipt + ":draft");
+          draftExists.current = true;
         }
-        pwaOperations.confirm(key + ":put");
-        pwaOperations.confirm(key + ":finish");
-        ready.current.add(item.id);
-        uploading = undefined;
-        setActiveFile(undefined);
-      }
-      const approval = recipients && {
-        criteria: recipients.criteria,
-        fingerprint: recipients.fingerprint,
-        confirmedAll: recipients.criteria.all && confirmed,
-      };
-      const common = { body: body.trim(), media: files.map((f) => f.id), operationId: marker };
-      pending.current ??=
-        kind === "FIRST"
+        const media: string[] = [];
+        if (mode !== "primary") {
+          for (const item of selected) {
+            if (await prepareFile(item)) media.push(item.id);
+          }
+          if (mode === "prepare" || !media.length) return;
+        }
+        const approval = recipients && {
+          criteria: recipients.criteria,
+          fingerprint: recipients.fingerprint,
+          confirmedAll: recipients.criteria.all && confirmed,
+        };
+        const common = {
+          body: mode === "attachments" ? "" : body.trim(),
+          media: kind === "FIRST" ? files.map(file => file.id) : media,
+          operationId: marker,
+        };
+        const write: CommunicationWrite = kind === "FIRST"
           ? { ...common, kind, subject: subject.trim(), recipients: approval! }
-          : kind === "ADDED"
-            ? { kind, operationId: marker, confirmedHistory: true, recipients: approval! }
-            : { ...common, kind };
-      // Only operation identifiers survive a forced close. Never store message content or signed URLs.
-      localStorage.setItem(receipt, JSON.stringify({ id, operation: marker }));
-      await communicationApi(token, "/" + id + "/messages", pending.current, receipt);
+          : kind === "ADDED" ? { kind, operationId: marker, confirmedHistory: true, recipients: approval! }
+          : { ...common, kind };
+        try {
+          localStorage.setItem(receipt, JSON.stringify({ id, operation: marker }));
+        } catch {
+          setError("Permite stocarea locală pentru verificarea trimiterii după întrerupere.");
+          if (mode === "attachments") markPublishError(media);
+          return;
+        }
+        pending.current = { write, attachmentsOnly: mode === "attachments" };
+      }
+      await communicationApi(token, "/" + id + "/messages", pending.current.write, receipt);
       finish();
-    } catch (e) {
-      if (uploading && validatingPdf && e instanceof ApiError && e.status === 422) {
-        setRejectedFile({ id: uploading, reason: e.message });
-        setFailedFile(undefined);
-        setConfirmed(false);
-      } else if (uploading) setFailedFile(uploading);
-      if (
-        pending.current &&
-        e instanceof ApiError &&
-        [400, 403, 404, 409, 422].includes(e.status)
-      ) {
-        localStorage.removeItem(receipt);
+    } catch (failure) {
+      if (pending.current && failure instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(failure.status)) {
+        const { write, attachmentsOnly } = pending.current;
+        if (attachmentsOnly && write.kind === "REPLY") markPublishError(write.media);
+        forgetReceipt();
         pwaOperations.confirm(receipt);
         pending.current = undefined;
         setUncertain(false);
         setConfirmed(false);
-        refresh((v) => v + 1);
-      } else if (pending.current) setUncertain(true);
-      setError(e instanceof Error ? e.message : "Trimiterea a eșuat. Reîncearcă.");
+        refresh(value => value + 1);
+      } else if (pending.current) {
+        setUncertain(true);
+      } else {
+        for (const item of selected) {
+          if (!ready.current.has(item.id)) markPublishError([item.id]);
+        }
+      }
+      setError(pending.current ? "Publicarea nu este confirmată. Verifică rezultatul înainte să reîncerci."
+        : failure instanceof Error ? failure.message : "Trimiterea a eșuat. Reîncearcă.");
     } finally {
       sending.current = false;
       setBusy(false);
-      setActiveFile(undefined);
     }
+
+    function markPublishError(ids: string[]) {
+      setFileErrors(current => ({
+        ...current,
+        ...Object.fromEntries(ids.map(mediaId => [mediaId, { message: "Publicarea nu este confirmată.", retryable: true }])),
+      }));
+    }
+
+    function forgetReceipt() {
+      try { localStorage.removeItem(receipt); } catch { /* A verified result remains valid. */ }
+    }
+
     function finish() {
-      localStorage.removeItem(receipt);
+      const confirmedWrite = pending.current;
+      forgetReceipt();
       pending.current = undefined;
       setUncertain(false);
       setConfirmed(false);
-      setBody("");
-      setFiles([]);
-      ready.current.clear();
-      attempted.current.clear();
+      if (confirmedWrite?.attachmentsOnly && confirmedWrite.write.kind === "REPLY") {
+        for (const mediaId of confirmedWrite.write.media) removeLocalFile(mediaId);
+      } else {
+        setBody("");
+        if (confirmedWrite?.write.kind === "FIRST") {
+          setFiles([]);
+          ready.current.clear();
+          attempted.current.clear();
+        }
+      }
       operation.current = crypto.randomUUID();
       onSent();
     }
@@ -362,7 +433,7 @@ export function CommunicationComposer({
               {menu && (
                 <div className="communication-file-options" role="group" aria-label="Atașamente"
                   id={menuId} ref={menuPanel}>
-                  {(["Cameră", "Galerie", "Document PDF"] as const).map((label, i) => (
+                  {(["Fotografiază", "Alege fotografii", "Alege documente PDF"] as const).map((label, i) => (
                     <label className="secondary communication-file-choice" key={label}>
                       <span>{label}</span>
                       <input
@@ -382,23 +453,20 @@ export function CommunicationComposer({
               {files.length > 0 && (
                 <div aria-live="polite" className="communication-selected-files">
                   <small>{files.length} / 10 atașamente</small>
+                  {activeFile && <progress aria-label="Atașamente pregătite" max={files.length}
+                    value={files.filter(file => ready.current.has(file.id)).length} />}
                   <ul>
                     {files.map((f) => (
                       <DraftFile
                         key={f.id}
                         item={f}
                         status={
-                          ready.current.has(f.id)
-                            ? "Pregătit pentru trimitere"
-                            : activeFile === f.id
-                              ? "Se încarcă…"
-                              : rejectedFile?.id === f.id
-                                ? rejectedFile.reason + " Elimină fișierul sau înlocuiește-l cu alt document."
-                              : failedFile === f.id
-                                ? "Încărcare eșuată · reîncearcă trimiterea"
-                                : "Selectat pe dispozitiv"
+                          fileErrors[f.id]?.message ?? (activeFile === f.id ? "Se pregătește…"
+                            : ready.current.has(f.id) ? "Pregătit pentru trimitere" : "Selectat pe dispozitiv")
                         }
                         remove={() => void removeFile(f.id)}
+                        retry={fileErrors[f.id]?.retryable
+                          ? () => void submit(kind === "REPLY" ? "attachments" : "prepare", [f]) : undefined}
                       />
                     ))}
                   </ul>
@@ -409,6 +477,8 @@ export function CommunicationComposer({
         </fieldset>
       </ConfigProvider>
       {missing && !uncertain && <small className="communication-hint">{missing}</small>}
+      {cancellableFile && <button type="button" className="secondary compact"
+        onClick={() => activePut.current?.abort()}>Anulează încărcarea</button>}
       {confirmed && (
         <p role="status">
           {kind === "ADDED"
@@ -441,8 +511,8 @@ export function CommunicationComposer({
         <button
           className="primary"
           type="button"
-          disabled={busy || !canSend}
-          onClick={() => void send()}
+          disabled={busy || (!canSend && !uncertain)}
+          onClick={() => void submit()}
         >
           {kind === "REPLY" && <ChatIcon name="send" />}
           <span className={busy || uncertain || confirmed ? "reply-action-status" : "reply-action-label"}>{busy

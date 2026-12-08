@@ -6,19 +6,24 @@ import { markAttachmentFeatureAvailable } from "./attachment-feature-state";
 import { attachmentStatusLabels } from "./attachment-ui-policy";
 import type { LocalUploadItem } from "./attachment-upload-state";
 
+const terminalForPublication = new Set<LocalUploadItem["state"]>(["AVAILABLE", "LOCAL_ERROR", "FAILED", "REJECTED"]);
+
 export interface PhotoSelection {
   ids: string[];
   pending: boolean;
+  autoIds?: string[];
 }
 
 interface ComposerProps {
   token: string;
   taskId: string;
   disabled: boolean;
+  direct: boolean;
+  published: readonly string[];
   onChange(value: PhotoSelection): void;
 }
 
-export function ConversationPhotoComposer({ token, taskId, disabled, onChange }: ComposerProps) {
+export function ConversationPhotoComposer({ token, taskId, disabled, direct, published, onChange }: ComposerProps) {
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<AttachmentDto[]>([]);
   const [items, setItems] = useState<readonly LocalUploadItem[]>([]);
@@ -49,7 +54,7 @@ export function ConversationPhotoComposer({ token, taskId, disabled, onChange }:
   useEffect(() => {
     if (open) void refresh();
     return () => { generation.current++; };
-  }, [open, refresh]);
+  }, [open, published, refresh]);
 
   const processing = drafts.some(photo => photo.status === "PROCESSING" || photo.status === "UPLOADED");
   useEffect(() => {
@@ -77,12 +82,19 @@ export function ConversationPhotoComposer({ token, taskId, disabled, onChange }:
   }, [open, processing, drafts, refresh]);
 
   useEffect(() => {
-    const active = items.filter(item => item.state !== "CANCELLED");
-    const selected = new Set([...chosen, ...active.flatMap(item => item.attachmentId ? [item.attachmentId] : [])]);
-    const ids = drafts.filter(photo => selected.has(photo.id) && photo.status === "AVAILABLE").map(photo => photo.id).sort();
-    const pending = !loaded || failure || busy || active.some(item => !item.attachmentId) || ids.length !== selected.size;
-    onChange({ ids, pending: open && pending });
-  }, [open, items, chosen, drafts, failure, loaded, busy, onChange]);
+    const active = items.filter(item => item.state !== "CANCELLED" &&
+      (!item.attachmentId || !published.includes(item.attachmentId)));
+    const localIds = active.flatMap(item => item.attachmentId ? [item.attachmentId] : []);
+    const selected = new Set(direct ? chosen : [...chosen, ...localIds]);
+    const available = drafts.filter(item => item.status === "AVAILABLE" && !published.includes(item.id));
+    const ids = available.filter(item => selected.has(item.id)).map(item => item.id).sort();
+    const pending = !loaded || failure || busy || (direct
+      ? active.some(item => !terminalForPublication.has(item.state))
+      : active.some(item => !item.attachmentId) || ids.length !== selected.size);
+    const autoIds = direct && open && !pending ? available.filter(item => localIds.includes(item.id) &&
+      active.some(local => local.attachmentId === item.id && local.state === "AVAILABLE")).map(item => item.id).sort() : undefined;
+    onChange({ ids, pending: open && pending, autoIds });
+  }, [open, items, chosen, drafts, failure, loaded, busy, direct, published, onChange]);
 
   async function reconcile(photo: AttachmentDto, action: "verify" | "cancel") {
     setBusy(true);
@@ -102,14 +114,14 @@ export function ConversationPhotoComposer({ token, taskId, disabled, onChange }:
   }
 
   if (!open) return (
-    <button type="button" className="secondary compact" disabled={disabled} onClick={() => setOpen(true)}>Atașează fotografii</button>
+    <button type="button" className="secondary compact" disabled={disabled} onClick={() => setOpen(true)}>Atașează fișiere</button>
   );
-  const recovered = drafts.filter(photo => !items.some(item => item.attachmentId === photo.id));
+  const recovered = drafts.filter(attachment => !published.includes(attachment.id) && !items.some(item => item.attachmentId === attachment.id));
   return (
     <fieldset disabled={disabled || busy} className="conversation-photo-drafts">
-      <legend>Fotografii pentru mesaj</legend>
+      <legend>Atașamente pentru mesaj</legend>
       {loaded && <AttachmentUploader allowUnknownAvailability attachmentRole="CONVERSATION" attachments={drafts}
-        onLocalItemsChange={setItems} refreshAttachments={refresh} retainTerminalItems taskId={taskId} token={token} visible />}
+        onLocalItemsChange={setItems} refreshAttachments={refresh} retainTerminalItems retiredAttachmentIds={published} taskId={taskId} token={token} visible />}
       {recovered.map(photo => (
         <div key={photo.id} className="action-row">
           {photo.status === "AVAILABLE" ? (
@@ -118,21 +130,21 @@ export function ConversationPhotoComposer({ token, taskId, disabled, onChange }:
                 const checked = event.target.checked;
                 setChosen(previous => checked ? [...previous, photo.id] : previous.filter(id => id !== photo.id));
               }} />
-              Include fotografia din {new Date(photo.createdAt).toLocaleString("ro-RO")}
+              {photo.pdfFilename ? "Include " + photo.pdfFilename : "Include fotografia din " + new Date(photo.createdAt).toLocaleString("ro-RO")}
             </label>
           ) : <span>{attachmentStatusLabels[photo.status]}</span>}
           {photo.status === "INITIATED" && <button type="button" onClick={() => void reconcile(photo, "verify")}>Verifică încărcarea</button>}
-          <button type="button" onClick={() => void reconcile(photo, "cancel")}>Elimină fotografia</button>
+          <button type="button" onClick={() => void reconcile(photo, "cancel")}>Elimină atașamentul</button>
         </div>
       ))}
       {failure && <p role="alert">Fotografiile nu au putut fi confirmate.</p>}
       {(processing || failure) && <button type="button" onClick={() => void refresh()}>Actualizează fotografiile</button>}
-      <button type="button" className="ghost compact" onClick={() => {
+      <button type="button" className="secondary compact" onClick={() => {
         setOpen(false);
         setItems([]);
         setChosen([]);
         setLoaded(false);
-      }}>Continuă fără fotografii</button>
+      }} disabled={items.some(item => !terminalForPublication.has(item.state) && item.state !== "CANCELLED")}>Continuă fără atașamente</button>
     </fieldset>
   );
 }

@@ -22,6 +22,7 @@ export interface UploadProgress {
 export interface DirectUploadInput {
   file: File;
   onProgress?: (progress: UploadProgress) => void;
+  receipt?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   url: string;
@@ -30,6 +31,7 @@ export interface DirectUploadInput {
 export function uploadFileToSignedUrl({
   file,
   onProgress,
+  receipt,
   signal,
   timeoutMs = 120_000,
   url,
@@ -80,5 +82,5 @@ export function uploadFileToSignedUrl({
     xhr.addEventListener("timeout", () => fail("UPLOAD_TIMED_OUT"));
     signal?.addEventListener("abort", abort, { once: true });
     xhr.send(file);
-  }));
+  }), receipt);
 }

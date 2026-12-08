@@ -14,6 +14,7 @@ export class PwaOperationTracker {
   private readonly uncertainReceipts = new Set<string>();
   onIdle?: () => void;
   get uncertainWrite() { return this.unknownWrite || this.uncertainReceipts.size > 0; }
+  isUncertain(receipt: string): boolean { return this.uncertainReceipts.has(receipt); }
   confirm(receipt: string) {
     if (this.uncertainReceipts.delete(receipt)) this.navigationChanges.dispatchEvent(new Event("change"));
   }
@@ -45,6 +46,8 @@ export class PwaOperationTracker {
   }
 }
 export const pwaOperations = new PwaOperationTracker();
+export const attachmentUploadReceipt = (id: string, phase: "reserve" | "transfer" | "finalize" | "cancel") =>
+  `attachment/${id}/${phase}`;
 export class PwaUpdateBlocked extends Error {}
 export function assertPwaUpdateSafe(doc: Document = document, online = navigator.onLine): void {
   if (!online) throw new PwaUpdateBlocked("Nu ai conexiune. Reconectează-te înainte de actualizare.");

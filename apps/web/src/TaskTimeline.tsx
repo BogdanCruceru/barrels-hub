@@ -7,6 +7,7 @@ import { ApiError, correctTaskInConversation, getConversationPhotoReceipt, sendT
 import { AttachmentGallery } from "./attachments/AttachmentGallery";
 import { ConversationPhotoComposer, type PhotoSelection } from "./attachments/ConversationPhotoComposer";
 import { useTaskTimeline } from "./useTaskTimeline";
+import { pwaOperations } from "./pwa-update-safety";
 
 const labels = {
   MESSAGE: "Mesaj", CONTINUE: "Continuarea lucrului", REASSIGN: "Reatribuire",
@@ -30,6 +31,12 @@ function clearPhotoReceipt(slot: string | undefined, expected: string) {
     // An already confirmed server operation stays confirmed if local storage becomes unavailable.
   }
 }
+
+type ConversationCommand =
+  | {mode: "chat"; body: TaskConversationMessageInput; automatic?: true}
+  | {mode: "correction"; body: ConversationCorrectionInput};
+type AttachmentCommand = Extract<ConversationCommand, { mode: "chat" }>;
+const noPublishedAttachments: readonly string[] = [];
 
 function description(item: TaskTimelineEntryDto) {
   return item.relatedMessageId ? "Task redeschis pe baza unui mesaj anterior." : item.text || (item.photoCount ? (item.photoCount === 1 ? "Un atașament" : item.photoCount+" atașamente") : "");
@@ -60,7 +67,10 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const [height, setHeight] = useState<number>();
-  const pending = useRef<{mode: "chat"; body: TaskConversationMessageInput} | {mode:"correction"; body:ConversationCorrectionInput} | null>(null);
+  const pending = useRef<ConversationCommand | null>(null);
+  const attemptedAttachments = useRef(new Set<string>());
+  const [publishedAttachments, setPublishedAttachments] = useState<readonly string[]>(noPublishedAttachments);
+  const [failedAttachments, setFailedAttachments] = useState<AttachmentCommand>();
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const isOpen = useRef(open);
@@ -115,6 +125,9 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
   useEffect(() => {
     if (!pending.current) { setDraft(""); setSelected(""); setReuse(false); setMessage(""); }
     setPhotos({ids:[],pending:false});
+    attemptedAttachments.current.clear();
+    setPublishedAttachments(noPublishedAttachments);
+    setFailedAttachments(undefined);
     stick.current = true;
     anchor.current = null;
   }, [correction, open, expectedVersion]);
@@ -146,14 +159,22 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSend || inFlight.current) return;
-    const command = pending.current ?? (correction ? {mode:"correction" as const, body: {
+    const command: ConversationCommand = pending.current ?? (correction ? {mode:"correction" as const, body: {
       idempotencyKey:recovery?.key ?? crypto.randomUUID(), assigneeId:task.assigneeId, resolvedAt:task.resolvedAt!, expectedTaskUpdatedAt:expectedVersion!,
       instruction: reuse ? {mode:"reuse" as const, messageId:selectedMessage!.id} : {mode:"new" as const, text:draft.trim(), ...(photos.ids.length ? {attachmentIds:photos.ids} : {})},
     }} : {mode:"chat" as const, body:{clientMessageId:recovery?.key ?? crypto.randomUUID(), ...(photos.ids.length ? {attachmentIds:photos.ids,...(draft.trim() ? {text:draft.trim()} : {})} : {text:draft.trim()})}});
+    await publish(command, retry);
+  }
+
+  async function publish(command: ConversationCommand, verifyReceipt: boolean) {
+    if (inFlight.current) return;
+    const automatic = command.mode === "chat" && command.automatic;
     const sentPhotos=command.mode==="chat" ? "attachmentIds" in command.body : command.body.instruction.mode==="new" && !!command.body.instruction.attachmentIds?.length;
     const stored=command.mode+"/"+(command.mode==="chat" ? command.body.clientMessageId : command.body.idempotencyKey);
     if (sentPhotos && receiptSlot) {
-      try {localStorage.setItem(receiptSlot,stored);} catch {setMessage("Permite stocarea locală pentru a recupera trimiterea fotografiilor după întrerupere.");return;}
+      try {localStorage.setItem(receiptSlot,stored);} catch {setMessage("Permite stocarea locală pentru a recupera trimiterea atașamentelor după întrerupere.");
+        if (command.mode === "chat" && command.automatic) setFailedAttachments(command);
+        return;}
     }
     pending.current = command;
     inFlight.current = true;
@@ -162,15 +183,25 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
     try {
       let updated: TaskDto | undefined;
       const key = command.mode === "chat" ? command.body.clientMessageId : command.body.idempotencyKey;
-      const confirmed = retry && sentPhotos && (await getConversationPhotoReceipt(token, task.id, key)).committed;
+      const confirmed = verifyReceipt && sentPhotos && (await getConversationPhotoReceipt(token, task.id, key)).committed;
       if (confirmed) {
         if (command.mode === "correction") { onNormal(); window.dispatchEvent(new Event("barrels:tasks-changed")); }
-        void load("after");
       } else if (command.mode === "correction") updated = await correctTaskInConversation(token, task.id, command.body);
       else await sendTaskConversationMessage(token, task.id, command.body);
       if (mounted.current && pending.current === command) {
-        pending.current = null; setUncertain(false); setDraft(""); setSelected(""); setReuse(false);
-        setPhotos({ids:[],pending:false});setComposerVersion(v=>v+1);
+        pending.current = null;
+        setUncertain(false);
+        if (command.mode === "chat" && command.automatic && "attachmentIds" in command.body) {
+          const ids = command.body.attachmentIds ?? [];
+          setPublishedAttachments(previous => [...previous, ...ids]);
+          setFailedAttachments(undefined);
+        } else {
+          setDraft(""); setSelected(""); setReuse(false);
+          if (command.mode === "correction" || sentPhotos) {
+            setPhotos({ids:[],pending:false});
+            setComposerVersion(v=>v+1);
+          }
+        }
         stick.current = true;
         if (updated) {
           onUpdated(updated);
@@ -187,14 +218,18 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
       if (!mounted.current || pending.current !== command) return;
       if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && ![408,429].includes(failure.status)) {
         if (sentPhotos) clearPhotoReceipt(receiptSlot,stored);
+        if (command.mode === "chat") pwaOperations.confirm(`conversation/${task.id}/${command.body.clientMessageId}`);
         setRecovery(undefined); pending.current = null; setUncertain(false);
-        setMessage(failure.status === 409 ? "Rezolvarea sau mesajul s-a schimbat. Verifică starea actuală a Taskului."
+        if (command.mode === "chat" && command.automatic) setFailedAttachments(command);
+        setMessage(automatic ? "Atașamentele nu au fost publicate. Verifică accesul și încearcă din nou."
+          : failure.status === 409 ? "Rezolvarea sau mesajul s-a schimbat. Verifică starea actuală a Taskului."
           : "Operațiunea a fost refuzată. Verifică accesul și instrucțiunea.");
         void load("latest");
         if (failure.status === 409) window.dispatchEvent(new Event("barrels:tasks-changed"));
       } else {
         setUncertain(true);
-        setMessage("Rezultatul nu este confirmat. Reîncearcă aceeași trimitere.");
+        setMessage(automatic ? "Publicarea atașamentelor nu este confirmată. Verifică rezultatul."
+          : "Rezultatul nu este confirmat. Reîncearcă aceeași trimitere.");
       }
     } finally {
       inFlight.current = false;
@@ -202,9 +237,18 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
     }
   }
 
+  useEffect(() => {
+    if (!open || correction || !chat || !receiptSlot || error || recovery || pending.current || inFlight.current ||
+      photos.pending || !photos.autoIds?.length) return;
+    const ids = photos.autoIds.filter(id => !attemptedAttachments.current.has(id));
+    if (ids.length === 0) return;
+    for (const id of ids) attemptedAttachments.current.add(id);
+    void publish({ mode: "chat", automatic: true, body: { clientMessageId: crypto.randomUUID(), attachmentIds: ids } }, false);
+  });
+
   const style = height ? {"--task-chat-viewport":height + "px"} as CSSProperties : undefined;
   return <section className="task-conversation" aria-label={heading}
-    data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || uncertain || sending || recovery)}
+    data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || photos.autoIds?.length || uncertain || sending || recovery)}
     data-navigation-pending={sending || photos.pending}
     data-navigation-uncertain={Boolean(uncertain || recovery)}>
     {page ? <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
@@ -240,13 +284,20 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
             {page?.hasMore && page.entries[0] && afterResolution(page.entries[0].at,task.resolvedAt) &&
               <Button type="link" disabled={busy} onClick={older}>Caută în mesaje mai vechi</Button>}
           </div> : <label>{correction ? "Instrucțiunea de corectare" : "Mesaj"}
-            <Input.TextArea value={draft} maxLength={2000} disabled={sending || retry} autoSize={{minRows:2,maxRows:3}}
+            <Input.TextArea aria-label={correction ? "Instrucțiunea de corectare" : "Mesaj"}
+              value={draft} maxLength={2000} disabled={sending || retry} autoSize={{minRows:2,maxRows:3}}
               onChange={event => setDraft(event.target.value)}/></label>)}
-          {open && page?.photoUploadEnabled && (!correction || (current && !reuse)) && <ConversationPhotoComposer key={composerVersion+"-"+correction} token={token} taskId={task.id} disabled={sending || retry} onChange={setPhotos}/>}
+          {open && page?.photoUploadEnabled && (!correction || (current && !reuse)) && <ConversationPhotoComposer
+            key={composerVersion+"-"+correction} token={token} taskId={task.id} disabled={sending || retry}
+            direct={!correction} published={publishedAttachments} onChange={setPhotos} />}
           {recovery && <div role="status">{recovery.state==="missing" ? (page?.photoUploadEnabled ? "Trimiterea anterioară nu este înregistrată. Poți relua același tip de trimitere cu fotografiile din draft." : "Trimiterea anterioară nu este înregistrată. Încărcările foto sunt oprite.") : recovery.state==="unavailable" ? "Rezultatul trimiterii nu a putut fi verificat." : "Se verifică trimiterea anterioară."}
             <button type="button" onClick={()=>{checkedReceipt.current=undefined;setReceiptCheck(v=>v+1);}}>Verifică rezultatul</button>
             {recovery.state==="missing" && <button type="button" onClick={()=>{clearPhotoReceipt(receiptSlot,recovery.mode+"/"+recovery.key);setRecovery(undefined);}}>Renunță la trimiterea anterioară</button>}</div>}
           {message && <p role="alert">{message}</p>}
+          {failedAttachments && !sending && !uncertain && "attachmentIds" in failedAttachments.body &&
+            failedAttachments.body.attachmentIds?.every(id => photos.autoIds?.includes(id)) && (
+            <Button type="link" onClick={() => void publish(failedAttachments, false)}>Reîncearcă publicarea atașamentelor</Button>
+          )}
           {uncertain && !retry && <Button onClick={() => {
             const prior = pending.current;
             if (prior?.mode === "correction") onCorrection(prior.body.expectedTaskUpdatedAt);

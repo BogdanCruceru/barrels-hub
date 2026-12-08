@@ -125,6 +125,11 @@ export function declaredMimeTypeForFile(file: File): string {
   return "application/octet-stream";
 }
 
+export function sameSelectedFile(left: File, right: File): boolean {
+  return left.name === right.name && left.size === right.size &&
+    left.lastModified === right.lastModified && left.type === right.type;
+}
+
 export function isPdfSelection(file: File): boolean {
   const mimeType = file.type.trim().toLowerCase();
   return mimeType === "application/pdf" ||
@@ -256,11 +261,22 @@ const safeErrorMessages: Partial<Record<string, string>> = {
   target_not_found: "Cererea nu mai permite încărcarea fotografiei.",
 };
 
-export function safeAttachmentError(error: unknown): string {
+const safePdfErrorMessages: Partial<Record<string, string>> = {
+  ...safeErrorMessages,
+  attachment_idempotency_conflict: "Documentul nu poate relua această încărcare.",
+  attachment_storage_unavailable: "Serviciul de atașamente nu este disponibil momentan.",
+  attachment_too_large: "Documentul depășește limita de 10 MiB.",
+  attachment_transition_conflict: "Starea documentului s-a schimbat. Actualizează lista.",
+  target_not_found: "Cererea nu mai permite încărcarea documentului.",
+};
+
+export function safeAttachmentError(error: unknown, pdf = false): string {
+  const subject = pdf ? "Documentul" : "Fotografia";
   if (error instanceof ApiError && error.stableCode) {
-    return safeErrorMessages[error.stableCode] ?? "Fotografia nu a putut fi încărcată.";
+    return (pdf ? safePdfErrorMessages : safeErrorMessages)[error.stableCode] ?? subject + " nu a putut fi încărcat" + (pdf ? "." : "ă.");
   }
-  return "Fotografia nu a putut fi încărcată. Verifică rețeaua și încearcă din nou.";
+  return pdf ? "Documentul nu a putut fi încărcat. Verifică rețeaua și încearcă din nou."
+    : "Fotografia nu a putut fi încărcată. Verifică rețeaua și încearcă din nou.";
 }
 
 export function safeRejectedReason(failureCode: string | undefined): string {
