@@ -49,6 +49,7 @@ async function verifyFence(db: SchemaExecutor, relations: Relation[]) {
   if (locks.waiting > 0) fail("CONCURRENT_WRITER_WAITING");
 }
 
+// The checkpoint includes the managed ledgers and unused vector relations as read-only data.
 async function inventory(db: SchemaExecutor): Promise<Relation[]> {
   const relations = (await db.query<Relation>(`
     SELECT '"'||n.nspname||'"."'||c.relname||'"' AS name,c.oid::text AS oid,
@@ -56,7 +57,12 @@ async function inventory(db: SchemaExecutor): Promise<Relation[]> {
       has_table_privilege(c.oid,'MAINTAIN,UPDATE,DELETE,TRUNCATE') AS "canLock"
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname IN ('public','auth','storage') AND c.relkind IN ('r','p')
-      AND c.relpersistence<>'t' ORDER BY n.nspname COLLATE "C",c.relname COLLATE "C"
+      AND c.relpersistence<>'t'
+      AND NOT (
+        (n.nspname='auth' AND c.relname='schema_migrations')
+        OR (n.nspname='storage' AND c.relname IN ('migrations','buckets_vectors','vector_indexes'))
+      )
+    ORDER BY n.nspname COLLATE "C",c.relname COLLATE "C"
   `)).rows;
   return relations;
 }
