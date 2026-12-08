@@ -31,6 +31,22 @@ Product Owner policy, effective 29 November 2026.
 
     Release authorization grants no permission to create test data. Each exception requires separate, explicit and prior Product Owner approval. If an executor accidentally creates QA data, stop writes immediately, report the exact records and effects, and request remediation authority. Preserve records and audit history. Never delete records automatically.
 
+### Environment-specific proportionate risk — 8 December 2026
+
+**Development/Test.** Use this instance for development, experimentation and validation with synthetic data. It has no real operational customer data. Prefer fast, controlled delivery, the smallest sufficient set of checks and simple checkpoints and recovery. Reuse valid tests, simulations and evidence. Repeat backups, restores, audits or tests only when a concrete technical reason affects the decision. Authorized technical downtime needs no formal maintenance window. Treat a limitation as a release blocker when it affects a required control or recovery path. Record any accepted loss of synthetic data explicitly, with its exact scope and recovery consequences.
+
+**Commercial.** While the Product Owner confirms there are no active customers or real operational data, use the proportionate procedure for the actual inventory and activity. Reuse compatible Development/Test evidence for tests and migration rehearsals. Choose backup, recovery and any maintenance arrangements based on the real deployment. Deletion or loss of data requires its own authorization. Reevaluate the policy when customer use or real operational data begin.
+
+**Client Production.** Give real customer data first priority and apply rule 14 in full. Keep operational verification read-only under rule 14. Complete the target-specific backup, recovery, migration and rollback checks required by the risk. Reuse valid pre-production evidence for matching technical scenarios and keep the mandatory checks for the exact target.
+
+**Before any extra verification**, establish the concrete risk, whether valid evidence already exists, which changed conditions could invalidate it, whether a simpler check is sufficient and whether the result could change the decision. Run it only when it adds evidence that matters.
+
+Security, authorization, instance isolation, data integrity, schema compatibility and necessary migration protections apply in every instance. Each recovery exception requires an explicit decision for the specific risk, target and data at stake. The environment label grants no authority for data loss.
+
+## Windows archive password custody — 8 December 2026
+
+Use Windows DPAPI `CurrentUser` for reusable archive passphrases, bound to the exact instance and credential generation. Configure the passphrase once in the masked local form. Keep recovery custody independent of the workstation and keep distinct passphrases for Development/Test, Commercial and Client Production. Before downtime, confirm access from the actual executor or verify availability of the masked manual fallback. Keep passphrases out of arguments, environment variables, transcripts, plaintext files and Project Sources. Backup, recovery, independent download and restore still require their existing authority, target and evidence. [Backup and restore](docs/BACKUP-RESTORE.md#windows-archive-password-custody)
+
 ## Independent AI Verification — Railway Cloud Agent
 
 Product Owner policy, effective 7 December 2026.

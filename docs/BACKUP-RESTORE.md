@@ -1,5 +1,58 @@
 # Backup and restore
 
+## UX v25 pre-v24 recovery points
+
+The encrypted 7-Zip archive from each instance was downloaded independently from its official private Google Drive folder. The copy matched the local archive by byte length and SHA-256, then supplied the isolated PostgreSQL and private Storage restore used to authorize COMMIT v24.
+
+| Instance and protected cutoff (Bucharest) | Encrypted archive | Bytes | SHA-256 | Verified restore |
+| --- | --- | ---: | --- | --- |
+| Development/Test · 8 December 2026, 18:19:04.773 | `Development-Test-LEGACY-v23-pre-v24-20261208T155656Z.7z` | 7,898,273 | `5ad3f50ebefd1d2e3e355ea3538814a32e42558cfa55148c047d38eebb4cd89c` | 68/68 sets, 35/35 private objects |
+| Commercial · 8 December 2026, 19:12:16 | `Commercial-LEGACY-v23-pre-v24-20261208T170000Z.7z` | 104,704 | `1c877fb351bbf79b32d0fece9f9630c173ed031bb9439ed3298179ede6f91a9d` | 68/68 sets, 4/4 private objects |
+| Client Production · 8 December 2026, 19:51:49 | `Client-Production-LEGACY-v23-pre-v24-20261208T173800Z.7z` | 22,293,297 | `abe42c18dfc4364fea6764cfddb3104102ee1533bdf90ccecb491e3cac3190a9` | 69/69 sets, 42/42 private objects |
+
+Use the [official destination for the exact instance](#official-backup-locations). Preserve the encrypted local copy, independent download and protected evidence. These archives represent the pre-v24 cutoff at each target. Live changes after that point require a fresh authorized checkpoint. Preserve absent optional historical headers during recovery as verified for three Development/Test Informări PDFs. Keep this compatibility bounded to the verified inventory and preserve the Content-Type, private cache policy and object hashes. [Detailed outcomes and rollback](UX-V25-CLOSEOUT-20261208.md#migration-recovery-and-availability)
+
+## Windows archive password custody
+
+Use the local custody command `tools/archive-custody/Invoke-ArchiveCustody.ps1` from Git revision `192e985a5ffa38dff9b02f2983927a718b6803ca` from the signed-in Windows operator's profile with PowerShell 7.4 or newer. The first setup opens a masked form, writes a DPAPI `CurrentUser` record under `%LOCALAPPDATA%\BarrelHub\ArchiveCustody` and closes. Each later operation starts its own PowerShell process. The vault and record ACLs require the current user as owner with access limited to that identity. Processes running as that user remain inside the trust boundary.
+
+### Configure once per instance and generation
+
+1. Select the authorized instance and the release or archive credential ID. Use a distinct passphrase for each of `Development/Test`, `Commercial` and `Client Production`. Retain the matching passphrase in the custodian's approved, independent recovery location before relying on the local copy. Keep only the instance and credential ID alongside the archive record.
+2. Run the command from the reviewed checkout. Type the passphrase into the two masked fields and wait for `PASS`.
+
+```powershell
+pwsh -NoProfile -STA -File .\tools\archive-custody\Invoke-ArchiveCustody.ps1 -Action Configure -Instance 'Development/Test' -CredentialId 'checkpoint-v24-01'
+```
+
+3. From the actual executor profile, run `Check` before downtime. It verifies the local credential is readable. Verify the archive and restore with the recovery procedure for the exact target.
+
+```powershell
+pwsh -NoProfile -STA -File .\tools\archive-custody\Invoke-ArchiveCustody.ps1 -Action Check -Instance 'Development/Test' -CredentialId 'checkpoint-v24-01'
+```
+
+### Seal, verify and open
+
+Use `Seal`, `Verify` and `Open` with the same instance and credential ID, the verified isolated container and run IDs, and the archive basename within its approved `/ram` work directory. Use the prepared Development/Test v24 custody adapter `tools/archive-custody/Invoke-V24CheckpointCustody.ps1` from that revision for the authorized checkpoint stages `Preflight`, `Seal` and `Open`. The adapter uses the capture, transfer and restore receipts from the existing checkpoint process. The actual capture and independent restore remain separate required operations.
+
+`Seal` creates a 7-Zip archive with encrypted headers and verifies it before reporting success. The passphrase goes to the existing 7-Zip tool over a private standard-input pipe in the network-disabled local container. The Windows process clears its temporary password buffers and closes the pipe. Keep the archive and independent copy encrypted outside the private restore container. Follow the [official Drive procedure](#official-backup-locations) for the fresh checkpoint, verify the length and SHA-256, restore into isolated targets and check the manifest and data before proceeding.
+
+### Manual fallback and recovery on another machine
+
+If the saved entry is unavailable, run the authorized archive command with `-Manual` from the custodian's interactive Windows session. Enter the passphrase in the masked form for that operation. `-Manual` keeps the supplied password in that invocation and closes the form before using it. For loss of the workstation or Windows profile, recover the matching passphrase independently and use the same manual path on the replacement machine. To resume automatic reuse there, configure a new local copy from that recovery custody.
+
+For rotation, configure a new credential ID and select it for future archives. Keep the old credential in independent custody for as long as its archives are retained. The archive stays in its original 7-Zip format. Select the matching historical credential ID or `-Manual` to open an older archive. Use the explicit `Revoke` action when the operator's local copy needs to be removed, after checking the independent recovery path.
+
+### Local verification on 8 December 2026
+
+The laboratory reused a previously saved synthetic credential in separate PowerShell processes. It sealed a 1,215-byte archive with encrypted headers, compared the independent loopback HTTP download by length and SHA-256, verified it with 7-Zip, and recovered one PostgreSQL 17.6 row and one synthetic object. The masked fallback opened the copy with the selected DPAPI entry absent. Cross-instance access and overwrite attempts were rejected. The test slots and isolated containers were removed. Official Drive verification, actual passphrase setup and any hosted checkpoint or migration require their own authorized execution.
+
+### Verified use and source custody
+
+Development/Test, Commercial and Client Production used separate DPAPI slots for their successful v24 releases. The real Commercial and Client checkpoints were sealed and opened in separate processes without re-entering the passphrase. Distinct slots isolate selection and DPAPI entropy. Future generations use distinct passphrases under the permanent rule. Preserve the matching historical passphrase in independent custody. The lab confirmed reuse in new processes after resumption. Windows boot metadata did not establish a complete host restart. The masked manual fallback was exercised in the lab.
+
+The three scripts under `tools/archive-custody/` are retained at `192e985a5ffa38dff9b02f2983927a718b6803ca` on local branch `codex/backup-archive-custody`. Use that reviewed revision before running commands above or copy the named reviewed file set together. The bounded historical PDF metadata reader and isolated Vault ACL verification helper are retained at `55b94fd977aabc8870fd1b237e5dbd95eca98753` on local branch `codex/ux-v25-recovery-source-retention`, based on the published release with the v23 toolkit. Publishing the scripts or reader requires a separately reviewed technical PR. Recovery evidence here records observed behavior and exact scope.
+
 ## Release B v23 recovery points
 
 Each package represents its own protected LEGACY v22 cutoff. The operator downloaded the encrypted file independently from the instance's official Drive folder, matched its hash and size, and restored PostgreSQL and the private Storage objects in isolation before COMMIT v23.
@@ -29,6 +82,8 @@ For a release checkpoint, download that checkpoint from Drive. Verify its length
 The 1 December 2026 Commercial checkpoint restored the protected LEGACY v22 cutoff before migration. The independent Drive file matched the protected local copy at 100,752 bytes and restored 64 PostgreSQL datasets and four private objects. [Archive, SHA-256 and restore evidence](COMMERCIAL-RELEASE-B-v23.md#protected-checkpoint-and-migration)
 
 ## Opening the Windows archive password form
+
+Historical procedure from 30 November 2026. Use the current DPAPI flow and its masked manual fallback above for new checkpoints.
 
 The Development/Test operator verified this method on 30 November 2026. A hidden PowerShell launch in the same Windows session as Explorer created the form but left its main window handle at zero. The operator could reach the replacement form via Alt+Tab.
 

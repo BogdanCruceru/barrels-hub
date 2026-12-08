@@ -1,5 +1,17 @@
 # Barrel Hub operational state
 
+## UX v25 across all three instances
+
+The Product Owner accepted **56/56** physical checks, split 28/28 on Android and 28/28 on iPhone. Development/Test passed 32/32 including PERF-01, Commercial passed 12/12 with accepted fixture limits, and Client Production passed 12/12 read-only under rule 14. Local Home & Attachments acceptance passed 9/9 separately. UX v24 80/80 and Release B v23 118/118 remain separate historical results.
+
+PERF-01 consolidates request authorization and projection, reduces redundant reads and provides immediate navigation feedback. In Development/Test Railway samples, `GET /requests` fell from 2,183 to 90 ms median (n=9 and n=5), and `GET /requests/inbox` from 779.5 to 95 ms. The candidate kept one PostgreSQL call for `GET /requests` in the controlled UX v25 comparison. HOME-01/02 add four direct Acasă actions. ATTACH-01/02 support authorized PDFs and direct attachment publication. Hosted Staff browser measurements, Commercial fixture gaps and automatic Client PWA handoff retain their documented limits.
+
+All three instances run LEGACY v24. The pre-v24 checkpoint for each was restored independently before COMMIT. Subsequent recovery keeps v24 and uses the compatible image pair when authorized. [Close-out and limitations](UX-V25-CLOSEOUT-20261208.md) · [Current deployment registry](INSTANCE-REGISTRY.md#ux-v25-accepted-baselines) · [Recovery](RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
+
+## UX v25 PERF-01 în Development/Test · 8 decembrie 2026
+
+PERF-01 este instalat și verificat tehnic pe API și Web la `6af4dffbedcd82ec99fdcbda2494d8974a21e0aa`, pe LEGACY v23. Mediana Railway pentru `GET /requests` a trecut de la 2.183 la 90 ms în eșantioanele reținute. Replica API anterioară a fost drenată COMPLETE/0/0. În intervalul monitorizat au răspuns 483/483 de probe. Sesiunea QA Manager s-a păstrat pe noul PWA. Product Owner a confirmat acceptarea fizică 16/16 PASS, Android 8/8 și iPhone 8/8, cu percepția „Considerabil mai rapidă” și fără observații. Proba găzduită Staff pe Web exact rămâne neconfirmată. [Măsurători, limite și checklist](DEVTEST-PERF-01-RELEASE-20261208.md)
+
 ## UX v24 across all three instances
 
 The Product Owner accepted NAV-01–NAV-08 on physical Android and iPhone on 6 December 2026.

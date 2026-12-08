@@ -1,16 +1,40 @@
 # Instance registry
 
+## UX v25 accepted baselines
+
+| Instance | API and Web source | API deployment | Web deployment | Physical acceptance |
+| --- | --- | --- | --- | --- |
+| Development/Test | `083b355464c9dfb6022f87cd3b9f9147c3b65ec4` | `15e06003-db32-42f7-808b-1b69ea5315b7` | `edca7b0c-d146-4569-8fa0-88de7166b3dc` | 32/32, including PERF-01 16/16 |
+| Commercial | `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` | `410aeb22-8954-4d49-9a5a-97ebed606f3d` | `34b9781b-2ccc-4dce-9b67-ac2971500f6b` | 12/12, limitations accepted |
+| Client Production | `ff9762e5bde3d376f12ddaf4666e99f67e190a56` | `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` | `492b5d8d-81b0-4bf6-a264-c042997ab718` | 12/12, read-only under rule 14 |
+
+All six deployments were `SUCCESS` in the read-only close-out snapshot. The three isolated databases were verified as LEGACY v24, ledger 1–24, with exactly one v24 entry each. This table supersedes the older baseline sections below.
+
+| Instance | Active API image | Active Web image |
+| --- | --- | --- |
+| Development/Test | `sha256:a7d396ddae206e39364d26671a020cf73604dc6b88c1479cb67348bb5d167a06` | `sha256:b18b8d24371d2acffc5f468d005ccddfdd35440f16350c1ab48b0dd4ae16962e` |
+| Commercial | `sha256:144f20292e4a3d15a6baa5d575bf0b1b9d8447af25b9a8f239211fc6f10191fe` | `sha256:b7d992f3ccf8982b019521de679b52fca7e26c4b3d8a52ff18706fb2fe8a21af` |
+| Client Production | `sha256:4afa86e3735ce1d80283991d83a19aa42e20016ffbc26dad4fcf16c6b173e559` | `sha256:ee05133e23c62002060ed1cf696ec3f59a49cafdbd27904095e2f48b4f9debb5` |
+
+[Acceptance and release evidence](UX-V25-CLOSEOUT-20261208.md) · [Compatible recovery images](RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
+
+## UX v25 PERF-01 · Development/Test · 8 decembrie 2026
+
+API `2b77d25b-2af7-4535-b73b-91dbd2e70d08` și Web `233581a3-816d-4a9f-9cd3-1562067200fb` sunt SUCCESS pe `6af4dffbedcd82ec99fdcbda2494d8974a21e0aa`. Schema LEGACY v23 și ledger 1–23 au fost reconfirmate. PWA `d006ce07-fef4-4a66-8a48-1fda1499d200`. Acceptare fizică Product Owner 16/16 PASS, Android 8/8 și iPhone 8/8. Proba găzduită Staff pe Web exact rămâne neconfirmată. Deploymenturile Development/Test din secțiunea UX v24 sunt referințele istorice și de revenire. [Review, verificare și rollback](DEVTEST-PERF-01-RELEASE-20261208.md)
+
 ## UX v24 accepted baselines
+
+Historical reference for UX v24 on LEGACY v23.
 
 Railway readback on 6 December 2026 confirmed all six active deployments as SUCCESS. The three instances independently retain LEGACY v23, ledger 1–23, from their verified release records.
 
-| Instance | Active API SHA and deployment | Active Web SHA and deployment | Evidence |
+| Instance | API SHA and deployment at UX v24 | Web SHA and deployment at UX v24 | Evidence |
 | --- | --- | --- | --- |
 | Development/Test | `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` · `7aef6566-0375-4653-9d29-4bf2aba20307` | `bb54fa3e027689334461573e301315cb9e7aa626` · `639b27a3-68e7-4703-aab0-eab52b998ca0` | [Release record](DEVTEST-UX-V24-RELEASE.md) |
 | Commercial | `785d3c958e4508307bda2c51384b5c5c7fee1361` · `a15679d2-c4a3-4fca-baf6-cd055125ca48` | `d34b25bf6e8a49a85b6e3dda02e07db03b41fa72` · `a4b718ef-38d3-45a1-81ff-4da9e76c3a29` | [Release record](COMMERCIAL-UX-V24-RELEASE.md) |
 | Client Production | `13c524828814c96efcdf08d3a1524c6ccb2b9e6b` · `a6419a97-382d-43da-a4ce-a1b6629eb39b` | `2044e92bda39110290e698e739ba7456a09f2ed9` · `7076b7bb-9055-41fa-9ac9-81f5c3db5ac9` | [Release record](CLIENT-UX-V24-RELEASE.md) |
 
-| Instance | Active Web image | PWA marker | Physical acceptance |
+| Instance | UX v24 Web image | PWA marker | Physical acceptance |
 | --- | --- | --- | ---: |
 | Development/Test | `sha256:87391e46fb1b1fb1660dfbeed23e04f6266596627070640871fd14da9abbaad6` | `0551fa26-8374-4a79-a40b-23d88ce93c68` | 44/44 PASS |
 | Commercial | `sha256:b0b8c32c3097fcf5bbf5fda2e855e5c53250df09d481ea9459b035857178c986` | `9b6e3e64-6eca-4849-b3dd-0b4e53637a04` | 16/16 PASS |

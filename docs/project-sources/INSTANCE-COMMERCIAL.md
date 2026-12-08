@@ -1,3 +1,13 @@
+# Commercial · UX v25 · 8 December 2026
+
+Current API and Web source `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2`. API `410aeb22-8954-4d49-9a5a-97ebed606f3d` and Web `34b9781b-2ccc-4dce-9b67-ac2971500f6b` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.
+
+Physical acceptance **12/12, Android 6/6 and iPhone 6/6. The Product Owner accepted fixture limits for PDF upload, direct publishing, mixed batches and history reads in the UI. The qpdf executable version was not observed. Report & Track and existing TLS and routing were retained.** Individually checked or unexecuted probes retain their recorded scope.
+
+The pre-v24 checkpoint independently restored 68/68 datasets and 4/4 objects. Observed API downtime was 6 min 45 s. Preserve v24 and published PDFs on compatible rollback. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/COMMERCIAL-UX-V25-LEGACY-V24-RELEASE-20261208.md) · [Compatible rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24) · [Canonical close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-CLOSEOUT-20261208.md)
+
+## Prior instance baselines and evidence
+
 # Commercial · UX v24 accepted · 6 December 2026
 
 Product Owner physical acceptance **16/16 PASS** (Android 8/8, iPhone 8/8). LEGACY v23, ledger 1–23. The release affected Web only.

@@ -1,3 +1,13 @@
+# Common architecture · UX v25 · 8 December 2026
+
+LEGACY v24 extends the private attachment catalogue with optional `attachments.pdf_filename`. Available photos retain width and height requirements. Available PDFs use validated PDF bytes and metadata without image dimensions. PostgreSQL DDL and the ledger change committed atomically. Objects, historical photos, access bindings and existing Informări storage were retained. Readiness advertises `attachmentDocuments: pdf-v24` once the API verifies the upgraded schema.
+
+Eligible request forms, Task progress, blockage, resolution, conversations and official corrections accept mixed photo/PDF lots. Existing Informări use their separate `communication_media` contract. The private bucket, staging, canonical processing and cleanup are reused. qpdf validates the original bytes. PDF objects skip photo processing and thumbnails and load on demand. Direct conversation send is confirmed by the server, preserves text drafts and reconciles uncertain responses through existing idempotency. Core creation, resolution and official correction retain their confirmations. [Attachment architecture](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-ATTACHMENTS.md) · [UI specification](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/05-ui-spec.md)
+
+PERF-01 consolidates authorized request projection in PostgreSQL. Web in-flight read deduplication remains scoped to current access, with separate detail and badge counts. [Performance evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PERF-01-LOCAL-20261208.md)
+
+## Prior architecture and evidence
+
 # Release B v23 · Shared architecture · 1 December 2026
 
 Informări uses `communications`, `communication_participants`, `communication_messages` and `communication_media` under RLS on LEGACY v23. The API publishes messages, recipients, media links and notification intents atomically. Each deployment uses its own private bucket. The PDF patch inspects structure with bounded qpdf execution, keeps accepted original bytes and serves private downloads. Compact Chat preserves profile branding and navigation. Notification navigation protects local drafts and unresolved writes. PWA updates still coordinate a safe switch across windows. Informări stay outside Rapoarte. Voice is deferred. [Informări implementation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-INFORMARI-v23.md) · [System design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#informări-în-release-b)
