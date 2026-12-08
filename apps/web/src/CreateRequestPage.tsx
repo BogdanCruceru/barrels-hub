@@ -103,8 +103,7 @@ export function CreateRequestPage(): React.JSX.Element {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const kindParam = searchParams.get("kind");
-  const initialKind = kindParam && Object.hasOwn(labels, kindParam) ? kindParam as WorkRequestKind : "PROBLEM_REPORT";
-  const [kind, setKind] = useState<WorkRequestKind>(initialKind);
+  const kind = kindParam && Object.hasOwn(labels, kindParam) ? kindParam as WorkRequestKind : "PROBLEM_REPORT";
   const [optionsLoad, setOptionsLoad] = useState<{
     context: object; userId: string | undefined; status: "loading" | "ready" | "error";
     items: LocationOption[]; error?: string;
@@ -408,31 +407,12 @@ export function CreateRequestPage(): React.JSX.Element {
       <p className="eyebrow">CERERE NOUĂ</p>
       <div className="page-title"><BackButton /><h1>{labels[kind]}</h1></div>
       <form
-        data-navigation-draft={Boolean(locationEdited || kind !== initialKind || reportedSeverity !== "NORMAL" ||
+        data-navigation-draft={Boolean(locationEdited || reportedSeverity !== "NORMAL" ||
           title || description || requestedDecision || expectedBenefit ||
           recommendationReason || recommendedAssigneeId || responsibleDivisionId || assigneeId || dueDate || photoStatus.selected)}
         data-navigation-pending={pending || photoStatus.pending > 0}
         onSubmit={(event) => void submit(event)}
       >
-        <label>
-          Tipul cererii
-          <select
-            disabled={pending || Boolean(createdRequest)}
-            onChange={(event) => {
-              clearAssignee();
-              setResponsibleDivisionId("");
-              setDivisionOptions([]);
-              setKind(event.target.value as WorkRequestKind);
-            }}
-            value={kind}
-          >
-            {Object.entries(labels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
         <label>
           Locația
           {locationsMessage ? (

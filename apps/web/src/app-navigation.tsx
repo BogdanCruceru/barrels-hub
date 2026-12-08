@@ -110,11 +110,7 @@ export function backDestination(location: Path, previous?: Path): string | -1 {
     if (params.get("archived") === "1") {
       return before === path && old.get("archived") !== "1" ? -1 : "/communications";
     }
-    if (before === "/suggestions" || before === "/inbox") return -1;
-    return "/suggestions";
-  }
-  if (path === "/new" && params.get("kind") === "SUGGESTION") {
-    return before === "/suggestions" ? -1 : "/suggestions";
+    return before === "/" || before === "/inbox" ? -1 : "/";
   }
   if ((path === "/admin/organization" && params.get("tab") === "divisions") ||
       (path === "/admin/reports" && params.get("tab") === "requests")) {

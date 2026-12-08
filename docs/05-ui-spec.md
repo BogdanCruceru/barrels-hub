@@ -1,5 +1,13 @@
 # Specificația ecranelor
 
+## UX v25 local · Acasă și navigare
+
+Acasă prezintă patru acțiuni egale în ordinea **Raportează o problemă**, **Informări**, **Solicită o aprobare**, **Sugestii**. La 320–430 CSS px sunt afișate în două rânduri cu două coloane. La lățime suficientă se așază într-un singur rând în ambele profiluri. Badge-ul pentru Informări folosește contorul existent din bara comună.
+
+Acțiunile de creare deschid direct formularul cu tipul precizat de rută. **Informări** deschide lista existentă. Legătura istorică `/suggestions` conduce la formularul de sugestie. Legătura `/new` fără tip continuă să deschidă raportarea de probleme. Autentificarea păstrează rutele interne de creare recunoscute. **Înapoi** din formular revine la Acasă, iar din Informări poate reveni și în Inbox. Filtrele de tip din Cereri și Rapoarte rămân aplicabile.
+
+Bara comună mobil și desktop afișează **Acasă**, **Cereri**, **Taskuri** și **Inbox**, plus **Workload** pentru rolurile eligibile. Destinațiile administrative păstrează accesul specific rolului.
+
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
 ## Solicită corectare — Development/Test Web, 2026-11-19

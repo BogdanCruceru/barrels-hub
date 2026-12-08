@@ -79,7 +79,7 @@ export function AppShell(): React.JSX.Element {
   const showInbox = location.pathname.replace(/\/$/, "") === "/inbox";
   const navigationState = appNavigationState(location);
   const path = location.pathname.replace(/\/$/, "") || "/";
-  const section = path.startsWith("/communications") ? "/inbox" : path === "/suggestions" ? "/" : path;
+  const section = path.startsWith("/communications") ? "/inbox" : path === "/new" || path === "/suggestions" ? "/" : path;
   const counterContext = JSON.stringify([
     window.location.origin, auth.token,
     auth.principal?.userId,
@@ -438,7 +438,6 @@ export function AppShell(): React.JSX.Element {
       )}
       <nav className="bottom-nav" aria-label="Navigație principală" ref={bottomNav}>
         <BottomNavLink to="/" icon="home" active={section === "/"} state={navigationState}>Acasă</BottomNavLink>
-        <BottomNavLink to="/new" icon="new" active={section === "/new"} state={navigationState}>Creează</BottomNavLink>
         <BottomNavLink to="/requests" icon="requests" active={section === "/requests"} state={navigationState}>Cereri</BottomNavLink>
         <BottomNavLink to="/tasks" icon="tasks" active={section === "/tasks"} state={navigationState}>
           <span>Taskuri</span>

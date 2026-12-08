@@ -81,7 +81,7 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     expect(page.textContent).toContain("Synthetic Operator");
     expect(page.querySelectorAll(".topbar-logo")).toHaveLength(id === "barrel-hub" ? 1 : 0);
     expect(page.querySelector(".topbar")?.textContent).not.toContain("Report. Assign.");
-    expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/new", "/requests", "/tasks", "/inbox"]);
+    expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/requests", "/tasks", "/inbox"]);
   });
   it("uses selected identity in unavailable/recovery without changing its actions", () => {
     state.profile = id; state.status = "temporarily_unavailable";
@@ -97,8 +97,14 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     const page = render(HomePage);
     expect(page.querySelector("h1")?.textContent).toBe("Ce ai nevoie să faci?");
     expect(page.textContent).toContain("BUN VENIT");
-    expect([...page.querySelectorAll(".action-card")].map(a => a.getAttribute("href"))).toEqual(["/new?kind=PROBLEM_REPORT", "/new?kind=APPROVAL_REQUEST", "/suggestions"]);
-    expect(page.querySelector('a[href="/suggestions"] strong')?.textContent).toBe("Sugestii și informări");
+    const cards = [...page.querySelectorAll(".action-card")];
+    expect(cards.map(card => card.getAttribute("href"))).toEqual([
+      "/new?kind=PROBLEM_REPORT", "/communications", "/new?kind=APPROVAL_REQUEST", "/new?kind=SUGGESTION",
+    ]);
+    expect(cards.map(card => card.querySelector("strong")?.textContent)).toEqual([
+      "Raportează o problemă", "Informări", "Solicită o aprobare", "Sugestii",
+    ]);
+    expect(cards.every(card => card.querySelector("svg[aria-hidden=true]"))).toBe(true);
   });
   it("brands task push and icons while preserving Request workflow text and grouping", async () => {
     state.profile = id;

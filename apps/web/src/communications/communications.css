@@ -21,12 +21,10 @@
 }
 /* Release B consumes the deployment palette. The fallback values are the legacy surfaces. */
 :where(
-  .communication-entry,
   .communication-row,
   .communication-thread,
   .communication-composer,
   .communication-modal,
-  .communication-entry-count,
   .inbox-communications,
   .communication-nav-badge,
   .communication-toast
@@ -36,23 +34,6 @@
   --comm-muted: var(--rt-text-muted, #536257);
   --comm-border: var(--brand-border, #d5cfc5);
   --comm-accent: var(--rt-navy, #244536);
-}
-.action-card.communication-entry {
-  background: var(--comm-accent);
-  color: white;
-}
-.action-card.communication-entry strong,
-.action-card.communication-entry small {
-  color: inherit;
-  opacity: 1;
-}
-.communication-entry-count {
-  width: fit-content;
-  margin-top: 5px;
-  border: 1px solid currentColor;
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-size: 0.82rem;
 }
 .communication-actions,
 .communication-thread-bar {
