@@ -125,7 +125,21 @@ export function declaredMimeTypeForFile(file: File): string {
   return "application/octet-stream";
 }
 
-export function validateSelectedFile(file: File): FileValidationError | undefined {
+export function isPdfSelection(file: File): boolean {
+  const mimeType = file.type.trim().toLowerCase();
+  return mimeType === "application/pdf" ||
+    ((mimeType === "" || mimeType === "application/octet-stream") && fileExtension(file.name) === "pdf");
+}
+
+export function validateSelectedFile(file: File, pdf = false): FileValidationError | undefined {
+  if (pdf) {
+    if (!file.size) return { code: "EMPTY_FILE", message: "Documentul selectat este gol." };
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      return { code: "FILE_TOO_LARGE", message: "Documentul depășește limita de 10 MiB." };
+    }
+    return isPdfSelection(file) ? undefined
+      : { code: "UNSUPPORTED_FILE", message: "Selectează un document PDF." };
+  }
   if (file.size === 0) return { code: "EMPTY_FILE", message: "Fotografia selectată este goală." };
   if (file.size > MAX_ATTACHMENT_BYTES) {
     return { code: "FILE_TOO_LARGE", message: "Fotografia depășește limita de 10 MB." };
@@ -231,7 +245,8 @@ export function localStateForAttachment(status: AttachmentStatus): LocalUploadSt
 
 const safeErrorMessages: Partial<Record<string, string>> = {
   attachment_idempotency_conflict: "Fotografia nu poate relua această încărcare.",
-  attachment_limit_reached: "Limita de 10 fotografii a fost atinsă.",
+  attachment_limit_reached: "Limita de 10 atașamente a fost atinsă.",
+  attachment_pdf_unsupported: "Încărcarea PDF nu este disponibilă momentan.",
   attachment_not_found: "Încărcarea nu mai este disponibilă.",
   attachment_storage_unavailable: "Serviciul de fotografii nu este disponibil momentan.",
   attachment_too_large: "Fotografia depășește limita de 10 MB.",
@@ -250,6 +265,8 @@ export function safeAttachmentError(error: unknown): string {
 
 export function safeRejectedReason(failureCode: string | undefined): string {
   switch (failureCode) {
+    case "INVALID_PDF":
+      return "Documentul PDF a fost respins de verificările de siguranță.";
     case "INVALID_IMAGE":
       return "Fișierul nu este o imagine validă.";
     case "UNSUPPORTED_IMAGE_TYPE":

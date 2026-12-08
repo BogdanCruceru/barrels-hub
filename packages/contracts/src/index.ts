@@ -643,6 +643,7 @@ export interface AttachmentDto {
   id: string;
   normalizedMimeType?: string;
   normalizedSizeBytes?: number;
+  pdfFilename?: string;
   processingStartedAt?: string;
   purpose?: AttachmentPurpose;
   rejectedAt?: string;
@@ -662,6 +663,7 @@ const attachmentInitiationFields = {
   declaredMimeType: z.string().trim().max(255).optional(),
   declaredSizeBytes: z.number().int().min(1).max(10_485_760),
   idempotencyKey: z.string().trim().min(1).max(200),
+  pdfFilename: z.string().trim().min(1).max(255).optional(),
 } as const;
 
 export const requestAttachmentInitiationSchema = z.object(attachmentInitiationFields).strict();

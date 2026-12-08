@@ -4,6 +4,7 @@ import type { CanonicalImageMediaType } from "./image-processor.port";
 const canonicalUuidSource =
   "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const canonicalUuidPattern = new RegExp(`^${canonicalUuidSource}$`, "u");
+const documentKeyPattern = new RegExp(`^objects/${canonicalUuidSource}/document\\.pdf$`, "u");
 const stagingKeyPattern = new RegExp(`^quarantine/${canonicalUuidSource}/raw$`, "u");
 const normalizedKeyPattern = new RegExp(
   `^objects/${canonicalUuidSource}/attempt-([1-${MAX_PROCESSING_ATTEMPTS}])/image\\.(?:jpg|png)$`,
@@ -42,7 +43,16 @@ export function isStagingObjectKey(objectKey: string): boolean {
 }
 
 export function isNormalizedObjectKey(objectKey: string): boolean {
-  return normalizedKeyPattern.test(objectKey);
+  return normalizedKeyPattern.test(objectKey) || isDocumentObjectKey(objectKey);
+}
+
+export function documentObjectKey(id: string): string {
+  if (!isCanonicalAttachmentId(id)) throw new Error("INVALID_ATTACHMENT_ID");
+  return `objects/${id}/document.pdf`;
+}
+
+export function isDocumentObjectKey(objectKey: string): boolean {
+  return documentKeyPattern.test(objectKey);
 }
 
 export function conversationObjectKey(id: string, thumbnail = false): string {

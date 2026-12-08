@@ -7,7 +7,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {generalKey,generalKeyName} from "../communications/communication-keys";
-import { conversationObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
+import { conversationObjectKey, documentObjectKey, isConversationObjectKey, isDocumentObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
   type ObjectHead,
@@ -354,7 +354,7 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
     contentType: string,
   ): Promise<void> {
     requireObjectKey(objectKey, ["normalized"]);
-    const pdf=generalKeyName(objectKey)==="document.pdf";
+    const pdf = isDocumentObjectKey(objectKey) || generalKeyName(objectKey) === "document.pdf";
     if (pdf ? contentType!=="application/pdf" : contentType !== "image/jpeg" && contentType !== "image/png") {
       throw new StorageWriteError();
     }
@@ -406,6 +406,10 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
 
   override async deleteGeneralDraftObjects(id:string) {
     for(const name of ["photo","thumbnail.jpg","document.pdf"] as const) await this.deleteExact(generalKey(id,name));
+  }
+
+  override async deleteDraftDocument(id: string): Promise<void> {
+    await this.deleteExact(documentObjectKey(id));
   }
 
   override async deleteConversationDraftObjects(id: string): Promise<void> {

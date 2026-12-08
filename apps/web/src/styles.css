@@ -776,6 +776,28 @@ textarea:focus {
   padding: 0;
   list-style: none;
 }
+.attachment-item:has(.attachment-document) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.attachment-document {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.attachment-document .communication-document {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+.attachment-document .communication-document small {
+  grid-column: 2;
+}
+.attachment-upload-copy {
+  overflow-wrap: anywhere;
+}
+
 .attachment-item {
   min-width: 0;
   overflow: hidden;

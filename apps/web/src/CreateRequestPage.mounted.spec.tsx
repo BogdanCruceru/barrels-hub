@@ -450,7 +450,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
     await selectFiles(mounted.container, files);
 
     expect(mounted.container.querySelectorAll(".attachment-upload-item")).toHaveLength(10);
-    expect(mounted.container.textContent).toContain("Poți selecta numai fotografiile");
+    expect(mounted.container.textContent).toContain("Poți selecta numai fișierele");
     expect(mounted.container.textContent).toContain("0 din 10 locuri disponibile");
     expect(apiMocks.initiateRequestAttachment).not.toHaveBeenCalled();
 
