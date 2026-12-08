@@ -18,6 +18,7 @@ interface ResolvedTaskReviewProps {
   onOpenConversation?(): void;
   onRequestCorrection?(): void;
   correctionChecking?: boolean;
+  navigationBusy?: boolean;
   showConversationShortcut?: boolean;
   principal: AuthPrincipal;
   token: string;
@@ -58,6 +59,7 @@ function Review({
   onOpenConversation,
   onRequestCorrection,
   correctionChecking = false,
+  navigationBusy = false,
   showConversationShortcut = true,
   principal,
   token,
@@ -130,7 +132,7 @@ function Review({
           </button> : null}
           {policy.canReopen ? <button
             className="secondary compact"
-            disabled={otherActionsDisabled || correctionChecking}
+            disabled={otherActionsDisabled || correctionChecking || navigationBusy}
             onClick={() => {
               if (decisionPending.current) return;
               if (onRequestCorrection) onRequestCorrection();
@@ -143,7 +145,7 @@ function Review({
         </div>
       ) : null}
       {policy.canReopen && showConversationShortcut && onOpenConversation ? (
-        <button className="secondary compact" disabled={otherActionsDisabled} onClick={onOpenConversation} type="button">
+        <button className="secondary compact" disabled={otherActionsDisabled || navigationBusy} onClick={onOpenConversation} type="button">
           Deschide conversația
         </button>
       ) : null}

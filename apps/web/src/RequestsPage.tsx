@@ -48,6 +48,8 @@ import { JustificationNotice } from "./JustificationInbox";
 import { TaskAssignmentNotice } from "./TaskAttention";
 import { TaskSummary, taskStatusLabels } from "./TaskSummary";
 import { watchRequestAccess } from "./request-access-refresh";
+import { PwaUpdateBlocked, pwaOperations } from "./pwa-update-safety";
+import { useSessionRequestGuard } from "./useSessionRequestGuard";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
@@ -151,6 +153,7 @@ interface ResolutionVerificationProps {
   onOpenConversation?(): void;
   onRequestCorrection?(): void;
   correctionChecking?: boolean;
+  navigationBusy?: boolean;
   principal: AuthPrincipal;
   token: string;
   onFollowUpCreated?(result: TaskFollowUpResultDto): void;
@@ -168,6 +171,8 @@ function ManagerNotificationItem({
   informationReadControl,
   focusedTaskId,
   notification,
+  navigationBusy,
+  opening,
   onDecision,
   onOpen,
   onFollowUpCreated,
@@ -178,6 +183,8 @@ function ManagerNotificationItem({
   informationReadControl?: React.JSX.Element | null;
   focusedTaskId: string | null;
   notification: ManagerNotificationDto;
+  navigationBusy: boolean;
+  opening: boolean;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   onOpen(notification: ManagerNotificationDto, conversation?: boolean | "correction"): void;
   principal: AuthPrincipal;
@@ -303,6 +310,7 @@ function ManagerNotificationItem({
             onDecision={onDecision}
             onOpenConversation={() => onOpen(notification, true)}
             correctionChecking={timeline === undefined || (timeline && !notification.taskUpdatedAt)}
+            navigationBusy={navigationBusy}
             onRequestCorrection={timeline && notification.taskUpdatedAt ? () => onOpen(notification, "correction") : undefined}
             principal={principal}
             token={token}
@@ -323,11 +331,14 @@ function ManagerNotificationItem({
             {informationReadControl}
             <button
               className="secondary compact"
+              aria-busy={opening}
+              disabled={navigationBusy}
               onClick={() => onOpen(notification)}
               type="button"
             >
               {canReviewResumePlan ? "Revizuiește planul" : "Deschide taskul"}
             </button>
+            {opening ? <span className="muted" role="status">Se deschide notificarea…</span> : null}
           </div>
         </div>
       </div>
@@ -900,16 +911,16 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const noticeToken = inbox ? auth.token : undefined;
   const justificationNotices = useTaskAccessData(noticeToken, listJustificationNotifications);
   const assignmentNotices = useTaskAccessData(noticeToken, listTaskAssignmentNotifications);
-  const noticeContext = useRef(noticeToken);
-  noticeContext.current = noticeToken;
-  const openingNotice = useRef<symbol | null>(null);
-  const [noticeBusy, setNoticeBusy] = useState(false);
-  const [noticeError, setNoticeError] = useState("");
-  useEffect(() => {
-    setNoticeBusy(false);
-    setNoticeError("");
-    return () => { openingNotice.current = null; };
-  }, [noticeToken]);
+  const noticeUserId = auth.principal?.userId;
+  const noticeGuard = useSessionRequestGuard(JSON.stringify([
+    location.key, auth.principal?.roles, auth.principal?.locationIds,
+  ]));
+  const openingNotice = useRef<{ context: object; key: string } | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<typeof openingNotice.current>(null);
+  const [noticeFailure, setNoticeFailure] = useState<{ context: object; message: string }>();
+  const noticeBusy = pendingNotice?.context === noticeGuard.context;
+  const isOpeningNotice = (key: string) => noticeBusy && pendingNotice?.key === key;
+  const noticeError = noticeFailure?.context === noticeGuard.context ? noticeFailure.message : undefined;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
@@ -1064,65 +1075,95 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     notificationCard.focus({ preventScroll: true });
   }, [focusedTaskId, inbox, inboxFeedLoading, loading, managerNotifications]);
 
-  async function openManagerTask(notification: ManagerNotificationDto, conversation: boolean | "correction" = false): Promise<void> {
-    setError("");
+  function navigateFromNotice(target: string): void {
+    void navigate(target, { state: appNavigationState(location) });
+  }
+
+  function noticeReadReceipt(key: string): string {
+    return `inbox-read:${noticeUserId}:${key}`;
+  }
+
+  async function openNotice(
+    key: string, receipt: string | undefined, target: (current: () => boolean) => Promise<string>,
+  ): Promise<void> {
+    if (openingNotice.current?.context === noticeGuard.context) return;
+    const attempt = { context: noticeGuard.context, key };
+    const current = noticeGuard.begin();
+    openingNotice.current = attempt;
+    setPendingNotice(attempt);
+    setNoticeFailure(undefined);
     try {
-      if (!notification.read && auth.token) {
-        const updated = await markManagerNotificationRead(auth.token, notification.id);
-        setManagerNotifications((current) =>
-          current.map((item) => (item.id === updated.id ? updated : item)),
-        );
+      const destination = await target(current);
+      if (receipt) window.dispatchEvent(new Event("barrels:notifications-changed"));
+      if (current()) navigateFromNotice(destination);
+    } catch (caught) {
+      const uncertain = receipt && !(caught instanceof PwaUpdateBlocked) &&
+        !(caught instanceof ApiError && [400, 401, 403, 404, 405, 422].includes(caught.status));
+      if (receipt && !(caught instanceof PwaUpdateBlocked)) {
+        // Re-read the canonical feed even if the click's route is no longer active.
         window.dispatchEvent(new Event("barrels:notifications-changed"));
       }
-      const params = new URLSearchParams({taskId:notification.taskId});
-      if (conversation) params.set("conversation","1");
-      if (conversation === "correction" && notification.taskUpdatedAt) params.set("correctionVersion",notification.taskUpdatedAt);
-      navigate("/tasks?" + params);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
+      if (current()) setNoticeFailure({
+        context: attempt.context,
+        message: uncertain
+          ? "Citirea nu a putut fi confirmată. Starea notificării se reverifică. Poți încerca din nou."
+          : caught instanceof Error && caught.message ? caught.message : "Notificarea nu a putut fi deschisă.",
+      });
+    } finally {
+      if (openingNotice.current === attempt) {
+        openingNotice.current = null;
+        if (current()) setPendingNotice(null);
+      }
     }
+  }
+
+  async function openManagerTask(notification: ManagerNotificationDto, conversation: boolean | "correction" = false): Promise<void> {
+    if (!noticeToken || !noticeUserId || openingNotice.current?.context === noticeGuard.context) return;
+    const key = `manager:${notification.id}`;
+    const receipt = noticeReadReceipt(key);
+    const params = new URLSearchParams({ taskId: notification.taskId });
+    if (conversation) params.set("conversation", "1");
+    if (conversation === "correction" && notification.taskUpdatedAt) params.set("correctionVersion", notification.taskUpdatedAt);
+    const target = "/tasks?" + params;
+    if (notification.read) {
+      // A current canonical read can reconcile an earlier uncertain POST.
+      pwaOperations.confirm(receipt);
+      setNoticeFailure(undefined);
+      navigateFromNotice(target);
+      return;
+    }
+    await openNotice(key, receipt, async current => {
+      const updated = await markManagerNotificationRead(noticeToken, notification.id, receipt);
+      if (current()) setManagerNotifications(rows => rows.map(item => item.id === updated.id ? updated : item));
+      return target;
+    });
   }
 
   async function openReporterDecision(item: WorkRequestDto): Promise<void> {
-    if (!auth.token) return;
-    setError("");
-    try {
-      const updated = await markRequestDecisionRead(auth.token, item.id);
-      setItems((current) =>
-        current.map((candidate) => (candidate.id === updated.id ? updated : candidate)),
-      );
-      window.dispatchEvent(new Event("barrels:notifications-changed"));
-      navigate(`/requests?requestId=${encodeURIComponent(item.id)}`);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi deschisă.");
-    }
+    if (!noticeToken || !noticeUserId) return;
+    const key = `decision:${item.id}`;
+    const receipt = noticeReadReceipt(key);
+    await openNotice(key, receipt, async current => {
+      const updated = await markRequestDecisionRead(noticeToken, item.id, receipt);
+      if (current()) setItems(rows => rows.map(candidate => candidate.id === updated.id ? updated : candidate));
+      return `/requests?requestId=${encodeURIComponent(item.id)}`;
+    });
   }
 
   async function openPersonalNotice(kind: "assignment" | "justification", id: string): Promise<void> {
-    if (!noticeToken || openingNotice.current) return;
-    const token = noticeToken;
-    const attempt = Symbol();
-    openingNotice.current = attempt;
-    setNoticeBusy(true);
-    setNoticeError("");
-    const current = () => noticeContext.current === token && openingNotice.current === attempt;
-    try {
+    if (!noticeToken || !noticeUserId) return;
+    const key = `${kind}:${id}`;
+    const receipt = kind === "justification" ? noticeReadReceipt(key) : undefined;
+    await openNotice(key, receipt, async current => {
       const taskId = kind === "justification"
-        ? (await markJustificationNotificationRead(token, id)).taskId
-        : (await listTaskAssignmentNotifications(token)).find(notice => notice.id === id)?.task.id;
-      if (!taskId) throw new Error();
-      if (current()) navigate(`/tasks?taskId=${encodeURIComponent(taskId)}`);
-    } catch {
-      if (current()) {
-        (kind === "justification" ? justificationNotices : assignmentNotices).invalidate();
-        setNoticeError("Notificarea nu mai este disponibilă. Accesul va fi reverificat.");
+        ? (await markJustificationNotificationRead(noticeToken, id, receipt)).taskId
+        : (await listTaskAssignmentNotifications(noticeToken)).find(notice => notice.id === id)?.task.id;
+      if (!taskId) {
+        if (current()) (kind === "justification" ? justificationNotices : assignmentNotices).invalidate();
+        throw new Error("Notificarea nu mai este disponibilă. Accesul va fi reverificat.");
       }
-    } finally {
-      if (current()) {
-        openingNotice.current = null;
-        setNoticeBusy(false);
-      }
-    }
+      return `/tasks?taskId=${encodeURIComponent(taskId)}`;
+    });
   }
 
   function recordDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void {
@@ -1220,6 +1261,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           read={!feedItem.unread}
           showRead={Boolean(attention.data && feedItem.unread)}
           busy={noticeBusy}
+          opening={isOpeningNotice(`assignment:${feedItem.item.id}`)}
           onOpen={() => void openPersonalNotice("assignment", feedItem.item.id)}
         />
       ) : null;
@@ -1234,6 +1276,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           actionable={actionable}
           showRead={Boolean(attention.data && !actionable && feedItem.unread)}
           busy={noticeBusy}
+          opening={isOpeningNotice(`justification:${feedItem.item.id}`)}
           onOpen={() => void openPersonalNotice("justification", feedItem.item.id)}
         />
       ) : null;
@@ -1266,7 +1309,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           informationReadControl={!needsAttention(feedItem) && feedItem.unread && attention.data ? <InformationReadButton token={auth.token} item={{kind:"manager",id:feedItem.item.id}}/> : null}
           focusedTaskId={focusedTaskId}
           key={`notification-${feedItem.item.id}`}
-          notification={{...feedItem.item,read:noticeState("manager",feedItem.item.id)?.read ?? feedItem.item.read}}
+          notification={{ ...feedItem.item, read: feedItem.item.read || (noticeState("manager", feedItem.item.id)?.read ?? false) }}
+          navigationBusy={noticeBusy}
+          opening={isOpeningNotice(`manager:${feedItem.item.id}`)}
           onDecision={recordDecision}
           onOpen={(notification, conversation) => void openManagerTask(notification, conversation)}
           onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
@@ -1403,11 +1448,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             {feedItem.unread && auth.token && attention.data ? <InformationReadButton token={auth.token} item={{kind:"decision",id:item.id}}/> : null}
             <button
               className="secondary compact"
+              aria-busy={isOpeningNotice(`decision:${item.id}`)}
+              disabled={noticeBusy}
               onClick={() => void openReporterDecision(item)}
               type="button"
             >
               Deschide cererea
             </button>
+            {isOpeningNotice(`decision:${item.id}`) ? <span className="muted" role="status">Se deschide notificarea…</span> : null}
           </div>
         ) : null}
         {!inbox && auth.principal && item.kind === "APPROVAL_REQUEST" &&

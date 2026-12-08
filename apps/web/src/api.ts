@@ -711,10 +711,10 @@ export function listInbox(token: string): Promise<WorkRequestDto[]> {
   return request<WorkRequestDto[]>("/requests/inbox", authorized(token));
 }
 
-export function markRequestDecisionRead(token: string, requestId: string): Promise<WorkRequestDto> {
+export function markRequestDecisionRead(token: string, requestId: string, pwaReceipt?: string): Promise<WorkRequestDto> {
   return request<WorkRequestDto>(
     `/requests/${requestId}/decision-read`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
@@ -1062,10 +1062,11 @@ export function getManagerNotificationSummary(
 export function markManagerNotificationRead(
   token: string,
   notificationId: string,
+  pwaReceipt?: string,
 ): Promise<ManagerNotificationDto> {
   return request<ManagerNotificationDto>(
     `/requests/notifications/${notificationId}/read`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
@@ -1171,8 +1172,10 @@ export function listJustificationNotifications(token: string) {
   return request<TaskJustificationNotificationDto[]>("/requests/justification-notifications", authorized(token));
 }
 
-export function markJustificationNotificationRead(token: string, id: string) {
-  return request<TaskJustificationNotificationDto>(`/requests/justification-notifications/${id}/read`, authorized(token, { method: "POST" }));
+export function markJustificationNotificationRead(token: string, id: string, pwaReceipt?: string) {
+  return request<TaskJustificationNotificationDto>(`/requests/justification-notifications/${id}/read`, {
+    ...authorized(token, { method: "POST" }), pwaReceipt,
+  });
 }
 
 export function createTaskJustification(token: string, taskId: string, assignmentCycleId: string | null) {
