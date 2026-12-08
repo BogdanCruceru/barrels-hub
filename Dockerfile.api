@@ -26,6 +26,9 @@ RUN apk add --no-cache vips vips-cpp vips-heif libheif libde265 qpdf
 
 COPY --from=build /app /app
 
+# Run the existing PDF validation suite with qpdf from the final runtime image.
+RUN qpdf --version && cd /app/apps/api && node node_modules/vitest/vitest.mjs run src/communications/pdf-security.spec.ts
+
 ENV NODE_ENV=production
 
 CMD ["node", "apps/api/dist/main.js"]
