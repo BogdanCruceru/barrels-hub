@@ -43,6 +43,16 @@ Product Owner policy, effective 29 November 2026.
 
 Security, authorization, instance isolation, data integrity, schema compatibility and necessary migration protections apply in every instance. Each recovery exception requires an explicit decision for the specific risk, target and data at stake. The environment label grants no authority for data loss.
 
+### Focused regression testing — 8 December 2026
+
+- **REG-01 — OPTIONAL FEATURE REGRESSION.** When a change introduces or modifies optional functionality in a flow, verify the base flow both with the option and without it.
+- **REG-02 — CONSECUTIVE OPERATIONS.** When a change affects a creation form, its initialization or navigation to or from it, verify at least two consecutive operations in the same session. Confirm separate identifiers, drafts and persistent outcomes.
+- **REG-03 — PERSISTENT OUTCOME VERIFICATION.** For modified essential flows, run a relevant integration probe that checks the persistent result, its integrity and absence of duplicates. Frontend mocks alone are insufficient when the change affects the Web/API contract, the order of operations or persistence.
+
+Apply the rules in proportion to impact and reuse valid evidence for matching scenarios. Run the focused checks affected by the change. Full suite reruns require a specific risk or coverage reason. Run probes that write data in Development/Test or an isolated laboratory. Client Production rule 14 remains in effect.
+
+[Incident and regression evidence](docs/UX-V25.1-INFORMARI-RELEASES-20261208.md)
+
 ## Windows archive password custody — 8 December 2026
 
 Use Windows DPAPI `CurrentUser` for reusable archive passphrases, bound to the exact instance and credential generation. Configure the passphrase once in the masked local form. Keep recovery custody independent of the workstation and keep distinct passphrases for Development/Test, Commercial and Client Production. Before downtime, confirm access from the actual executor or verify availability of the masked manual fallback. Keep passphrases out of arguments, environment variables, transcripts, plaintext files and Project Sources. Backup, recovery, independent download and restore still require their existing authority, target and evidence. Use the [reviewed archive custody scripts](tools/archive-custody/README.md) from Git and prepare the isolated runtime and independent custody before downtime. [Backup and restore](docs/BACKUP-RESTORE.md#windows-archive-password-custody)

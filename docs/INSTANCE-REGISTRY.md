@@ -1,5 +1,23 @@
 # Instance registry
 
+## UX v25.1 Informări accepted baselines
+
+| Instance | Active Web SHA / deployment | Active API SHA / deployment | Physical acceptance |
+| --- | --- | --- | --- |
+| Development/Test | `a5bff1d7942f45b6a467ce2a2fb5d2b03a298c7d` · `d1318abc-2e36-48fc-b718-e4e1b7ca1fb5` | `083b355464c9dfb6022f87cd3b9f9147c3b65ec4` · `15e06003-db32-42f7-808b-1b69ea5315b7` | 8/8 |
+| Commercial | `58a71d5ae941f9e99dde34bf97aadbe145b47d09` · `371b27e7-ca37-4f44-be3b-14b6ae62135e` | `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` · `410aeb22-8954-4d49-9a5a-97ebed606f3d` | 4/4, fixture limits accepted |
+| Client Production | `a0e12758275815e94f435f07719c9c760d3e26ff` · `d1b16085-3c0c-4be0-ad1a-14026bfc2c5f` | `ff9762e5bde3d376f12ddaf4666e99f67e190a56` · `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` | 4/4, rule 14 read-only |
+
+The six active deployments reported SUCCESS independently at close-out. The hotfix left all three LEGACY v24 databases and ledgers 1–24 in place. The earlier UX v25 baselines below record the original release.
+
+| Instance | Active Web image | Active API image |
+| --- | --- | --- |
+| Development/Test | `sha256:9fd5965e7ccbf88cadfe5320f5b92ff43cc59f90f0808a54c3f1b7b91a840581` | `sha256:a7d396ddae206e39364d26671a020cf73604dc6b88c1479cb67348bb5d167a06` |
+| Commercial | `sha256:f1525f65aeb1afc672551d984d14204c040a9fc26065216437e741ac436c0dce` | `sha256:144f20292e4a3d15a6baa5d575bf0b1b9d8447af25b9a8f239211fc6f10191fe` |
+| Client Production | `sha256:c2ddd95e4e111fb30f2caaecdb392512c8e93c8bad6eb88cea98a509080e0384` | `sha256:4afa86e3735ce1d80283991d83a19aa42e20016ffbc26dad4fcf16c6b173e559` |
+
+[Hotfix release record](UX-V25.1-INFORMARI-RELEASES-20261208.md) · [UX v25.1 Web rollback](RELEASE-ROLLBACK.md#ux-v251-informări-web-rollback)
+
 ## UX v25 accepted baselines
 
 | Instance | API and Web source | API deployment | Web deployment | Physical acceptance |
@@ -8,7 +26,7 @@
 | Commercial | `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` | `410aeb22-8954-4d49-9a5a-97ebed606f3d` | `34b9781b-2ccc-4dce-9b67-ac2971500f6b` | 12/12, limitations accepted |
 | Client Production | `ff9762e5bde3d376f12ddaf4666e99f67e190a56` | `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` | `492b5d8d-81b0-4bf6-a264-c042997ab718` | 12/12, read-only under rule 14 |
 
-All six deployments were `SUCCESS` in the read-only close-out snapshot. The three isolated databases were verified as LEGACY v24, ledger 1–24, with exactly one v24 entry each. This table supersedes the older baseline sections below.
+All six deployments were `SUCCESS` in the read-only close-out snapshot. The three isolated databases were verified as LEGACY v24, ledger 1–24, with exactly one v24 entry each. This table records the original UX v25 close-out. See the UX v25.1 table above for the accepted Informări hotfix.
 
 | Instance | Active API image | Active Web image |
 | --- | --- | --- |

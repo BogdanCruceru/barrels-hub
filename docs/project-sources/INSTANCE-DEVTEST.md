@@ -1,3 +1,13 @@
+# Development/Test · UX v25.1 Informări · 8 December 2026
+
+Web `a5bff1d7942f45b6a467ce2a2fb5d2b03a298c7d` and deployment `d1318abc-2e36-48fc-b718-e4e1b7ca1fb5` reported SUCCESS. API `083b355464c9dfb6022f87cd3b9f9147c3b65ec4` and deployment `15e06003-db32-42f7-808b-1b69ea5315b7` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.
+
+Two consecutive hosted publications on the 404/409 candidate persisted once each. Staff QA saw the text and the mixed photo/PDF on distinct conversations. The single-click revision passed integrated persistence checks and the hosted selector/label checks. Exact-build physical acceptance was **Android 4/4 and iPhone 4/4**. Automatic PWA handoff and device Push delivery were outside the confirmed technical probes.
+
+Previous compatible Web deployment `d1cf7160-9da2-45d9-b239-66234f9d51ae`. The image keeps the 404/409 fixes and restores two-step confirmation for all active users. [Hotfix release and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25.1-INFORMARI-RELEASES-20261208.md) · [Web rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v251-informări-web-rollback)
+
+## Prior instance baselines and evidence
+
 # Development/Test · UX v25 · 8 December 2026
 
 Current API and Web source `083b355464c9dfb6022f87cd3b9f9147c3b65ec4`. API `15e06003-db32-42f7-808b-1b69ea5315b7` and Web `edca7b0c-d146-4569-8fa0-88de7166b3dc` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.

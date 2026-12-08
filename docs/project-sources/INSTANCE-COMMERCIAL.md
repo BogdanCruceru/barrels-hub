@@ -1,3 +1,13 @@
+# Commercial · UX v25.1 Informări · 8 December 2026
+
+Web `58a71d5ae941f9e99dde34bf97aadbe145b47d09` and deployment `371b27e7-ca37-4f44-be3b-14b6ae62135e` reported SUCCESS. API `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` and deployment `410aeb22-8954-4d49-9a5a-97ebed606f3d` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.
+
+Physical acceptance was **4/4 across Android and iPhone**, with the recorded fixture limits. The existing session and disabled composer without eligible recipients were observed. Branding is Report & Track. Public Web and PWA assets and direct/proxied readiness were verified. Live publication and attachment delivery remain **NOT TESTED**. Automatic PWA handoff remains unobserved.
+
+Previous compatible Web deployment `34b9781b-2ccc-4dce-9b67-ac2971500f6b`. UX v25 Web, Informări 404/409 can recur. [Hotfix release and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25.1-INFORMARI-RELEASES-20261208.md) · [Web rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v251-informări-web-rollback)
+
+## Prior instance baselines and evidence
+
 # Commercial · UX v25 · 8 December 2026
 
 Current API and Web source `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2`. API `410aeb22-8954-4d49-9a5a-97ebed606f3d` and Web `34b9781b-2ccc-4dce-9b67-ac2971500f6b` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.

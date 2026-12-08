@@ -1,3 +1,13 @@
+# Focused regression testing · 8 December 2026
+
+- **REG-01 — OPTIONAL FEATURE REGRESSION.** When a change introduces or modifies optional functionality in a flow, verify the base flow both with the option and without it.
+- **REG-02 — CONSECUTIVE OPERATIONS.** When a change affects a creation form, its initialization or navigation to or from it, verify at least two consecutive operations in the same session. Confirm separate identifiers, drafts and persistent outcomes.
+- **REG-03 — PERSISTENT OUTCOME VERIFICATION.** For modified essential flows, run a relevant integration probe that checks the persistent result, its integrity and absence of duplicates. Frontend mocks alone are insufficient when the change affects the Web/API contract, the order of operations or persistence.
+
+Apply the rules in proportion to impact and reuse valid evidence for matching scenarios. Run the focused checks affected by the change. Full suite reruns require a specific risk or coverage reason. Run probes that write data in Development/Test or an isolated laboratory. Client Production rule 14 remains in effect. [Canonical AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#focused-regression-testing--8-december-2026)
+
+## Earlier operating rules
+
 # Backup and recovery tools · 8 December 2026
 
 Use the reviewed GitHub checkout for Windows DPAPI CurrentUser custody. Select the authorized instance and credential generation, set it up in the masked form and verify that the actual executor can read the selected slot. Keep the matching historical passphrase in independent custody. On a replacement computer, use the authorized masked fallback, then configure a new local copy if required. The credential gives no authority for a backup or restore. [Engineering rules](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Custody procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#windows-archive-password-custody) · [Exact scripts](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/archive-custody)

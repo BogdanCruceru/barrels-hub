@@ -1,3 +1,11 @@
+# Barrel Hub Instructor · UX v25.1 Informări · 8 December 2026
+
+Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope. All three instances retain LEGACY v24, ledger 1–24. Commercial and Client live publication remain NOT TESTED. Refer to the instance sources for each verification scope.
+
+This revision updates the three existing instance sources, COMMON-AGENTS.md, COMMON-AI-PROJECT-CONTEXT.md, COMMON-RELEASE-RECOVERY.md and this index. The inventory below lists 17 distinct named sources, including seven historical sources. The previously published DPAPI and recovery tools and their guides remain part of the baseline. [Hotfix release and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25.1-INFORMARI-RELEASES-20261208.md) · [Current registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v251-informări-accepted-baselines)
+
+## Prior index and inventory
+
 # Barrel Hub Instructor · backup and recovery tooling · 8 December 2026
 
 GitHub now holds the archive custody and v23 recovery components at `7f351400acb024c0ebb6ae334b3d070012827fc7`. This revision refreshes five existing Project Sources, including this index: `BACKUP-RESTORE.md`, `COMMON-AGENTS.md`, `COMMON-AI-PROJECT-CONTEXT.md` and `COMMON-RELEASE-RECOVERY.md`. The inventory continues to show 17 source names, including the seven historical sources. The UX v25 acceptance and installed LEGACY v24 baselines are documented in the prior index below. [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7) · [Current backup procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md)
