@@ -83,8 +83,8 @@ export function CommunicationComposer({
   const [recipients, setRecipients] = useState<RecipientSelection>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const [revision, refresh] = useState(0),
-    [uncertain, setUncertain] = useState(false);
+  const [recipientRefresh, refreshRecipients] = useState({ revision: 0, expand: false });
+  const [uncertain, setUncertain] = useState(false);
   const [menu, showMenu] = useState(false),
     [confirmed, setConfirmed] = useState(false);
   const menuId = useId();
@@ -254,11 +254,14 @@ export function CommunicationComposer({
   const canSend = messageReady &&
     (kind !== "FIRST" || (!!subject.trim() && files.every(file => ready.current.has(file.id)))) &&
     (kind === "REPLY" || !!recipients?.total);
-  const needsConfirm = kind === "ADDED" || !!recipients?.criteria.all;
+  const sendLabel = kind === "FIRST" && recipients &&
+    (recipients.criteria.all || recipients.total > 1)
+    ? "Trimite către " + recipientCount(recipients.total)
+    : "Trimite";
 
   async function submit(mode: "primary" | "prepare" | "attachments" = "primary", selected = files, selectionError = "") {
     if (sending.current || (!pending.current && mode === "primary" && !canSend)) return;
-    if (mode === "primary" && needsConfirm && !confirmed && !pending.current) {
+    if (mode === "primary" && kind === "ADDED" && !confirmed && !pending.current) {
       setConfirmed(true);
       return;
     }
@@ -290,7 +293,7 @@ export function CommunicationComposer({
         const approval = recipients && {
           criteria: recipients.criteria,
           fingerprint: recipients.fingerprint,
-          confirmedAll: recipients.criteria.all && confirmed,
+          confirmedAll: recipients.criteria.all && (kind === "FIRST" ? mode === "primary" : confirmed),
         };
         const common = {
           body: mode === "attachments" ? "" : body.trim(),
@@ -313,6 +316,7 @@ export function CommunicationComposer({
       await communicationApi(token, "/" + id + "/messages", pending.current.write, receipt);
       finish();
     } catch (failure) {
+      let message = failure instanceof Error ? failure.message : "Trimiterea a eșuat. Reîncearcă.";
       if (pending.current && failure instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(failure.status)) {
         const { write, attachmentsOnly } = pending.current;
         if (attachmentsOnly && write.kind === "REPLY") markPublishError(write.media);
@@ -321,7 +325,11 @@ export function CommunicationComposer({
         pending.current = undefined;
         setUncertain(false);
         setConfirmed(false);
-        refresh(value => value + 1);
+        const recipientConflict = write.kind === "FIRST" && failure.status === 409 &&
+          message === "Lista destinatarilor s-a schimbat. Verifică lista actualizată.";
+        if (write.kind === "FIRST") setRecipients(undefined);
+        if (recipientConflict) message += " Apoi apasă din nou butonul de trimitere.";
+        refreshRecipients(({ revision }) => ({ revision: revision + 1, expand: recipientConflict }));
       } else if (pending.current) {
         setUncertain(true);
       } else {
@@ -330,7 +338,7 @@ export function CommunicationComposer({
         }
       }
       setError(pending.current ? "Publicarea nu este confirmată. Verifică rezultatul înainte să reîncerci."
-        : failure instanceof Error ? failure.message : "Trimiterea a eșuat. Reîncearcă.");
+        : message);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -413,7 +421,8 @@ export function CommunicationComposer({
               token={token}
               id={kind === "ADDED" ? id : undefined}
               onChange={setRecipients}
-              revision={revision}
+              revision={recipientRefresh.revision}
+              expandOnRefresh={recipientRefresh.expand}
             />
           )}
           {kind !== "ADDED" && (
@@ -481,10 +490,8 @@ export function CommunicationComposer({
         onClick={() => activePut.current?.abort()}>Anulează încărcarea</button>}
       {confirmed && (
         <p role="status">
-          {kind === "ADDED"
-            ? "Noii participanți vor avea acces la întregul istoric al informării, inclusiv la mesajele, fotografiile și documentele PDF transmise anterior. "
-            : "Trimiți către întreaga companie. "}
-          {recipientCount(recipients?.total ?? 0)}.
+          Noii participanți vor avea acces la întregul istoric al informării, inclusiv la mesajele,
+          fotografiile și documentele PDF transmise anterior. {recipientCount(recipients?.total ?? 0)}.
         </p>
       )}
       {error && (
@@ -519,13 +526,9 @@ export function CommunicationComposer({
             ? "Se trimite…"
             : uncertain
               ? "Verifică și reîncearcă"
-              : confirmed
-                ? kind === "ADDED"
-                  ? "Confirmă adăugarea"
-                  : "Confirmă trimiterea"
-                : kind === "ADDED"
-                  ? "Adaugă participanți"
-                  : "Trimite"}</span>
+              : kind === "ADDED"
+                ? (confirmed ? "Confirmă adăugarea" : "Adaugă participanți")
+                : sendLabel}</span>
         </button>
         {confirmed && !busy && !uncertain && (
           <button type="button" className="secondary" onClick={() => setConfirmed(false)}>

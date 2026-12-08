@@ -23,11 +23,13 @@ export function RecipientSelector({
   id,
   onChange,
   revision = 0,
+  expandOnRefresh = false,
 }: {
   token: string;
   id?: string;
   onChange: (value: Approval | undefined) => void;
   revision?: number;
+  expandOnRefresh?: boolean;
 }) {
   const [criteria, setCriteria] = useState(newCriteria);
   const [catalog, setCatalog] = useState<{
@@ -45,6 +47,12 @@ export function RecipientSelector({
   const [error, setError] = useState("");
   const report = useRef(onChange);
   report.current = onChange;
+  useEffect(() => {
+    if (expandOnRefresh && revision > 0) {
+      setOffset(0);
+      show(true);
+    }
+  }, [expandOnRefresh, revision]);
   useEffect(() => {
     const abort = new AbortController();
     void communicationApi<typeof catalog>(token, "/catalog", undefined, undefined, abort.signal)
