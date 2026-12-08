@@ -1,3 +1,13 @@
+# Client Production · UX v25.1 Informări · 8 December 2026
+
+Web `a0e12758275815e94f435f07719c9c760d3e26ff` and deployment `d1b16085-3c0c-4be0-ad1a-14026bfc2c5f` reported SUCCESS. API `ff9762e5bde3d376f12ddaf4666e99f67e190a56` and deployment `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.
+
+Physical acceptance was **4/4 across Android and iPhone**, read-only under rule 14. The Product Owner checked the existing session and composer UI. The executor checked exact public PWA assets, Barrels Hub branding and same-origin routing. Live publication remains **NOT TESTED**, with zero operational test writes. Automatic PWA handoff remains unobserved.
+
+Previous compatible Web deployment `492b5d8d-81b0-4bf6-a264-c042997ab718`. UX v25 Web, Informări 404/409 can recur. [Hotfix release and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25.1-INFORMARI-RELEASES-20261208.md) · [Web rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v251-informări-web-rollback)
+
+## Prior instance baselines and evidence
+
 # Client Production · UX v25 · 8 December 2026
 
 Current API and Web source `ff9762e5bde3d376f12ddaf4666e99f67e190a56`. API `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` and Web `492b5d8d-81b0-4bf6-a264-c042997ab718` reported `SUCCESS`. Read-only ledger verification confirmed LEGACY v24, entries 1–24 with exactly one v24 row.

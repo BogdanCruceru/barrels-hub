@@ -4,6 +4,18 @@
 
 Prepare the approved checkout and executor before the maintenance decision. Verify the selected DPAPI slot or masked fallback, the isolated container and its 7-Zip codec, and the inputs for the exact authorized checkpoint. The Development/Test v24 adapter relies on the capture and independent transfer receipts. A successful custody marker still needs independent SHA-256 and isolated restore evidence for the fresh checkpoint. The v23 reader and Vault ACL helper retain their historical and isolated scope. [Custody and runtime](../tools/archive-custody/README.md) · [Recovery reader](../tools/recovery-v23/README.md) · [Backup procedure](BACKUP-RESTORE.md#windows-archive-password-custody)
 
+## UX v25.1 Informări Web rollback
+
+For an authorized UX v25.1 Web rollback, use the previous compatible Web image for the selected instance with its own API and LEGACY v24, ledger 1–24, in place. The availability evidence comes from the respective releases. Confirm current image availability, configuration and exact target at execution. Reconcile any uncertain deployment before retry. The UX v25 post-migration API recovery procedure remains a separate operation.
+
+| Instance | Prior Web SHA / deployment / image | Effect of reverting |
+| --- | --- | --- |
+| Development/Test | `285d25db39fb6aee2a767e044b6e41bdd23216ea` · `d1cf7160-9da2-45d9-b239-66234f9d51ae` · `sha256:4f0069b62caee346eb5e69ccf1d2af4eef242140c79cf6a965cf213f438f54d6` | Keeps the 404/409 fixes and restores two-step confirmation for all active users |
+| Commercial | `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` · `34b9781b-2ccc-4dce-9b67-ac2971500f6b` · `sha256:b7d992f3ccf8982b019521de679b52fca7e26c4b3d8a52ff18706fb2fe8a21af` | UX v25 Web, Informări 404/409 can recur |
+| Client Production | `ff9762e5bde3d376f12ddaf4666e99f67e190a56` · `492b5d8d-81b0-4bf6-a264-c042997ab718` · `sha256:ee05133e23c62002060ed1cf696ec3f59a49cafdbd27904095e2f48b4f9debb5` | UX v25 Web, Informări 404/409 can recur |
+
+The Web-only Informări patch used pinned Railway promotion. The release retained API deployment, schema, data and settings on each instance. Update Manager eligibility does not extend to this TypeScript change. [Hotfix release record](UX-V25.1-INFORMARI-RELEASES-20261208.md)
+
 ## UX v25 rollback on LEGACY v24
 
 Keep ledger 1–24 and all data after the verified v24 COMMIT. Reconcile uncertain COMMIT, drain or deployment responses before any retry. The rollback entrypoint in the exact API image starts in `API_SCHEMA_POLICY=verify` and freezes Task conversation media writes, processing and cleanup. It preserves authorized access to published photos and PDFs, regular text and eligible operational attachments. Use the compatible Web image for the same target. Commercial also requires `COMMERCIAL_STARTUP_MODE=verify-legacy-v24` and its existing `verify-full` TLS configuration. Keep each target's normal release mode, routing, Storage, Push and authorization bindings.
@@ -18,7 +30,7 @@ With applicable authority, run the API image with `node apps/api/dist/main-conve
 
 ## UX v24 Web rollback
 
-Historical UX v24 Web recovery on LEGACY v23. Use the UX v25 pairs above for the current schema.
+Historical UX v24 Web recovery on LEGACY v23. For LEGACY v24, use the applicable UX v25.1 Web image or the separate UX v25 post-COMMIT pair above.
 
 | Instance | Prior Web SHA | Railway deployment | Configuration snapshot | Full Web image |
 | --- | --- | --- | --- | --- |

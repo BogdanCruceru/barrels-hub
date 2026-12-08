@@ -1,5 +1,16 @@
 # Specificația ecranelor
 
+## UX v25.1 — Trimiterea unei Informări noi
+
+Formularul pornește cu un identificator distinct la fiecare reintrare. Prima publicare creează ciorna dacă lipsește, indiferent de atașamente. Dacă pregătirea fișierelor a creat deja ciorna, formularul o reutilizează.
+
+- Pentru un singur destinatar selectat, butonul este **Trimite**.
+- Pentru mai mulți destinatari sau pentru toți utilizatorii activi, butonul este **Trimite către N destinatari**, cu numărul din selecția validată.
+- Apăsarea confirmă explicit selecția afișată. Dacă fingerprintul a devenit invalid, formularul păstrează ciorna și mesajul, deschide lista actualizată și așteaptă o nouă apăsare.
+- La adăugarea participanților într-o conversație existentă, butonul **Confirmă adăugarea** și avertismentul despre istoricul conversației rămân separate.
+
+API-ul păstrează validarea destinatarilor și confirmarea explicită pentru toți utilizatorii activi. Atașarea directă, protecția împotriva dublării, idempotency, reconcilierea operațiunilor incerte și garda PWA păstrează comportamentul existent. [Incident și dovezi](UX-V25.1-INFORMARI-RELEASES-20261208.md)
+
 ## UX v25 — Acasă, navigație și atașamente
 
 Acasă afișează patru acțiuni egale, cu iconițe albe și întreaga suprafață apăsabilă. La 320–430 CSS px sunt în grila 2 × 2 de mai jos. Pe desktop pot ocupa un singur rând când există spațiu. Același comportament se aplică în Barrels Hub și Report & Track.

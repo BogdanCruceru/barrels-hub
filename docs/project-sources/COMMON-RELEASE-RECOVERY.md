@@ -1,3 +1,17 @@
+# Release and recovery · UX v25.1 Informări · 8 December 2026
+
+This hotfix changes Web only. A compatible Web rollback retains the API and LEGACY v24, ledger 1–24. Verify current Railway availability and exact instance before an authorized rollback.
+
+| Instance | Previous Web deployment | Effect |
+| --- | --- | --- |
+| Development/Test | `d1cf7160-9da2-45d9-b239-66234f9d51ae` | Keeps the 404/409 fixes and restores two-step confirmation for all active users |
+| Commercial | `34b9781b-2ccc-4dce-9b67-ac2971500f6b` | UX v25 Web, Informări 404/409 can recur |
+| Client Production | `492b5d8d-81b0-4bf6-a264-c042997ab718` | UX v25 Web, Informări 404/409 can recur |
+
+The post-COMMIT API fallback for the UX v25 migration retains its existing scope. [Canonical rollback and image digests](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ux-v251-informări-web-rollback) · [Hotfix release and acceptance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25.1-INFORMARI-RELEASES-20261208.md)
+
+## Prior release and recovery records
+
 # Published recovery components · 8 December 2026
 
 Use the exact reviewed GitHub tools for DPAPI and historical v23 recovery. Check access from the authorized Windows executor before downtime. The Development/Test v24 adapter consumes the authorized checkpoint's protected receipts. Preserve the proven bounds for optional historical PDF metadata and use Vault ACL reconciliation only on the prepared isolated database. Keep independent download, SHA-256 and readback verification as required by the release. Post-COMMIT recovery keeps v24 and its compatible image pair. [Archive custody](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/archive-custody) · [Reader and ACL helper](https://github.com/BogdanCruceru/barrels-hub/tree/7f351400acb024c0ebb6ae334b3d070012827fc7/tools/recovery-v23) · [Release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)

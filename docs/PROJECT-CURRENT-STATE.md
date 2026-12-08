@@ -1,8 +1,16 @@
 # Barrel Hub operational state
 
+## UX v25.1 Informări across all three instances
+
+Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope.
+
+The Web-only hotfix creates the FIRST draft before publication with or without files, starts a new draft identity on each entry to Informare nouă and confirms the validated recipient selection with one click. A changed selection keeps the draft and message and requires a new click on the updated list. Adding participants to an existing conversation retains the separate history-access confirmation. All three instances keep their existing APIs and LEGACY v24, ledger 1–24.
+
+Development/Test demonstrated hosted publication and persistence for the 404/409 fixes, and verified the final control on the exact hosted Web build. The single-click publication and changed-recipient reconciliation were exercised in the integrated laboratory. Commercial live publication was **NOT TESTED** because there were no eligible recipients. Client Production live publication was **NOT TESTED** under rule 14. The Product Owner's read-only checks covered the existing session and UI. Automatic PWA handoff in an already-open session remains unobserved. The engineering rules now cover optional features, consecutive creations and integrated persistence checks. [Hotfix release record](UX-V25.1-INFORMARI-RELEASES-20261208.md) · [Active baselines](INSTANCE-REGISTRY.md#ux-v251-informări-accepted-baselines) · [Regression rules](../AGENTS.md#focused-regression-testing--8-december-2026)
+
 ## Backup and recovery tool publication · 8 December 2026
 
-GitHub retains the verified archive custody scripts and the historical PDF reader and isolated Vault ACL helper at `7f351400acb024c0ebb6ae334b3d070012827fc7`. Focused checks from exported Git contents covered DPAPI across independent processes, the synthetic container guards, adapter receipt gates and S3 and Vault contracts. Earlier real checkpoint and masked fallback evidence remains tied to UX v25. The current schema and deployment evidence remains in the UX v25 record below. [Tooling and evidence](BACKUP-RESTORE.md#verified-use-and-source-custody) · [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7)
+GitHub retains the verified archive custody scripts and the historical PDF reader and isolated Vault ACL helper at `7f351400acb024c0ebb6ae334b3d070012827fc7`. Focused checks from exported Git contents covered DPAPI across independent processes, the synthetic container guards, adapter receipt gates and S3 and Vault contracts. Earlier real checkpoint and masked fallback evidence remains tied to UX v25. The UX v25 record below retains the schema and deployment evidence for the original release. [Tooling and evidence](BACKUP-RESTORE.md#verified-use-and-source-custody) · [Technical revision](https://github.com/BogdanCruceru/barrels-hub/commit/7f351400acb024c0ebb6ae334b3d070012827fc7)
 
 ## UX v25 across all three instances
 
@@ -10,7 +18,7 @@ The Product Owner accepted **56/56** physical checks, split 28/28 on Android and
 
 PERF-01 consolidates request authorization and projection, reduces redundant reads and provides immediate navigation feedback. In Development/Test Railway samples, `GET /requests` fell from 2,183 to 90 ms median (n=9 and n=5), and `GET /requests/inbox` from 779.5 to 95 ms. The candidate kept one PostgreSQL call for `GET /requests` in the controlled UX v25 comparison. HOME-01/02 add four direct Acasă actions. ATTACH-01/02 support authorized PDFs and direct attachment publication. Hosted Staff browser measurements, Commercial fixture gaps and automatic Client PWA handoff retain their documented limits.
 
-All three instances run LEGACY v24. The pre-v24 checkpoint for each was restored independently before COMMIT. Subsequent recovery keeps v24 and uses the compatible image pair when authorized. [Close-out and limitations](UX-V25-CLOSEOUT-20261208.md) · [Current deployment registry](INSTANCE-REGISTRY.md#ux-v25-accepted-baselines) · [Recovery](RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
+All three instances run LEGACY v24. The pre-v24 checkpoint for each was restored independently before COMMIT. Subsequent recovery keeps v24 and uses the compatible image pair when authorized. [Close-out and limitations](UX-V25-CLOSEOUT-20261208.md) · [UX v25 deployment baseline](INSTANCE-REGISTRY.md#ux-v25-accepted-baselines) · [Recovery](RELEASE-ROLLBACK.md#ux-v25-rollback-on-legacy-v24)
 
 ## UX v25 PERF-01 în Development/Test · 8 decembrie 2026
 
