@@ -190,10 +190,6 @@ Requestul și Taskul sursă, ciclul de atribuire, auditul și outboxul folosesc 
 
 Publicarea fotografiilor și PDF-urilor asociate Requestului rămâne separată de tranzacția PostgreSQL. După confirmarea creării, un upload incomplet se reîncearcă pentru Requestul deja confirmat. Schema, relațiile și tipurile de evenimente sunt compatibile cu revenirea codului la UX v25.1. După existența unor operațiuni noi, se reconciliază rezultatele incerte înainte de revenire. API-ul anterior nu poate folosi confirmarea inițială din audit după o modificare ulterioară a Taskului, iar datele, auditul și notificările persistente se păstrează.
 
-**Observație de autorizare preexistentă.** Verificarea statică a căii persistente `RESOLVE` a identificat validări pentru executant, stare, versiune și termen, fără verificarea explicită a accesului la locație prezentă pe `ACKNOWLEDGE` și `START`. Această observație cere o revizuire separată a tranzițiilor. Slice 1 verifică accesul la atribuirea inițială și folosește apoi politicile existente.
-
-Review-ul Slice 2 a confirmat diferența în cod. Garda JWT încarcă identitatea și locațiile curente, iar controlul general de citire Task aplică accesul la locație. Calea de persistență `RESOLVE` nu folosește acel control. Proba PostgreSQL a folosit rezolvarea autorizată și a confirmat separat retragerea citirii după revocare. Riscul privește Taskurile create prin ambele slice-uri. Remedierea propusă pentru o intervenție separată este revalidarea accesului la locație în tranzacția de rezolvare, cu regresii pentru executantul cu acces curent, acces revocat, stări, blocaje și aprobări obligatorii. Slice 2 folosește politica Task existentă.
-
 #### Manager Authority · Slice 2, candidat local
 
 Raportarea obișnuită acceptă `triageDivisionId` opțional. Backendul validează relația activă Location–Division și persistă ruta și revizia în `work_requests.payload`. Identitatea diviziei din raportarea inițială rămâne în confirmarea din audit pentru retry după redirecționare. Cererile istorice fără rută folosesc fluxul integral al locației și păstrează contractul inițial.
@@ -203,6 +199,12 @@ Raportarea obișnuită acceptă `triageDivisionId` opțional. Backendul valideaz
 Auditul redirecționării păstrează actorul, momentul, sursa, destinația și motivul opțional. Din aceleași evenimente se proiectează informarea raportorului, cu citirea înregistrată separat. Triajul rulează pe seturi în Cereri și Inbox. Outboxul persistă o intenție per redirecționare. Workerul deduplică destinatarii și reverifică revizia, grantul, asocierea și subscripția sub lock înainte să înceapă livrarea. URL-urile Storage de 60 de secunde se emit după verificarea curentă. URL-urile deja emise își păstrează durata inițială.
 
 `GET /health/ready` semnalizează `problemTriage=routed-problems-v1` și disponibilitatea comenzilor. Web care recunoaște capabilitatea cere `problemTriage=1` pentru Inbox și contoare. `PROBLEM_TRIAGE_READ_ONLY=true` păstrează citirea, autorizarea, auditul și confirmările și oprește rutările noi și comenzile noi. [Compatibilitate și rollback](RELEASE-ROLLBACK.md#manager-authority-slice-2--compatibilitate-locală)
+
+#### Manager Authority · Slice 2.1, autorizarea locală a rezolvării
+
+Review-ul Slice 2 a identificat lipsa revalidării accesului la locație în tranzacția `RESOLVE`. Slice 2.1 folosește același control tranzacțional ca `BLOCK`. După blocarea Taskului și verificarea executantului și a versiunii, citește identitatea activă și accesul la locația canonică, cu `FOR SHARE` pe rândul utilizatorului până la finalul tranzacției. Rezolvarea autorizată urmează regulile existente de stare, termen și aprobare.
+
+Probele defensive pe PostgreSQL LEGACY v24 au verificat rezolvarea legitimă, refuzul pentru alt executant și după revocare, inclusiv cu aceeași sesiune și cu un context autentificat anterior revocării. Comparația persistentă a confirmat efectele unice ale rezolvării autorizate și lipsa efectelor pentru operațiunile refuzate. Revenirea la API-ul Slice 2 păstrează datele și reintroduce lipsa controlului tranzacțional la `RESOLVE`. Modificarea este locală, compatibilă cu schema și contractele existente.
 
 #### Contract inițial de referință
 

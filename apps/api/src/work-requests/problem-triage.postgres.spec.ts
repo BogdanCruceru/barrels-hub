@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { AuthPrincipal, CreateWorkRequestInput, ProblemTriageCommand, RoleCode, WorkRequestDto } from "@barrels/contracts";
 import { Module, type INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
+import { JwtService } from "@nestjs/jwt";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
@@ -12,6 +13,11 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { AuthService } from "../auth/auth.service";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { IdentityService } from "../auth/identity.service";
+import { RenewableAccessTokenService } from "../auth/renewable-access-token.service";
+import { SessionActivation } from "../auth/session.activation";
+import { SessionConfig } from "../auth/session.config";
+import { SessionRepository } from "../auth/session.repository";
+import { SessionService } from "../auth/session.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { DatabaseService } from "../database/database.service";
@@ -50,6 +56,9 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
   let repo: WorkRequestsRepository;
   let service: WorkRequestsService;
   let audit: AuditService;
+  let realAuth: AuthService;
+  let renewableTokens: RenewableAccessTokenService;
+  let sessionService: SessionService;
   let attention: AttentionOverviewService;
   let app: INestApplication;
   let api: string;
@@ -71,10 +80,28 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     audit = new AuditService(db);
+    const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }), db);
     service = new WorkRequestsService(audit, authorization,
       new OrganizationService(db, new AdminOrganizationRepository(db)), new OutboxService(db), repo,
-      new IdentityService(new ConfigService({ NODE_ENV: "test" }), db), undefined,
-      new AdminTaskResponsibleDivisionRepository(db, repo), new AssignmentEligibilityRepository(db));
+      identity, undefined, new AdminTaskResponsibleDivisionRepository(db, repo), new AssignmentEligibilityRepository(db));
+    const authConfig = new ConfigService({
+      NODE_ENV: "test",
+      AUTH_RENEWABLE_SESSIONS_MODE: "enabled",
+      AUTH_RENEWABLE_ALLOWED_ORIGINS: "http://127.0.0.1",
+      AUTH_RENEWABLE_ACCESS_JWT_SECRET: randomBytes(32).toString("base64url"),
+      AUTH_RENEWABLE_ACCESS_TTL_SECONDS: "900",
+      AUTH_REFRESH_HMAC_CURRENT_KEY_VERSION: "1",
+      AUTH_REFRESH_HMAC_KEYS_JSON: JSON.stringify({ 1: randomBytes(32).toString("base64url") }),
+      AUTH_REFRESH_ABSOLUTE_TTL_SECONDS: "2592000",
+      AUTH_REFRESH_IDLE_TTL_SECONDS: "604800",
+      AUTH_REFRESH_GRACE_SECONDS: "30",
+      AUTH_SESSION_MAX_ACTIVE_FAMILIES: "10",
+    });
+    const sessionConfig = new SessionConfig(authConfig);
+    const activation = new SessionActivation(authConfig, sessionConfig);
+    sessionService = new SessionService(sessionConfig, new SessionRepository(db));
+    renewableTokens = new RenewableAccessTokenService(activation, sessionService);
+    realAuth = new AuthService(audit, identity, new JwtService(), renewableTokens, sessionService, activation);
     const tasks = new TaskAttentionService(db, repo);
     attention = new AttentionOverviewService(tasks,
       new TaskJustificationsService(db, repo, new TaskManagementScopeAuthorization(authorization), audit),
@@ -90,7 +117,7 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
       { provide: TaskAttentionService, useValue: tasks },
       { provide: AttentionOverviewService, useValue: attention },
       { provide: DatabaseService, useValue: db },
-      { provide: AuthService, useValue: { verify: async (token: string) => sessions.get(token) ?? null } },
+      { provide: AuthService, useValue: { verify: async (token: string) => sessions.get(token) ?? realAuth.verify(token) } },
     ] })(FixtureModule);
     app = await NestFactory.create(FixtureModule, { logger: false, abortOnError: false });
     app.setGlobalPrefix("api/v1");
@@ -164,8 +191,19 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
       financeExecutor, technicalExecutor, sourceA, technicalA };
   }
 
-  function http(actor: AuthPrincipal, path: string, input?: unknown, key?: string, base = api) {
-    const headers = { Authorization: `Bearer ${actor.userId}`, "Content-Type": "application/json",
+  async function openRenewableSession(userId: string): Promise<string> {
+    const created = await sessionService.createSessionFamily(userId);
+    if (created.status !== "created") throw new Error("Synthetic session family was not created");
+    const token = renewableTokens.issueRenewableAccessToken({
+      familyId: created.session.familyId, familyVersion: created.session.version, userId,
+    });
+    if (token.status !== "issued") throw new Error("Synthetic access token was not issued");
+    return token.accessToken;
+  }
+
+  function http(actor: AuthPrincipal | string, path: string, input?: unknown, key?: string, base = api) {
+    const token = typeof actor === "string" ? actor : actor.userId;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json",
       ...(key ? { "Idempotency-Key": key } : {}) };
     return fetch(base + path, input === undefined ? { headers } : { headers, method: "POST", body: JSON.stringify(input) });
   }
@@ -194,6 +232,17 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     (SELECT count(*)::int FROM audit_events WHERE resource_id=$1 AND action='request.redirected') AS redirects,
     (SELECT count(*)::int FROM audit_events WHERE resource_id=$1 AND action='request.triage_assigned') AS assigned,
     (SELECT count(*)::int FROM outbox_events WHERE aggregate_id=$1 AND event_type='request.redirected') AS intents`, [id])).rows[0];
+  async function resolutionState(taskId: string, requestId: string) {
+    const state = (await db.query(`SELECT
+      (SELECT to_jsonb(t) FROM tasks t WHERE t.id=$1) AS task,
+      (SELECT to_jsonb(r) FROM work_requests r WHERE r.id=$2) AS request,
+      (SELECT jsonb_agg(a ORDER BY a.id) FROM audit_events a WHERE a.resource_id IN ($1,$2)) AS audit,
+      (SELECT jsonb_agg(o ORDER BY o.id) FROM outbox_events o WHERE o.aggregate_id IN ($1,$2)) AS outbox,
+      (SELECT jsonb_agg(n ORDER BY n.id) FROM manager_notifications n WHERE n.task_id=$1) AS notifications`,
+    [taskId, requestId])).rows[0];
+    if (!state?.task || !state.request) throw new Error("Synthetic Task or Request is missing");
+    return state;
+  }
 
   it("uses v24 verify mode and preserves the exact ledger", async () => {
     expect(await db.schemaState()).toMatchObject({ origin: "LEGACY", version: 24 });
@@ -490,13 +539,79 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     expect(await repo.canReadTask(f.financeExecutor, task)).toBe(true);
     await service.transitionTask(taskId, { action: "ACKNOWLEDGE" }, f.financeExecutor);
     await service.transitionTask(taskId, { action: "START" }, f.financeExecutor);
-    const resolved = await service.transitionTask(taskId, { action: "RESOLVE", note: "Rezolvare sintetică autorizată" }, f.financeExecutor);
+    const before = await resolutionState(taskId, r.id);
+    const token = await openRenewableSession(f.financeExecutor.userId);
+    const reply = await http(token, `/requests/tasks/${taskId}/transition`, { action: "RESOLVE", note: "Rezolvare sintetică autorizată" });
+    expect(reply.status).toBe(201);
+    const resolved = await repo.findTaskById(taskId);
+    if (!resolved) throw new Error("Resolved Task was not persisted");
     expect(resolved.status).toBe("RESOLVED");
+    const after = await resolutionState(taskId, r.id);
+    expect(after.request.payload).toMatchObject({ status: "RESOLVED", assignedTaskId: taskId, triageDivisionId: f.finance });
+    expect(after.audit.filter((row: { action: string }) => row.action === "task.resolve")).toHaveLength(1);
+    expect(after.outbox.filter((row: { event_type: string }) => row.event_type === "task.resolve")).toHaveLength(1);
+    expect(after.notifications.filter((row: { notification_type: string }) => row.notification_type === "TASK_RESOLVED")).toHaveLength(1);
+    expect(after.notifications.filter((row: { notification_type: string }) => row.notification_type !== "TASK_RESOLVED"))
+      .toEqual(before.notifications);
     await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.financeExecutor.userId]);
     const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }), db);
     expect(await identity.findDirectoryUser(f.financeExecutor.userId)).toMatchObject({ locationIds: [] });
     expect(await repo.canReadTask(f.financeExecutor, resolved)).toBe(false);
     expect((await repo.findById(r.id))?.triageDivisionId).toBe(f.finance);
+  });
+
+  it("denies resolution for another identity and for a current session after access revocation without persistent effects", async () => {
+    const f = await fixture();
+    const r = await create(f.reporter, report(f.a, f.finance));
+    expect((await command(f.source, r, assign(r, f.finance, f.financeExecutor))).status).toBe(201);
+    const taskId = (await repo.findById(r.id))!.assignedTaskId!;
+    const token = await openRenewableSession(f.financeExecutor.userId);
+    const path = `/requests/tasks/${taskId}/transition`;
+    expect((await http(token, path, { action: "ACKNOWLEDGE" })).status).toBe(201);
+    expect((await http(token, path, { action: "START" })).status).toBe(201);
+    const authenticatedBeforeRevocation = await realAuth.verify(token);
+    if (!authenticatedBeforeRevocation) throw new Error("Synthetic executor could not authenticate");
+    expect(authenticatedBeforeRevocation.locationIds).toContain(f.a);
+
+    const before = await resolutionState(taskId, r.id);
+    expect(before.task.payload.status).toBe("IN_PROGRESS");
+    const resolution = { action: "RESOLVE", note: "Rezolvare sintetică" };
+    const otherToken = await openRenewableSession(f.executive.userId);
+    const otherDenial = await http(otherToken, path, resolution);
+    expect(otherDenial.status).toBe(404);
+    expect(await otherDenial.json()).toMatchObject({ message: "Taskul nu a fost găsit." });
+    expect(await resolutionState(taskId, r.id)).toEqual(before);
+
+    await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [f.financeExecutor.userId, JSON.stringify([f.b])]);
+    expect(await realAuth.verify(token)).toMatchObject({ userId: f.financeExecutor.userId, locationIds: [f.b] });
+    const revokedDenial = await http(token, path, resolution);
+    expect(revokedDenial.status).toBe(404);
+    expect(await revokedDenial.json()).toMatchObject({ message: "Taskul nu a fost găsit." });
+    // A request authenticated before the access update must also use the current database grant.
+    await expect(service.transitionTask(taskId, resolution, authenticatedBeforeRevocation)).rejects.toMatchObject({ status: 404 });
+    expect(await resolutionState(taskId, r.id)).toEqual(before);
+  });
+
+  it("preserves the Task self-review restriction after legitimate resolution", async () => {
+    const f = await fixture();
+    await membership(f.wide, f.a, f.finance);
+    const r = await create(f.reporter, report(f.a, f.finance));
+    expect((await command(f.source, r, assign(r, f.finance, f.wide))).status).toBe(201);
+    const taskId = (await repo.findById(r.id))!.assignedTaskId!;
+    const path = `/requests/tasks/${taskId}/transition`;
+    const token = await openRenewableSession(f.wide.userId);
+    expect((await http(token, path, { action: "ACKNOWLEDGE" })).status).toBe(201);
+    expect((await http(token, path, { action: "START" })).status).toBe(201);
+    expect((await http(token, path, { action: "RESOLVE", note: "Rezolvare sintetică" })).status).toBe(201);
+    const before = await resolutionState(taskId, r.id);
+    const verify = `/requests/tasks/${taskId}/verification`;
+    const decision = { action: "CONFIRM_CLOSE", reason: "Confirmare sintetică" };
+    const ownReview = await http(token, verify, decision);
+    expect(ownReview.status).toBe(403);
+    expect(await ownReview.json()).toMatchObject({ message: "Responsabilul nu își poate verifica propria rezolvare." });
+    expect(await resolutionState(taskId, r.id)).toEqual(before);
+    expect((await http(f.executive, verify, decision)).status).toBe(201);
+    expect((await resolutionState(taskId, r.id)).request.payload.status).toBe("CLOSED");
   });
 
   it("materializes and sends only the destination grant once, cancelling superseded, assigned and revoked alerts", async () => {

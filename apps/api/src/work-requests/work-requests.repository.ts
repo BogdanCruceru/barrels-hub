@@ -1110,6 +1110,18 @@ export class WorkRequestsRepository {
     }
   }
 
+  async assertCurrentAssigneeLocationAccess(task: TaskDto, transaction: DatabaseTransaction): Promise<void> {
+    // Called after locking the Task and matching its assignee. Keep the identity
+    // row stable through the write; access updates conflict with FOR SHARE.
+    const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
+      "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
+      [task.assigneeId],
+    )).rows[0];
+    if (!actor?.active || !actor.location_ids.includes(task.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
+  }
+
   async setTaskResponsibleDivision(
     taskId: string,
     responsibleDivisionId: string,
@@ -1331,16 +1343,7 @@ export class WorkRequestsRepository {
         if (!current || current.assigneeId !== input.actorId) {
           throw new NotFoundException("Taskul nu a fost găsit.");
         }
-        // Lock the identity row on this same transaction connection. FOR SHARE
-        // conflicts with access/active updates (FOR KEY SHARE would not), so a
-        // revocation either commits before this check or waits until BLOCK commits.
-        const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
-          "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
-          [input.actorId],
-        )).rows[0];
-        if (!actor?.active || !actor.location_ids.includes(current.locationId)) {
-          throw new NotFoundException("Taskul nu a fost găsit.");
-        }
+        await this.assertCurrentAssigneeLocationAccess(current, transaction);
         if (
           (Boolean(current.fulfillmentApprovalId) && !current.acknowledgedAt) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||

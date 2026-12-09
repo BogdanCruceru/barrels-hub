@@ -2416,6 +2416,7 @@ export class WorkRequestsService {
         ) {
           throw new TaskStateConflictError();
         }
+        await this.repository.assertCurrentAssigneeLocationAccess(current, transaction);
         if (isTaskOverdue(current)) {
           throw new ConflictException(
             "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
