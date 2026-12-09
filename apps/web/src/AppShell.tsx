@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview,
-  subscribeReleaseCompatibility, supportsCommunications,
+  subscribeReleaseCompatibility, supportsCommunications, supportsProblemTriage,
 } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
@@ -113,8 +113,9 @@ export function AppShell(): React.JSX.Element {
     .filter(entry => entry.taskId && !entry.read && !actionTaskIds.has(entry.taskId) &&
       (entry.kind === "conversation" || entry.assignmentType === "TASK_ACKNOWLEDGED" || entry.assignmentType === "TASK_STARTED"))
     .map(entry => entry.taskId));
+  const unreadRedirections = inboxEntries.filter(entry => entry.kind === "redirection" && !entry.read).length;
   const inboxSignalCount = result && "signalCount" in result
-    ? result.signalCount : (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size;
+    ? result.signalCount : (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size + unreadRedirections;
   // An older v21 API ignores view=badge and includes readable Task states.
   const legacyActiveTasks = taskSummary?.singleActiveTaskId === undefined && taskSummary?.active === 1
     ? inboxOverview?.tasks?.filter(({ task }) => task.assigneeId === auth.principal?.userId
@@ -196,10 +197,13 @@ export function AppShell(): React.JSX.Element {
       load("inbox");
     };
     let hasCommunications = supportsCommunications();
+    let hasProblemTriage = supportsProblemTriage();
     const unsubscribeRelease = subscribeReleaseCompatibility(() => {
       const available = supportsCommunications();
-      if (available !== hasCommunications) {
+      const triage = supportsProblemTriage();
+      if (available !== hasCommunications || triage !== hasProblemTriage) {
         hasCommunications = available;
+        hasProblemTriage = triage;
         refreshCommunications();
       }
     });

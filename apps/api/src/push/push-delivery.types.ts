@@ -23,6 +23,8 @@ export const lifecyclePushEventTypes = [
   "task.closed",
   "task.admin_closed",
   "request.created",
+  "request.triage_created",
+  "request.redirected",
   "request.review_decided",
   "request.fulfillment_completed",
 ] as const;
@@ -66,6 +68,8 @@ export const derivedPushEventTypes = [
   "push.request.fulfillment_completed",
   "push.request.approval_rejected",
   "push.request.problem_submitted",
+  "push.request.problem_triage_submitted",
+  "push.request.problem_redirected",
   "push.request.suggestion_accepted",
   "push.request.suggestion_rejected",
   "push.request.suggestion_submitted",
@@ -139,6 +143,14 @@ export type PushExpectedState =
       kind: "PROBLEM_ATTENTION";
       locationId: string;
       requestKind: "PROBLEM_REPORT";
+    }
+  | {
+      kind: "ROUTED_PROBLEM_ATTENTION";
+      locationId: string;
+      requestKind: "PROBLEM_REPORT";
+      triageDivisionId: string;
+      triageRevision: string;
+      redirected: boolean;
     }
   | {
       decision: "ACCEPTED" | "APPROVED" | "REJECTED" | "FULFILLED";

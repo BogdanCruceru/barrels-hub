@@ -284,6 +284,54 @@ export const problemAssignmentOptionsSchema = z.object({
   (mode === "DIRECT_OPTIONAL" || mode === "DIRECT_REQUIRED") === (divisions.length > 0));
 export type ProblemAssignmentOptionsDto = z.infer<typeof problemAssignmentOptionsSchema>;
 
+const triageCommandFields = {
+  operationId: z.string().uuid(),
+  expectedUpdatedAt: z.string().datetime({ offset: true }),
+};
+
+export const problemTriageCommandSchema = z.discriminatedUnion("action", [
+  z.object({
+    ...triageCommandFields,
+    action: z.literal("ASSIGN"),
+    assigneeId: z.string().uuid(),
+    responsibleDivisionId: z.string().uuid(),
+    dueAt: z.string().datetime({ offset: true }),
+    reason: z.string().trim().min(1).max(1000).optional(),
+  }).strict(),
+  z.object({
+    ...triageCommandFields,
+    action: z.literal("REDIRECT"),
+    destinationDivisionId: z.string().uuid(),
+    reason: z.string().trim().min(1).max(1000).optional(),
+  }).strict(),
+]);
+export type ProblemTriageCommand = z.infer<typeof problemTriageCommandSchema>;
+
+export interface ProblemTriageReceiptDto {
+  operationId: string;
+  outcome: "ASSIGNED" | "REDIRECTED";
+}
+
+export interface ProblemRedirectionDto {
+  id: string;
+  actorId: string;
+  actorName: string;
+  occurredAt: string;
+  fromDivisionId: string;
+  fromDivisionName: string;
+  toDivisionId: string;
+  toDivisionName: string;
+  reason?: string;
+}
+
+export interface ProblemTriageDetailDto {
+  canAssign: boolean;
+  assignmentDivisions: TaskAssignmentDivisionOptionDto[];
+  redirectionDivisions: TaskAssignmentDivisionOptionDto[];
+  history: ProblemRedirectionDto[];
+  canRejectRecommendation: boolean;
+}
+
 export interface AdminTaskResponsibleDivisionOptionsDto {
   currentResponsibleDivision: AdminTaskResponsibleDivisionCurrentDto | null;
   locationId: string;
@@ -867,10 +915,16 @@ export const createWorkRequestSchema = z
     dueAt: z.string().datetime({ offset: true }).optional(),
     responsibleDivisionId: z.string().uuid().optional(),
     submissionMode: z.enum(["REPORT", "ASSIGN_DIRECTLY"]).optional(),
+    triageDivisionId: z.string().uuid().optional(),
     requestedDecision: z.string().trim().min(3).max(2000).optional(),
     expectedBenefit: z.string().trim().min(3).max(2000).optional(),
   })
   .superRefine((value, context) => {
+    if (value.triageDivisionId && (value.kind !== "PROBLEM_REPORT" || value.submissionMode === "ASSIGN_DIRECTLY")) {
+      context.addIssue({ code: "custom", path: ["triageDivisionId"],
+        message: "Divizia de triaj se poate alege la raportarea obișnuită a unei probleme." });
+    }
+
     if (value.submissionMode && value.kind !== "PROBLEM_REPORT") {
       context.addIssue({
         code: "custom",
@@ -1256,6 +1310,11 @@ export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId
   linkedApprovalWorkflow?: "EXECUTIVE_FIRST";
   /** Server-computed UI hint, never an authorization grant or accepted input. */
   canManageIndependent?: boolean;
+  /** Current triage route revision. Replaced only by a committed redirection. */
+  triageRevision?: string;
+  triageDivisionName?: string;
+  canAssignTriage?: boolean;
+  canRedirectTriage?: boolean;
   /** Server projection of the v16 relation; never accepted by create input. */
   sourceTaskId?: string;
   administrativeClosureReason?: string;
@@ -1401,6 +1460,7 @@ export const requestPushNotificationTypes = [
   "APPROVAL_FULFILLMENT_COMPLETED",
   "APPROVAL_REQUEST_REJECTED",
   "PROBLEM_REPORT_SUBMITTED",
+  "PROBLEM_REPORT_REDIRECTED",
   "SUGGESTION_ACCEPTED",
   "SUGGESTION_REJECTED",
   "SUGGESTION_SUBMITTED",
@@ -1513,7 +1573,7 @@ export interface TaskConversationDto {
   unreadCount: number;
 }
 
-export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision" | "conversation";
+export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision" | "conversation" | "redirection";
 export interface AttentionNoticeRef { kind: AttentionNoticeKind; id: string }
 export interface TaskAttentionStateDto {
   task: TaskDto;
@@ -1526,6 +1586,8 @@ export interface TaskAttentionStateDto {
 }
 export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   taskId?: string;
+  requestId?: string;
+  divisionName?: string;
   assignmentType?: TaskAssignmentNotificationDto["type"];
   title?: string;
   createdAt?: string;
@@ -1557,5 +1619,5 @@ export interface MarkInformationReadResultDto {
 }
 
 export const informationReadSelectionSchema = z.object({items:z.array(z.object({
-  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision","conversation"])
+  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision","conversation","redirection"])
 }).strict()).min(1).max(100)}).strict();

@@ -12,6 +12,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "./app-navigation";
 import {
   ApiError,
+  canWriteProblemTriage,
   checkReleaseCompatibility,
   createRequest,
   getReleaseCompatibility,
@@ -22,6 +23,7 @@ import {
   listLocations,
   listProblemAssignmentAssignees,
   listProblemAssignmentOptions,
+  listReportDivisions,
   subscribeReleaseCompatibility,
   supportsProblemAssignment,
 } from "./api";
@@ -170,6 +172,7 @@ export function CreateRequestPage(): React.JSX.Element {
   const successNavigationStarted = useRef(false);
   const release = useSyncExternalStore(subscribeReleaseCompatibility, getReleaseCompatibility);
   const scopedAssignment = useSyncExternalStore(subscribeReleaseCompatibility, supportsProblemAssignment);
+  const reportTriageEnabled = useSyncExternalStore(subscribeReleaseCompatibility, canWriteProblemTriage);
   const [directSelected, setDirectSelected] = useState(true);
   const [scopedLoad, setScopedLoad] = useState<{
     context: object;
@@ -199,6 +202,31 @@ export function CreateRequestPage(): React.JSX.Element {
   const divisionOptions = scopedAssignment ? scopedResult?.options?.divisions ?? [] : legacyDivisionOptions;
   const singleDivision = scopedAssignment && divisionOptions.length === 1 ? divisionOptions[0] : undefined;
   const responsibleDivisionId = singleDivision?.divisionId ?? divisionChoice;
+  const showReportDivision = reportTriageEnabled && kind === "PROBLEM_REPORT" && locationVerified &&
+    !managementLoading && !managementError && !isDirectProblemAssignment;
+  const [reportDivisionId, setReportDivisionId] = useState("");
+  const [reportDivisionRetry, setReportDivisionRetry] = useState(0);
+  const [reportCatalog, setReportCatalog] = useState<{
+    context: object; locationId: string; options?: TaskAssignmentDivisionOptionDto[]; failed?: boolean;
+  }>();
+  const reportDivisionCatalog = reportCatalog?.context === context && reportCatalog.locationId === locationId
+    ? reportCatalog : undefined;
+  const reportDivisionValid = !reportDivisionId || Boolean(
+    reportDivisionCatalog?.options?.some(division => division.divisionId === reportDivisionId),
+  );
+
+  useEffect(() => {
+    if (!auth.token || !showReportDivision) return;
+    let active = true;
+    void listReportDivisions(auth.token, locationId)
+      .then(options => {
+        if (!active) return;
+        setReportCatalog({ context, locationId, options });
+        setReportDivisionId(current => options.some(division => division.divisionId === current) ? current : "");
+      })
+      .catch(() => { if (active) setReportCatalog({ context, locationId, failed: true }); });
+    return () => { active = false; };
+  }, [auth.token, context, locationId, reportDivisionRetry, showReportDivision]);
 
   useEffect(() => {
     let active = true;
@@ -398,6 +426,7 @@ export function CreateRequestPage(): React.JSX.Element {
     if (!unconfirmedSubmission) {
       if (!locationVerified) return;
       if (kind === "PROBLEM_REPORT" && (managementLoading || managementError)) return;
+      if (reportDivisionId && (!showReportDivision || !reportDivisionValid)) return;
       if (isDirectProblemAssignment && !divisionIsValid) {
         setError("Selectează divizia responsabilă.");
         return;
@@ -431,6 +460,7 @@ export function CreateRequestPage(): React.JSX.Element {
           : undefined,
       reportedSeverity: kind === "PROBLEM_REPORT" ? reportedSeverity : undefined,
       responsibleDivisionId: isDirectProblemAssignment ? responsibleDivisionId : undefined,
+      ...(showReportDivision && reportDivisionId ? { triageDivisionId: reportDivisionId } : {}),
       requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
       title,
     };
@@ -469,6 +499,11 @@ export function CreateRequestPage(): React.JSX.Element {
           "Accesul la atribuire s-a schimbat. Verifică opțiunile actualizate.");
         reloadAssignmentOptions();
         if (caught.stableCode === "request_forbidden") setLocationsRetry(current => current + 1);
+      } else if (input.triageDivisionId && isDivisionUnavailableError(caught)) {
+        setReportDivisionId("");
+        setReportCatalog(undefined);
+        setReportDivisionRetry(current => current + 1);
+        setError("Divizia aleasă nu mai este disponibilă. Poți alege altă divizie sau raporta fără divizie.");
       } else if (isDivisionUnavailableError(caught)) {
         clearAssignee();
         setResponsibleDivisionId("");
@@ -510,7 +545,7 @@ export function CreateRequestPage(): React.JSX.Element {
       <form
         data-navigation-draft={Boolean(locationEdited || reportedSeverity !== "NORMAL" ||
           title || description || requestedDecision || expectedBenefit ||
-          recommendationReason || recommendedAssigneeId || divisionChoice || assigneeId || dueDate ||
+          recommendationReason || recommendedAssigneeId || divisionChoice || assigneeId || dueDate || reportDivisionId ||
           !directSelected || unconfirmedSubmission || photoStatus.selected)}
         data-navigation-pending={pending || photoStatus.pending > 0}
         onSubmit={(event) => void submit(event)}
@@ -526,6 +561,8 @@ export function CreateRequestPage(): React.JSX.Element {
               disabled={!locationsReady || pending || Boolean(createdRequest)}
               onChange={(event) => {
                 clearAssignee();
+                setReportDivisionId("");
+                setReportCatalog(undefined);
                 setResponsibleDivisionId("");
                 setDivisionOptions([]);
                 if (scopedAssignment) setDivisionOptionsReloadKey(current => current + 1);
@@ -554,6 +591,7 @@ export function CreateRequestPage(): React.JSX.Element {
                 <input type="checkbox" checked={directSelected} disabled={Boolean(createdRequest)}
                   onChange={event => {
                     clearAssignee();
+                    if (event.target.checked) setReportDivisionId("");
                     setError("");
                     setDirectSelected(event.target.checked);
                   }} />
@@ -577,6 +615,37 @@ export function CreateRequestPage(): React.JSX.Element {
                 <option value="LOW">Scăzută</option>
               </select>
             </label>
+            {showReportDivision ? (
+              <label>
+                Divizia responsabilă (opțional)
+                <select value={reportDivisionId} disabled={!reportDivisionCatalog?.options || Boolean(createdRequest)}
+                  onChange={event => {
+                    setReportDivisionId(event.target.value);
+                    setError("");
+                  }}>
+                  <option value="">Fără divizie</option>
+                  {reportDivisionCatalog?.options?.map(division =>
+                    <option key={division.divisionId} value={division.divisionId}>{division.name}</option>)}
+                </select>
+                {reportDivisionCatalog?.failed ? (
+                  <>
+                    <small role="status">Diviziile nu au putut fi verificate.</small>
+                    <button className="secondary compact" type="button" onClick={() => {
+                      setReportDivisionId("");
+                      setReportCatalog(undefined);
+                      setReportDivisionRetry(current => current + 1);
+                    }}>Reîncarcă diviziile</button>
+                  </>
+                ) : !reportDivisionCatalog ? <small role="status">Se verifică diviziile…</small> : null}
+              </label>
+            ) : null}
+            {reportDivisionId && !showReportDivision && !isDirectProblemAssignment && !managementLoading && !managementError ? (
+              <p role="status">Divizia selectată nu poate fi transmisă acum.{" "}
+                <button className="secondary compact" type="button" onClick={() => setReportDivisionId("")}>
+                  Elimină divizia
+                </button>
+              </p>
+            ) : null}
             {isDirectProblemAssignment ? (
               <>
                 <label>
@@ -837,6 +906,7 @@ export function CreateRequestPage(): React.JSX.Element {
             Boolean(createdRequest) ||
             (!unconfirmedSubmission && (
               (kind === "PROBLEM_REPORT" && (managementLoading || Boolean(managementError))) ||
+              (Boolean(reportDivisionId) && (!showReportDivision || !reportDivisionValid)) ||
               !locationVerified ||
               (isDirectProblemAssignment && (!assigneeIsValid || !dueAt || !divisionIsValid))
             ))

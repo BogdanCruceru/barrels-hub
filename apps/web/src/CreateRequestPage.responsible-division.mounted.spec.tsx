@@ -18,6 +18,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  canWriteProblemTriage: vi.fn(),
   createRequest: vi.fn(),
   getMe: vi.fn(),
   getReleaseCompatibility: vi.fn(),
@@ -29,11 +30,13 @@ const apiMocks = vi.hoisted(() => ({
   supportsProblemAssignment: vi.fn(),
   listProblemAssignmentOptions: vi.fn(),
   listProblemAssignmentAssignees: vi.fn(),
+  listReportDivisions: vi.fn(),
   checkReleaseCompatibility: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  canWriteProblemTriage: apiMocks.canWriteProblemTriage,
   createRequest: apiMocks.createRequest,
   getMe: apiMocks.getMe,
   getReleaseCompatibility: apiMocks.getReleaseCompatibility,
@@ -45,6 +48,7 @@ vi.mock("./api", async (importOriginal) => ({
   supportsProblemAssignment: apiMocks.supportsProblemAssignment,
   listProblemAssignmentOptions: apiMocks.listProblemAssignmentOptions,
   listProblemAssignmentAssignees: apiMocks.listProblemAssignmentAssignees,
+  listReportDivisions: apiMocks.listReportDivisions,
   checkReleaseCompatibility: apiMocks.checkReleaseCompatibility,
 }));
 
@@ -248,6 +252,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       { code: "TECHNICAL", divisionId: divisionA, name: "Întreținere / Tehnic" },
     ]);
     apiMocks.supportsProblemAssignment.mockReturnValue(false);
+    apiMocks.canWriteProblemTriage.mockReturnValue(false);
     apiMocks.checkReleaseCompatibility.mockResolvedValue(true);
     apiMocks.createRequest.mockResolvedValue(createdRequest());
   });
@@ -320,6 +325,45 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     apiMocks.listProblemAssignmentAssignees.mockResolvedValue([{ displayName: "Operator sintetic", userId: assigneeId }]);
   }
 
+  function useTriageCatalog(): void {
+    apiMocks.canWriteProblemTriage.mockReturnValue(true);
+    apiMocks.listReportDivisions.mockResolvedValue([
+      { code: "FIN", name: "Financiar Contabil", divisionId: divisionA },
+      { code: "TECH", name: "Tehnic", divisionId: divisionB },
+    ]);
+  }
+
+  it.each([[divisionA, divisionB], [divisionA, ""], ["", divisionB]] as const)(
+    "starts each ordinary report with an empty triage selection and distinct identity", async (one, two) => {
+      useScopedApi(["STAFF"]);
+      useTriageCatalog();
+      apiMocks.listProblemAssignmentOptions.mockResolvedValue({ mode: "REPORT_ONLY", divisions: [] });
+      const { container } = await mountPage();
+      for (const [index, division] of [one, two].entries()) {
+        const catalog = labelSelect(container, "Divizia responsabilă (opțional)");
+        expect(catalog.value).toBe("");
+        expect(container.textContent).not.toContain("Data termenului");
+        if (division) await changeValue(catalog, division);
+        await changeValue(labelControl(container, "Titlu"), `Raport consecutiv ${index}`);
+        await changeValue(labelControl(container, "Descriere"), `Descriere ${index}`);
+        apiMocks.createRequest.mockResolvedValueOnce({ ...createdRequest(), id: crypto.randomUUID(), code: `BH-${index}` });
+        await dispatchClick(primarySubmit(container));
+        await flushReact();
+        const sent = apiMocks.createRequest.mock.calls[index]?.[1];
+        expect(sent.submissionMode).toBe("REPORT");
+        expect(sent.triageDivisionId).toBe(division || undefined);
+        expect(sent.assigneeId).toBeUndefined();
+        if (index === 0) {
+          const link = container.querySelector("a[href='/new?kind=PROBLEM_REPORT']");
+          if (!(link instanceof HTMLElement)) throw new Error("Missing link to a new report");
+          await dispatchClick(link);
+          await flushReact();
+        }
+      }
+      expect(apiMocks.createRequest.mock.calls[0]?.[2]).not.toBe(apiMocks.createRequest.mock.calls[1]?.[2]);
+    },
+  );
+
   it.each([
     ["ASSIGN_DIRECTLY", "ASSIGN_DIRECTLY"],
     ["REPORT", "REPORT"],
@@ -327,6 +371,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     ["REPORT", "ASSIGN_DIRECTLY"],
   ] as const)("resets independent form and submission IDs for consecutive %s and %s", async (first, second) => {
     useScopedApi();
+    useTriageCatalog();
     const mounted = await mountPage();
     for (const [index, mode] of [first, second].entries()) {
       expect(directCheckbox(mounted.container).checked).toBe(true);
@@ -340,6 +385,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       await changeValue(labelControl(mounted.container, "Descriere"), `Descriere ${index + 1}`);
       if (mode === "REPORT") {
         await dispatchClick(directCheckbox(mounted.container));
+        await changeValue(labelSelect(mounted.container, "Divizia responsabilă (opțional)"), divisionB);
         expect(mounted.container.textContent).not.toContain("Data termenului");
         expect(labelControl(mounted.container, "Descriere").value).toBe(`Descriere ${index + 1}`);
         expect(primarySubmit(mounted.container).textContent).toBe("Raportează problema");
@@ -361,6 +407,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       expect(sent).toMatchObject({ submissionMode: mode, title, description: `Descriere ${index + 1}` });
       expect(sent.assigneeId).toBe(mode === "ASSIGN_DIRECTLY" ? assigneeId : undefined);
       expect(sent.responsibleDivisionId).toBe(mode === "ASSIGN_DIRECTLY" ? divisionA : undefined);
+      expect(sent.triageDivisionId).toBe(mode === "REPORT" ? divisionB : undefined);
       if (index === 0) {
         const link = mounted.container.querySelector("a[href='/new?kind=PROBLEM_REPORT']");
         if (!(link instanceof HTMLElement)) throw new Error("Missing link to a new report");

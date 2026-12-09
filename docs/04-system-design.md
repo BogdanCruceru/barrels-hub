@@ -192,6 +192,18 @@ Publicarea fotografiilor și PDF-urilor asociate Requestului rămâne separată 
 
 **Observație de autorizare preexistentă.** Verificarea statică a căii persistente `RESOLVE` a identificat validări pentru executant, stare, versiune și termen, fără verificarea explicită a accesului la locație prezentă pe `ACKNOWLEDGE` și `START`. Această observație cere o revizuire separată a tranzițiilor. Slice 1 verifică accesul la atribuirea inițială și folosește apoi politicile existente.
 
+Review-ul Slice 2 a confirmat diferența în cod. Garda JWT încarcă identitatea și locațiile curente, iar controlul general de citire Task aplică accesul la locație. Calea de persistență `RESOLVE` nu folosește acel control. Proba PostgreSQL a folosit rezolvarea autorizată și a confirmat separat retragerea citirii după revocare. Riscul privește Taskurile create prin ambele slice-uri. Remedierea propusă pentru o intervenție separată este revalidarea accesului la locație în tranzacția de rezolvare, cu regresii pentru executantul cu acces curent, acces revocat, stări, blocaje și aprobări obligatorii. Slice 2 folosește politica Task existentă.
+
+#### Manager Authority · Slice 2, candidat local
+
+Raportarea obișnuită acceptă `triageDivisionId` opțional. Backendul validează relația activă Location–Division și persistă ruta și revizia în `work_requests.payload`. Identitatea diviziei din raportarea inițială rămâne în confirmarea din audit pentru retry după redirecționare. Cererile istorice fără rută folosesc fluxul integral al locației și păstrează contractul inițial.
+
+`GET /requests/:id/problem-triage` proiectează opțiunile și istoricul prin autorizarea cererii. `POST /requests/:id/problem-triage` serializează atribuirea și redirecționarea pe același rând Request. Comanda verifică versiunea, grantul actual, asocierea și eligibilitatea în tranzacție. O operațiune confirmată se identifică prin Request, actor, ID de operațiune și amprenta comenzii. Retry-ul confirmat întoarce numai ID-ul operațiunii și rezultatul, inclusiv după pierderea accesului sursei. Recomandarea rămâne în istoricul cererii și candidatul ales trece verificarea destinației.
+
+Auditul redirecționării păstrează actorul, momentul, sursa, destinația și motivul opțional. Din aceleași evenimente se proiectează informarea raportorului, cu citirea înregistrată separat. Triajul rulează pe seturi în Cereri și Inbox. Outboxul persistă o intenție per redirecționare. Workerul deduplică destinatarii și reverifică revizia, grantul, asocierea și subscripția sub lock înainte să înceapă livrarea. URL-urile Storage de 60 de secunde se emit după verificarea curentă. URL-urile deja emise își păstrează durata inițială.
+
+`GET /health/ready` semnalizează `problemTriage=routed-problems-v1` și disponibilitatea comenzilor. Web care recunoaște capabilitatea cere `problemTriage=1` pentru Inbox și contoare. `PROBLEM_TRIAGE_READ_ONLY=true` păstrează citirea, autorizarea, auditul și confirmările și oprește rutările noi și comenzile noi. [Compatibilitate și rollback](RELEASE-ROLLBACK.md#manager-authority-slice-2--compatibilitate-locală)
+
 #### Contract inițial de referință
 
 - `POST /incidents/:id/triage`;

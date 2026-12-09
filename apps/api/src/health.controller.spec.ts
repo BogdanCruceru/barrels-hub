@@ -21,6 +21,8 @@ describe("public release readiness protocol", () => {
           reassignment: "reassign-v19-uuid-v1",
           reconciliation: "reassignment-terminal-v1",
           problemAssignment: "scoped-report-assignment-v1",
+          problemTriage: "routed-problems-v1",
+          problemTriageWrites: process.env.PROBLEM_TRIAGE_READ_ONLY !== "true",
           taskTimeline: "timeline-correction-v1",
           conversationPhotos: "photos-v22",
           communications: "communications-v23",

@@ -22,6 +22,12 @@ Acasă folosește aceleași patru acțiuni. Formularul **Raportează o problemă
 - Atribuirea cere o divizie, un executant ales explicit și termenul din pickerul comun. Divizia este preselectată când există una singură. La schimbarea locației sau diviziei se elimină executantul devenit neeligibil. Butonul este **Creează și atribuie Task**.
 - Schimbarea modului păstrează descrierea și atașamentele. Un formular nou primește o identitate nouă. Un rezultat incert se verifică prin aceeași operațiune, iar uploadurile rămase se reîncearcă pentru Requestul confirmat.
 
+### Triaj și redirecționare · Manager Authority Slice 2, candidat local
+
+**Raportează o problemă** afișează **Divizia responsabilă (opțional)** pentru raportarea obișnuită, cu selecția goală la intrare. Selectorul oferă numai diviziile active ale locației. Atribuirea directă păstrează controalele Slice 1.
+
+În Cereri și Inbox, cardul arată divizia dacă a fost aleasă. Detaliul existent afișează **Atribuie Task** și **Redirecționează** după confirmarea API-ului. Redirecționarea folosește o zonă contextuală cu divizia actuală, destinația și motivul opțional. Istoricul se deschide din detaliu. Raportorul primește o informare cu legătură către cerere, iar managerul destinației primește acțiunea de triaj. Dacă rezultatul rămâne incert, **Verifică rezultatul** folosește aceeași comandă.
+
 ## UX v24 — navigare și intervenție suplimentară, Web Development/Test din 6 decembrie 2026
 
 **Stare Development/Test.** Web-ul implementat la `52dab727` pornește din Development/Test Web `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, verificat împreună cu API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` și schema LEGACY v23. Handoverul local din 4 decembrie la revizia `49b1f0a` păstrează dovada tipului LEGACY și a registrului migrărilor. Compatibilitatea candidatului se bazează pe aceleași endpointuri și contracte.
