@@ -1,8 +1,10 @@
 import type {
   AuthPrincipal,
+  CreateWorkRequestResultDto,
   DirectoryUserDto,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  ProblemAssignmentOptionsDto,
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
@@ -40,7 +42,7 @@ export class WorkRequestsController {
     @Body() input: unknown,
     @Headers("idempotency-key") idempotencyKey: string | undefined,
     @CurrentPrincipal() principal: AuthPrincipal,
-  ): Promise<WorkRequestDto> {
+  ): Promise<CreateWorkRequestResultDto> {
     return this.requests.create(input, idempotencyKey, principal);
   }
 
@@ -65,6 +67,23 @@ export class WorkRequestsController {
   @Get("management-locations")
   managementLocations(@CurrentPrincipal() principal: AuthPrincipal): Promise<string[]> {
     return this.requests.managementLocations(principal);
+  }
+
+  @Get("problem-assignment/options")
+  problemAssignmentOptions(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<ProblemAssignmentOptionsDto> {
+    return this.requests.problemAssignmentOptions(locationId, principal);
+  }
+
+  @Get("problem-assignment/assignees")
+  problemAssignmentAssignees(
+    @Query("locationId") locationId: string,
+    @Query("responsibleDivisionId") divisionId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskAssignmentAssigneeOptionDto[]> {
+    return this.requests.problemAssignmentAssignees(locationId, divisionId, principal);
   }
 
   @Get("assignment-options/divisions")

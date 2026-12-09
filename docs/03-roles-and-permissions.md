@@ -18,6 +18,14 @@ Exemple:
 
 Rolurile nu sunt folosite ca simple etichete globale.
 
+### Manager Authority · Slice 1, candidat local
+
+Pentru `PROBLEM_REPORT`, API-ul consideră separat rolul, accesul explicit la locație, apartenența și responsabilitatea managerială. Executive Manager poate atribui în locațiile sale active. Location Manager are nevoie și de un scope activ pentru întreaga locație, cu divizie nulă. Division Manager are nevoie de un scope activ pentru perechea exactă locație–divizie. Atribuirea cere o asociere activă cu divizia și un executant activ cu acces la locație și membership activ pentru perechea aleasă. Autoatribuirea urmează aceeași eligibilitate.
+
+Un cont poate primi granturi complete pentru mai multe perechi. Un grant Location Manager în B permite diviziile eligibile din B. Un grant Division Manager pentru Financiar Contabil în A permite acea divizie în A. Împreună, granturile permit ambele operațiuni în aria fiecăruia. Trimiterea se revalidează în tranzacție, inclusiv în sesiunile deschise în timpul revocării accesului.
+
+Triajul și vizibilitatea cererilor în afara raportului propriu, administrarea, rapoartele și tranzițiile Taskurilor folosesc politicile actuale ale fiecărui endpoint.
+
 ## 2. Scopuri de acces
 
 | Scop | Descriere |

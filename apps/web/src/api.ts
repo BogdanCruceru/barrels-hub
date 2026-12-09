@@ -2,6 +2,7 @@ import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
+import { problemAssignmentOptionsSchema } from "@barrels/contracts";
 import type {
   AttentionBadgeDto,
   AttentionOverviewDto,
@@ -36,6 +37,7 @@ import type {
   LinkedApprovalDecisionInput,
   LinkedApprovalDto,
   CreateWorkRequestInput,
+  CreateWorkRequestResultDto,
   DirectAssignmentInput,
   DirectoryUserDto,
   InitiateAttachmentResponseDto,
@@ -44,6 +46,7 @@ import type {
   LoginResult,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  ProblemAssignmentOptionsDto,
   PushConfigurationDto,
   PushSubscriptionEndpointInput,
   PushSubscriptionInput,
@@ -92,6 +95,8 @@ let releaseCheckInFlight: Promise<boolean> | undefined;
 let timelineProtocol: boolean | undefined;
 let photoProtocol = false;
 let attachmentDocuments = false;
+let problemAssignmentProtocol = false;
+export const supportsProblemAssignment = () => problemAssignmentProtocol;
 export const supportsAttachmentDocuments = () => attachmentDocuments;
 let communicationProtocol=false;
 let communicationWrites=false;
@@ -123,7 +128,7 @@ async function runReleaseCheck(version: number): Promise<boolean> {
   if (version !== releaseCheck) return false;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
-    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; attachmentDocuments=false; communicationProtocol=false;communicationWrites=false; }
+    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; attachmentDocuments=false; communicationProtocol=false;communicationWrites=false;problemAssignmentProtocol=false; }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -138,6 +143,7 @@ async function runReleaseCheck(version: number): Promise<boolean> {
     if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
     if (version === releaseCheck) attachmentDocuments = compatible && value.protocols?.attachmentDocuments === "pdf-v24";
     if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
+    if (version === releaseCheck) problemAssignmentProtocol = compatible && value.protocols?.problemAssignment === "scoped-report-assignment-v1";
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
   } catch { publish("unavailable"); return false; }
@@ -755,6 +761,19 @@ export function listRequestManagementLocations(token: string): Promise<string[]>
   return request("/requests/management-locations", authorized(token));
 }
 
+export function listProblemAssignmentOptions(token: string, locationId: string): Promise<ProblemAssignmentOptionsDto> {
+  const params = new URLSearchParams({ locationId });
+  return request(`/requests/problem-assignment/options?${params}`, authorized(token), apiUrl, true,
+    async response => problemAssignmentOptionsSchema.parse(await response.json()));
+}
+
+export function listProblemAssignmentAssignees(
+  token: string, locationId: string, responsibleDivisionId: string,
+): Promise<TaskAssignmentAssigneeOptionDto[]> {
+  const params = new URLSearchParams({ locationId, responsibleDivisionId });
+  return request(`/requests/problem-assignment/assignees?${params}`, authorized(token));
+}
+
 export function listRequestAssignmentDivisionOptions(token: string, locationId: string, requestId?: string): Promise<TaskAssignmentDivisionOptionDto[]> {
   const params = new URLSearchParams({ locationId });
   if (requestId) params.set("requestId", requestId);
@@ -1121,19 +1140,29 @@ export function markManagerNotificationRead(
   );
 }
 
-export function createRequest(
+export async function createRequest(
   token: string,
   input: CreateWorkRequestInput,
   idempotencyKey: string = crypto.randomUUID(),
-): Promise<WorkRequestDto> {
-  return request<WorkRequestDto>(
-    "/requests",
-    {...authorized(token, {
-      body: JSON.stringify(input),
-      headers: { "Idempotency-Key": idempotencyKey },
-      method: "POST",
-    }), pwaReceipt: "request/" + idempotencyKey},
-  );
+): Promise<CreateWorkRequestResultDto> {
+  const receipt = "request/" + idempotencyKey;
+  try {
+    return await request<CreateWorkRequestResultDto>(
+      "/requests",
+      {...authorized(token, {
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        method: "POST",
+      }), pwaReceipt: receipt},
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && [
+      "request_direct_assignment_required", "assignee_not_eligible_for_division",
+      "responsible_division_inactive", "responsible_division_location_inactive",
+      "responsible_division_mapping_inactive", "responsible_division_not_mapped_to_location",
+    ].includes(error.stableCode ?? "")) pwaOperations.confirm(receipt);
+    throw error;
+  }
 }
 
 export function assignRequest(

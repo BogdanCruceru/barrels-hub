@@ -1,28 +1,36 @@
 import type {
   CreateWorkRequestInput,
   DirectoryUserDto,
+  ProblemAssignmentOptionsDto,
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   WorkRequestDto,
   WorkRequestKind,
 } from "@barrels/contracts";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "./app-navigation";
 import {
   ApiError,
+  checkReleaseCompatibility,
   createRequest,
+  getReleaseCompatibility,
   listAssignableUsers,
   listRequestAssignmentDivisionOptions as listAssignmentDivisionOptions,
   listRequestAssignmentEligibleAssignees as listAssignmentEligibleAssignees,
   listRequestManagementLocations,
   listLocations,
+  listProblemAssignmentAssignees,
+  listProblemAssignmentOptions,
+  subscribeReleaseCompatibility,
+  supportsProblemAssignment,
 } from "./api";
 import {
   type InitialRequestPhotoStatus,
   InitialRequestPhotoUploader,
 } from "./attachments/InitialRequestPhotoUploader";
 import { useAuth } from "./auth";
+import { PwaUpdateBlocked } from "./pwa-update-safety";
 import { SetupGuidance } from "./SetupGuidance";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { useSessionRequestGuard } from "./useSessionRequestGuard";
@@ -99,7 +107,9 @@ function toDueAtIso(
 export function CreateRequestPage(): React.JSX.Element {
   const auth = useAuth();
   const userId = auth.principal?.userId;
-  const { context, begin } = useSessionRequestGuard(auth.principal?.locationIds.join(","));
+  const { context, begin } = useSessionRequestGuard(
+    JSON.stringify([auth.principal?.roles, auth.principal?.locationIds]),
+  );
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const kindParam = searchParams.get("kind");
@@ -139,11 +149,11 @@ export function CreateRequestPage(): React.JSX.Element {
   const [eligibleAssigneesLoading, setEligibleAssigneesLoading] = useState(false);
   const [eligibleAssigneesError, setEligibleAssigneesError] = useState("");
   const [eligibleAssigneesReloadKey, setEligibleAssigneesReloadKey] = useState(0);
-  const [divisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
+  const [legacyDivisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
   const [divisionOptionsError, setDivisionOptionsError] = useState("");
   const [divisionOptionsLoading, setDivisionOptionsLoading] = useState(false);
   const [divisionOptionsReloadKey, setDivisionOptionsReloadKey] = useState(0);
-  const [responsibleDivisionId, setResponsibleDivisionId] = useState("");
+  const [divisionChoice, setResponsibleDivisionId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("00");
@@ -152,28 +162,72 @@ export function CreateRequestPage(): React.JSX.Element {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const submissionInFlight = useRef(false);
-  const [createdRequest, setCreatedRequest] = useState<WorkRequestDto>();
+  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState<CreateWorkRequestInput>();
+  const [creation, setCreation] = useState<{ request: WorkRequestDto; directlyAssigned: boolean }>();
+  const createdRequest = creation?.request;
   const [photoStatus, setPhotoStatus] = useState<InitialRequestPhotoStatus>(emptyPhotoStatus);
   const creationIdempotencyKey = useRef(crypto.randomUUID());
   const successNavigationStarted = useRef(false);
+  const release = useSyncExternalStore(subscribeReleaseCompatibility, getReleaseCompatibility);
+  const scopedAssignment = useSyncExternalStore(subscribeReleaseCompatibility, supportsProblemAssignment);
+  const [directSelected, setDirectSelected] = useState(true);
+  const [scopedLoad, setScopedLoad] = useState<{
+    context: object;
+    key: string;
+    options?: ProblemAssignmentOptionsDto;
+    error?: string;
+  }>();
+  const scopedKey = scopedAssignment && kind === "PROBLEM_REPORT" && locationVerified
+    ? `${locationId}:${divisionOptionsReloadKey}`
+    : "";
+  const scopedResult = scopedLoad?.context === context && scopedLoad.key === scopedKey ? scopedLoad : undefined;
+  const mode = scopedResult?.options?.mode;
   const [managementLocations, setManagementLocations] = useState<string[]>([]);
-  const [managementLoading, setManagementLoading] = useState(true);
-  const [managementError, setManagementError] = useState("");
-  const canAssignDirectly = locationVerified && managementLocations.includes(locationId);
+  const [managementRetry, setManagementRetry] = useState(0);
+  const [legacyManagementLoading, setManagementLoading] = useState(true);
+  const [legacyManagementError, setManagementError] = useState("");
+  const managementLoading = release === "checking" ||
+    (release === "ready" && (scopedAssignment ? Boolean(scopedKey && !scopedResult) : legacyManagementLoading));
+  const managementError = release === "ready"
+    ? scopedAssignment ? scopedResult?.error ?? "" : legacyManagementError
+    : release === "checking" ? "" : "Opțiunile de atribuire nu au putut fi verificate.";
+  const isDirectProblemAssignment = kind === "PROBLEM_REPORT" && locationVerified && (
+    scopedAssignment
+      ? mode === "DIRECT_REQUIRED" || (mode === "DIRECT_OPTIONAL" && directSelected)
+      : release === "ready" && managementLocations.includes(locationId)
+  );
+  const divisionOptions = scopedAssignment ? scopedResult?.options?.divisions ?? [] : legacyDivisionOptions;
+  const singleDivision = scopedAssignment && divisionOptions.length === 1 ? divisionOptions[0] : undefined;
+  const responsibleDivisionId = singleDivision?.divisionId ?? divisionChoice;
+
   useEffect(() => {
     let active = true;
     setManagementLocations([]);
     setManagementLoading(true);
     setManagementError("");
-    if (!auth.token) { setManagementLoading(false); return; }
+    if (!auth.token || scopedAssignment || release !== "ready" || kind !== "PROBLEM_REPORT") {
+      setManagementLoading(false);
+      return;
+    }
     void listRequestManagementLocations(auth.token).then(rows => {
       if (active) setManagementLocations(rows);
     }).catch(() => {
-      if (active) setManagementError("Autoritatea de atribuire nu a putut fi verificată. Reîncarcă pagina.");
+      if (active) setManagementError("Autoritatea de atribuire nu a putut fi verificată.");
     }).finally(() => { if (active) setManagementLoading(false); });
     return () => { active = false; };
-  }, [auth.token]);
-  const isDirectProblemAssignment = kind === "PROBLEM_REPORT" && canAssignDirectly;
+  }, [auth.token, kind, managementRetry, release, scopedAssignment]);
+
+  useEffect(() => {
+    if (!auth.token || !scopedKey) return;
+    let active = true;
+    void listProblemAssignmentOptions(auth.token, locationId)
+      .then(options => { if (active) setScopedLoad({ context, key: scopedKey, options }); })
+      .catch(() => {
+        if (active) setScopedLoad({ context, key: scopedKey, error: "Opțiunile de atribuire nu au putut fi verificate." });
+      });
+    return () => { active = false; };
+  }, [auth.token, context, locationId, scopedKey]);
+
   const divisionIsValid = Boolean(
     isDirectProblemAssignment &&
       locationId &&
@@ -182,7 +236,7 @@ export function CreateRequestPage(): React.JSX.Element {
       divisionOptions.some((division) => division.divisionId === responsibleDivisionId),
   );
   const eligibleContext = divisionIsValid
-    ? `${auth.token}:${locationId}:${responsibleDivisionId}`
+    ? JSON.stringify([auth.token, scopedAssignment, locationId, responsibleDivisionId])
     : "";
   const eligibleAssigneesReady = Boolean(
     eligibleContext &&
@@ -234,7 +288,8 @@ export function CreateRequestPage(): React.JSX.Element {
   useEffect(() => {
     setAssignees([]);
     setRecommendedAssigneeId("");
-    if (!auth.token || !locationVerified || kind !== "PROBLEM_REPORT" || canAssignDirectly) return;
+    if (!auth.token || !locationVerified || kind !== "PROBLEM_REPORT" ||
+        isDirectProblemAssignment || managementLoading || managementError) return;
     let active = true;
     void listAssignableUsers(auth.token, locationId)
       .then((items) => {
@@ -246,9 +301,14 @@ export function CreateRequestPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [auth.token, canAssignDirectly, kind, locationId, locationVerified]);
+  }, [auth.token, isDirectProblemAssignment, kind, locationId, locationVerified, managementError, managementLoading]);
 
   useEffect(() => {
+    if (scopedAssignment) {
+      setDivisionOptionsError("");
+      setDivisionOptionsLoading(false);
+      return;
+    }
     void divisionOptionsReloadKey;
     setDivisionOptions([]);
     setResponsibleDivisionId("");
@@ -276,7 +336,7 @@ export function CreateRequestPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [auth.token, divisionOptionsReloadKey, isDirectProblemAssignment, locationId]);
+  }, [auth.token, divisionOptionsReloadKey, isDirectProblemAssignment, locationId, scopedAssignment]);
 
   useEffect(() => {
     void eligibleAssigneesReloadKey;
@@ -290,7 +350,8 @@ export function CreateRequestPage(): React.JSX.Element {
     }
     let active = true;
     setEligibleAssigneesLoading(true);
-    void listAssignmentEligibleAssignees(auth.token, locationId, responsibleDivisionId)
+    const loadAssignees = scopedAssignment ? listProblemAssignmentAssignees : listAssignmentEligibleAssignees;
+    void loadAssignees(auth.token, locationId, responsibleDivisionId)
       .then((items) => {
         if (!active) return;
         setEligibleAssignees(items);
@@ -305,13 +366,19 @@ export function CreateRequestPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [auth.token, eligibleAssigneesReloadKey, eligibleContext, locationId, responsibleDivisionId]);
+  }, [auth.token, eligibleAssigneesReloadKey, eligibleContext, locationId, responsibleDivisionId, scopedAssignment]);
 
   function clearAssignee(): void {
     setAssigneeId("");
     setEligibleAssignees([]);
     setEligibleAssigneesContext("");
     setEligibleAssigneesError("");
+  }
+
+  function reloadAssignmentOptions(): void {
+    clearAssignee();
+    setResponsibleDivisionId("");
+    setDivisionOptionsReloadKey(current => current + 1);
   }
 
   useEffect(() => {
@@ -328,58 +395,92 @@ export function CreateRequestPage(): React.JSX.Element {
     event.preventDefault();
     if (!auth.token || createdRequest || submissionInFlight.current) return;
     setError("");
-    if (!locationVerified) return;
-    if (kind === "PROBLEM_REPORT" && (managementLoading || managementError)) return;
-    if (isDirectProblemAssignment && !divisionIsValid) {
-      setError("Selectează divizia responsabilă.");
-      return;
+    if (!unconfirmedSubmission) {
+      if (!locationVerified) return;
+      if (kind === "PROBLEM_REPORT" && (managementLoading || managementError)) return;
+      if (isDirectProblemAssignment && !divisionIsValid) {
+        setError("Selectează divizia responsabilă.");
+        return;
+      }
+      if (isDirectProblemAssignment && !assigneeIsValid) {
+        setError("Selectează executantul.");
+        return;
+      }
+      if (isDirectProblemAssignment && !dueAt) {
+        setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
+        return;
+      }
     }
-    if (isDirectProblemAssignment && !assigneeIsValid) {
-      setError("Selectează executantul.");
-      return;
-    }
-    if (isDirectProblemAssignment && !dueAt) {
-      setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
-      return;
-    }
+    const input: CreateWorkRequestInput = unconfirmedSubmission ?? {
+      ...(kind === "PROBLEM_REPORT" && scopedAssignment
+        ? { submissionMode: isDirectProblemAssignment ? "ASSIGN_DIRECTLY" : "REPORT" }
+        : {}),
+      assigneeId: isDirectProblemAssignment ? assigneeId : undefined,
+      description,
+      dueAt,
+      expectedBenefit: kind === "SUGGESTION" ? expectedBenefit : undefined,
+      kind,
+      locationId,
+      recommendationReason:
+        kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
+          ? recommendationReason || undefined
+          : undefined,
+      recommendedAssigneeId:
+        kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
+          ? recommendedAssigneeId
+          : undefined,
+      reportedSeverity: kind === "PROBLEM_REPORT" ? reportedSeverity : undefined,
+      responsibleDivisionId: isDirectProblemAssignment ? responsibleDivisionId : undefined,
+      requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
+      title,
+    };
     submissionInFlight.current = true;
     setPending(true);
     try {
-      const input: CreateWorkRequestInput = {
-        assigneeId: isDirectProblemAssignment ? assigneeId : undefined,
-        description,
-        dueAt,
-        expectedBenefit: kind === "SUGGESTION" ? expectedBenefit : undefined,
-        kind,
-        locationId,
-        recommendationReason:
-          kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
-            ? recommendationReason || undefined
-            : undefined,
-        recommendedAssigneeId:
-          kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
-            ? recommendedAssigneeId
-            : undefined,
-        reportedSeverity: kind === "PROBLEM_REPORT" ? reportedSeverity : undefined,
-        responsibleDivisionId: isDirectProblemAssignment ? responsibleDivisionId : undefined,
-        requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
-        title,
-      };
       const created = await createRequest(auth.token, input, creationIdempotencyKey.current);
-      setCreatedRequest(created);
+      setUnconfirmedSubmission(undefined);
+      setCreation({
+        request: created,
+        directlyAssigned: Boolean(input.assigneeId && (created.initialAssignedTaskId ?? created.assignedTaskId)),
+      });
     } catch (caught) {
-      if (isDivisionUnavailableError(caught)) {
+      if (caught instanceof PwaUpdateBlocked) {
+        setError(caught.message);
+        return;
+      }
+      if (!(caught instanceof ApiError) || caught.status >= 500 || caught.status === 408) {
+        if (kind === "PROBLEM_REPORT") {
+          setUnconfirmedSubmission(input);
+          setError("Trimiterea nu a fost confirmată. Verifică rezultatul folosind aceeași cerere.");
+        } else {
+          setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
+        }
+        return;
+      }
+      if (unconfirmedSubmission && (caught.status === 403 || caught.stableCode === "idempotency_conflict")) {
+        setError("Rezultatul nu poate fi confirmat cu accesul și datele curente. Verifică Cereri înainte de o nouă trimitere.");
+        return;
+      }
+      setUnconfirmedSubmission(undefined);
+      if (scopedAssignment && ["request_management_forbidden", "request_forbidden",
+        "request_direct_assignment_required", "assignee_not_eligible_for_division"].includes(caught.stableCode ?? "")) {
+        setError(caught.stableCode === "assignee_not_eligible_for_division" ? assigneeUnavailableError :
+          caught.stableCode === "request_direct_assignment_required" ? caught.message :
+          "Accesul la atribuire s-a schimbat. Verifică opțiunile actualizate.");
+        reloadAssignmentOptions();
+        if (caught.stableCode === "request_forbidden") setLocationsRetry(current => current + 1);
+      } else if (isDivisionUnavailableError(caught)) {
         clearAssignee();
         setResponsibleDivisionId("");
         setDivisionOptions([]);
         setError(divisionUnavailableError);
         setDivisionOptionsReloadKey((current) => current + 1);
-      } else if (caught instanceof ApiError && caught.stableCode === "assignee_not_eligible_for_division") {
+      } else if (caught.stableCode === "assignee_not_eligible_for_division") {
         clearAssignee();
         setError(assigneeUnavailableError);
         setEligibleAssigneesReloadKey((current) => current + 1);
       } else {
-        setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
+        setError(caught.message);
       }
     } finally {
       submissionInFlight.current = false;
@@ -387,7 +488,7 @@ export function CreateRequestPage(): React.JSX.Element {
     }
   }
 
-  if (locationsReady && locations.length === 0) {
+  if (locationsReady && locations.length === 0 && !unconfirmedSubmission) {
     const executive = auth.principal?.roles.includes("EXECUTIVE_MANAGER");
     return (
       <section className="form-page">
@@ -409,10 +510,12 @@ export function CreateRequestPage(): React.JSX.Element {
       <form
         data-navigation-draft={Boolean(locationEdited || reportedSeverity !== "NORMAL" ||
           title || description || requestedDecision || expectedBenefit ||
-          recommendationReason || recommendedAssigneeId || responsibleDivisionId || assigneeId || dueDate || photoStatus.selected)}
+          recommendationReason || recommendedAssigneeId || divisionChoice || assigneeId || dueDate ||
+          !directSelected || unconfirmedSubmission || photoStatus.selected)}
         data-navigation-pending={pending || photoStatus.pending > 0}
         onSubmit={(event) => void submit(event)}
       >
+        <fieldset aria-label="Datele cererii" disabled={pending || Boolean(unconfirmedSubmission)} style={{ display: "contents" }}>
         <label>
           Locația
           {locationsMessage ? (
@@ -425,6 +528,7 @@ export function CreateRequestPage(): React.JSX.Element {
                 clearAssignee();
                 setResponsibleDivisionId("");
                 setDivisionOptions([]);
+                if (scopedAssignment) setDivisionOptionsReloadKey(current => current + 1);
                 setLocationId(event.target.value);
               }}
               value={locationId}
@@ -445,6 +549,20 @@ export function CreateRequestPage(): React.JSX.Element {
         {locationsError ? <button className="secondary compact" type="button" onClick={() => setLocationsRetry((value) => value + 1)}>Reîncarcă locațiile</button> : null}
         {kind === "PROBLEM_REPORT" ? (
           <>
+            {mode === "DIRECT_OPTIONAL" ? (
+              <label className="choice">
+                <input type="checkbox" checked={directSelected} disabled={Boolean(createdRequest)}
+                  onChange={event => {
+                    clearAssignee();
+                    setError("");
+                    setDirectSelected(event.target.checked);
+                  }} />
+                Atribuie direct ca Task
+              </label>
+            ) : null}
+            {mode === "NO_ELIGIBLE_ASSIGNEES" ? (
+              <p role="status">În aria ta nu sunt executanți eligibili. Poți raporta problema.</p>
+            ) : null}
             <label>
               Prioritatea percepută
               <select
@@ -463,7 +581,7 @@ export function CreateRequestPage(): React.JSX.Element {
               <>
                 <label>
                   Divizie responsabilă
-                  <select
+                  {singleDivision ? <output>{singleDivision.name}</output> : <select
                     disabled={
                       pending ||
                       divisionOptionsLoading ||
@@ -484,7 +602,7 @@ export function CreateRequestPage(): React.JSX.Element {
                         {division.name}
                       </option>
                     ))}
-                  </select>
+                  </select>}
                   {divisionOptionsLoading ? (
                     <small className="helper">Se încarcă diviziile…</small>
                   ) : null}
@@ -544,7 +662,8 @@ export function CreateRequestPage(): React.JSX.Element {
                         disabled={pending}
                         onClick={() => {
                           clearAssignee();
-                          setEligibleAssigneesReloadKey((current) => current + 1);
+                          if (scopedAssignment) reloadAssignmentOptions();
+                          else setEligibleAssigneesReloadKey((current) => current + 1);
                         }}
                         type="button"
                       >
@@ -555,6 +674,11 @@ export function CreateRequestPage(): React.JSX.Element {
                   {eligibleAssigneesReady && eligibleAssignees.length === 0 ? (
                     <small className="muted">
                       Nu există utilizatori eligibili configurați pentru această divizie.
+                      {scopedAssignment ? (
+                        <button className="secondary compact" type="button" onClick={reloadAssignmentOptions}>
+                          Verifică opțiunile
+                        </button>
+                      ) : null}
                     </small>
                   ) : null}
                 </label>
@@ -583,7 +707,7 @@ export function CreateRequestPage(): React.JSX.Element {
                   ) : null}
                 </label>
               </>
-            ) : (
+            ) : !managementLoading && !managementError ? (
               <>
                 <label>
                   Recomandă un responsabil
@@ -599,7 +723,7 @@ export function CreateRequestPage(): React.JSX.Element {
                     ))}
                   </select>
                   <small className="helper">
-                    Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager.
+                    Recomandarea devine atribuire după decizia unui manager autorizat.
                   </small>
                 </label>
                 {recommendedAssigneeId ? (
@@ -615,7 +739,7 @@ export function CreateRequestPage(): React.JSX.Element {
                   </label>
                 ) : null}
               </>
-            )}
+            ) : null}
           </>
         ) : null}
         <label>
@@ -666,15 +790,20 @@ export function CreateRequestPage(): React.JSX.Element {
             token={auth.token}
           />
         ) : null}
-        {error ? <p className="error">{error}</p> : null}
+        </fieldset>
+        {error ? <p className="error" role="alert">{error}</p> : null}
         {createdRequest && photoStatus.selected > 0 && photoStatus.pending > 0 ? (
           <p aria-live="polite" className="success">
-            Cererea {createdRequest.code} a fost creată. Se încarcă fotografiile…
+            {creation?.directlyAssigned
+              ? "Taskul a fost creat și atribuit. Se încarcă fișierele…"
+              : `Cererea ${createdRequest.code} a fost creată. Se încarcă fotografiile…`}
           </p>
         ) : null}
         {createdRequest && photoStatus.pending === 0 && photoStatus.failed > 0 ? (
           <div aria-live="assertive" className="error" role="alert">
-            <p>Cererea a fost creată, dar unele fotografii nu au putut fi încărcate.</p>
+            <p>{creation?.directlyAssigned
+              ? "Taskul a fost atribuit, dar unele fișiere nu au putut fi încărcate."
+              : "Cererea a fost creată, dar unele fotografii nu au putut fi încărcate."}</p>
             <p>
               Cererea {createdRequest.code}: {photoStatus.succeeded} reușite, {photoStatus.failed}{" "}
               eșuate.
@@ -688,20 +817,36 @@ export function CreateRequestPage(): React.JSX.Element {
             </button>
           </div>
         ) : null}
-        {kind === "PROBLEM_REPORT" && managementError ? <p className="error">{managementError}</p> : null}
+        {kind === "PROBLEM_REPORT" && locationVerified && managementLoading && !unconfirmedSubmission ? (
+          <p role="status">Se verifică opțiunile de atribuire…</p>
+        ) : null}
+        {kind === "PROBLEM_REPORT" && managementError && !unconfirmedSubmission ? (
+          <div role="alert">
+            <p className="error">{managementError}</p>
+            <button type="button" className="secondary compact" onClick={() => {
+              void checkReleaseCompatibility();
+              reloadAssignmentOptions();
+              setManagementRetry(current => current + 1);
+            }}>Reîncarcă opțiunile</button>
+          </div>
+        ) : null}
         <button
           className="primary"
           disabled={
             pending ||
-            (kind === "PROBLEM_REPORT" && (managementLoading || Boolean(managementError))) ||
             Boolean(createdRequest) ||
-            !locationVerified ||
-            (isDirectProblemAssignment &&
-              (!assigneeIsValid || !dueAt || !divisionIsValid))
+            (!unconfirmedSubmission && (
+              (kind === "PROBLEM_REPORT" && (managementLoading || Boolean(managementError))) ||
+              !locationVerified ||
+              (isDirectProblemAssignment && (!assigneeIsValid || !dueAt || !divisionIsValid))
+            ))
           }
           type="submit"
         >
-          {createdRequest ? "Cerere creată" : pending ? "Se trimite…" : "Trimite cererea"}
+          {createdRequest ? (creation?.directlyAssigned ? "Task atribuit" : "Cerere creată") :
+            pending ? "Se trimite…" : unconfirmedSubmission ? "Verifică rezultatul" :
+            isDirectProblemAssignment ? "Creează și atribuie Task" :
+            kind === "PROBLEM_REPORT" ? "Raportează problema" : "Trimite cererea"}
         </button>
       </form>
     </section>

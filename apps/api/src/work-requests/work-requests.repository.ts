@@ -594,7 +594,8 @@ export class WorkRequestsRepository {
         WHERE user_id=$1 AND location_id=$2 AND division_id=$3 ORDER BY id FOR SHARE`, [assigneeId, locationId, divisionId]);
     }
     await transaction.query(`SELECT id FROM user_management_scopes
-      WHERE user_id=$1 AND location_id=$2 AND division_id IS NULL ORDER BY id FOR SHARE`, [actorId, locationId]);
+      WHERE user_id=$1 AND location_id=$2 AND (division_id IS NULL OR division_id=$3)
+      ORDER BY id FOR SHARE`, [actorId, locationId, divisionId ?? null]);
     // Validation runs in subsequent statements after all locks. Under READ COMMITTED
     // it observes any revocation that committed while we waited, not a stale pre-check.
   }

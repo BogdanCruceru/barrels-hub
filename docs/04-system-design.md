@@ -180,6 +180,20 @@ Aceste endpointuri sunt controlate pe server: numai un Executive Manager le poat
 
 ### Probleme raportate
 
+#### Manager Authority · Slice 1, candidat local
+
+`GET /health/ready` anunță capabilitatea `problemAssignment: scoped-report-assignment-v1`. Web solicită modul permis și diviziile prin `GET /requests/problem-assignment/options`, apoi executanții prin `GET /requests/problem-assignment/assignees`. Răspunsul confirmat `NO_ELIGIBLE_ASSIGNEES` permite raportarea obișnuită. În timpul încărcării sau erorilor, formularul așteaptă verificarea opțiunilor.
+
+`POST /requests` acceptă opțional pentru `PROBLEM_REPORT` intenția `REPORT` sau `ASSIGN_DIRECTLY`. Clienții anteriori pot omite câmpul și păstrează regulile cunoscute de ei. Web cu un API anterior folosește contractul existent, dacă acesta trece verificarea de compatibilitate. Backendul revalidează grantul și eligibilitatea în tranzacția de atribuire și verifică din nou absența executanților la raportarea obișnuită dintr-o arie cu atribuire obligatorie.
+
+Requestul și Taskul sursă, ciclul de atribuire, auditul și outboxul folosesc tranzacția și protecția la duplicate existente în PostgreSQL LEGACY v24. Evenimentul `request.created` păstrează identitatea operațiunii inițiale și, la atribuire, ID-ul Taskului și amprenta câmpurilor inițiale. Reîncercarea cu aceeași cheie verifică intenția inițială și accesul actual al autorului la cerere. Pentru operațiunile înregistrate înaintea acestei metadate rămâne aplicabilă reconcilierea istorică.
+
+Publicarea fotografiilor și PDF-urilor asociate Requestului rămâne separată de tranzacția PostgreSQL. După confirmarea creării, un upload incomplet se reîncearcă pentru Requestul deja confirmat. Schema, relațiile și tipurile de evenimente sunt compatibile cu revenirea codului la UX v25.1. După existența unor operațiuni noi, se reconciliază rezultatele incerte înainte de revenire. API-ul anterior nu poate folosi confirmarea inițială din audit după o modificare ulterioară a Taskului, iar datele, auditul și notificările persistente se păstrează.
+
+**Observație de autorizare preexistentă.** Verificarea statică a căii persistente `RESOLVE` a identificat validări pentru executant, stare, versiune și termen, fără verificarea explicită a accesului la locație prezentă pe `ACKNOWLEDGE` și `START`. Această observație cere o revizuire separată a tranzițiilor. Slice 1 verifică accesul la atribuirea inițială și folosește apoi politicile existente.
+
+#### Contract inițial de referință
+
 - `POST /incidents/:id/triage`;
 - `POST /incidents/:id/assign`;
 - `POST /incidents/:id/transition`;

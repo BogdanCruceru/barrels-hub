@@ -48,6 +48,10 @@ export interface ApprovalDecisionComment {
   decidedAt: string;
 }
 
+export type ProblemCreationReceipt =
+  | { mode: "REPORT" }
+  | { mode: "ASSIGN_DIRECTLY"; taskId: string; fingerprint: string };
+
 /** All callers pass fixed SQL expressions from the current statement. */
 export function approvalDecisionAuditMatch(requestIdSql: string, taskIdSql: string): string {
   return `((${taskIdSql} IS NULL AND a.resource_type='work_request' AND a.resource_id=${requestIdSql}
@@ -92,6 +96,15 @@ export class AuditService {
   }
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
+
+  async problemCreationReceipt(requestId: string, reporterId: string): Promise<ProblemCreationReceipt | undefined> {
+    if (!this.database?.enabled) return undefined;
+    const { rows } = await this.database.query<{ receipt: ProblemCreationReceipt | null }>(
+      `SELECT metadata->'problemSubmission' AS receipt FROM audit_events
+       WHERE resource_type='work_request' AND resource_id=$1 AND actor_id=$2 AND action='request.created'
+       ORDER BY occurred_at, id LIMIT 1`, [requestId, reporterId]);
+    return rows[0]?.receipt ?? undefined;
+  }
 
   async record(
     event: Omit<AuditEvent, "id" | "occurredAt">,

@@ -277,6 +277,13 @@ export interface TaskAssignmentAssigneeOptionDto {
   userId: string;
 }
 
+export const problemAssignmentOptionsSchema = z.object({
+  mode: z.enum(["REPORT_ONLY", "DIRECT_OPTIONAL", "DIRECT_REQUIRED", "NO_ELIGIBLE_ASSIGNEES"]),
+  divisions: z.array(z.object({ code: z.string(), divisionId: z.string().uuid(), name: z.string() })),
+}).refine(({ mode, divisions }) =>
+  (mode === "DIRECT_OPTIONAL" || mode === "DIRECT_REQUIRED") === (divisions.length > 0));
+export type ProblemAssignmentOptionsDto = z.infer<typeof problemAssignmentOptionsSchema>;
+
 export interface AdminTaskResponsibleDivisionOptionsDto {
   currentResponsibleDivision: AdminTaskResponsibleDivisionCurrentDto | null;
   locationId: string;
@@ -859,10 +866,19 @@ export const createWorkRequestSchema = z
     assigneeId: z.string().uuid().optional(),
     dueAt: z.string().datetime({ offset: true }).optional(),
     responsibleDivisionId: z.string().uuid().optional(),
+    submissionMode: z.enum(["REPORT", "ASSIGN_DIRECTLY"]).optional(),
     requestedDecision: z.string().trim().min(3).max(2000).optional(),
     expectedBenefit: z.string().trim().min(3).max(2000).optional(),
   })
   .superRefine((value, context) => {
+    if (value.submissionMode && value.kind !== "PROBLEM_REPORT") {
+      context.addIssue({
+        code: "custom",
+        message: "Modul de trimitere este disponibil numai pentru raportarea unei probleme.",
+        path: ["submissionMode"],
+      });
+    }
+
     if (value.kind === "APPROVAL_REQUEST" && !value.requestedDecision) {
       context.addIssue({
         code: "custom",
@@ -1233,7 +1249,7 @@ export interface ManagerNotificationSummaryDto {
   unread: number;
 }
 
-export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt" | "submissionMode"> {
   decisionComment?: string;
   decisionCommentAuthorId?: string;
   decisionCommentAt?: string;
@@ -1260,6 +1276,11 @@ export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId
   createdAt: string;
   updatedAt: string;
   verifiedById?: string;
+}
+
+export interface CreateWorkRequestResultDto extends WorkRequestDto {
+  /** Original Task confirmed by the explicit create-and-assign command, including replays. */
+  initialAssignedTaskId?: string;
 }
 
 export interface AuthPrincipal {

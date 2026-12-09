@@ -70,7 +70,11 @@ Regula confirmată pentru pilot este:
 - respingerea recomandării nu respinge problema, care revine în așteptarea triajului;
 - atribuirea aprobată generează un task distinct, legat de problema sursă.
 
-Pentru scalabilitate, dreptul de atribuire directă va rămâne o politică configurabilă în administrare, chiar dacă pilotul folosește regula strictă de mai sus.
+### Manager Authority · decizii aprobate pentru Slice 1
+
+Pentru `PROBLEM_REPORT`, raportarea obișnuită poate fi trimisă fără divizie. Atribuirea cere o divizie autorizată și un executant eligibil. Executive Manager și Location Manager atribuie direct în aria aplicabilă când au executanți eligibili. Division Manager poate alege raportarea obișnuită și primește opțiunea de atribuire bifată implicit când poate atribui. În lipsa executanților confirmați de backend, managerul poate raporta problema.
+
+Responsabilitățile se cumulează prin granturi complete aplicabile locației și diviziei, fără alegerea manuală a rolului. Slice 1 folosește configurația administrativă existentă și este verificat local. Integrarea diviziei de triaj, redirecționarea și notificările aferente aparțin Slice 2. Cele trei categorii administrative și reunirea editorului se revizuiesc pentru Slice 3.
 
 ### Raportează o problemă
 

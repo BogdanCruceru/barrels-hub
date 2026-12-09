@@ -15,7 +15,18 @@ describe("public release readiness protocol", () => {
       const base=await app.getUrl();
       const response=await fetch(base+"/api/v1/health/ready");
       expect(response.status).toBe(200);expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({status:"ready",protocols:{reassignment:"reassign-v19-uuid-v1",reconciliation:"reassignment-terminal-v1"}});
+      expect(await response.json()).toEqual({
+        status: "ready",
+        protocols: {
+          reassignment: "reassign-v19-uuid-v1",
+          reconciliation: "reassignment-terminal-v1",
+          problemAssignment: "scoped-report-assignment-v1",
+          taskTimeline: "timeline-correction-v1",
+          conversationPhotos: "photos-v22",
+          communications: "communications-v23",
+          communicationWrites: process.env.COMMUNICATIONS_READ_ONLY !== "true",
+        },
+      });
       ready=false;
       const unavailable=await fetch(base+"/api/v1/health/ready");
       expect(unavailable.status).toBe(503);expect(unavailable.headers.get("cache-control")).toBe("no-store");

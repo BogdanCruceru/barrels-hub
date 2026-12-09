@@ -12,6 +12,16 @@ Bara comună mobil și desktop afișează **Acasă**, **Cereri**, **Taskuri** ș
 
 În candidatul local UX v25, selectorul oferă camera, fotografii și documente PDF în suprafețele care acceptă atașamente. PDF-urile apar cu nume și dimensiune și se preiau la cerere. În conversațiile Task și în răspunsurile din Informări, atașamentele confirmate se publică separat de textul rămas în editor. Formularele, deciziile și tranzițiile Taskului păstrează confirmarea explicită. [Suprafețe, permisiuni, recuperare și compatibilitate](UX-V25-ATTACHMENTS.md).
 
+### Raportează o problemă · Manager Authority Slice 1, candidat local
+
+Acasă folosește aceleași patru acțiuni. Formularul **Raportează o problemă** afișează atribuirea în funcție de locație și de opțiunile confirmate de API.
+
+- Staff și managerii fără autoritate aplicabilă folosesc **Raportează problema**. Raportarea obișnuită poate fi trimisă fără divizie pentru triaj.
+- Division Manager cu autoritate aplicabilă vede **Atribuie direct ca Task** bifat la intrarea într-un formular nou. Poate debifa pentru a raporta obișnuit.
+- Executive Manager și Location Manager cu autoritate aplicabilă intră direct în atribuire dacă există executanți eligibili. La un cont cu roluri multiple se aplică modul confirmat pentru locația selectată. Când API-ul confirmă că aria nu are executanți eligibili, formularul explică situația și oferă raportarea obișnuită.
+- Atribuirea cere o divizie, un executant ales explicit și termenul din pickerul comun. Divizia este preselectată când există una singură. La schimbarea locației sau diviziei se elimină executantul devenit neeligibil. Butonul este **Creează și atribuie Task**.
+- Schimbarea modului păstrează descrierea și atașamentele. Un formular nou primește o identitate nouă. Un rezultat incert se verifică prin aceeași operațiune, iar uploadurile rămase se reîncearcă pentru Requestul confirmat.
+
 ## UX v24 — navigare și intervenție suplimentară, Web Development/Test din 6 decembrie 2026
 
 **Stare Development/Test.** Web-ul implementat la `52dab727` pornește din Development/Test Web `b2c6db1010b51fa8b1475f59a22beaae7b8c0be9`, verificat împreună cu API `66f6f45fb6240288b1c43e4f8a1d76a9a0a8d023` și schema LEGACY v23. Handoverul local din 4 decembrie la revizia `49b1f0a` păstrează dovada tipului LEGACY și a registrului migrărilor. Compatibilitatea candidatului se bazează pe aceleași endpointuri și contracte.
