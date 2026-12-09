@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { checkReleaseCompatibility } from "./api";
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { button, catalogFixture, clickChoice, fill, httpFixture, json, mutations, settle, snapshotFixture, submit, uid } from "./test/admin-users-fixture";
@@ -63,9 +64,8 @@ describe("Commercial clean-start production routes", () => {
   const guidance = (title: string) => page.container.querySelector(`.setup-guidance[aria-label="${title}"]`);
   function populateCatalog() { Object.assign(api.catalog, catalogFixture()); }
   async function ownLocationSave() {
-    await dispatchClick(button(page.container, "Editează accesul"));
-    await settle();
-    await clickChoice(page.container, `Locație: ${api.catalog.locations[0]!.name}`);
+    await link(`/admin/users?user=${uid}`);
+    await clickChoice(page.container, `Acces la ${api.catalog.locations[0]!.name}`);
     await submit(page.container);
   }
 
@@ -89,7 +89,7 @@ describe("Commercial clean-start production routes", () => {
     api.catalog.locations = [{ ...catalogFixture().locations[0]!, active }];
     await mount();
     expect(guidance("Configurează organizația")).toBeNull();
-    expect(page.container.querySelector('.action-grid')).not.toBeNull();
+    expect(page.container.querySelectorAll('.home-quick-actions .action-card')).toHaveLength(4);
     expect(page.container.textContent).toContain("Locațiile tale: 0");
   });
   it("failed and delayed catalog reads are unknown; retry can establish empty", async () => {
@@ -129,8 +129,7 @@ describe("Commercial clean-start production routes", () => {
     await mount("/admin/users");
     expect(guidance("Configurează mai întâi o locație")).not.toBeNull();
     expect(page.container.textContent).toContain("1 conturi active din 1");
-    await dispatchClick(button(page.container, "Adaugă utilizator"));
-    await settle();
+    await link("/admin/users?user=new");
     expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
     await submit(page.container);
     expect(mutations(api)).toHaveLength(0);
@@ -139,13 +138,11 @@ describe("Commercial clean-start production routes", () => {
     populateCatalog();
     api.catalog[missing] = [];
     await mount("/admin/users");
-    await dispatchClick(button(page.container, "Adaugă utilizator"));
-    await settle();
-    await clickChoice(page.container, `Locație: ${api.catalog.locations[0]!.name}`);
+    await link("/admin/users?user=new");
+    await clickChoice(page.container, `Acces la ${api.catalog.locations[0]!.name}`);
     expect(guidance("Configurează diviziile și asocierile")).not.toBeNull();
     expect(button(page.container, "Creează utilizatorul").disabled).toBe(false);
     expect(page.container.textContent).toContain("Alege unde poate primi taskuri");
-    await clickChoice(page.container, "Manager locație");
     expect(page.container.textContent).toContain("Autoritatea managerială este separată de atribuirea taskurilor.");
     expect(mutations(api)).toHaveLength(0);
   });
@@ -153,8 +150,7 @@ describe("Commercial clean-start production routes", () => {
     api.overrides.set("GET /admin/locations", () => json({}, 503));
     await mount("/admin/users");
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
-    await dispatchClick(button(page.container, "Adaugă utilizator"));
-    await settle();
+    await link("/admin/users?user=new");
     expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
     expect(page.container.textContent).toContain("Salvarea este blocată");
   });
@@ -216,6 +212,12 @@ describe("Commercial clean-start production routes", () => {
   it("failed Location options keep an error, then retry restores the existing populated form", async () => {
     populateCatalog();
     api.states.get(uid)!.locationIds = [api.catalog.locations[0]!.id];
+    api.overrides.set("GET /health/ready", () => json({ status: "ready", protocols: {
+      reassignment: "reassign-v19-uuid-v1", reconciliation: "reassignment-terminal-v1",
+      problemAssignment: "scoped-report-assignment-v1",
+    } }));
+    api.overrides.set("GET /requests/problem-assignment/options", () => json({ mode: "NO_ELIGIBLE_ASSIGNEES", divisions: [] }));
+    await checkReleaseCompatibility();
     api.overrides.set("GET /locations", () => json({ message: "Synthetic unavailable" }, 503));
     await mount("/new");
     expect(guidance("Nu ai acces la o locație pentru această cerere")).toBeNull();
@@ -231,7 +233,7 @@ describe("Commercial clean-start production routes", () => {
   it("mobile Administration menu still exposes existing routes beside compact guidance", async () => {
     await mount();
     await dispatchClick(button(page.container, "Administrativ"));
-    expect(page.container.querySelector('[role="menu"] a[href="/admin/organization"]')).not.toBeNull();
+    expect(page.container.querySelector('[role="menu"] a[href="/admin/locations"]')).not.toBeNull();
     expect(guidance("Configurează organizația")!.querySelector("a.primary")).not.toBeNull();
   });
 });

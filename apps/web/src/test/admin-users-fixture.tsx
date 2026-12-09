@@ -4,8 +4,12 @@ import type {
   AdminUserDto,
   RoleCode,
 } from "@barrels/contracts";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { AdminUsersPage } from "../AdminUsersPage";
+import { AdminCatalogProvider } from "../AdminWorkspace";
+import { managedNavigationBlocker, NavigationLeaveGuard } from "../NavigationLeaveGuard";
 import type { AccessCatalog } from "../admin-user-access-model";
-import { dispatchClick, dispatchEventInAct, flushReact } from "./mounted-react";
+import { dispatchClick, dispatchEventInAct, flushReact, mountReact } from "./mounted-react";
 
 export const stamp = "2026-09-07T00:00:00.000Z";
 export const uid = "10000000-0000-4000-8000-000000000001";
@@ -100,6 +104,7 @@ export interface RecordedRequest {
 export function httpFixture() {
   const catalog = catalogFixture();
   const state = snapshotFixture(catalog);
+  let created = 10;
   const api = {
     catalog,
     users: [state] as AdminUserDto[],
@@ -107,7 +112,8 @@ export function httpFixture() {
     requests: [] as RecordedRequest[],
     overrides: new Map<string, (request: RecordedRequest) => Response | Promise<Response>>(),
     fetch: async (url: string | URL | Request, options: RequestInit = {}): Promise<Response> => {
-      const path = String(url).split("/api/v1")[1]!;
+      const endpoint = String(url).split("/api/v1")[1]!;
+      const path = endpoint.split("?")[0]!;
       const method = options.method ?? "GET";
       const request = {
         path,
@@ -116,7 +122,7 @@ export function httpFixture() {
         headers: new Headers(options.headers),
       };
       api.requests.push(request);
-      const override = api.overrides.get(`${method} ${path}`);
+      const override = api.overrides.get(`${method} ${endpoint}`) ?? api.overrides.get(`${method} ${path}`);
       if (override) return override(request);
       if (method === "GET") {
         if (path === "/admin/users") return json(api.users);
@@ -127,15 +133,18 @@ export function httpFixture() {
       }
       if (
         (method === "POST" && path === "/admin/users") ||
-        (method === "PATCH" && path === `/admin/users/${uid}`)
+        (method === "PATCH" && path.startsWith("/admin/users/"))
       ) {
         const input = request.body!;
+        const id = method === "POST" ? `10000000-0000-4000-8000-${String(++created).padStart(12, "0")}` : path.split("/")[3]!;
+        const previous = api.states.get(id);
         const next = {
           ...snapshotFixture(
             api.catalog,
             input.roles as RoleCode[],
             input.accessConfiguration as AdminAccessConfigurationInput,
           ),
+          id,
           active: input.active as boolean,
           displayName: input.displayName as string,
           employeeCode: input.employeeCode as string,
@@ -143,8 +152,18 @@ export function httpFixture() {
           locationIds: input.locationIds as string[],
           accessStateToken: tokenB,
         };
-        api.states.set(uid, next);
-        api.users = [next];
+        for (const collection of ["memberships", "managementScopes"] as const) {
+          for (const row of next.accessConfiguration[collection]) row.userId = id;
+          const before = previous?.accessConfiguration[collection] ?? [];
+          for (const old of before) {
+            if (!next.accessConfiguration[collection].some(row => row.locationId === old.locationId && row.divisionId === old.divisionId)) {
+              if (collection === "memberships" && old.divisionId !== null) next.accessConfiguration.memberships.push({ ...old, divisionId: old.divisionId, active: false });
+              else if (collection === "managementScopes" && "locationCode" in old) next.accessConfiguration.managementScopes.push({ ...old, active: false });
+            }
+          }
+        }
+        api.states.set(id, next);
+        api.users = previous ? api.users.map(row => row.id === id ? next : row) : [...api.users, next];
         return json(next);
       }
       throw new Error(`Unexpected HTTP request: ${method} ${path}`);
@@ -153,6 +172,14 @@ export function httpFixture() {
   return api;
 }
 export type AdminHttpFixture = ReturnType<typeof httpFixture>;
+export async function mountAdminUsers(initial = "/admin/users") {
+  const router = createMemoryRouter([{ path: "/admin/users", element: <AdminCatalogProvider>
+    <NavigationLeaveGuard getReason={managedNavigationBlocker} /><AdminUsersPage />
+  </AdminCatalogProvider> }], { initialEntries: [initial] });
+  const page = await mountReact(<RouterProvider router={router} />);
+  await settle();
+  return { ...page, router };
+}
 export async function settle(): Promise<void> {
   for (let i = 0; i < 8; i++) await flushReact();
 }

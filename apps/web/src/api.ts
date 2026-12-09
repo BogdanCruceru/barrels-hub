@@ -26,6 +26,7 @@ import type {
   AdminUpdateUserInput,
   AdminUserDto,
   AdminUserAccessStateDto,
+  AdminOrganizationPersonDto,
   AdminUserManagementScopeDto,
   AdminUserMembershipDto,
   AssignmentDecisionInput,
@@ -357,14 +358,20 @@ export function listAdminUsers(token: string): Promise<AdminUserDto[]> {
 export function getAdminUserAccessState(
   token: string,
   userId: string,
+  includeAuthority = false,
 ): Promise<AdminUserAccessStateDto> {
-  return request<AdminUserAccessStateDto>(`/admin/users/${userId}/access-state`, authorized(token));
+  return request<AdminUserAccessStateDto>(`/admin/users/${userId}/access-state${includeAuthority ? "?includeAuthority=1" : ""}`, authorized(token));
 }
 
-export function createAdminUser(token: string, input: AdminCreateUserInput): Promise<AdminUserDto> {
+export function listAdminOrganizationPeople(token: string, dimension: "location" | "division", id: string): Promise<AdminOrganizationPersonDto[]> {
+  const search = new URLSearchParams({ dimension, id });
+  return request(`/admin/users/organization-people?${search}`, authorized(token, { cache: "no-store" }));
+}
+
+export function createAdminUser(token: string, input: AdminCreateUserInput, includeAuthority = false, pwaReceipt?: string): Promise<AdminUserDto> {
   return request<AdminUserDto>(
-    "/admin/users",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    includeAuthority ? "/admin/users?includeAuthority=1" : "/admin/users",
+    { ...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt },
   );
 }
 
@@ -372,10 +379,12 @@ export function updateAdminUser(
   token: string,
   userId: string,
   input: AdminUpdateUserInput,
+  includeAuthority = false,
+  pwaReceipt?: string,
 ): Promise<AdminUserDto> {
   return request<AdminUserDto>(
-    `/admin/users/${userId}`,
-    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+    `/admin/users/${userId}${includeAuthority ? "?includeAuthority=1" : ""}`,
+    { ...authorized(token, { body: JSON.stringify(input), method: "PATCH" }), pwaReceipt },
   );
 }
 
@@ -469,10 +478,11 @@ export function deactivateAdminUserManagementScope(
 export function createAdminLocation(
   token: string,
   input: AdminCreateLocationInput,
+  pwaReceipt?: string,
 ): Promise<AdminLocationDto> {
   return request<AdminLocationDto>(
     "/admin/locations",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    { ...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt },
   );
 }
 
@@ -480,30 +490,33 @@ export function updateAdminLocation(
   token: string,
   locationId: string,
   input: AdminUpdateLocationInput,
+  pwaReceipt?: string,
 ): Promise<AdminLocationDto> {
   return request<AdminLocationDto>(
     `/admin/locations/${locationId}`,
-    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+    { ...authorized(token, { body: JSON.stringify(input), method: "PATCH" }), pwaReceipt },
   );
 }
 
 export function activateAdminLocation(
   token: string,
   locationId: string,
+  pwaReceipt?: string,
 ): Promise<AdminLocationDto> {
   return request<AdminLocationDto>(
     `/admin/locations/${locationId}/activate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
 export function deactivateAdminLocation(
   token: string,
   locationId: string,
+  pwaReceipt?: string,
 ): Promise<AdminLocationDto> {
   return request<AdminLocationDto>(
     `/admin/locations/${locationId}/deactivate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
@@ -514,10 +527,11 @@ export function listAdminDivisions(token: string): Promise<AdminDivisionDto[]> {
 export function createAdminDivision(
   token: string,
   input: AdminCreateDivisionInput,
+  pwaReceipt?: string,
 ): Promise<AdminDivisionDto> {
   return request<AdminDivisionDto>(
     "/admin/divisions",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    { ...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt },
   );
 }
 
@@ -525,30 +539,33 @@ export function updateAdminDivision(
   token: string,
   divisionId: string,
   input: AdminUpdateDivisionInput,
+  pwaReceipt?: string,
 ): Promise<AdminDivisionDto> {
   return request<AdminDivisionDto>(
     `/admin/divisions/${divisionId}`,
-    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+    { ...authorized(token, { body: JSON.stringify(input), method: "PATCH" }), pwaReceipt },
   );
 }
 
 export function activateAdminDivision(
   token: string,
   divisionId: string,
+  pwaReceipt?: string,
 ): Promise<AdminDivisionDto> {
   return request<AdminDivisionDto>(
     `/admin/divisions/${divisionId}/activate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
 export function deactivateAdminDivision(
   token: string,
   divisionId: string,
+  pwaReceipt?: string,
 ): Promise<AdminDivisionDto> {
   return request<AdminDivisionDto>(
     `/admin/divisions/${divisionId}/deactivate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
@@ -559,30 +576,33 @@ export function listAdminLocationDivisions(token: string): Promise<LocationDivis
 export function createAdminLocationDivision(
   token: string,
   input: AdminCreateLocationDivisionInput,
+  pwaReceipt?: string,
 ): Promise<LocationDivisionDto> {
   return request<LocationDivisionDto>(
     "/admin/location-divisions",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    { ...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt },
   );
 }
 
 export function activateAdminLocationDivision(
   token: string,
   mappingId: string,
+  pwaReceipt?: string,
 ): Promise<LocationDivisionDto> {
   return request<LocationDivisionDto>(
     `/admin/location-divisions/${mappingId}/activate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 
 export function deactivateAdminLocationDivision(
   token: string,
   mappingId: string,
+  pwaReceipt?: string,
 ): Promise<LocationDivisionDto> {
   return request<LocationDivisionDto>(
     `/admin/location-divisions/${mappingId}/deactivate`,
-    authorized(token, { method: "POST" }),
+    { ...authorized(token, { method: "POST" }), pwaReceipt },
   );
 }
 

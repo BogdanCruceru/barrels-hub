@@ -1,5 +1,5 @@
-import type { AdminUserAccessStateDto, AdminUserDto, AuthPrincipal } from "@barrels/contracts";
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import type { AdminOrganizationPersonDto, AdminUserAccessStateDto, AdminUserDto, AuthPrincipal } from "@barrels/contracts";
+import { Body, Controller, Get, Header, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { AdminUsersService } from "./admin-users.service";
@@ -18,16 +18,29 @@ export class AdminUsersController {
   create(
     @Body() input: unknown,
     @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("includeAuthority") includeAuthority?: string,
   ): Promise<AdminUserDto> {
-    return this.users.create(input, principal);
+    return this.users.create(input, principal, includeAuthority === "1");
+  }
+
+  @Get("organization-people")
+  @Header("Cache-Control", "no-store")
+  organizationPeople(
+    @Query("dimension") dimension: string,
+    @Query("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<AdminOrganizationPersonDto[]> {
+    return this.users.organizationPeople(dimension, id, principal);
   }
 
   @Get(":userId/access-state")
+  @Header("Cache-Control", "no-store")
   accessState(
     @Param("userId") userId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("includeAuthority") includeAuthority?: string,
   ): Promise<AdminUserAccessStateDto> {
-    return this.users.accessState(userId, principal);
+    return this.users.accessState(userId, principal, includeAuthority === "1");
   }
 
   @Patch(":userId")
@@ -35,7 +48,8 @@ export class AdminUsersController {
     @Param("userId") userId: string,
     @Body() input: unknown,
     @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("includeAuthority") includeAuthority?: string,
   ): Promise<AdminUserDto> {
-    return this.users.update(userId, input, principal);
+    return this.users.update(userId, input, principal, includeAuthority === "1");
   }
 }

@@ -1,131 +1,71 @@
 import type { RoleCode } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
-import {
-  accessDraftFromSnapshot,
-  accessDraftProblem,
-  activeAccess,
-  changeAccessType,
-  desiredAccess,
-  losslessSimple,
-  newAccessDraft,
-  pairSelectionProblem,
-  removalConfirmation,
-} from "./admin-user-access-model";
+import { accessDraftFromSnapshot, accessDraftProblem, newAccessDraft, sameConfiguration } from "./admin-user-access-model";
 import { catalogFixture, snapshotFixture } from "./test/admin-users-fixture";
 
-describe("lossless Admin Users business presets", () => {
-  it.each(["STAFF", "DIVISION_MANAGER", "LOCATION_MANAGER", "EXECUTIVE_MANAGER"] as const)(
-    "round-trips %s without changing active pairs or optional functions",
-    (type) => {
-      const catalog = catalogFixture();
-      const draft = {
-        ...changeAccessType(newAccessDraft(), type),
-        roles: [type, "ACCOUNTING"] as RoleCode[],
-        locationIds: catalog.locations.slice(0, 3).map((row) => row.id),
-        divisionIds: [catalog.divisions[0]!.id],
-        assign: type === "DIVISION_MANAGER",
-      };
-      const snapshot = {
-        ...snapshotFixture(catalog, draft.roles, desiredAccess(draft)),
-        locationIds: draft.locationIds,
-      };
-      const loaded = accessDraftFromSnapshot(snapshot, catalog);
-      expect(loaded.mode).toBe("simple");
-      expect(loaded.roles).toEqual(draft.roles);
-      expect(desiredAccess(loaded)).toEqual(desiredAccess(draft));
-    },
-  );
-  it("refuses a staff cross-product with different work divisions at different locations", () => {
+describe("The administrative editor preserves the exact configuration", () => {
+  const roleSets: RoleCode[][] = [
+    ["STAFF"], ["DIVISION_MANAGER"], ["LOCATION_MANAGER"], ["EXECUTIVE_MANAGER"], ["DEPARTMENT_MANAGER"],
+    ["ACCOUNTING", "CASHIER", "TECHNICAL", "MARKETING", "WAREHOUSE_STAFF", "EXTERNAL_PARTNER"],
+    ["DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER", "ACCOUNTING"],
+  ];
+
+  it.each(roleSets.map(roles => ({ roles })))("round-trips $roles without implicit grants", ({ roles }) => {
     const catalog = catalogFixture();
-    const desired = {
-      memberships: [
-        { locationId: catalog.locations[0]!.id, divisionId: catalog.divisions[0]!.id },
-        { locationId: catalog.locations[1]!.id, divisionId: catalog.divisions[1]!.id },
+    const [a, b, c] = catalog.locations;
+    const [finance, food] = catalog.divisions;
+    const access = {
+      memberships: [{ locationId: a!.id, divisionId: finance!.id }, { locationId: c!.id, divisionId: food!.id }],
+      managementScopes: [
+        ...(roles.includes("DIVISION_MANAGER") ? [{ locationId: a!.id, divisionId: finance!.id }] : []),
+        ...(roles.includes("LOCATION_MANAGER") ? [{ locationId: b!.id, divisionId: null }] : []),
       ],
-      managementScopes: [],
     };
-    const snapshot = {
-      ...snapshotFixture(catalog, ["STAFF"], desired),
-      locationIds: catalog.locations.slice(0, 2).map((row) => row.id),
-    };
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    expect(draft.mode).toBe("advanced");
-    expect(desiredAccess(draft)).toEqual(desired);
+    const snapshot = { ...snapshotFixture(catalog, roles, access), locationIds: [a!.id, b!.id, c!.id] };
+    const draft = accessDraftFromSnapshot(snapshot);
+    expect(draft).toEqual({ roles, locationIds: snapshot.locationIds, configuration: access });
+    expect(accessDraftProblem(draft, catalog, true, snapshot)).toBeNull();
   });
-  it("keeps Executive exceptional access in advanced mode without manufacturing or dropping it", () => {
+
+  it("only keeps bootstrap empty access for an unchanged configuration", () => {
     const catalog = catalogFixture();
-    const snapshot = snapshotFixture(catalog, ["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    expect(draft.mode).toBe("advanced");
-    expect(desiredAccess(draft)).toEqual(activeAccess(snapshot));
+    const state = { ...snapshotFixture(catalog, ["EXECUTIVE_MANAGER"], { memberships: [], managementScopes: [] }), locationIds: [] };
+    const draft = accessDraftFromSnapshot(state);
+    expect(accessDraftProblem(draft, catalog, true, state)).toBeNull();
+    expect(accessDraftProblem(draft, catalog, false, state)).toMatch(/locație/);
+    expect(accessDraftProblem(newAccessDraft(), catalog, true, null)).toMatch(/locație/);
   });
-  it("preserves a simple manager's additional current-access location by requiring advanced mode", () => {
+
+  it.each(["location", "division", "association", "account"] as const)("retains exact history when the %s is inactive", context => {
     const catalog = catalogFixture();
-    const snapshot = snapshotFixture(catalog);
-    snapshot.locationIds.push(catalog.locations[1]!.id);
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    expect(draft.mode).toBe("advanced");
-    expect(desiredAccess(draft)).toEqual(activeAccess(snapshot));
+    const state = snapshotFixture(catalog);
+    if (context === "location") catalog.locations[0]!.active = false;
+    if (context === "division") catalog.divisions[0]!.active = false;
+    if (context === "association") catalog.mappings[0]!.active = false;
+    if (context === "account") state.active = false;
+    const draft = accessDraftFromSnapshot(state);
+    expect(accessDraftProblem(draft, catalog, state.active, state)).toBeNull();
+    state.accessConfiguration.managementScopes[0]!.active = false;
+    expect(accessDraftProblem(draft, catalog, state.active, state)).toMatch(/cont și un context activ/);
   });
-  it("does not simplify an explicitly customized draft unless the projection is exact", () => {
+
+  it("does not bypass missing parents, access, or the matching role", () => {
     const catalog = catalogFixture();
-    const snapshot = snapshotFixture(catalog);
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    const advanced = { ...draft, mode: "advanced" as const, advanced: desiredAccess(draft) };
-    expect(losslessSimple(advanced, catalog, true)?.mode).toBe("simple");
-    advanced.advanced.memberships.push({
-      locationId: catalog.locations[0]!.id,
-      divisionId: catalog.divisions[1]!.id,
-    });
-    expect(losslessSimple(advanced, catalog, true)).toBeNull();
+    const state = snapshotFixture(catalog);
+    const draft = accessDraftFromSnapshot(state);
+    const withoutAccess = { ...draft, locationIds: [catalog.locations[1]!.id] };
+    expect(accessDraftProblem(withoutAccess, catalog, true, state)).toMatch(/accesul la locație/);
+    expect(accessDraftProblem({ ...draft, roles: ["STAFF"] }, catalog, true, state)).toMatch(/rolul managerial/);
+    catalog.mappings.shift();
+    expect(accessDraftProblem(draft, catalog, true, state)).toMatch(/nu mai există/);
   });
-  it.each(["location", "division", "mapping", "user"])(
-    "allows only same-active historical preservation under inactive %s",
-    (parent) => {
-      const catalog = catalogFixture();
-      const snapshot = snapshotFixture(catalog);
-      const pair = activeAccess(snapshot).managementScopes[0]!;
-      if (parent === "location") catalog.locations[0]!.active = false;
-      if (parent === "division") catalog.divisions[0]!.active = false;
-      if (parent === "mapping") catalog.mappings[0]!.active = false;
-      if (parent === "user") snapshot.active = false;
-      const draft = accessDraftFromSnapshot(snapshot, catalog);
-      expect(accessDraftProblem(draft, catalog, snapshot.active, snapshot)).toBeNull();
-      expect(
-        pairSelectionProblem(pair, "managementScopes", draft, catalog, snapshot.active, null),
-      ).not.toBeNull();
-      snapshot.accessConfiguration.managementScopes[0]!.active = false;
-      expect(
-        pairSelectionProblem(pair, "managementScopes", draft, catalog, snapshot.active, snapshot),
-      ).not.toBeNull();
-    },
-  );
-  it.each(["location", "role"])("historical preservation does not bypass final %s", (invariant) => {
+
+  it("compares whole pairs and treats membership and scope as independent sets", () => {
     const catalog = catalogFixture();
-    const snapshot = snapshotFixture(catalog);
-    snapshot.active = false;
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    if (invariant === "location") draft.locationIds = [catalog.locations[1]!.id];
-    else draft.roles = ["STAFF"];
-    expect(accessDraftProblem(draft, catalog, false, snapshot)).not.toBeNull();
-  });
-  it("keeps inactive rows as history and never treats them as preservation candidates", () => {
-    const catalog = catalogFixture();
-    const snapshot = snapshotFixture(catalog);
-    snapshot.accessConfiguration.managementScopes[0]!.active = false;
-    const draft = accessDraftFromSnapshot(snapshot, catalog);
-    expect(desiredAccess(draft).managementScopes).toEqual([]);
-    expect(removalConfirmation(snapshot, desiredAccess(draft))).toBeNull();
-  });
-  it("requires valid context for every pair rather than returning a valid subset", () => {
-    const catalog = catalogFixture();
-    const draft = {
-      ...newAccessDraft(),
-      locationIds: catalog.locations.slice(0, 3).map((row) => row.id),
-      divisionIds: [catalog.divisions[0]!.id],
-    };
-    catalog.mappings[3]!.active = false;
-    expect(desiredAccess(draft).memberships).toHaveLength(3);
-    expect(accessDraftProblem(draft, catalog, true, null)).not.toBeNull();
+    const pair = { locationId: catalog.locations[0]!.id, divisionId: catalog.divisions[0]!.id };
+    const other = { ...pair, locationId: catalog.locations[1]!.id };
+    const configured = { memberships: [other], managementScopes: [pair, other] };
+    expect(sameConfiguration(configured, { ...configured, managementScopes: [other, pair] })).toBe(true);
+    expect(sameConfiguration(configured, { ...configured, memberships: [pair] })).toBe(false);
   });
 });

@@ -172,6 +172,14 @@ API-ul este versionat sub `/api/v1`.
 
 Aceste endpointuri sunt controlate pe server: numai un Executive Manager le poate utiliza. Parolele/PIN-urile sunt stocate doar ca hash, iar un cont inactiv nu se poate autentifica sau folosi o sesiune verificată ulterior.
 
+#### Administration UX · Slice 3B, candidat local
+
+`GET /admin/users/:userId/access-state?includeAuthority=1` și răspunsurile agregate cu aceeași opțiune includ rezumatul configurației salvate. `GET /admin/users/organization-people?dimension=location|division&id=…` proiectează managerii, apartenențele și motivele inefectivității cu o interogare pe seturi. Proiecția individuală folosește două citiri pe seturi și reutilizează predicatele de citire managerială Task, aria de vizibilitate a problemelor și eligibilitatea executanților. Fiecare Task și fiecare cerere își păstrează autorizarea specifică operațiunii. Doar un Executive activ poate citi proiecțiile. DTO-urile listează identități și relații, iar PIN-urile și hash-urile rămân private.
+
+Editorul transmite starea dorită a ambelor colecții active prin `AdminUserAccessService.reconcile` și `expectedAccessStateToken`. Tranzacția verifică administratorul curent și versiunea configurației, păstrează rândurile istorice și salvează profilul, relațiile și auditul. Un cont istoric care are lista de locații goală o poate păstra numai la o editare cu tokenul curent și accesul identic, fără relații active. Comenzile de catalog recitesc rolurile administratorului activ în tranzacție și folosesc în continuare o singură asociere Location–Division.
+
+După un rezultat incert, Web citește configurația curentă și o compară cu cererea trimisă. Username-ul unic permite găsirea unui cont creat. Identificatorul local al verificării eliberează protecția navigării și a actualizării PWA când rezultatul este clarificat. Dacă operațiunea PIN rămâne incertă, editorul o semnalează și permite consultarea configurației confirmate fără retrimiterea automată.
+
 ### Cereri operaționale
 
 - `POST /requests`;
