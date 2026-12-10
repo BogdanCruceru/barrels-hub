@@ -27,6 +27,10 @@ export class AiHelpService {
     const capabilities: HelpCapability[] = ["general"];
     if (principal.locationIds.length) {
       capabilities.push("location");
+      // Match the existing Workload entry point. The application still authorizes each task and action.
+      if (principal.roles.some(role => role === "EXECUTIVE_MANAGER" || role === "LOCATION_MANAGER" || role === "DIVISION_MANAGER")) {
+        capabilities.push("workload");
+      }
       if (this.database.supportsAttachmentDocuments && this.attachments.enabled) capabilities.push("pdf");
     }
     if (this.database.enabled && writesEnabled()) capabilities.push("communications");
@@ -37,6 +41,7 @@ export class AiHelpService {
     return {
       version: helpContextVersion(principal.userId, principal.roles, principal.locationIds, capabilities),
       guides: availableGuides(capabilities),
+      capabilities,
       userId: principal.userId,
     };
   }

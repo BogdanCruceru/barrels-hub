@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHelpGeneralGuides } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
 import { askAiHelp, getAiHelpCatalog } from "./api";
-import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact } from "./test/mounted-react";
+import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
 
 vi.mock("./api", async importOriginal => ({
   ...await importOriginal<typeof import("./api")>(),
@@ -13,14 +13,15 @@ vi.mock("./api", async importOriginal => ({
   getAiHelpCatalog: vi.fn(),
 }));
 
-function fixture() {
+function fixture(initialDraft = "") {
   function Screen() {
-    const [account, setAccount] = useState("first");
-    const [draft, setDraft] = useState("");
+    const [account, setAccount] = useState<string | null>("first");
+    const [draft, setDraft] = useState(initialDraft);
     return <>
-      <header><AiHelpAssistant key={account} token={account} /></header>
+      <header>{account && <AiHelpAssistant key={account} token={account} />}</header>
       <input aria-label="Ciornă locală" value={draft} onChange={event => setDraft(event.target.value)} />
       <button type="button" onClick={() => setAccount("second")}>Schimbă contul</button>
+      <button type="button" onClick={() => setAccount(null)}>Deconectare</button>
     </>;
   }
   const router = createMemoryRouter([{ path: "*", Component: Screen }], { initialEntries: ["/requests?view=trimise"] });
@@ -115,6 +116,47 @@ describe("native help panel", () => {
       respond({ requestId: sent.requestId, status: "answered", text: "Răspuns al primului utilizator", sources: [] });
       await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
       expect(mounted.container.textContent).not.toContain("Răspuns al primului utilizator");
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it("reloads help for the new section with the same conversation and drops it on logout", async () => {
+    const router = fixture("Ciornă păstrată la navigare");
+    vi.mocked(getAiHelpCatalog).mockImplementation(async (_token, screen) => ({ ...catalog(true), screen }));
+    let lateReply: ((value: Awaited<ReturnType<typeof askAiHelp>>) => void) | undefined;
+    vi.mocked(askAiHelp)
+      .mockImplementationOnce(async (_token, sent) => ({
+        requestId: sent.requestId, status: "answered", text: "Răspuns păstrat între secțiuni", sources: [],
+      }))
+      .mockImplementationOnce(() => new Promise(resolve => { lateReply = resolve; }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      const panel = mounted.container.querySelector("dialog")!;
+      const draft = mounted.container.querySelector<HTMLInputElement>("input")!;
+      expect(panel.textContent).toContain("Răspuns păstrat între secțiuni");
+      await runInAct(() => router.navigate("/tasks?view=mine"));
+      expect(vi.mocked(getAiHelpCatalog).mock.lastCall?.[1]).toBe("tasks");
+      expect(panel.textContent).toContain("Răspuns păstrat între secțiuni");
+      expect(mounted.container.querySelector("input")).toBe(draft);
+      expect(draft.value).toBe("Ciornă păstrată la navigare");
+      await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
+      await dispatchClick(panel.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(panel.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      const [, sent, signal] = vi.mocked(askAiHelp).mock.calls[1]!;
+      expect(sent.screen).toBe("tasks");
+      expect(sent.previousQuestions).toHaveLength(1);
+      const logout = [...mounted.container.querySelectorAll("button")].find(button => button.textContent === "Deconectare")!;
+      await dispatchClick(logout);
+      expect(signal.aborted).toBe(true);
+      expect(mounted.container.querySelector("dialog")).toBeNull();
+      lateReply?.({ requestId: sent.requestId, status: "answered", text: "Răspuns întârziat după deconectare", sources: [] });
+      const login = [...mounted.container.querySelectorAll("button")].find(button => button.textContent === "Schimbă contul")!;
+      await dispatchClick(login);
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      expect(mounted.container.textContent).not.toContain("Răspuns păstrat între secțiuni");
+      expect(mounted.container.textContent).not.toContain("Răspuns întârziat după deconectare");
     } finally { await mounted.unmount(); router.dispose(); }
   });
 

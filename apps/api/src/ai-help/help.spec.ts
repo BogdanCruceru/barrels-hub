@@ -33,6 +33,7 @@ function fixture() {
   };
   const context = {
     version: "version", userId: randomUUID(), guides: availableGuides(["general", "location", "communications"]),
+    capabilities: ["general", "location", "communications"] as const,
     stillAllowed: vi.fn(async () => true),
   };
   const service = new HelpQuestions(budget, transport);
@@ -75,11 +76,11 @@ describe("AI help catalog and pricing", () => {
     expect(localAiHelpEligible({ ...env, RAILWAY_PROJECT_ID: "sample" }, "win32")).toBe(false);
     expect(configuredHelpProfile({ AI_HELP_MODEL: "other-model" })).toBeNull();
     const guides = availableGuides(["reports"]);
-    const payload = makeHelpPayload(profile, "Cum filtrez Rapoarte?", [], guides);
+    const payload = makeHelpPayload(profile, "Cum filtrez Rapoarte?", [], guides, { screen: "reports", capabilities: ["reports"] });
     expect(payload).toMatchObject({ store: false, service_tier: "default", model: "gpt-6.2-sol",
       reasoning: { effort: "high" }, max_output_tokens: 4_096, truncation: "disabled" });
     expect(payload && payloadGuideIds(payload)).toEqual(["reports-filters"]);
-    expect(makeHelpPayload(profile, "漢".repeat(600), [], guides)).toBeNull();
+    expect(makeHelpPayload(profile, "漢".repeat(600), [], guides, { screen: "reports", capabilities: ["reports"] })).toBeNull();
   });
 
   it("rejects foreign sources, links produced by the model, mismatched model and fabricated usage", () => {

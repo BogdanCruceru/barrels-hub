@@ -2,7 +2,8 @@ import type { AiHelpGuide, AiHelpQuestion, AiHelpReply } from "@barrels/contract
 import type { HelpBudget } from "./help-budget";
 import { HelpTransportError, type HelpTransport, type HelpWireResult } from "./help-bridge";
 import {
-  guideView, operationalLookup, restrictedHelpInput, selectGuides, unavailableHelpTopic, type HelpGuide,
+  guideView, operationalLookup, recommendsUnavailableSection, restrictedHelpInput, selectGuides, unavailableAssistantCapability,
+  unavailableHelpTopic, type HelpCapability, type HelpGuide,
 } from "./help-guides";
 import {
   decodeHelpCount, decodeHelpGeneration, makeHelpPayload, maxHelpInputTokens, payloadGuideIds,
@@ -37,6 +38,7 @@ function providerRejection(http: number): { status: ReplyStatus; unknown: boolea
 interface HelpQuestionContext {
   version: string;
   guides: readonly HelpGuide[];
+  capabilities: readonly HelpCapability[];
   userId: string;
   stillAllowed(): Promise<boolean>;
 }
@@ -59,17 +61,24 @@ export class HelpQuestions {
     if ([input.question, ...previous].some(restrictedHelpInput)) {
       return reply("guide", [], "Scrie o întrebare despre aplicație, folosind exemple fictive și fără date personale sau chei de acces.");
     }
+    const unavailable = unavailableAssistantCapability(input.question);
+    if (unavailable) {
+      const scope = context.guides.find(guide => guide.id === "assistant-scope");
+      return checkedReply(reply("guide", scope ? [guideView(scope)] : [], unavailable));
+    }
     if (unavailableHelpTopic(context.guides, input.question)) {
-      return reply("guide", [], "Ghidul pentru această funcție nu este disponibil în contextul tău. Îți pot explica secțiunile afișate în aplicație.");
+      return checkedReply(reply("guide", [], "Ghidul pentru această funcție nu este disponibil în contextul tău. Îți pot explica secțiunile afișate în aplicație."));
     }
     const selected = selectGuides(context.guides, input.screen, input.question, previous);
-    const fallback = selected.map(guideView);
+    const fallback = selected.slice(0, 3).map(guideView);
     if (operationalLookup(input.question)) {
-      return checkedReply(reply("guide", fallback, "Te pot ghida către secțiunea potrivită pentru a consulta informația în aplicație."));
+      return checkedReply(reply("guide", fallback, "Consultarea datelor din cont va fi disponibilă într-o etapă viitoare. Acum te pot ghida către secțiunea unde le poți verifica în aplicație."));
     }
     if (!selected.length) return reply("clarify");
     if (!profile) return checkedReply(reply("disabled", fallback));
-    const payload = makeHelpPayload(profile, input.question, previous, selected);
+    const payload = makeHelpPayload(profile, input.question, previous, selected, {
+      screen: input.screen, capabilities: context.capabilities,
+    });
     if (!payload) return checkedReply(reply("clarify", fallback, "Poți reformula întrebarea mai scurt, cu un singur obiectiv?"));
 
     const started = Date.now();
@@ -131,7 +140,9 @@ export class HelpQuestions {
       if (decoded.kind !== "answer") return await finish(reply(decoded.kind, fallback), !usage);
       const { answer } = decoded;
       const answerSources = answer.sources.map(id => selected.find(guide => guide.id === id)!).map(guideView);
-      if (restrictedHelpInput(answer.text)) return await finish(reply("invalid", fallback));
+      if (restrictedHelpInput(answer.text) || recommendsUnavailableSection(context.guides, answer.text)) {
+        return await finish(reply("invalid", fallback));
+      }
       return await finish(reply(answer.kind, answerSources, answer.text));
     } catch (error) {
       const status = error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";

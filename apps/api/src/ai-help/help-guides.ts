@@ -2,17 +2,18 @@ import { createHash } from "node:crypto";
 import { aiHelpGeneralGuides, type AiHelpGuide, type AiHelpScreen } from "@barrels/contracts";
 
 // Romanian user help for UX v25/v25.1, reviewed against the shipped controls.
-export const guideVersion = "ro-v25.1-1";
-export type HelpCapability = "general" | "location" | "communications" | "pdf" | "reports";
+export const guideVersion = "ro-v25.1-2";
+export type HelpCapability = "general" | "location" | "communications" | "pdf" | "reports" | "workload";
 export interface HelpGuide extends AiHelpGuide {
   screen: AiHelpScreen;
   capability: HelpCapability;
   keywords: readonly string[];
+  related?: readonly string[];
 }
 
 const extra: readonly HelpGuide[] = [
   { id: "report-problem", title: "Cum raportez o problemă?", screen: "home", route: "home", capability: "location",
-    keywords: ["problema", "sesizare", "incident", "raportez"], steps: [
+    keywords: ["problema", "sesizare", "incident", "raportez"], related: ["request-task-flow", "follow-unresolved-work"], steps: [
       "În Acasă, alege Raportează o problemă.", "Completează datele cerute pentru locația la care ai acces și apasă Trimite cererea.",
     ] },
   { id: "request-approval", title: "Cum solicit o aprobare?", screen: "home", route: "home", capability: "location",
@@ -55,8 +56,55 @@ const extra: readonly HelpGuide[] = [
       "Dacă informarea te trimite în conversația unui task, răspunde în acea conversație când poți scrie.",
     ] },
   { id: "reports-filters", title: "Unde găsesc Rapoarte?", screen: "reports", route: "reports", capability: "reports",
-    keywords: ["rapoarte", "raport", "filtre", "centralizare"], steps: [
-      "Deschide Rapoarte din zona administrativă.", "Alege Taskuri sau Cereri și folosește filtrele pentru locațiile autorizate.",
+    keywords: ["rapoarte", "raport", "filtre", "centralizare", "export"], steps: [
+      "În Rapoarte din zona administrativă, alege Taskuri sau Cereri și filtrează locațiile autorizate.",
+      "Verifică previzualizarea înainte de Exportă Excel.",
+    ] },
+];
+
+const productGuides: readonly HelpGuide[] = [
+  { id: "assistant-scope", title: "Ce oferă Asistentul AI", route: "home", screen: "home", capability: "general",
+    keywords: ["asistent", "ajuti", "ajutor", "capabilitati", "poti face", "ma poti ajuta"],
+    related: ["product-overview"], steps: [
+      "Asistentul explică funcțiile, conceptele și pașii din Report & Track și ajută la orientare în funcție de acces.",
+      "Consultarea datelor, analiza documentelor și fotografiilor, rapoartele inteligente, conversațiile vocale și executarea acțiunilor sunt funcții viitoare.",
+    ] },
+  { id: "product-overview", title: "Report & Track pe scurt", route: "home", screen: "home", capability: "general",
+    keywords: ["aplicati", "platform", "produs", "sistem", "report track", "functioneaz", "scop", "incep", "activitat", "roluri", "divizi", "locati"],
+    related: ["request-task-flow", "inbox-notices"], steps: [
+      "Report & Track urmărește cererile și lucrările de la raportare până la verificare. Angajații raportează și execută. Managerii coordonează activitatea din aria lor.",
+      "Locațiile indică locul lucrării. Diviziile grupează echipele. Rolurile și accesul acordat stabilesc ce poate vedea și face fiecare utilizator.",
+    ] },
+  { id: "request-task-flow", title: "De la cerere la lucrarea urmărită", route: "requests", screen: "requests", capability: "general",
+    keywords: ["cerere", "cereri", "sesizar", "sugesti", "aprobar", "task", "taskuri", "diferent", "lucrare", "flux"],
+    related: ["product-overview", "follow-unresolved-work"], steps: [
+      "O cerere înregistrează o problemă, o solicitare de aprobare sau o sugestie. În Cereri urmărești analiza și rezultatul.",
+      "Un task este o lucrare de executat, cu executant și termen după caz. Poate rezulta dintr-o cerere. În Taskuri urmărești preluarea, execuția și rezolvarea.",
+    ] },
+  { id: "inbox-notices", title: "Inbox și Informări", route: "inbox", screen: "inbox", capability: "general",
+    keywords: ["inbox", "informar", "notificar", "comunic", "mesaje", "necitit"],
+    related: ["open-inbox", "send-notice"], steps: [
+      "Inbox reunește acțiuni și notificări operaționale, de exemplu atribuiri, blocaje și rezolvări de verificat.",
+      "Informări conține conversații interne cu subiect și istoric, vizibile participanților autorizați.",
+    ] },
+  { id: "workload-priorities", title: "Organizarea activității manageriale", route: "home", screen: "workload", capability: "workload",
+    keywords: ["workload", "manager", "organizez", "organizar", "priorit", "intervent", "planific", "monitoriz"],
+    related: ["inbox-notices", "request-task-flow", "reports-filters"], steps: [
+      "Din Acasă, Workload grupează taskurile autorizate care cer intervenție managerială, cum ar fi blocajele, întârzierile și verificările.",
+      "Poți începe cu urgențele în Workload, apoi răspunzi acțiunilor din Inbox și urmărești analiza cererilor și execuția taskurilor.",
+    ] },
+  { id: "review-reassignment", title: "Verificare, corectare și reatribuire", route: "tasks", screen: "tasks", capability: "workload",
+    keywords: ["reatribu", "executant", "schimb responsabil", "corectar", "verificare", "necorespunzator", "redeschid", "nerezolvat"],
+    related: ["follow-unresolved-work", "workload-priorities"], steps: [
+      "În verificarea unui task rezolvat, acțiunile autorizate pot include Confirmă și închide sau Solicită corectare. Descrie în conversație ce trebuie remediat când aplicația îți permite.",
+      "Pentru schimbarea executantului, deschide taskul și caută Reatribuie taskul ori opțiunea de reatribuire din panoul de clarificare. Alege un executant eligibil și completează ce cere formularul.",
+      "Acțiunile depind de starea taskului și de drepturile date pentru acel task. Rolul managerial singur nu garantează accesul.",
+    ] },
+  { id: "follow-unresolved-work", title: "Urmărirea lucrărilor nerezolvate", route: "tasks", screen: "tasks", capability: "location",
+    keywords: ["rezolvat", "nerezolvat", "blocaj", "intarziat", "restant", "termen", "continua", "remedi", "nelucrat"],
+    related: ["request-task-flow", "block-task", "review-reassignment"], steps: [
+      "Verifică starea sesizării în Cereri sau a lucrării în Taskuri. Dacă ți s-a cerut o clarificare, urmărește elementul din Inbox și răspunde în locul indicat.",
+      "Dacă lucrezi la task, raportează motivul blocajului când acțiunea este disponibilă. După remediere, trimite rezolvarea cu explicația și dovezile cerute pentru verificare.",
     ] },
 ];
 
@@ -66,7 +114,7 @@ const guides: readonly HelpGuide[] = [...aiHelpGeneralGuides.map((guide): HelpGu
   capability: "general",
   keywords: guide.route === "requests" ? ["urmare", "cereri", "trimise", "gasesc"] :
     guide.route === "tasks" ? ["task", "taskuri", "gasesc", "lista"] : ["inbox", "notificari", "urmarit"],
-})), ...extra];
+})), ...extra, ...productGuides];
 
 export function normalizeHelpText(value: string): string {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -78,15 +126,48 @@ export function restrictedHelpInput(value: string): boolean {
 }
 
 export function operationalLookup(value: string): boolean {
-  return /\b(?:cate|cati|care sunt|listeaza|arata-mi|da-mi|verifica)\b.*\b(?:taskuri|cereri|locatii|clienti|restante|informari|rapoarte)\b/.test(normalizeHelpText(value));
+  const question = normalizeHelpText(value);
+  return /\b(?:task(?:uri(?:le)?)?|cerer\w*|sesizar\w*|locati\w*|client\w*|informar\w*|rapoart\w*|restant\w*)\b/.test(question) &&
+    /\b(?:cate|cati|care sunt|listeaza|arata-mi|da-mi|verifica|am|avem|mele|mei|noastre|echipei)\b/.test(question) &&
+    !/\b(?:tipuri|tipurile|categorii|inseamna|diferenta)\b|^(?:cum|unde|cand)\b/.test(question);
+}
+
+export function unavailableAssistantCapability(value: string): string | undefined {
+  const question = normalizeHelpText(value);
+  if (/\b(?:analiz\w*|interprete\w*|citest\w*|rezum\w*|extrag\w*)\b/.test(question) &&
+      /\b(?:pdf|document\w*|fotografi\w*|poza|poze|atasament\w*|fisier\w*)\b/.test(question)) {
+    return "Analiza documentelor și fotografiilor va fi disponibilă într-o etapă viitoare. Acum îți pot explica utilizarea aplicației.";
+  }
+  if (/\b(?:voce|vocal\w*|audio)\b/.test(question) && /\b(?:poti|convers\w*|vorbi\w*|raspunz\w*)\b/.test(question)) {
+    return "Conversațiile vocale sunt o funcție viitoare. Acum îți pot răspunde în scris despre utilizarea aplicației.";
+  }
+  if (/\b(?:raport|rapoarte)\s+inteligent\w*\b/.test(question)) {
+    return "Rapoartele inteligente sunt o funcție viitoare. Acum îți pot explica folosirea secțiunilor disponibile în aplicație.";
+  }
+  const asksForSteps = /\b(?:explic\w*|indrum\w*|ghidez\w*|arati cum|spui cum|spune-mi cum)\b/.test(question);
+  if (!asksForSteps && (/^(?:creeaza|atribuie|reatribuie|trimite|modifica|sterge|inchide|aproba)[\s-]/.test(question) ||
+      /\b(?:poti|puteti|te rog|ai putea|fa-mi)\b.*\b(?:crea\w*|faci|atribu\w*|reatribu\w*|trimi\w*|modific\w*|sterg\w*|inchid\w*|aprob\w*)\b/.test(question))) {
+    return "Executarea acțiunilor în numele tău este o funcție viitoare. Acum îți pot explica pașii pe care îi poți face în aplicație.";
+  }
+  return undefined;
 }
 
 export function unavailableHelpTopic(catalog: readonly HelpGuide[], value: string): boolean {
   const question = normalizeHelpText(value);
-  return (/\b(?:rapoarte|raport managerial)\b/.test(question) && !catalog.some(guide => guide.id === "reports-filters")) ||
+  return (/\b(?:rapoarte|raport managerial|exporta excel)\b/.test(question) && !catalog.some(guide => guide.id === "reports-filters")) ||
+    (/\b(?:workload|reatribu\w*|schimb\w*\s+(?:executant\w*|responsabil\w*))\b/.test(question) &&
+      !catalog.some(guide => guide.id === "workload-priorities")) ||
     (/\bpdf\b/.test(question) && !catalog.some(guide => guide.id === "task-attachment")) ||
     (/\b(?:trimit|creez|public)\b.*\b(?:informare|informari)\b/.test(question) &&
       !catalog.some(guide => guide.id === "send-notice"));
+}
+
+export function recommendsUnavailableSection(catalog: readonly HelpGuide[], value: string): boolean {
+  const text = normalizeHelpText(value).replace(/\brapoarte(?:le)? inteligent\w*\b/g, "");
+  const suggestsNavigation = /\b(?:deschide|foloseste|acceseaza|consulta|intra|mergi|poti folosi|poti accesa)\b/;
+  return suggestsNavigation.test(text) &&
+    ((/\bworkload\b/.test(text) && !catalog.some(guide => guide.capability === "workload")) ||
+     (/\brapoarte(?:le)?\b/.test(text) && !catalog.some(guide => guide.capability === "reports")));
 }
 
 export function availableGuides(capabilities: readonly HelpCapability[]): HelpGuide[] {
@@ -104,20 +185,40 @@ export function guideSuggestions(catalog: readonly HelpGuide[], screen: AiHelpSc
     .slice(0, 4).map(guideView);
 }
 
-function rank(g: HelpGuide, question: string) {
-  const words = new Set(question.match(/[a-z0-9]+/g) ?? []);
-  return g.keywords.filter(keyword => [...words].some(word => word === keyword || (keyword.length >= 5 && word.startsWith(keyword)))).length;
+const words = (value: string) => normalizeHelpText(value).match(/[a-z0-9]+/g) ?? [];
+
+function rank(guide: HelpGuide, tokens: readonly string[]) {
+  const phrase = " " + tokens.join(" ") + " ";
+  return guide.keywords.reduce((score, keyword) => {
+    if (keyword.includes(" ")) return score + (phrase.includes(" " + keyword + " ") ? 2 : 0);
+    return score + (tokens.some(word => word === keyword || (keyword.length >= 5 && word.startsWith(keyword))) ? 1 : 0);
+  }, 0);
 }
 
 export function selectGuides(catalog: readonly HelpGuide[], screen: AiHelpScreen, current: string, previous: readonly string[] = []): HelpGuide[] {
-  const question = normalizeHelpText(current);
-  const prior = normalizeHelpText(previous.at(-1) ?? "");
-  const followUp = /^(si\b|apoi\b|dar\b|dupa aceea\b|mai departe\b)/.test(question) || (question.split(/\s+/).length < 5 && /^(cum|unde|cand)\b/.test(question));
-  return catalog.map(guide => {
-    const currentMatches = rank(guide, question);
-    const priorMatches = followUp ? rank(guide, prior) : 0;
-    return { guide, score: currentMatches * 4 + priorMatches * 2 + ((currentMatches || priorMatches) && guide.screen === screen ? 1 : 0) };
-  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.guide);
+  const tokens = words(current);
+  const question = tokens.join(" ");
+  const followUp = /^(?:si|apoi|dar|dupa aceea|mai departe|detaliaza|continua|de ce)\b/.test(question) ||
+    (tokens.length < 5 && /^(?:cum|unde|cand)\b/.test(question));
+  const recent = followUp ? previous.slice(-2).reverse().map(words) : [];
+  const ranked = catalog.map(guide => {
+    const relevance = rank(guide, tokens) * 4 + recent.reduce((score, prior, index) => score + rank(guide, prior) * (2 - index), 0);
+    return { guide, relevance, screenMatch: guide.screen === screen ? 1 : 0 };
+  }).filter(item => item.relevance > 0)
+    .sort((a, b) => b.relevance - a.relevance || b.screenMatch - a.screenMatch)
+    .map(item => item.guide);
+
+  const byId = new Map(catalog.map(guide => [guide.id, guide]));
+  const productFraming = /\b(?:spune mi mai multe|de unde incep|cum incep|cum lucrez|ce pot face|ce poti face|cu ce ma ajuti|prezinta mi|cum se foloseste)\b/.test(question);
+  const first = ranked[0] ?? (productFraming || (followUp && recent.length) ? byId.get("product-overview") : undefined);
+  if (!first) return [];
+
+  const ids = new Set([first.id, ...(first.related ?? []),
+    ...ranked.slice(1, 3).map(guide => guide.id), "product-overview", "assistant-scope"]);
+  return [...ids].flatMap(id => {
+    const guide = byId.get(id);
+    return guide ? [guide] : [];
+  }).slice(0, 6);
 }
 
 export function helpContextVersion(userId: string, roles: readonly string[], locations: readonly string[], capabilities: readonly HelpCapability[]) {
