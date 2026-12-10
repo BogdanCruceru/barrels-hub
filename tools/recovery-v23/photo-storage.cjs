@@ -23,8 +23,24 @@ const storageSql = {
     "SELECT (SELECT count(*)::int FROM storage.s3_multipart_uploads) AS multipart,(SELECT count(*)::int FROM storage.s3_multipart_uploads_parts) AS parts,(SELECT count(*)::int FROM storage.buckets_analytics) AS analytics,(SELECT count(*)::int FROM storage.buckets_vectors) AS vectors,(SELECT count(*)::int FROM storage.vector_indexes) AS vector_indexes",
 };
 
+const storageSqlLegacyV24 = {
+  ...storageSql,
+  photos: storageSql.photos.replace(
+    "a.status,",
+    "a.status,a.pdf_filename,a.declared_mime_type,a.detected_mime_type,a.declared_size_bytes::text AS declared_size,a.width,a.height,",
+  ),
+};
+
 const etag = (value) => String(value ?? "").replace(/^"|"$/g, "");
 function planStorage(data, localMinio = false) {
+  return planStorageForProfile(data, localMinio, false);
+}
+
+function planStorageLegacyV24(data) {
+  return planStorageForProfile(data, false, true);
+}
+
+function planStorageForProfile(data, localMinio, legacyV24) {
   const { buckets, objects, photos, unfinished } = data;
   requireValue(
     buckets.length === 1 &&
@@ -83,6 +99,21 @@ function planStorage(data, localMinio = false) {
     optional.set(a.staging, { kind: "staging", attachment: a.id });
     if (a.status !== "AVAILABLE") {
       requireValue(!a.message_id && !a.original, "NONAVAILABLE_OBJECT_REVIEW");
+      continue;
+    }
+    if (legacyV24 && a.pdf_filename !== null && a.pdf_filename !== undefined) {
+      const key = "objects/" + a.id + "/document.pdf";
+      requireValue(
+        typeof a.pdf_filename === "string" && a.pdf_filename.length >= 5 &&
+          [...a.pdf_filename].length <= 148 && a.pdf_filename.endsWith(".pdf") &&
+          a.declared_mime_type === "application/pdf" && a.detected_mime_type === "application/pdf" &&
+          a.mime === "application/pdf" && a.width === null && a.height === null &&
+          SHA.test(a.sha256) && Number.isSafeInteger(Number(a.size)) &&
+          Number(a.size) > 0 && Number(a.size) <= LIMIT && Number(a.size) === Number(a.declared_size),
+        "APPLICATION_PDF_METADATA",
+      );
+      requireValue(a.original === key, "APPLICATION_PDF_KEY");
+      add(key, { kind: "document", attachment: a.id, sha256: a.sha256, size: Number(a.size), mime: a.mime });
       continue;
     }
     requireValue(
@@ -222,7 +253,9 @@ module.exports = {
   hash,
   etag,
   storageSql,
+  storageSqlLegacyV24,
   planStorage,
+  planStorageLegacyV24,
   verifyBytes,
   verifyInventory,
   verifyArchivedPlan,
