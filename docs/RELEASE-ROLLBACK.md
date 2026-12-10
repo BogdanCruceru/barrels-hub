@@ -1,5 +1,38 @@
 # Controlled release and rollback
 
+## UX v26 release fără migrare
+
+UX v26 a păstrat LEGACY v24 și ledgerul 1–24 în fiecare instanță. Aplică rezultatele și limitele numai perechilor de build și țintelor verificate. [Baseline-uri](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Acceptare](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
+1. Pregătește online operatorul, accesul, instrumentele, custodia, laboratorul și limitele operațiunii.
+2. Identifică exact instanța, serviciile, deploymenturile, sursa, schema, scriitorii și triggerele.
+3. Publică numai referințele autorizate ale candidatului și fallbackului, cu readback.
+4. Obține un checkpoint coerent al PostgreSQL și Storage din instanța țintă, cu excluderea writerilor demonstrată.
+5. Sigilează arhiva în custodie și verifică prin descărcarea independentă dimensiunea și SHA-256.
+6. Restaurează independent în laborator și verifică paritatea, RLS și startupul celor două API-uri în `verify`.
+7. Confirmă că fallbackul compatibil este disponibil. Activează-l intermediar numai când lipsește o imagine disponibilă și calea echivalentă nu poate fi demonstrată, în limitele autorizării.
+8. Promovează întâi API-ul la SHA-ul autorizat prin ruta calificată pentru instanță.
+9. Confirmă gate-ul API pentru SHA, digest, manifest, schema, readiness direct și prin Web-ul anterior, capabilități, workeri și particularitățile țintei.
+10. Promovează Web la SHA-ul autorizat, cu branding, proxy, sesiune regenerabilă și PWA păstrate.
+11. Verifică post-release deploymenturile exacte și resursele servite. Aplică regula 14 în Client Production.
+12. Înregistrează acceptarea fizică Product Owner, cu domeniul probelor și limitele. În Commercial continuă cu curățarea autorizată și confirmarea stării operaționale curate.
+
+Development/Test permite downtime tehnic fără fereastră formală de mentenanță. Commercial urmează aceeași politică în absența clienților activi și a datelor operaționale reale, confirmată pentru operațiunea efectivă. Client Production cere un interval protejat și controale proporționale cu datele și activitatea clientului. Un deployment de mentenanță sau o procedură de migrare se justifică prin necesitatea demonstrată. Reutilizează dovezile valide și evită repetarea checkpointurilor, restore-urilor și suitelor istorice fără motiv tehnic. [Procedură backup și restore](RECOVERY-LEGACY-V24.md) · [Timpi măsurați](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md#recovery-și-durate-observate)
+
+### Revenire după date UX v26
+
+| Instanță | Deployment Web anterior compatibil | Fallback API compatibil |
+| --- | --- | --- |
+| Development/Test | `d1318abc-2e36-48fc-b718-e4e1b7ca1fb5` | `5cd9652f-d34d-4bfb-8850-f61ffc03ed0e` |
+| Commercial | `371b27e7-ca37-4f44-be3b-14b6ae62135e` | `a39b7480-664a-4d48-919c-29a063109d75` |
+| Client Production | `d1b16085-3c0c-4be0-ad1a-14026bfc2c5f` | `1bcb85eb-2936-4089-a2c7-208030e91f84` |
+
+Pentru regresie Web, confirmă Web-ul anterior cu API-ul efectiv și cu datele persistate. Pentru regresie API, fallbackul Slice 2.1 păstrează rutarea, istoricul, atașamentele, granturile și remedierea RESOLVE. Web-ul UX v26 pe fallback păstrează fluxurile compatibile, cu proiecțiile administrative noi indisponibile. Verifică SHA, digest, disponibilitate, configurația efectivă și readiness după o revenire autorizată. API-ul UX v25.1 precedă remedierea RESOLVE și are limitări de citire și procesare pentru noile date de triaj.
+
+Pentru regresii de triaj, evaluează `PROBLEM_TRIAGE_READ_ONLY=true`. În candidatul calificat, oprește scrierile noi de triaj și rutarea nouă, păstrează raportarea fără rută, citirea autorizată, istoricul, atașamentele, Taskurile și reconcilierea operațiunilor confirmate. Workerul continuă să evalueze intențiile persistente cu verificarea autorității și a rutei. Pentru checkpoint aplică writer exclusion separat.
+
+O revenire de cod păstrează efectele administrative confirmate și revocările. O restaurare necesită autorizare proprie, un punct de recuperare compatibil și decizie privind datele de după cutoff. Reconcilierea unei comenzi Railway incerte folosește ID-ul operațiunii și starea canonică înainte de orice retry. [Checkpointuri](BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
 ## Published archive custody and recovery components
 
 Prepare the approved checkout and executor before the maintenance decision. Verify the selected DPAPI slot or masked fallback, the isolated container and its 7-Zip codec, and the inputs for the exact authorized checkpoint. The Development/Test v24 adapter relies on the capture and independent transfer receipts. A successful custody marker still needs independent SHA-256 and isolated restore evidence for the fresh checkpoint. The v23 reader and Vault ACL helper retain their historical and isolated scope. [Custody and runtime](../tools/archive-custody/README.md) · [Recovery reader](../tools/recovery-v23/README.md) · [Backup procedure](BACKUP-RESTORE.md#windows-archive-password-custody)

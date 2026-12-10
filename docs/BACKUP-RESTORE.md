@@ -1,5 +1,29 @@
 # Backup and restore
 
+## UX v26 LEGACY v24 recovery points
+
+Four independently downloaded encrypted archives were verified and restored in isolated PostgreSQL and Storage. Each belongs to its own instance, cutoff and separate private custody location. The existing official backup locations remain applicable. The filenames below identify the encrypted archives in the authorized custody. Private folder identifiers, password material, database row data and object contents stay with the operator evidence.
+
+| Operation | Cutoff on 10 December 2026, EET | PostgreSQL datasets | Storage objects | Dump bytes | Storage bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Development/Test pre-release | 13:32:09.615 | 68/68 | 43/43 | 972.779 | 7.896.663 |
+| Commercial pre-release | 15:23:28.511 | 68/68 | 4/4 | 542.926 | 5.161 |
+| Commercial pre-cleanup | 16:27:22.454 | 68/68 | 6/6 | 555.567 | 6.402 |
+| Client Production pre-release | 18:34:11.159 | 69/69 | 45/45 | 897.223 | 23.436.987 |
+
+| Encrypted archive | Archive bytes | Archive SHA-256 | Inner manifest SHA-256 |
+| --- | ---: | --- | --- |
+| `Development-Test-LEGACY-v24-pre-UX-v26-20261210T111428Z.7z` | 7.913.185 | `7c7a3fe0b9151d0ce1e7babfa6ea37d07dac449088d6166a74e9ac3d3d6bb213` | `a537a447e4fccf1cfd2fb1481b0b0b16a936c3f0018063aca9cdfaab2adbccff` |
+| `Commercial-LEGACY-v24-pre-UX-v26-20261210T131638Z.7z` | 106.208 | `76b40d67dc9e5de98d2451080a9fb9ebf8094ee46e58012dfcf387012fa537b2` | `10b361d182e12a14970609e89efa604762c01a647aa4b6fcc19861ffd7e8d15c` |
+| `Commercial-LEGACY-v24-pre-cleanup-UX-v26-20261210T142335Z.7z` | 120.384 | `c71f7c0e4051800fe1fca8ad6f214469f4970c3539cf04e9937fd1eb998bfd91` | `98b0ff2a1e543bd18bdc4be759dcb0dc2f643a69d0e450d92a7ddbf720b8f2d9` |
+| `Client-Production-LEGACY-v24-pre-UX26-20261210T163000Z.7z` | 23.862.945 | `91530850819d09a4d3f9fc3ec956b3528cbb7f5889819dab3da36aa53345b3c4` | `61296aa27ea436274af2ef39f2750bf0eb7b1c5c9bd3e6f7ce44ab8177cc3ff7` |
+
+At each cutoff, the verified manifest and restore covered database rows, roles, ownership, access control, sequences, foreign keys, audit and private object bytes and headers. Restricted RLS with `row_security=on` and both candidate and fallback startup in `verify` passed. The source and restored datasets matched after startup. Commercial pre-cleanup remains a separate recovery point from Commercial pre-release.
+
+The Development/Test preparation recorded **DPAPI reuse after full Windows boot PASS** for the demonstrated Development/Test slot under its Windows CurrentUser profile. The Commercial and Client recovery points demonstrate reuse of their own slots across seal and open operations. Reconfirm DPAPI access from the intended profile and the independent archive custody before a new protected operation. The earlier v25 boot limitation below describes that dated evidence.
+
+These archives stop at their recorded cutoffs. A future operation must revalidate data coverage, writer exclusion, archive currency, independent access and restore scope. [Method qualified in UX v26](RECOVERY-LEGACY-V24.md) · [Close-out](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
 ## UX v25 pre-v24 recovery points
 
 The encrypted 7-Zip archive from each instance was downloaded independently from its official private Google Drive folder. The copy matched the local archive by byte length and SHA-256, then supplied the isolated PostgreSQL and private Storage restore used to authorize COMMIT v24.

@@ -1,3 +1,16 @@
+# Development/Test — UX v26 · 10 December 2026
+
+Android 11/11 and iPhone 11/11, total **22/22 PASS**. The pre-release archive restored 68/68 datasets and 43/43 private objects.
+
+- Exact Web and API source `bf0b346a54305fd3e0c5c183a7e4082c7f683040`.
+- API deployment `39b4cdbe-c09d-4db0-841c-9687f3014e1f`. Web deployment `ae0bf5d5-3504-4417-a126-f10c8a6c2ff1`.
+- Compatible API fallback `fefb6a673523d2db937c74cacc7560bd9d204a62`, deployment `5cd9652f-d34d-4bfb-8850-f61ffc03ed0e`.
+- PostgreSQL LEGACY v24, ledger 1–24. DATABASE MIGRATION: NO.
+
+[Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md) · [Checkpoint inventory and hash evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
+## Prior cumulative source
+
 # Development/Test · UX v25.1 Informări · 8 December 2026
 
 Web `a5bff1d7942f45b6a467ce2a2fb5d2b03a298c7d` and deployment `d1318abc-2e36-48fc-b718-e4e1b7ca1fb5` reported SUCCESS. API `083b355464c9dfb6022f87cd3b9f9147c3b65ec4` and deployment `15e06003-db32-42f7-808b-1b69ea5315b7` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.

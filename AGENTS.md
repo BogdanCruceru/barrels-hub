@@ -2,6 +2,12 @@
 
 Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first, then the relevant existing guides. Real verified repository and infrastructure state remains authoritative.
 
+## Commercial operational clean state — 10 December 2026
+
+For authorized QA in Report & Track Commercial while there are no active customers or operational client data, follow **TEST → ACCEPTANCE → CLEANUP → CLEAN STATE VERIFIED**. Inventory the minimum necessary fixtures and all dependent records and Storage objects. Keep fixtures needed for physical acceptance only for the authorized period.
+
+Obtain target-specific cleanup authority, a verified recovery point, dependency and audit review, and a dry run for destructive cleanup. Use exact identities and expected counts. Preserve permanent accounts and configuration, security controls and mandatory audit. A historical exception requires a recorded Product Owner decision. Report retained history and operational cleanliness separately. [Commercial Clean policy](docs/REPORT-TRACK-COMMERCIAL-CLEAN.md)
+
 ## Simplicity first — proportionate risk
 
 Product Owner policy, effective 29 November 2026.

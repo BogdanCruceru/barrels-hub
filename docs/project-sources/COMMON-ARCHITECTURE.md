@@ -1,3 +1,11 @@
+# Common architecture — UX v26 · 10 December 2026
+
+UX v26 uses one product model across three isolated deployments. Direct assignment persists Request and Task together. Optional routing uses `triageDivisionId` for independent problems. Triaj and redirection preserve audit, version checks, idempotency, outbox deduplication and current authority. The requester receives an Inbox update without Push on redirection. Eligible managers in the destination division are revalidated before delivery. Workload remains Task-oriented.
+
+The unified user editor uses transactional aggregate reconciliation and `accessStateToken`. Location and Division expose the same mapping. The administrative authority summary comes from the backend. UX v25.1 Informări stays intact. The approved build pairs use capability-driven Web/API compatibility on LEGACY v24. [System design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md) · [UX specification](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/05-ui-spec.md) · [Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines)
+
+## Prior cumulative source
+
 # Common architecture · UX v25 · 8 December 2026
 
 LEGACY v24 extends the private attachment catalogue with optional `attachments.pdf_filename`. Available photos retain width and height requirements. Available PDFs use validated PDF bytes and metadata without image dimensions. PostgreSQL DDL and the ledger change committed atomically. Objects, historical photos, access bindings and existing Informări storage were retained. Readiness advertises `attachmentDocuments: pdf-v24` once the API verifies the upgraded schema.

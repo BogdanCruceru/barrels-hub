@@ -1,3 +1,11 @@
+# Common engineering rules — UX v26 · 10 December 2026
+
+The permanent Commercial clean policy is **TEST → ACCEPTANCE → CLEANUP → CLEAN STATE VERIFIED**. Inventory authorized fixtures and dependencies. Keep a verified checkpoint, separate destructive-operation authority, exact identities and counts, and protection for permanent accounts, security controls and audit. Record approved historical exceptions explicitly. Rule 14 stays mandatory for Client Production. Use the actual target and a proportionate recovery plan.
+
+REG-01 covers optional features with and without the option. REG-02 covers consecutive creation with separate drafts and identities. REG-03 requires persisted outcomes and duplicate protection. PERF-01 evidence remains scoped to the verified read paths. Preserve the separate AI worktree and lab. [Canonical engineering rules](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md) · [Commercial Clean policy](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/REPORT-TRACK-COMMERCIAL-CLEAN.md)
+
+## Prior cumulative source
+
 # Focused regression testing · 8 December 2026
 
 - **REG-01 — OPTIONAL FEATURE REGRESSION.** When a change introduces or modifies optional functionality in a flow, verify the base flow both with the option and without it.

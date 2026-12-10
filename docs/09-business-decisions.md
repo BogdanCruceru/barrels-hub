@@ -1,5 +1,15 @@
 # Decizii de business confirmate
 
+## UX v26 — Decizii aprobate
+
+- Raportarea independentă a unei probleme permite divizie de triaj opțională. Atribuirea efectivă cere divizie și executant eligibil. Atribuirea directă este obligatorie pentru Executive și Location Manager în aria cu executanți eligibili. Division Manager o poate debifa. Lipsa eligibililor confirmată de API permite raportarea obișnuită.
+- Division Manager triază problemele rutate într-un grant exact. Pentru triajul din proprie arie poate redirecționa o problemă neatribuită în aceeași locație către o altă divizie activă asociată. Motivul este opțional. Actorul, sursa, destinația și momentul se păstrează în istoric. O responsabilitate de redirecționare nu conferă dreptul de a atribui în divizia destinatară.
+- Raportorul primește informare Inbox, fără Push. Managerii eligibili ai diviziei destinatare primesc acțiunea și Push, cu deduplicare și revalidare. Ceilalți manageri văd coada actualizată conform autorității lor.
+- Același cont poate avea granturi manageriale multiple. Evaluarea păstrează rolul, accesul, apartenența și management scope ca intrări distincte și verifică fiecare grant complet în context. Editorul administrativ unic păstrează istoricul, rolurile existente și restricția Executive-only. Rapoartele rămân separat.
+- Commercial aplică secvența **TEST → ACCEPTANCE → CLEANUP → CLEAN STATE VERIFIED**. Excepția istorică `QA_FOTO_180805` a fost acceptată pentru UX v26. Commercial Provisioning & Demo Reset rămâne dezvoltare separată. [Politica Commercial Clean](REPORT-TRACK-COMMERCIAL-CLEAN.md)
+
+[Specificația de ecran](05-ui-spec.md#ux-v26--manager-authority--administration) · [MGR-01–MGR-07 și acceptare](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
 Data confirmării: 11 august 2026
 
 ## Responsabil de produs

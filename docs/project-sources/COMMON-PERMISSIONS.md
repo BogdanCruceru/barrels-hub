@@ -1,3 +1,11 @@
+# Common permissions — UX v26 · 10 December 2026
+
+**`Role != Location access != Membership != Management Scope`**. Check exact active grants and explicit location access at each backend operation. EM and LM directly assign problems where their authority and eligible assignees apply. DM can opt out of the selected-by-default direct assignment within an exact location–division grant. Without a confirmed eligible assignee the reporting path stays available. A routed report can be triaged by the relevant division manager, with destination eligibility and authority checked again after redirection.
+
+For RESOLVE, confirm current location access of the assignee in the same transaction. Preserve current scope revocation, independent Task and approval policies and participant-based Informări. Check REPORT attachment access at URL issuance. Executive-only Admin and Reports and the backend authority summary retain operation-specific boundaries. [Canonical policies](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md) · [AI handover](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
+
+## Prior cumulative source
+
 # Common authorization · UX v25 · 8 December 2026
 
 PDFs use the same parent request, location, Task, state, membership and participant rules as eligible photos. The backend checks the current authorized context at staging, publication and download. A conversation draft stays private to its author. Revocation prevents new signed reads. An already-issued read URL can remain usable for its 60-second lifetime. PDF content is private and served on demand with `private, no-store`. Informări keeps its separate participant rules. The photo/PDF limit and API access contexts remain isolated. [Attachment authorization](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V25-ATTACHMENTS.md#autorizare-procesare-și-stocare)

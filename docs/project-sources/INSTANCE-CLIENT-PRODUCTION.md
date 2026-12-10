@@ -1,3 +1,16 @@
+# Client Production — UX v26 · 10 December 2026
+
+Android Chrome 5/5 and iPhone Safari 5/5, total **10/10 PASS**, anonymous read-only under Rule 14. Exact device check times were not supplied. Live trial authentication, renewal, writes, signed URL issuance and trial Push remain **NOT TESTED LIVE UNDER RULE 14**. The independent pre-release archive restored 69/69 datasets and 45/45 objects.
+
+- Exact Web and API source `deda110a861dbb46115435090d527bb86e252859`.
+- API deployment `a3f33c50-82da-40e5-b6cd-fb6696676b93`. Web deployment `a669457b-3ca7-407e-b3af-4e973691fc03`.
+- Compatible API fallback `303fbb03c4f55bb065232f4c7690af380b58d749`, deployment `1bcb85eb-2936-4089-a2c7-208030e91f84`.
+- PostgreSQL LEGACY v24, ledger 1–24. DATABASE MIGRATION: NO.
+
+[Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md) · [Checkpoint inventory and hash evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
+## Prior cumulative source
+
 # Client Production · UX v25.1 Informări · 8 December 2026
 
 Web `a0e12758275815e94f435f07719c9c760d3e26ff` and deployment `d1b16085-3c0c-4be0-ad1a-14026bfc2c5f` reported SUCCESS. API `ff9762e5bde3d376f12ddaf4666e99f67e190a56` and deployment `fc6d6749-c755-4d50-bff8-1aa7cf88bc97` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.

@@ -1,5 +1,15 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## UX v26 Manager Authority & Administration accepted
+
+Start with the exact deployed instance, the current verified source and the scope of authorization. UX v26 is deployed on Development/Test, Commercial and Client Production. All three keep LEGACY v24 and ledger 1–24. Product Owner physical acceptance is 46/46 and local UX acceptance is 41/41 including the prototype. Client verification remains subject to [rule 14](../AGENTS.md#simplicity-first--proportionate-risk). [Baseline registry](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
+Evaluate roles, explicit location access, memberships and management scopes independently at each backend operation. UX v26 introduces scoped direct assignment, optional report routing, decentralized triage and redirection, checks current location access for RESOLVE and exposes an Executive-only editor for configuring the existing authorization model. The administrative authority summary describes specific effective grants. Preserve the existing policies for linked approvals, Informări, private attachments and other Task operations. [Authorization](03-roles-and-permissions.md#ux-v26--autoritate-managerială) · [System design](04-system-design.md#ux-v26--cereri-autoritate-și-administrare)
+
+Reuse qualified recovery components and the four cutoff-specific records. Confirm recovery currency for each new sensitive operation. Commercial requires verified operational clean state after test acceptance, with the historical exception documented separately. AI Assistant uses a separate branch, worktree and lab. Future integration must reuse backend authorization before data is sent to the AI provider. [Recovery](RECOVERY-LEGACY-V24.md) · [Commercial Clean](REPORT-TRACK-COMMERCIAL-CLEAN.md) · [AI handover](AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
+
+The remaining sections provide historical evidence as of their stated dates.
+
 ## UX v25.1 Informări accepted on 8 December 2026
 
 Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope. All three instances retain LEGACY v24, ledger 1–24, and their previous APIs.

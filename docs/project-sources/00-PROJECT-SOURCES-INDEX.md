@@ -1,3 +1,23 @@
+# Barrel Hub Instructor — UX v26 · 10 December 2026
+
+UX v26 Manager Authority & Administration is deployed and physically accepted in Development/Test, Commercial and Client Production at **46/46 PASS**. Local UX is **41/41 PASS**, including the prototype. All three use LEGACY v24, ledger 1–24. The project mirror is refreshed cumulatively from the canonical repository documentation. A Project Sources replacement is verified separately through the project's active inventory, download and SHA-256 readback. [Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
+| Cumulative source | UX v26 content |
+| --- | --- |
+| COMMON-AGENTS.md | Scope, Rule 14, REG-01–03 and Commercial operational clean policy |
+| COMMON-AI-PROJECT-CONTEXT.md | Accepted state, separate AI work and evidence boundaries |
+| COMMON-ARCHITECTURE.md | Scoped direct Task creation, triaj, notifications, same-schema delivery |
+| COMMON-PERMISSIONS.md | Exact grants, revocation, RESOLVE and restricted attachments |
+| COMMON-RELEASE-RECOVERY.md | Proportionate procedure, four independent checks and compatible rollback |
+| BACKUP-RESTORE.md | Canonical cutoff, archive and restore evidence |
+| INSTANCE-DEVTEST.md | Development/Test exact sources and 22/22 device checks |
+| INSTANCE-COMMERCIAL.md | Commercial exact sources, 14/14 and cleanup exception |
+| INSTANCE-CLIENT-PRODUCTION.md | Client exact sources and anonymous 10/10 under rule 14 |
+
+Keep prior historical sources. Replace only the named cumulative sources, confirm the verified replacements, then update this index. [Checkpoint inventory and hash evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
+## Prior cumulative source
+
 # Barrel Hub Instructor · UX v25.1 Informări · 8 December 2026
 
 Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope. All three instances retain LEGACY v24, ledger 1–24. Commercial and Client live publication remain NOT TESTED. Refer to the instance sources for each verification scope.
