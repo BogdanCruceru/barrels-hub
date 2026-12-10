@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { InboxAttentionEntryDto, ProblemRedirectionDto, ProblemTriageReceiptDto } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
@@ -48,6 +49,25 @@ export interface ApprovalDecisionComment {
   decidedAt: string;
 }
 
+export type ProblemCreationReceipt =
+  | { mode: "REPORT"; initialTriageDivisionId?: string }
+  | { mode: "ASSIGN_DIRECTLY"; taskId: string; fingerprint: string };
+
+interface ProblemTriageAuditReceipt {
+  fingerprint: string;
+  outcome: ProblemTriageReceiptDto["outcome"];
+}
+
+const reporterRedirectionsSql = `
+  FROM audit_events a
+  JOIN work_requests r ON r.id=a.resource_id
+  JOIN users u ON u.id=$1 AND u.active AND r.reporter_id=u.id
+  WHERE a.resource_type='work_request' AND a.action='request.redirected'
+    AND r.source_task_id IS NULL AND r.payload->>'kind'='PROBLEM_REPORT'
+    AND u.location_ids @> jsonb_build_array(r.payload->>'locationId')`;
+const redirectionReadSql = `EXISTS (SELECT 1 FROM audit_events seen WHERE seen.resource_type='request_redirection_notice'
+  AND seen.resource_id=a.id AND seen.actor_id=u.id AND seen.action='request.redirection_read')`;
+
 /** All callers pass fixed SQL expressions from the current statement. */
 export function approvalDecisionAuditMatch(requestIdSql: string, taskIdSql: string): string {
   return `((${taskIdSql} IS NULL AND a.resource_type='work_request' AND a.resource_id=${requestIdSql}
@@ -92,6 +112,77 @@ export class AuditService {
   }
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
+
+  async problemCreationReceipt(requestId: string, reporterId: string): Promise<ProblemCreationReceipt | undefined> {
+    if (!this.database?.enabled) return undefined;
+    const { rows } = await this.database.query<{ receipt: ProblemCreationReceipt | null }>(
+      `SELECT metadata->'problemSubmission' AS receipt FROM audit_events
+       WHERE resource_type='work_request' AND resource_id=$1 AND actor_id=$2 AND action='request.created'
+       ORDER BY occurred_at, id LIMIT 1`, [requestId, reporterId]);
+    return rows[0]?.receipt ?? undefined;
+  }
+
+  async problemTriageReceipt(
+    requestId: string, actorId: string, operationId: string, transaction: DatabaseTransaction,
+  ): Promise<ProblemTriageAuditReceipt | undefined> {
+    const { rows } = await transaction.query<ProblemTriageAuditReceipt>(`SELECT
+      metadata->>'fingerprint' AS fingerprint,
+      CASE action WHEN 'request.redirected' THEN 'REDIRECTED' ELSE 'ASSIGNED' END AS outcome
+      FROM audit_events WHERE resource_type='work_request' AND resource_id=$1 AND actor_id=$2
+        AND action IN ('request.redirected','request.triage_assigned') AND metadata->>'operationId'=$3
+      LIMIT 1`, [requestId, actorId, operationId]);
+    return rows[0];
+  }
+
+  async problemRedirectionHistory(requestId: string): Promise<ProblemRedirectionDto[]> {
+    if (!this.database?.enabled) return [];
+    const { rows } = await this.database.query<{
+      id: string; actor_id: string; occurred_at: Date;
+      metadata: Pick<ProblemRedirectionDto, "actorName" | "fromDivisionId" | "fromDivisionName" |
+        "toDivisionId" | "toDivisionName" | "reason">;
+    }>(`SELECT id, actor_id, occurred_at, metadata FROM audit_events
+      WHERE resource_type='work_request' AND resource_id=$1 AND action='request.redirected'
+      ORDER BY metadata->>'redirectedAt' DESC NULLS LAST, occurred_at DESC, id DESC`, [requestId]);
+    return rows.map(({ id, actor_id, occurred_at, metadata }) => ({
+      id, actorId: actor_id, occurredAt: occurred_at.toISOString(),
+      actorName: metadata.actorName, fromDivisionId: metadata.fromDivisionId, fromDivisionName: metadata.fromDivisionName,
+      toDivisionId: metadata.toDivisionId, toDivisionName: metadata.toDivisionName, reason: metadata.reason,
+    }));
+  }
+
+  async reporterRedirectionNotices(reporterId: string): Promise<InboxAttentionEntryDto[]> {
+    if (!this.database?.enabled) return [];
+    const { rows } = await this.database.query<{
+      id: string; request_id: string; title: string; division_name: string; occurred_at: Date; read: boolean;
+    }>(`SELECT a.id, r.id AS request_id, r.payload->>'title' AS title,
+      a.metadata->>'toDivisionName' AS division_name, a.occurred_at,
+      ${redirectionReadSql} AS read
+      ${reporterRedirectionsSql} ORDER BY a.occurred_at DESC, a.id DESC`, [reporterId]);
+    return rows.map(row => ({ kind: "redirection", id: row.id, requestId: row.request_id, title: row.title,
+      divisionName: row.division_name, createdAt: row.occurred_at.toISOString(), action: false, read: row.read }));
+  }
+
+  async unreadReporterRedirectionCount(reporterId: string): Promise<number> {
+    if (!this.database?.enabled) return 0;
+    const { rows } = await this.database.query<{ count: number }>(`SELECT count(*)::int AS count
+      ${reporterRedirectionsSql} AND NOT ${redirectionReadSql}`, [reporterId]);
+    return rows[0]?.count ?? 0;
+  }
+
+  async markRedirectionNoticeRead(noticeId: string, reporterId: string): Promise<boolean> {
+    if (!this.database?.enabled) return false;
+    return this.database.transaction(async transaction => {
+      const notice = await transaction.query(`SELECT a.id ${reporterRedirectionsSql}
+        AND a.id=$2 FOR UPDATE OF a`, [reporterId, noticeId]);
+      if (!notice.rows.length) return false;
+      const seen = await transaction.query(`SELECT id FROM audit_events WHERE
+        resource_type='request_redirection_notice' AND resource_id=$1 AND actor_id=$2
+        AND action='request.redirection_read'`, [noticeId, reporterId]);
+      if (!seen.rows.length) await this.record({ action: "request.redirection_read", actorId: reporterId,
+        resourceType: "request_redirection_notice", resourceId: noticeId }, transaction);
+      return true;
+    });
+  }
 
   async record(
     event: Omit<AuditEvent, "id" | "occurredAt">,

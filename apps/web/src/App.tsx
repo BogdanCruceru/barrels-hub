@@ -96,7 +96,7 @@ function ApplicationRoutes():React.JSX.Element {
         <Route element={<CommunicationsPage/>} path="communications"/>
         <Route element={<CommunicationsPage create key="new-communication"/>} path="communications/new"/>
         <Route element={<CommunicationsPage/>} path="communications/:id"/>
-        <Route element={<CreateRequestPage key={new URLSearchParams(route.search).get("kind")} />} path="new" />
+        <Route element={<CreateRequestPage key={route.key} />} path="new" />
         <Route element={<RequestsPage />} path="requests" />
         <Route element={<RequestsPage inbox />} path="inbox" />
         <Route element={<TasksPage />} path="tasks" />

@@ -1,5 +1,13 @@
 # Controlled release and rollback
 
+## Manager Authority Slice 2 — compatibilitate locală
+
+Checkpointul Slice 1 este `68629ca94f573d1aaf0e4204137573bc1674ec68`. Ambele slice-uri folosesc LEGACY v24, ledger 1–24. Înainte de utilizarea funcțiilor noi, revenirea la checkpoint este o revenire de cod pe aceeași schemă.
+
+După raportări rutate, redirecționări ori atribuiri prin triajul de divizie, păstrați API-ul Slice 2 pentru citirea și autorizarea completă a datelor persistente. Varianta compatibilă folosește `PROBLEM_TRIAGE_READ_ONLY=true`. Aceasta oprește noile rutări și comenzi, păstrând istoricul, atașamentele, granturile de citire și confirmarea operațiunilor deja înregistrate. API-ul Slice 1 nu recunoaște aceste drepturi sau confirmări după revenire. Schema comună nu este suficientă pentru un rollback API complet după folosirea funcției.
+
+Web anterior pe API nou păstrează fluxurile cunoscute. Triajul de divizie și informările sale în Inbox sunt negociate prin capabilitate. Web nou pe API anterior folosește funcțiile Slice 1 confirmate de readiness. Pentru alertele în așteptare, păstrați outboxul și starea livrărilor, cu workerul Slice 2. Tipurile de sursă rutate sunt proprii Slice 2, iar workerul Slice 1 poate anula livrări deja materializate în coada comună deoarece nu recunoaște starea așteptată pentru o problemă rutată. Reconciliați rezultatele incerte înainte de orice schimbare autorizată și păstrați istoricul Request–Task. Candidatul local nu acordă autoritate pentru modificări găzduite.
+
 ## Commercial consolidated v21, prepared 2026-11-19
 
 Before the migration commits, the current Commercial API and Web support LEGACY v20. On v21 the tested return path uses Commercial API 816c26e in verify mode and Web 1b91a58, retaining the schema, conversation data and read receipts. [Exact commits, checkpoint and decision points](COMMERCIAL-CONSOLIDATED-V21-PREPARATION-20261119.md)

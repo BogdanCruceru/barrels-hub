@@ -10,6 +10,10 @@ import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReac
 
 const session = vi.hoisted(() => ({ token: "synthetic-original" as string | null, principal: null as AuthPrincipal | null }));
 vi.mock("./auth", () => ({ useAuth: () => ({ ...session, status: session.principal ? "authenticated" : "unauthenticated" }) }));
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  getReleaseCompatibility: () => "ready",
+}));
 
 describe("clean-start current request and draft preservation", () => {
   let api: ReturnType<typeof httpFixture>;

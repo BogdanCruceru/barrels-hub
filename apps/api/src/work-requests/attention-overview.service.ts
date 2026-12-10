@@ -8,6 +8,7 @@ import type {
   AuthPrincipal,
 } from "@barrels/contracts";
 import { informationReadSelectionSchema as selection } from "@barrels/contracts";
+import { AuditService } from "../audit/audit.service";
 import { DatabaseService } from "../database/database.service";
 import {hiddenUnreadSql, latestSignalSql, unreadThreadsSql} from "../communications/communication.service";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
@@ -39,21 +40,23 @@ export class AttentionOverviewService {
     private readonly tasks: WorkRequestsRepository,
     private readonly database: DatabaseService,
     @Optional() private readonly conversation?: TaskConversationService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
   async overview(
     actor: AuthPrincipal, includeConversation = false, includeAcknowledgements = false,
-    includeTaskStarted = false, includeGeneral=false,
+    includeTaskStarted = false, includeGeneral=false, includeTriage = true,
   ): Promise<AttentionOverviewDto> {
     const manager = await this.requests.listManagerNotifications(actor);
-    const [tasks, justifications, assignments, requests, conversationNotices] = await Promise.all([
+    const [tasks, justifications, assignments, requests, conversationNotices, redirections] = await Promise.all([
       this.attention.states(actor, manager),
       this.justifications.inbox(actor),
       this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted),
-      this.requests.listInbox(actor),
+      this.requests.listInbox(actor, includeTriage),
       includeConversation ? this.conversation?.inbox(actor) : undefined,
+      includeTriage ? this.audit?.reporterRedirectionNotices(actor.userId) : undefined,
     ]);
     const states = new Map(tasks.map((s) => [s.task.id, s]));
-    const entries: InboxAttentionEntryDto[] = [...(conversationNotices ?? [])];
+    const entries: InboxAttentionEntryDto[] = [...(conversationNotices ?? []), ...(redirections ?? [])];
     for (const n of manager) {
       const s = states.get(n.taskId);
       const action =
@@ -138,12 +141,13 @@ export class AttentionOverviewService {
       unreadInformationCount: entries.filter((e) => !e.action && !e.read).length,
     };
   }
-  async badge(actor: AuthPrincipal,includeGeneral=false): Promise<AttentionBadgeDto> {
+  async badge(actor: AuthPrincipal,includeGeneral=false,includeTriage=true): Promise<AttentionBadgeDto> {
     // Every actionable manager/justification notice represents an action already
     // classified by states(). Linked decisions can add a parent even without a state.
-    const [states, requests] = await Promise.all([
+    const [states, requests, redirectionUnread] = await Promise.all([
       this.requests.listManagerNotifications(actor).then(manager => this.attention.states(actor, manager)),
-      this.requests.listInbox(actor),
+      this.requests.listInbox(actor, includeTriage),
+      includeTriage ? this.audit?.unreadReporterRedirectionCount(actor.userId) : undefined,
     ]);
     const actionTasks = new Set(states.filter(state => state.actions.length || state.priority === 2)
       .map(state => state.task.id));
@@ -166,7 +170,8 @@ export class AttentionOverviewService {
           OR ($4::boolean AND n.notification_type='TASK_CONVERSATION_MESSAGE' AND (${TASK_CONVERSATION_PARTICIPANT_SQL})))`,
       [actor.userId, null, [...actionTasks], this.conversation?.enabled === true]);
     const {count, ...general} = result.rows[0]!;
-    return { ...(includeGeneral ? general : {}), signalCount: actionTasks.size + independentDecisions.size + count };
+    return { ...(includeGeneral ? general : {}),
+      signalCount: actionTasks.size + independentDecisions.size + count + (redirectionUnread ?? 0) };
   }
 
   async markInformationRead(
@@ -199,7 +204,12 @@ export class AttentionOverviewService {
           else if (item.kind === "justification")
             await this.justifications.markNotificationRead(item.id, actor);
           else if (item.kind === "decision") await this.requests.markDecisionRead(item.id, actor);
-          else {
+          else if (item.kind === "redirection") {
+            if (!await this.audit?.markRedirectionNoticeRead(item.id, actor.userId)) {
+              results.push({ ...item, status: "skipped" });
+              continue;
+            }
+          } else {
             const n = (
               await this.database.query<{ task_id: string }>(
                 `SELECT task_id FROM manager_notifications

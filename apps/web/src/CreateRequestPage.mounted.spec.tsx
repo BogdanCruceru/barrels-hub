@@ -28,6 +28,7 @@ const apiMocks = vi.hoisted(() => ({
   createRequest: vi.fn(),
   finalizeAttachment: vi.fn(),
   getMe: vi.fn(),
+  getReleaseCompatibility: vi.fn(),
   initiateRequestAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
@@ -35,6 +36,10 @@ const apiMocks = vi.hoisted(() => ({
   listRequestManagementLocations: vi.fn(),
   listLocations: vi.fn(),
   listRequestAttachments: vi.fn(),
+  supportsProblemAssignment: vi.fn(),
+  supportsAttachmentDocuments: vi.fn(),
+  listProblemAssignmentOptions: vi.fn(),
+  listProblemAssignmentAssignees: vi.fn(),
 }));
 const uploadMocks = vi.hoisted(() => ({ uploadFileToSignedUrl: vi.fn() }));
 
@@ -43,6 +48,7 @@ vi.mock("./api", async (importOriginal) => ({
   createRequest: apiMocks.createRequest,
   finalizeAttachment: apiMocks.finalizeAttachment,
   getMe: apiMocks.getMe,
+  getReleaseCompatibility: apiMocks.getReleaseCompatibility,
   initiateRequestAttachment: apiMocks.initiateRequestAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
@@ -50,6 +56,10 @@ vi.mock("./api", async (importOriginal) => ({
   listRequestManagementLocations: apiMocks.listRequestManagementLocations,
   listLocations: apiMocks.listLocations,
   listRequestAttachments: apiMocks.listRequestAttachments,
+  supportsProblemAssignment: apiMocks.supportsProblemAssignment,
+  supportsAttachmentDocuments: apiMocks.supportsAttachmentDocuments,
+  listProblemAssignmentOptions: apiMocks.listProblemAssignmentOptions,
+  listProblemAssignmentAssignees: apiMocks.listProblemAssignmentAssignees,
 }));
 
 vi.mock("./attachments/attachment-upload", () => ({
@@ -245,6 +255,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     uploadMocks.uploadFileToSignedUrl.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getReleaseCompatibility.mockReturnValue("ready");
     apiMocks.listRequestManagementLocations.mockImplementation(async () => {
       const actor = await apiMocks.getMe();
       return actor.roles.includes("EXECUTIVE_MANAGER") ? actor.locationIds : [];
@@ -256,6 +267,8 @@ describe("CreateRequestPage initial photo orchestration", () => {
       { code: "TECHNICAL", divisionId, name: "Întreținere / Tehnic" },
     ]);
     apiMocks.listRequestAttachments.mockResolvedValue([]);
+    apiMocks.supportsProblemAssignment.mockReturnValue(false);
+    apiMocks.supportsAttachmentDocuments.mockReturnValue(false);
     uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
     resetAttachmentFeatureAvailabilityForTests();
     vi.stubGlobal("URL", {
@@ -346,7 +359,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
       ]);
       expect(apiMocks.initiateRequestAttachment).not.toHaveBeenCalled();
 
-      await dispatchClick(button(mounted.container, "Trimite cererea"));
+      await dispatchClick(button(mounted.container, kind === "PROBLEM_REPORT" ? "Raportează problema" : "Trimite cererea"));
       await settleReact();
 
       expect(apiMocks.createRequest).toHaveBeenCalledTimes(1);
@@ -370,7 +383,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const mounted = await mountPage("PROBLEM_REPORT");
     await fillValidForm(mounted.container, "PROBLEM_REPORT");
 
-    await dispatchClick(button(mounted.container, "Trimite cererea"));
+    await dispatchClick(button(mounted.container, "Raportează problema"));
     await settleReact();
 
     expect(apiMocks.createRequest).toHaveBeenCalledTimes(1);
@@ -408,10 +421,10 @@ describe("CreateRequestPage initial photo orchestration", () => {
     await setSelectValue(divisionSelect, divisionId);
     await settleReact(2);
     await setSelectValue(assigneeSelect, assignee.id);
-    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
+    expect(button(mounted.container, "Creează și atribuie Task").disabled).toBe(true);
     await chooseDeadline(mounted.container, "2030-09-03", "18");
-    expect(button(mounted.container, "Trimite cererea").disabled).toBe(false);
-    await dispatchClick(button(mounted.container, "Trimite cererea"));
+    expect(button(mounted.container, "Creează și atribuie Task").disabled).toBe(false);
+    await dispatchClick(button(mounted.container, "Creează și atribuie Task"));
     await settleReact();
 
     expect(apiMocks.createRequest).toHaveBeenCalledWith(
@@ -479,19 +492,71 @@ describe("CreateRequestPage initial photo orchestration", () => {
     await fillValidForm(mounted.container, "PROBLEM_REPORT");
     await selectFiles(mounted.container, [new File(["jpeg"], "retry.jpg", { type: "image/jpeg" })]);
 
-    await dispatchClick(button(mounted.container, "Trimite cererea"));
+    await dispatchClick(button(mounted.container, "Raportează problema"));
     await settleReact();
     expect(apiMocks.initiateRequestAttachment).not.toHaveBeenCalled();
-    expect(mounted.container.textContent).toContain("synthetic create failure");
+    expect(mounted.container.textContent).toContain("Trimiterea nu a fost confirmată.");
 
-    await dispatchClick(button(mounted.container, "Trimite cererea"));
+    await dispatchClick(button(mounted.container, "Verifică rezultatul"));
     await settleReact();
     expect(apiMocks.createRequest).toHaveBeenCalledTimes(2);
     expect(apiMocks.createRequest.mock.calls[0]?.[2]).toBe(
       apiMocks.createRequest.mock.calls[1]?.[2],
     );
+    expect(apiMocks.createRequest.mock.calls[0]?.[1]).toEqual(apiMocks.createRequest.mock.calls[1]?.[1]);
     expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves a mixed selection across toggles and retries only the attachment after direct creation", async () => {
+    const manager = { ...principal, roles: ["DIVISION_MANAGER"] as const };
+    const assigneeId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103";
+    saveStoredAuthSession(localStorage, { principal: { ...manager, roles: [...manager.roles] }, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(manager);
+    apiMocks.supportsProblemAssignment.mockReturnValue(true);
+    apiMocks.supportsAttachmentDocuments.mockReturnValue(true);
+    apiMocks.listProblemAssignmentOptions.mockResolvedValue({
+      mode: "DIRECT_OPTIONAL", divisions: [{ code: "FINANCE", divisionId, name: "Financiar Contabil" }],
+    });
+    apiMocks.listProblemAssignmentAssignees.mockResolvedValue([{ displayName: "Operator sintetic", userId: assigneeId }]);
+    apiMocks.createRequest.mockResolvedValue({
+      ...createdRequest("PROBLEM_REPORT"), status: "ASSIGNED", assignedTaskId: crypto.randomUUID(),
+    });
+    apiMocks.initiateRequestAttachment.mockResolvedValueOnce(initiated())
+      .mockRejectedValueOnce(new TypeError("synthetic upload interruption"));
+    apiMocks.finalizeAttachment.mockImplementation((_token: string, id: string) => Promise.resolve(attachment(id, "AVAILABLE")));
+    const mounted = await mountPage("PROBLEM_REPORT");
+    await fillValidForm(mounted.container, "PROBLEM_REPORT");
+    const checkbox = mounted.container.querySelector("input[type=checkbox]");
+    if (!(checkbox instanceof HTMLInputElement)) throw new Error("Missing mode checkbox");
+    expect(checkbox.checked).toBe(true);
+    await selectFiles(mounted.container, [new File(["jpeg"], "photo.jpg", { type: "image/jpeg" })]);
+    const documentInput = mounted.container.querySelector('input[accept="application/pdf,.pdf"]');
+    if (!(documentInput instanceof HTMLInputElement)) throw new Error("Missing PDF input");
+    Object.defineProperty(documentInput, "files", {
+      configurable: true, value: [new File(["%PDF"], "dovada.pdf", { type: "application/pdf" })],
+    });
+    await dispatchEventInAct(documentInput, new Event("change", { bubbles: true }));
+    await dispatchClick(checkbox);
+    expect(mounted.container.textContent).toContain("dovada.pdf");
+    expect(mounted.container.querySelectorAll(".attachment-upload-item")).toHaveLength(2);
+    await dispatchClick(checkbox);
+    expect(mounted.container.querySelectorAll(".attachment-upload-item")).toHaveLength(2);
+    await setSelectValue(findLabelSelect(mounted.container, "Executant"), assigneeId);
+    await chooseDeadline(mounted.container, "2030-09-03", "18");
+    expect(apiMocks.initiateRequestAttachment).not.toHaveBeenCalled();
+    await dispatchClick(button(mounted.container, "Creează și atribuie Task"));
+    await settleReact(12);
+    expect(mounted.container.textContent).toContain("Taskul a fost atribuit, dar unele fișiere nu au putut fi încărcate.");
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledWith(
+      "test-token", requestId, expect.objectContaining({ pdfFilename: "dovada.pdf" }),
+    );
+    apiMocks.initiateRequestAttachment.mockResolvedValueOnce(initiated());
+    await dispatchClick(button(mounted.container, "Reîncearcă fișierele"));
+    await settleReact(12);
+    expect(apiMocks.createRequest).toHaveBeenCalledOnce();
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(3);
+    expect(apiMocks.initiateRequestAttachment.mock.calls.every(([, target]) => target === requestId)).toBe(true);
+  }, 15_000);
 
   it("keeps the request created, reports partial failure, and retries photos only", async () => {
     const created = createdRequest("SUGGESTION");

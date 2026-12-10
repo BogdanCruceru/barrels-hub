@@ -2,6 +2,7 @@ import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
+import { problemAssignmentOptionsSchema } from "@barrels/contracts";
 import type {
   AttentionBadgeDto,
   AttentionOverviewDto,
@@ -36,6 +37,7 @@ import type {
   LinkedApprovalDecisionInput,
   LinkedApprovalDto,
   CreateWorkRequestInput,
+  CreateWorkRequestResultDto,
   DirectAssignmentInput,
   DirectoryUserDto,
   InitiateAttachmentResponseDto,
@@ -44,6 +46,10 @@ import type {
   LoginResult,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  ProblemAssignmentOptionsDto,
+  ProblemTriageCommand,
+  ProblemTriageDetailDto,
+  ProblemTriageReceiptDto,
   PushConfigurationDto,
   PushSubscriptionEndpointInput,
   PushSubscriptionInput,
@@ -92,6 +98,12 @@ let releaseCheckInFlight: Promise<boolean> | undefined;
 let timelineProtocol: boolean | undefined;
 let photoProtocol = false;
 let attachmentDocuments = false;
+let problemAssignmentProtocol = false;
+let problemTriageProtocol = false;
+let problemTriageWrites = false;
+export const supportsProblemAssignment = () => problemAssignmentProtocol;
+export const supportsProblemTriage = () => problemTriageProtocol;
+export const canWriteProblemTriage = () => problemTriageWrites;
 export const supportsAttachmentDocuments = () => attachmentDocuments;
 let communicationProtocol=false;
 let communicationWrites=false;
@@ -123,7 +135,10 @@ async function runReleaseCheck(version: number): Promise<boolean> {
   if (version !== releaseCheck) return false;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
-    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; attachmentDocuments=false; communicationProtocol=false;communicationWrites=false; }
+    if (state !== "ready") {
+      timelineProtocol = undefined; photoProtocol=false; attachmentDocuments=false; communicationProtocol=false;communicationWrites=false;
+      problemAssignmentProtocol=false;problemTriageProtocol=false;problemTriageWrites=false;
+    }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -138,6 +153,11 @@ async function runReleaseCheck(version: number): Promise<boolean> {
     if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
     if (version === releaseCheck) attachmentDocuments = compatible && value.protocols?.attachmentDocuments === "pdf-v24";
     if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
+    if (version === releaseCheck) problemAssignmentProtocol = compatible && value.protocols?.problemAssignment === "scoped-report-assignment-v1";
+    if (version === releaseCheck) {
+      problemTriageProtocol = compatible && value.protocols?.problemTriage === "routed-problems-v1";
+      problemTriageWrites = problemTriageProtocol && value.protocols?.problemTriageWrites === true;
+    }
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
   } catch { publish("unavailable"); return false; }
@@ -722,7 +742,8 @@ export function exportRequestReport(
 }
 
 export function listInbox(token: string): Promise<WorkRequestDto[]> {
-  return request<WorkRequestDto[]>("/requests/inbox", authorized(token));
+  const path = supportsProblemTriage() ? "/requests/inbox?problemTriage=1" : "/requests/inbox";
+  return request<WorkRequestDto[]>(path, authorized(token));
 }
 
 export function markRequestDecisionRead(token: string, requestId: string, pwaReceipt?: string): Promise<WorkRequestDto> {
@@ -753,6 +774,58 @@ export function listAssignmentDivisionOptions(
 
 export function listRequestManagementLocations(token: string): Promise<string[]> {
   return request("/requests/management-locations", authorized(token));
+}
+
+export function listProblemAssignmentOptions(token: string, locationId: string): Promise<ProblemAssignmentOptionsDto> {
+  const params = new URLSearchParams({ locationId });
+  return request(`/requests/problem-assignment/options?${params}`, authorized(token), apiUrl, true,
+    async response => problemAssignmentOptionsSchema.parse(await response.json()));
+}
+
+export function listProblemAssignmentAssignees(
+  token: string, locationId: string, responsibleDivisionId: string,
+): Promise<TaskAssignmentAssigneeOptionDto[]> {
+  const params = new URLSearchParams({ locationId, responsibleDivisionId });
+  return request(`/requests/problem-assignment/assignees?${params}`, authorized(token));
+}
+
+export function listReportDivisions(token: string, locationId: string): Promise<TaskAssignmentDivisionOptionDto[]> {
+  const params = new URLSearchParams({ locationId });
+  return request(`/requests/report-divisions?${params}`, { ...authorized(token), cache: "no-store" });
+}
+
+export function problemTriageDetail(token: string, requestId: string): Promise<ProblemTriageDetailDto> {
+  return request(`/requests/${encodeURIComponent(requestId)}/problem-triage`, { ...authorized(token), cache: "no-store" });
+}
+
+export function listProblemTriageAssignees(token: string, requestId: string, divisionId: string): Promise<TaskAssignmentAssigneeOptionDto[]> {
+  const params = new URLSearchParams({ divisionId });
+  return request(`/requests/${encodeURIComponent(requestId)}/problem-triage/assignees?${params}`,
+    { ...authorized(token), cache: "no-store" });
+}
+
+export async function commandProblemTriage(token: string, requestId: string,
+  command: ProblemTriageCommand): Promise<ProblemTriageReceiptDto> {
+  const receipt = `problem-triage/${requestId}/${command.operationId}`;
+  try {
+    return await request<ProblemTriageReceiptDto>(`/requests/${encodeURIComponent(requestId)}/problem-triage`, {
+      ...authorized(token, { method: "POST", body: JSON.stringify(command) }), pwaReceipt: receipt,
+    }, apiUrl, true, async response => {
+      const result = await response.json() as Partial<ProblemTriageReceiptDto>;
+      if (result?.operationId !== command.operationId ||
+          result.outcome !== (command.action === "ASSIGN" ? "ASSIGNED" : "REDIRECTED")) {
+        throw new Error("Rezultatul triajului nu a putut fi confirmat.");
+      }
+      return result as ProblemTriageReceiptDto;
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.stableCode && [
+      "problem_triage_changed", "problem_triage_read_only", "request_management_forbidden",
+      "assignee_not_eligible_for_division", "responsible_division_inactive", "responsible_division_location_inactive",
+      "responsible_division_mapping_inactive", "responsible_division_not_mapped_to_location",
+    ].includes(error.stableCode)) pwaOperations.confirm(receipt);
+    throw error;
+  }
 }
 
 export function listRequestAssignmentDivisionOptions(token: string, locationId: string, requestId?: string): Promise<TaskAssignmentDivisionOptionDto[]> {
@@ -1121,19 +1194,30 @@ export function markManagerNotificationRead(
   );
 }
 
-export function createRequest(
+export async function createRequest(
   token: string,
   input: CreateWorkRequestInput,
   idempotencyKey: string = crypto.randomUUID(),
-): Promise<WorkRequestDto> {
-  return request<WorkRequestDto>(
-    "/requests",
-    {...authorized(token, {
-      body: JSON.stringify(input),
-      headers: { "Idempotency-Key": idempotencyKey },
-      method: "POST",
-    }), pwaReceipt: "request/" + idempotencyKey},
-  );
+): Promise<CreateWorkRequestResultDto> {
+  const receipt = "request/" + idempotencyKey;
+  try {
+    return await request<CreateWorkRequestResultDto>(
+      "/requests",
+      {...authorized(token, {
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        method: "POST",
+      }), pwaReceipt: receipt},
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && [
+      "request_direct_assignment_required", "assignee_not_eligible_for_division",
+      "problem_triage_read_only",
+      "responsible_division_inactive", "responsible_division_location_inactive",
+      "responsible_division_mapping_inactive", "responsible_division_not_mapped_to_location",
+    ].includes(error.stableCode ?? "")) pwaOperations.confirm(receipt);
+    throw error;
+  }
 }
 
 export function assignRequest(
@@ -1276,8 +1360,18 @@ export function sendTaskConversationMessage(token: string, taskId: string, input
 export function getAttentionOverview(token: string, includeConversation?: boolean): Promise<AttentionOverviewDto>;
 export function getAttentionOverview(token: string, includeConversation: true, view: "badge"): Promise<AttentionOverviewDto | AttentionBadgeDto>;
 export function getAttentionOverview(token: string, includeConversation = false, view?: "badge") {
-  const path = includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1"+(supportsCommunications()?"&general=1":"") : "/attention-overview";
-  return request<AttentionOverviewDto | AttentionBadgeDto>(view ? path + "&view=badge" : path, authorized(token, { cache: "no-store" }));
+  const params = new URLSearchParams();
+  if (includeConversation) {
+    params.set("includeConversation", "1");
+    params.set("includeAcknowledgements", "1");
+    params.set("includeTaskStarted", "1");
+    if (supportsCommunications()) params.set("general", "1");
+  }
+  if (supportsProblemTriage()) params.set("problemTriage", "1");
+  if (view) params.set("view", view);
+  return request<AttentionOverviewDto | AttentionBadgeDto>(
+    params.size ? `/attention-overview?${params}` : "/attention-overview", authorized(token, { cache: "no-store" }),
+  );
 }
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

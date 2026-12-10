@@ -7,7 +7,10 @@ import {
   TASK_CONVERSATION_PARTICIPANT_SQL,
   TASK_MANAGEMENT_READ_SQL,
 } from "../authorization/task-read.policy";
-import { independentRequestAccess } from "../authorization/independent-request.policy";
+import {
+  INDEPENDENT_PROBLEM_DIVISION_SQL, INDEPENDENT_REQUEST_MANAGER_SQL, INDEPENDENT_REQUEST_SCOPE_SQL,
+  independentRequestAccess, problemTriageAuthority,
+} from "../authorization/independent-request.policy";
 import { canDecideLinkedApproval } from "../work-requests/linked-approvals.policy";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -124,6 +127,8 @@ function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
 
 const guardedTaskPushEventTypes = [
   "push.communication.message",
+  "push.request.problem_triage_submitted",
+  "push.request.problem_redirected",
   "push.task.assignment_cycle",
   "push.task.unacknowledged_reminder",
   "push.task.justification_requested",
@@ -146,6 +151,33 @@ export class PushDeliveryRepository {
 
   async withGuardedTaskDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
     const expected = claim.event.expected;
+    if (expected.kind === "ROUTED_PROBLEM_ATTENTION" && "requestId" in claim.event) {
+      const { requestId, recipientUserId } = claim.event;
+      const { locationId, triageDivisionId, triageRevision, redirected } = expected;
+      return this.database.transaction(async tx => {
+        const request = await tx.query(`SELECT id FROM work_requests WHERE id=$1 AND source_task_id IS NULL
+          AND payload->>'kind'='PROBLEM_REPORT' AND payload->>'triageRevision'=$2
+          AND (NOT $3::boolean OR reporter_id<>$4) AND payload->>'assignedTaskId' IS NULL
+          AND payload->>'status' IN ('AWAITING_TRIAGE','AWAITING_ASSIGNMENT_APPROVAL') FOR SHARE`,
+        [requestId, triageRevision, redirected === true, recipientUserId]);
+        if (!request.rows.length) return false;
+        await tx.query("SELECT id FROM users WHERE id=$1 FOR SHARE", [recipientUserId]);
+        const location = await tx.query("SELECT id FROM locations WHERE id=$1 AND active FOR SHARE", [locationId]);
+        const division = await tx.query("SELECT id FROM divisions WHERE id=$1 AND active FOR SHARE", [triageDivisionId]);
+        const mapping = await tx.query(`SELECT id FROM location_divisions WHERE location_id=$1
+          AND division_id=$2 AND active FOR SHARE`, [locationId, triageDivisionId]);
+        if (!location.rows.length || !division.rows.length || !mapping.rows.length) return false;
+        await tx.query(`SELECT id FROM user_management_scopes WHERE user_id=$1 AND location_id=$2
+          AND (division_id IS NULL OR division_id=$3) ORDER BY id FOR SHARE`, [recipientUserId, locationId, triageDivisionId]);
+        const authority = await problemTriageAuthority(tx, recipientUserId, requestId);
+        if (!authority.division && (redirected || !authority.wide)) return false;
+        const subscription = await tx.query(`SELECT id FROM push_subscriptions WHERE id=$1 AND user_id=$2 AND active FOR UPDATE`,
+          [claim.subscriptionId, recipientUserId]);
+        if (!subscription.rows.length) return false;
+        await this.withLockedRepository(tx, work);
+        return true;
+      });
+    }
     if (expected.kind==="COMMUNICATION" && "conversationId" in claim.event) {
       const {conversationId,recipientUserId}=claim.event;
       return this.database.transaction(async tx=>{
@@ -362,6 +394,16 @@ export class PushDeliveryRepository {
 
   async canAccessIndependentRequest(requestId: string, userId: string, personal = false): Promise<boolean> {
     return independentRequestAccess(this.database, userId, requestId, personal ? "personal" : "manage");
+  }
+
+  async listProblemTriageRecipients(requestId: string, destinationOnly: boolean): Promise<string[]> {
+    const result = await this.database.query<{ id: string }>(`SELECT u.id FROM work_requests r
+      JOIN users u ON u.active
+      WHERE r.id=$1 AND ${INDEPENDENT_REQUEST_SCOPE_SQL} AND r.payload->>'kind'='PROBLEM_REPORT'
+        AND (NOT $2::boolean OR r.reporter_id<>u.id)
+        AND (${INDEPENDENT_PROBLEM_DIVISION_SQL} OR (NOT $2::boolean AND ${INDEPENDENT_REQUEST_MANAGER_SQL}))`,
+    [requestId, destinationOnly]);
+    return result.rows.map(row => row.id);
   }
 
   async listActiveUsersForLocation(locationId: string): Promise<PushRecipient[]> {
@@ -687,6 +729,10 @@ export class PushDeliveryRepository {
     const subscription = subscriptionResult.rows[0];
     const databaseNow = databaseTimeResult.rows[0]?.value;
     if (!databaseNow) throw new Error("Timestamp-ul bazei de date nu a putut fi citit.");
+    const routed = claim.event.expected.kind === "ROUTED_PROBLEM_ATTENTION"
+      ? claim.event.expected : undefined;
+    const authority = request && routed
+      ? await problemTriageAuthority(this.database, claim.event.recipientUserId, request.request.id) : undefined;
     return {
       ...claim,
       databaseNow: iso(databaseNow),
@@ -700,8 +746,9 @@ export class PushDeliveryRepository {
         : null,
       request,
       independentAuthorityAllowed: request && !request.request.sourceTaskId
-        ? await this.canAccessIndependentRequest(request.request.id, claim.event.recipientUserId,
-          claim.event.expected.kind === "REQUEST_DECISION") : undefined,
+        ? routed ? Boolean(authority?.division || (!routed.redirected && authority?.wide))
+          : await this.canAccessIndependentRequest(request.request.id, claim.event.recipientUserId,
+            claim.event.expected.kind === "REQUEST_DECISION") : undefined,
       linkedAuthorityAllowed: request?.request.sourceTaskId && claim.event.expected.kind === "REQUEST_REVIEW"
         ? await this.canDecideLinked(request.request.id, claim.event.recipientUserId) : undefined,
       subscription: subscription ? subscriptionFromRow(subscription) : null,
