@@ -127,8 +127,9 @@ describe("native help panel", () => {
       await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
       await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
       await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
-      const cancel = [...mounted.container.querySelectorAll("button")].find(button => button.textContent === "Oprește așteptarea")!;
-      await dispatchClick(cancel);
+      const form = mounted.container.querySelector("dialog form")!;
+      expect(form.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(true);
+      await dispatchClick(form.querySelector("button[aria-label='Oprește așteptarea']")!);
       const [, sent, signal] = vi.mocked(askAiHelp).mock.calls[0]!;
       expect(signal.aborted).toBe(true);
       respond({ requestId: sent.requestId, status: "answered", text: "Răspuns întârziat", sources: [] });

@@ -1,5 +1,5 @@
 import { aiHelpGeneralGuides, aiHelpRoutes, type AiHelpCatalog, type AiHelpGuide, type AiHelpReply, type AiHelpScreen } from "@barrels/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog } from "./api";
 import { appNavigationState } from "./app-navigation";
@@ -37,9 +37,17 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const title = useRef<HTMLHeadingElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const historyView = useRef<HTMLDivElement>(null);
+  const followsLatest = useRef(true);
+  const observedViewSize = useRef<{ width: number; height: number } | null>(null);
+  const hasConversation = turns.length > 0;
+  const scrollToLatest = useCallback(() => {
+    const view = historyView.current;
+    if (view && followsLatest.current) view.scrollTop = view.scrollHeight;
+  }, []);
 
   const clearContext = useCallback((message: string) => {
     pending.current?.abort();
+    followsLatest.current = true;
     pending.current = null;
     setWorking(false);
     setTurns([]);
@@ -91,15 +99,22 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const media = window.matchMedia(mobileWidth);
     const viewport = window.visualViewport;
     const setViewport = () => {
-      if (!media.matches || !viewport || viewport.scale !== 1) return;
+      if (!media.matches || !viewport) {
+        dialog.style.removeProperty("--ai-help-height");
+        dialog.style.removeProperty("--ai-help-offset");
+        return;
+      }
+      if (viewport.scale !== 1) return;
       dialog.style.setProperty("--ai-help-height", `${viewport.height}px`);
       dialog.style.setProperty("--ai-help-offset", `${viewport.offsetTop}px`);
     };
     const show = () => {
+      const focused = document.activeElement;
+      const focus = focused instanceof HTMLElement && dialog.contains(focused) ? focused : title.current;
       if (dialog.open) dialog.close();
       if (media.matches) dialog.showModal();
       else dialog.show();
-      title.current?.focus({ preventScroll: true });
+      focus?.focus({ preventScroll: true });
       setViewport();
     };
     show();
@@ -114,10 +129,23 @@ export function AiHelpAssistant({ token }: { token: string }) {
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (open && hasConversation) scrollToLatest();
+  }, [open, hasConversation, turns, working, notice, scrollToLatest]);
+
   useEffect(() => {
-    if (!open || !historyView.current || !turns.length) return;
-    historyView.current.scrollTop = historyView.current.scrollHeight;
-  }, [open, turns, working]);
+    const view = historyView.current;
+    if (!open || !hasConversation || !view || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      observedViewSize.current = { width: view.clientWidth, height: view.clientHeight };
+      scrollToLatest();
+    });
+    observer.observe(view);
+    return () => {
+      observer.disconnect();
+      observedViewSize.current = null;
+    };
+  }, [open, hasConversation, scrollToLatest]);
 
   const visibleCatalog = !catalogLoading && catalog?.screen === screen ? catalog : null;
   const suggestions = visibleCatalog?.suggestions ?? aiHelpGeneralGuides;
@@ -146,6 +174,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
       turn.reply.status === "clarify" || (turn.reply.status === "guide" && turn.reply.sources.length > 0)))
       .slice(-2).map(turn => turn.question.slice(0, 200));
     pending.current = controller;
+    followsLatest.current = true;
     setWorking(true);
     setNotice("");
     setQuestion("");
@@ -174,11 +203,19 @@ export function AiHelpAssistant({ token }: { token: string }) {
     }
   }
 
+  const suggestionList = <div className="ai-help-guides">
+    {suggestions.map(guide => canAsk ? <button className="ai-help-suggestion" key={guide.id} type="button"
+      onClick={() => { setQuestion(guide.title); input.current?.focus({ preventScroll: true }); }}>{guide.title}</button> :
+      <details key={guide.id}><summary>{guide.title}</summary>
+        <GuideDetails guide={guide} location={location} onNavigate={close} />
+      </details>)}
+  </div>;
+
   return <>
     <button className="ai-help-trigger" type="button" ref={trigger} title="Asistent AI" aria-label="Asistent AI"
       aria-haspopup="dialog" aria-controls={panelId} aria-expanded={open} onClick={() => {
         if (open) close();
-        else { setCatalogLoading(true); setOpen(true); }
+        else { followsLatest.current = true; setCatalogLoading(true); setOpen(true); }
       }}>
       <span aria-hidden="true">✦</span>
     </button>
@@ -195,17 +232,20 @@ export function AiHelpAssistant({ token }: { token: string }) {
           <h2 ref={title} tabIndex={-1} id={titleId}>Asistent AI</h2>
           <button type="button" className="ai-help-close" aria-label="Închide asistentul" onClick={close}>×</button>
         </header>
-        <div className="ai-help-content" ref={historyView}>
+        <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri" tabIndex={0}
+          onScroll={({ currentTarget: view }) => {
+            const size = observedViewSize.current;
+            // A resized viewport can scroll before the observer restores its position.
+            if (size && (view.clientWidth !== size.width || view.clientHeight !== size.height)) return;
+            followsLatest.current = view.scrollHeight - view.clientHeight - view.scrollTop <= 24;
+          }}>
           <p className="ai-help-intro">Întreabă cum folosești Report &amp; Track. Folosește exemple fictive.</p>
           {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
             <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
-          <div className="ai-help-guides">
-            {suggestions.map(guide => canAsk ? <button className="ai-help-suggestion" key={guide.id} type="button"
-              onClick={() => { setQuestion(guide.title); input.current?.focus(); }}>{guide.title}</button> :
-              <details key={guide.id}><summary>{guide.title}</summary>
-                <GuideDetails guide={guide} location={location} onNavigate={close} />
-              </details>)}
-          </div>
+          {canAsk && hasConversation ? <details className="ai-help-suggestions">
+            <summary>Sugestii</summary>
+            {suggestionList}
+          </details> : suggestionList}
           {visibleCatalog && <details className="ai-help-library">
             <summary>Ghidurile aplicației</summary>
             {visibleCatalog.guides.filter(guide => canAsk || !suggestions.some(item => item.id === guide.id)).map(guide =>
@@ -233,8 +273,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
           <label htmlFor={`${panelId}-question`}>Întrebarea ta</label>
           <textarea ref={input} id={`${panelId}-question`} rows={2} maxLength={600}
             value={question} onChange={event => setQuestion(event.target.value)} />
-          {working ? <button type="button" onClick={cancelWait}>Oprește așteptarea</button> :
-            <button type="submit" disabled={!canAsk || question.trim().length < 2}>Trimite</button>}
+          <div className="ai-help-compose-actions">
+            {working && <button className="ai-help-stop" type="button" aria-label="Oprește așteptarea"
+              title="Oprește așteptarea" onClick={cancelWait}><span aria-hidden="true">■</span></button>}
+            <button type="submit" disabled={working || !canAsk || question.trim().length < 2}>Trimite</button>
+          </div>
         </form>}
       </>}
     </dialog>
