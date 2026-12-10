@@ -245,6 +245,52 @@ describe("native help panel", () => {
     } finally { await mounted.unmount(); router.dispose(); }
   });
 
+  it("changes the scroll position only for a new question and the voluntary jump", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const router = fixture();
+    const text = "Răspuns autorizat pentru testarea derulării. ".repeat(22) + "Finalul verificat.";
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text, sources: [],
+    }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      const view = mounted.container.querySelector<HTMLDivElement>(".ai-help-content")!;
+      const writes: number[] = [];
+      let offset = 0;
+      Object.defineProperties(view, {
+        scrollTop: { get: () => offset, set: (value: number) => { writes.push(value); offset = Math.min(value, 900); } },
+        scrollHeight: { value: 1200 },
+        clientHeight: { value: 300 },
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this === view) return new DOMRect(0, 0, 300, 300);
+        if (this.classList.contains("ai-help-question")) return new DOMRect(0, 648 - offset, 300, 36);
+        if (this.parentElement?.classList.contains("ai-help-reply-space")) return new DOMRect(0, 684 - offset, 300, 330);
+        return new DOMRect();
+      });
+
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      expect(writes).toEqual([640]);
+      await advanceTimers(320);
+      expect(writes).toEqual([640]);
+
+      const jump = mounted.container.querySelector<HTMLButtonElement>(".ai-help-jump-end")!;
+      expect(jump.getAttribute("aria-label")).toBe("Mergi la finalul conversației");
+      jump.focus();
+      await dispatchClick(jump);
+      expect(writes).toEqual([640, 1200]);
+      expect(document.activeElement).toBe(view);
+      expect(mounted.container.querySelector(".ai-help-jump-end")).toBeNull();
+
+      await advanceTimers(2400);
+      expect(writes).toEqual([640, 1200]);
+      expect(mounted.container.querySelector(".ai-help-answer")?.textContent).toBe(text);
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
   it("shows a verified answer at once for reduced motion", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {},

@@ -26,12 +26,13 @@ async function assertDocked(panel, viewport) {
   assert.equal(geometry.outside.length, 0, "Header and composer fit inside the visible viewport "+JSON.stringify(geometry));
 }
 
-async function waitForLatest(page) {
-  await page.waitForFunction(() => {
-    const content = document.querySelector(".ai-help-panel[open] .ai-help-content");
-    return content.scrollHeight > content.clientHeight &&
-      content.scrollHeight - content.clientHeight - content.scrollTop <= 2;
-  });
+function scrollOffset(content) {
+  return content.evaluate(view => view.scrollTop);
+}
+
+async function assertScrollOffset(content, expected, message) {
+  const actual = await scrollOffset(content);
+  assert.ok(Math.abs(actual - expected) <= 2, message + " " + JSON.stringify({ expected, actual }));
 }
 
 async function scrollPosition(content, position) {
@@ -62,8 +63,6 @@ async function exerciseScroll(page, panel, width, releaseReply, pageScrollBefore
   assert.equal(await conversation.locator(".ai-help-answer").count(), 10);
   assert.equal(await panel.locator(".ai-help-suggestions").evaluate(element => element.open), false);
 
-  await waitForLatest(page);
-
   assert.equal(await scrollPosition(content, 0), 0);
   assert.ok(await conversation.getByText(/Întrebarea 1$/).evaluate(element => {
     const message = element.getBoundingClientRect();
@@ -74,7 +73,11 @@ async function exerciseScroll(page, panel, width, releaseReply, pageScrollBefore
   await submit(11);
   await panel.getByRole("button", { name: "Oprește așteptarea" }).waitFor();
   assert.equal(await send.isDisabled(), true);
-  await waitForLatest(page);
+  assert.ok(await conversation.getByText(/Întrebarea 11$/).evaluate(element => {
+    const view = element.closest(".ai-help-content").getBoundingClientRect();
+    const message = element.getBoundingClientRect();
+    return message.top >= view.top && message.bottom <= view.bottom;
+  }),"The new question is visible while waiting for the reply");
   await assertDocked(panel);
 
   const reading = await scrollPosition(content, 0.15);
@@ -89,14 +92,13 @@ async function exerciseScroll(page, panel, width, releaseReply, pageScrollBefore
   assert.equal(await page.evaluate(() => window.scrollY), pageScrollBefore,
     "Sending questions and scrolling the conversation leave the page position unchanged");
   const resizedWidth = width < 720 ? 880 : 390;
-  await scrollPosition(content, 1);
+  const beforeResize = await scrollPosition(content, 0.15);
   await page.setViewportSize({ width: resizedWidth, height: 525 });
   try {
     await page.waitForFunction(isMobile =>
       document.querySelector(".ai-help-panel[open]")?.matches(":modal") === isMobile, resizedWidth < 720);
     await assertDocked(panel);
-
-    await waitForLatest(page);
+    await assertScrollOffset(content,beforeResize,"Resizing preserves the reading offset");
   } catch (error) {
     const geometry = await panel.evaluate(dialog => {
       const area = dialog.querySelector(".ai-help-content");
@@ -123,7 +125,7 @@ async function exerciseScroll(page, panel, width, releaseReply, pageScrollBefore
     viewport.dispatchEvent(new Event("scroll"));
   });
   await assertDocked(panel, { top: 32, bottom: 292 });
-  await waitForLatest(page);
+  await assertScrollOffset(content,beforeResize,"The visual viewport update preserves the reading offset");
   await page.evaluate(() => {
     const viewport = window.visualViewport;
     Reflect.deleteProperty(viewport, "height");
@@ -185,15 +187,19 @@ function progressiveReply(question, number) {
     " Sfârșitul raportului simulat." };
 }
 
-async function exerciseProgressive(page, panel, viewport, route, photo, pageScrollBefore) {
+async function exerciseManualScroll(page, panel, viewport, route, photo, pageScrollBefore, releaseReport) {
   const content = panel.getByRole("region", { name: "Conversație și ghiduri" });
   const conversation = panel.getByRole("log");
   const box = panel.getByRole("textbox", { name: "Întrebarea ta" });
   const skip = panel.getByRole("button", { name: "Afișează răspunsul complet" });
+  const jump = panel.getByRole("button", { name: "Mergi la finalul conversației" });
   const answers = conversation.locator(".ai-help-answer");
-  const submit = async n => {
+  const send = async n => {
     await box.fill("Întrebare sintetică " + n);
     await panel.getByRole("button", { name: "Trimite", exact: true }).click();
+  };
+  const submit = async n => {
+    await send(n);
     const answer = answers.last();
     await conversation.locator("article").last().locator(".ai-help-answer").waitFor();
     return answer;
@@ -208,12 +214,15 @@ async function exerciseProgressive(page, panel, viewport, route, photo, pageScro
   const short = await submit(1);
   assert.equal(await short.textContent(),"Răspuns simulat 1.");
   assert.equal(await short.getAttribute("aria-busy"),null);
+  assert.equal(await jump.count(),0,"Spare reply room is not counted as content");
   const markdown = await submit(2);
   assert.equal(await markdown.getAttribute("aria-busy"),"true");
   assert.equal(await markdown.locator("h3").textContent(),"Rezumat sintetic");
   assert.doesNotMatch(await markdown.textContent(), /\*\*|##|Revizuiește documentele locale/);
+  const beforeSkip = await scrollOffset(content);
   await skip.click();
   await skip.waitFor({state:"hidden"});
+  await assertScrollOffset(content,beforeSkip,"Showing the full reply does not move the conversation");
   assert.equal(await markdown.locator("strong").textContent(),"indicatorii raportați");
   assert.equal(await markdown.locator("ul li").count(),2);
   for (let turn = 3; turn <= 10; turn++) {
@@ -223,63 +232,54 @@ async function exerciseProgressive(page, panel, viewport, route, photo, pageScro
   assert.equal(await conversation.locator(".ai-help-question").count(),10);
   assert.equal(await answers.count(),10);
   assert.equal(await panel.locator(".ai-help-suggestions").evaluate(element => element.open),false);
-  await waitForLatest(page);
-
-  const report = await submit(11);
+  await send(11);
+  const waiting = conversation.getByText("Se pregătește răspunsul…", {exact:true});
+  await waiting.waitFor();
+  const question = conversation.getByText("Întrebare sintetică 11",{exact:true});
+  const inViewport = element => {
+    const view = element.closest(".ai-help-content").getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return box.top >= view.top && box.bottom <= view.bottom;
+  };
+  assert.ok(await question.evaluate(inViewport) && await waiting.evaluate(inViewport),
+    "Submission initially shows the new question and the reply opening");
+  const initialOffset = await scrollOffset(content);
+  releaseReport();
+  const report = answers.last();
+  const lead = report.locator(".ai-help-answer-direct");
   await report.getByText(/Răspuns simulat 11/).waitFor();
   assert.equal(await report.getAttribute("aria-busy"),"true");
   assert.equal(await report.locator("table, dl").count(),0);
-  assert.ok(await report.locator(".ai-help-answer-direct").evaluate(element => {
-    const box = element.closest(".ai-help-content").getBoundingClientRect();
-    const line = element.getBoundingClientRect();
-    return line.top >= box.top && line.top < box.bottom;
-  }), "The first line is available to read as the answer starts");
-  const reading = await scrollPosition(content,0.12);
-  await page.waitForFunction(length => {
+  assert.ok(await lead.evaluate(element => {
+    const view = element.closest(".ai-help-content").getBoundingClientRect();
+    const firstLine = element.getBoundingClientRect().top;
+    return firstLine >= view.top && firstLine < view.bottom;
+  }),"The first rendered line is visible without a second jump");
+  await assertScrollOffset(content,initialOffset,"The reply starts at the initial reading position");
+
+  const waitForMore = async () => page.waitForFunction(length => {
     const answer = document.querySelector(".ai-help-answer[aria-busy=true]");
-    return answer && answer.textContent.length > length + 48;
+    return answer && answer.textContent.length > length + 28;
   },(await report.textContent()).length);
-  assert.ok(Math.abs((await content.evaluate(view => view.scrollTop))-reading) <= 2,
-    "The response keeps growing while the earlier reading position is held");
+  await waitForMore();
+  await assertScrollOffset(content,initialOffset,"Progressive text leaves the first lines in place");
+  const earlier = await scrollPosition(content,0.12);
+  await waitForMore();
+  await assertScrollOffset(content,earlier,"Manual scrolling stays in control as the reply grows");
   assert.equal(await page.evaluate(() => window.scrollY),pageScrollBefore);
 
-  await scrollPosition(content,1);
-  assert.equal(await report.getAttribute("aria-busy"),"true");
-  const motion = await content.evaluate(async view => {
-    const started = performance.now();
-    const original = view.scrollTop;
-    let previous = original;
-    let largest = 0;
-    let previousGap = -1;
-    let narrativeFinished = null;
-    const tail = [];
-    while (performance.now()-started < 4500) {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const next = view.scrollTop;
-      const gap = view.scrollHeight-view.clientHeight-next;
-      const busy = !!view.querySelector(".ai-help-answer[aria-busy=true]");
-      if (!busy && narrativeFinished === null) narrativeFinished = Math.round(performance.now()-started);
-      largest = Math.max(largest,next-previous);
-      if (next !== previous || gap !== previousGap) {
-        tail.push({at:Math.round(performance.now()-started),top:next,gap,busy});
-        if (tail.length>6) tail.shift();
-      }
-      previous = next;
-      previousGap = gap;
-      if (!busy && gap <= 2) break;
-    }
-    const result = { moved: view.scrollTop > original+5, largest, gap: previousGap, narrativeFinished,
-      duration: Math.round(performance.now()-started) };
-    if (previousGap > 2) {
-      view.scrollTop = view.scrollHeight;
-      result.reachableGap = view.scrollHeight-view.clientHeight-view.scrollTop;
-      result.tail = tail;
-    }
-    return result;
+  const manualEnd = await content.evaluate(view => {
+    view.scrollTop = view.scrollHeight;
+    return view.scrollTop;
   });
-  assert.equal(motion.moved,true,"Automatic following resumes at the end of the conversation "+JSON.stringify(motion));
-  assert.ok(motion.narrativeFinished !== null && motion.narrativeFinished <= 2600,"Progressive display stays bounded "+JSON.stringify(motion));
-  assert.ok(motion.largest <= 48 && motion.gap <= 2,"Following advances in small steps and settles at the end "+JSON.stringify(motion));
+  assert.equal(await report.getAttribute("aria-busy"),"true");
+  await report.locator("dl").first().waitFor();
+  await assertScrollOffset(content,manualEnd,"Reaching the end never resumes following, including when report blocks appear");
+  await jump.waitFor();
+  await jump.click();
+  await jump.waitFor({state:"hidden"});
+  assert.ok(await content.evaluate(view => view.scrollHeight - view.clientHeight - view.scrollTop <= 2),
+    "The arrow makes one voluntary jump to the end");
   assert.match(await report.textContent(), /Sfârșitul raportului simulat/);
   assert.equal(await report.locator("dd").first().textContent(),"5");
   assert.deepEqual(await report.locator("h4").allTextContents(),["Concluzii","Recomandări","Indicatori","Surse"]);
@@ -288,8 +288,18 @@ async function exerciseProgressive(page, panel, viewport, route, photo, pageScro
 
   if (viewport.width >= 720) await verifyExpanded(page,panel);
   else assert.equal(await panel.locator(".ai-help-expand").isVisible(),false);
-  await report.getByText("Taskuri pe locații",{exact:true}).first().click();
+  const table = report.getByText("Taskuri pe locații",{exact:true}).first();
+  const tableOffset = await table.evaluate(summary => {
+    const view = summary.closest(".ai-help-content");
+    view.scrollTop += summary.getBoundingClientRect().top - view.getBoundingClientRect().top - 70;
+    return view.scrollTop;
+  });
+  await table.evaluate(summary => summary.click());
   assert.equal(await report.locator("tbody tr").count(),2);
+  await assertScrollOffset(content,tableOffset,"Expanding the table preserves the reading offset");
+  await table.evaluate(summary => summary.click());
+  await assertScrollOffset(content,tableOffset,"Collapsing the table preserves the reading offset");
+  await table.evaluate(summary => summary.click());
   await report.getByRole("button",{name:/Arată distribuția completă/}).click();
   assert.equal(await report.locator("tbody tr").count(),3);
   await report.getByRole("button",{name:"Ascunde rândurile cu zero"}).click();
@@ -304,7 +314,15 @@ async function exerciseProgressive(page, panel, viewport, route, photo, pageScro
   });
   await page.screenshot({path:photo});
 
-  const interrupted = await submit(12);
+  const jumpDuringReply = await submit(12);
+  assert.equal(await jumpDuringReply.getAttribute("aria-busy"),"true");
+  await scrollPosition(content,0.12);
+  await jump.click();
+  const voluntaryOffset = await scrollOffset(content);
+  await jumpDuringReply.locator("dl").first().waitFor();
+  await assertScrollOffset(content,voluntaryOffset,"A voluntary jump does not start following a growing reply");
+
+  const interrupted = await submit(13);
   assert.equal(await interrupted.getAttribute("aria-busy"),"true");
   await box.fill("Ciornă păstrată după închidere");
   await panel.getByRole("button",{name:"Închide asistentul"}).click();
@@ -315,7 +333,7 @@ async function exerciseProgressive(page, panel, viewport, route, photo, pageScro
   assert.match(await answers.last().textContent(),/Sfârșitul raportului simulat/);
   assert.equal(await skip.count(),0);
   await page.emulateMedia({reducedMotion:"reduce"});
-  const reduced = await submit(13);
+  const reduced = await submit(14);
   assert.equal(await reduced.getAttribute("aria-busy"),null);
   assert.match(await reduced.textContent(),/Sfârșitul raportului simulat/);
   assert.equal(await skip.count(),0);
@@ -354,6 +372,7 @@ async function exercise(browser, options, target, label, executive, mode) {
       }
       if (progressive) {
         assert.equal(question.operational,true);
+        if (submissions === 11) await delayedReply;
         if (submissions > 11) {
           assert.deepEqual(question.operationalContext,sampleReport(true).filters);
           assert.equal(question.operationalPeriodAsOf,sampleReport(true).periodAsOf);
@@ -414,8 +433,9 @@ async function exercise(browser, options, target, label, executive, mode) {
     assert.equal(await panel.evaluate(element => element.matches(":modal")), options.viewport.width < 720);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     if (progressive) {
-      await exerciseProgressive(page,panel,options.viewport,path,join(output,target.brand+"-"+label+"-progressive.png"),scrollBefore);
-      assert.equal(submissions,13);
+      await exerciseManualScroll(page,panel,options.viewport,path,join(output,target.brand+"-"+label+"-manual-scroll.png"),
+        scrollBefore,releaseReply);
+      assert.equal(submissions,14);
     } else if (scrollMode) {
       await exerciseScroll(page, panel, options.viewport.width, releaseReply, scrollBefore);
 
@@ -493,8 +513,9 @@ async function verifyExpanded(page,panel) {
   const before = await panel.boundingBox();
   const pageScroll = await page.evaluate(() => window.scrollY);
   await box.fill("Ciornă păstrată la redimensionarea asistentului");
-  await scrollPosition(content,0.2);
+  const reading = await scrollPosition(content,0.2);
   await panel.getByRole("button",{name:"Extinde panoul"}).click();
+  await assertScrollOffset(content,reading,"Expanding the assistant preserves the reading offset");
   assert.ok((await panel.boundingBox()).width > before.width);
   assert.equal(await panel.locator(".ai-help-expand").getAttribute("aria-pressed"),"true");
   assert.equal(await box.inputValue(),"Ciornă păstrată la redimensionarea asistentului");
@@ -502,6 +523,7 @@ async function verifyExpanded(page,panel) {
   assert.ok(await content.evaluate(view => view.scrollTop < view.scrollHeight-view.clientHeight-24));
   await assertDocked(panel);
   await panel.getByRole("button",{name:"Restrânge panoul"}).click();
+  await assertScrollOffset(content,reading,"Collapsing the assistant preserves the reading offset");
   assert.equal((await panel.boundingBox()).width,before.width);
   assert.equal(await box.inputValue(),"Ciornă păstrată la redimensionarea asistentului");
   assert.equal(await page.evaluate(() => window.scrollY),pageScroll);

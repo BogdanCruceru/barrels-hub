@@ -41,6 +41,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const [question, setQuestion] = useState("");
   const [working, setWorking] = useState(false);
   const [revealing, setRevealing] = useState<string | null>(null);
+  const [canJumpToEnd, setCanJumpToEnd] = useState(false);
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const lastVersion = useRef<string | null>(null);
@@ -51,39 +52,24 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const showComplete = useRef<HTMLButtonElement>(null);
   const historyView = useRef<HTMLDivElement>(null);
-  const history = useRef<HTMLDivElement>(null);
-  const followsLatest = useRef(true);
-  const followFrame = useRef<number | null>(null);
-  const lastScrollTop = useRef(0);
-  const observedViewSize = useRef<{ width: number; height: number } | null>(null);
-  const hasConversation = turns.length > 0;
-  const stopFollowing = useCallback(() => {
-    if (followFrame.current !== null) cancelAnimationFrame(followFrame.current);
-    followFrame.current = null;
-  }, []);
-  const scrollToLatest = useCallback((gradually = false) => {
+  const historyContent = useRef<HTMLDivElement>(null);
+  const latestQuestion = useRef<HTMLParagraphElement>(null);
+  const latestReply = useRef<HTMLDivElement>(null);
+  const jumpButton = useRef<HTMLButtonElement>(null);
+  const questionToPosition = useRef<string | null>(null);
+  const latestId = turns.at(-1)?.id;
+  const hasConversation = latestId !== undefined;
+
+  const updateJumpVisibility = useCallback(() => {
     const view = historyView.current;
-    if (!view || !followsLatest.current) return;
-    if (!gradually || window.matchMedia(reducedMotion).matches) {
-      stopFollowing();
-      view.scrollTop = view.scrollHeight;
-      lastScrollTop.current = view.scrollTop;
-      return;
+    const end = latestReply.current;
+    const hasMore = !!view && !!end &&
+      end.getBoundingClientRect().bottom > view.getBoundingClientRect().top + view.clientHeight + 1;
+    if (!hasMore && jumpButton.current && jumpButton.current === document.activeElement) {
+      view?.focus({ preventScroll: true });
     }
-    if (followFrame.current !== null) return;
-    let lastFrame = performance.now();
-    const follow = (now: number) => {
-      followFrame.current = null;
-      if (!followsLatest.current || historyView.current !== view) return;
-      const distance = view.scrollHeight - view.clientHeight - view.scrollTop;
-      if (distance <= 1) return;
-      const fraction = Math.min(1, Math.max(0, now - lastFrame) / 64);
-      lastFrame = now;
-      view.scrollTop += Math.min(40, Math.max(1, Math.ceil(distance * fraction)));
-      followFrame.current = requestAnimationFrame(follow);
-    };
-    followFrame.current = requestAnimationFrame(follow);
-  }, [stopFollowing]);
+    setCanJumpToEnd(hasMore);
+  }, []);
 
   const finishReveal = useCallback((id: string) => {
     if (showComplete.current && document.activeElement === showComplete.current) {
@@ -94,22 +80,17 @@ export function AiHelpAssistant({ token }: { token: string }) {
 
   const clearContext = useCallback((message: string) => {
     pending.current?.abort();
-    stopFollowing();
-    followsLatest.current = true;
-    lastScrollTop.current = 0;
     pending.current = null;
+    questionToPosition.current = null;
     setWorking(false);
     setRevealing(null);
     setTurns([]);
     setQuestion("");
     setCatalog(null);
     setNotice(message);
-  }, [stopFollowing]);
+  }, []);
 
-  useEffect(() => () => {
-    pending.current?.abort();
-    stopFollowing();
-  }, [stopFollowing]);
+  useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
     if (!open) return;
@@ -186,38 +167,50 @@ export function AiHelpAssistant({ token }: { token: string }) {
   }, [open]);
 
   useLayoutEffect(() => {
-    if (open && hasConversation) scrollToLatest(!working && !!turns.at(-1)?.reply);
-  }, [open, hasConversation, turns, working, revealing, notice, scrollToLatest]);
+    if (!latestId || questionToPosition.current !== latestId) return;
+    questionToPosition.current = null;
+    const view = historyView.current;
+    const question = latestQuestion.current;
+    if (!view || !question) return;
+    const bounds = question.getBoundingClientRect();
+    const replyRoom = Math.min(80, view.clientHeight / 2);
+    const hiddenQuestion = Math.max(0, bounds.height + replyRoom - view.clientHeight);
+    view.scrollTop += bounds.top - view.getBoundingClientRect().top - 8 + hiddenQuestion;
+    updateJumpVisibility();
+  }, [latestId, updateJumpVisibility]);
 
   const visibleCatalog = !catalogLoading && catalog?.screen === screen ? catalog : null;
-  const showingConversation = !!visibleCatalog && hasConversation;
-  useEffect(() => {
+  const showingConversation = open && !!visibleCatalog && hasConversation;
+  useLayoutEffect(() => {
+    updateJumpVisibility();
     const view = historyView.current;
-    const content = history.current;
-    if (!open || !showingConversation || !view || !content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(entries => {
-      const viewportChanged = entries.some(entry => entry.target === view);
-      if (viewportChanged) observedViewSize.current = { width: view.clientWidth, height: view.clientHeight };
-      scrollToLatest(!viewportChanged);
-    });
+    const content = historyContent.current;
+    const end = latestReply.current;
+    if (!showingConversation || !view || !content || !end || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateJumpVisibility);
+    // The latest reply can grow inside its reserved space without changing the total height.
     observer.observe(view);
     observer.observe(content);
-    return () => {
-      observer.disconnect();
-      observedViewSize.current = null;
-    };
-  }, [open, showingConversation, scrollToLatest]);
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [latestId, showingConversation, updateJumpVisibility]);
 
   const suggestions = visibleCatalog?.suggestions ?? aiHelpGeneralGuides;
   const canAsk = visibleCatalog?.generationEnabled === true;
 
   function close() {
-    stopFollowing();
-    lastScrollTop.current = 0;
+    questionToPosition.current = null;
     setRevealing(null);
     if (panel.current?.open) panel.current.close();
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
+  }
+
+  function jumpToEnd() {
+    const view = historyView.current;
+    if (!view) return;
+    view.scrollTop = view.scrollHeight;
+    updateJumpVisibility();
   }
 
   function cancelWait() {
@@ -240,7 +233,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const operationalContext = visibleCatalog.operational ? mostRecentContext?.result?.filters : undefined;
     const operationalPeriodAsOf = operationalContext ? mostRecentContext?.result?.periodAsOf : undefined;
     pending.current = controller;
-    followsLatest.current = true;
+    questionToPosition.current = id;
     setRevealing(null);
     setWorking(true);
     setNotice("");
@@ -289,7 +282,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
     <button className="ai-help-trigger" type="button" ref={trigger} title="Asistent AI" aria-label="Asistent AI"
       aria-haspopup="dialog" aria-controls={panelId} aria-expanded={open} onClick={() => {
         if (open) close();
-        else { followsLatest.current = true; setCatalogLoading(true); setOpen(true); }
+        else { setCatalogLoading(true); setOpen(true); }
       }}>
       <span aria-hidden="true">✦</span>
     </button>
@@ -314,54 +307,49 @@ export function AiHelpAssistant({ token }: { token: string }) {
             <button type="button" className="ai-help-close" aria-label="Închide asistentul" onClick={close}>×</button>
           </div>
         </header>
-        <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri" tabIndex={0}
-          onWheel={event => {
-            if (event.deltaY >= 0) return;
-            followsLatest.current = false;
-            stopFollowing();
-          }}
-          onScroll={({ currentTarget: view }) => {
-            const previous = lastScrollTop.current;
-            const top = view.scrollTop;
-            lastScrollTop.current = top;
-            const size = observedViewSize.current;
-            // A resized viewport can scroll before the observer restores its position.
-            if (size && (view.clientWidth !== size.width || view.clientHeight !== size.height)) return;
-            const distance = view.scrollHeight - view.clientHeight - top;
-            if (distance <= 2 || top > previous && distance <= 32) {
-              followsLatest.current = true;
-              if (revealing) scrollToLatest(true);
-            } else if (top < previous - 1) {
-              // Compare delivered scroll positions. WebKit can deliver a scroll event after a newer frame.
-              followsLatest.current = false;
-              stopFollowing();
-            }
-          }}>
-          <p className="ai-help-intro">{visibleCatalog?.operational
-            ? "Întreabă despre aplicație, taskurile și cererile pe care ai acces să le vezi."
-            : "Întreabă cum folosești Report & Track. Folosește exemple fictive."}</p>
-          {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
-            <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
-          {canAsk && hasConversation ? <details className="ai-help-suggestions">
-            <summary>Sugestii</summary>
-            {suggestionList}
-          </details> : suggestionList}
-          {visibleCatalog && <details className="ai-help-library">
-            <summary>Ghidurile aplicației</summary>
-            {visibleCatalog.guides.filter(guide => canAsk || !suggestions.some(item => item.id === guide.id)).map(guide =>
-              <details key={guide.id}><summary>{guide.title}</summary>
-                <GuideDetails guide={guide} location={location} onNavigate={close} />
-              </details>)}
-          </details>}
-          {visibleCatalog && <div ref={history} className="ai-help-history" role="log" aria-label="Conversație">
-            {turns.map(turn => <article key={turn.id}>
-              <p className="ai-help-question">{turn.question}</p>
-              {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id} location={location}
-                onNavigate={close} onProgress={scrollToLatest} onComplete={finishReveal} />}
-            </article>)}
-          </div>}
-          {working && <p role="status" className="ai-help-progress">Se pregătește răspunsul…</p>}
-          {notice && <p role="status">{notice}</p>}
+        <div className="ai-help-transcript">
+          <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri"
+            tabIndex={0} onScroll={updateJumpVisibility}>
+            <div ref={historyContent}>
+              <p className="ai-help-intro">{visibleCatalog?.operational
+                ? "Întreabă despre aplicație, taskurile și cererile pe care ai acces să le vezi."
+                : "Întreabă cum folosești Report & Track. Folosește exemple fictive."}</p>
+              {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
+                <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
+              {canAsk && hasConversation ? <details className="ai-help-suggestions">
+                <summary>Sugestii</summary>
+                {suggestionList}
+              </details> : suggestionList}
+              {visibleCatalog && <details className="ai-help-library">
+                <summary>Ghidurile aplicației</summary>
+                {visibleCatalog.guides.filter(guide => canAsk || !suggestions.some(item => item.id === guide.id)).map(guide =>
+                  <details key={guide.id}><summary>{guide.title}</summary>
+                    <GuideDetails guide={guide} location={location} onNavigate={close} />
+                  </details>)}
+              </details>}
+              {visibleCatalog && <div className="ai-help-history" role="log" aria-label="Conversație">
+                {turns.map(turn => {
+                  const isLatest = turn.id === latestId;
+                  return <article key={turn.id}>
+                    <p className="ai-help-question" ref={isLatest ? latestQuestion : undefined}>{turn.question}</p>
+                    <div className={isLatest ? "ai-help-reply-space" : undefined}>
+                      <div ref={isLatest ? latestReply : undefined}>
+                        {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id}
+                          location={location} onNavigate={close} onComplete={finishReveal} />}
+                        {isLatest && working && <p role="status" className="ai-help-progress">Se pregătește răspunsul…</p>}
+                        {isLatest && notice && <p role="status">{notice}</p>}
+                      </div>
+                    </div>
+                  </article>;
+                })}
+              </div>}
+              {(!visibleCatalog || !hasConversation) && notice && <p role="status">{notice}</p>}
+            </div>
+          </div>
+          {canJumpToEnd && showingConversation && <button type="button" className="ai-help-jump-end" ref={jumpButton}
+            aria-label="Mergi la finalul conversației" title="Mergi la finalul conversației" onClick={jumpToEnd}>
+            <span aria-hidden="true">↓</span>
+          </button>}
         </div>
         {(canAsk || working) && <form className="ai-help-compose" onSubmit={submit}>
           <label className="sr-only" htmlFor={`${panelId}-question`}>Întrebarea ta</label>
@@ -378,9 +366,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
   </>;
 }
 
-function AiHelpAnswer({ reply, revealing, location, onNavigate, onProgress, onComplete }: {
-  reply: AiHelpReply; revealing: boolean; location: Location; onNavigate(): void;
-  onProgress(gradually: boolean): void; onComplete(id: string): void;
+function AiHelpAnswer({ reply, revealing, location, onNavigate, onComplete }: {
+  reply: AiHelpReply; revealing: boolean; location: Location; onNavigate(): void; onComplete(id: string): void;
 }) {
   const [visible, setVisible] = useState(firstReveal);
   const total = narrativeLength(reply);
@@ -411,9 +398,6 @@ function AiHelpAnswer({ reply, revealing, location, onNavigate, onProgress, onCo
     };
   }, [id, onComplete, revealing, total]);
 
-  useLayoutEffect(() => {
-    if (revealing) onProgress(true);
-  }, [revealing, visible, onProgress]);
 
   // The API has already validated this reply. Only its presentation is incremental.
   const characters = revealing ? visible : undefined;

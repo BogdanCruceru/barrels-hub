@@ -56,12 +56,21 @@
   align-items: center;
   border-bottom: 1px solid var(--brand-border, #d6cec2);
 }
+.ai-help-transcript {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
 .ai-help-content {
   min-block-size: 0;
   padding: 8px 16px 16px;
   overflow-y: auto;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
+  overflow-anchor: none;
+  scroll-behavior: auto;
   min-inline-size: 0;
   font-size: .94rem;
 }
@@ -75,6 +84,16 @@
   border-radius: 10px;
 }
 .ai-help-panel :is(.ai-help-close, .ai-help-show-complete) { inline-size: 44px; padding: 0; font-size: 1.35rem; }
+.ai-help-panel .ai-help-jump-end {
+  position: absolute;
+  inset-block-end: 10px;
+  inset-inline-end: 18px;
+  inline-size: 44px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.2rem;
+  box-shadow: 0 2px 6px rgb(15 29 36 / 16%);
+}
 .ai-help-heading-actions { display: flex; align-items: center; gap: .45rem; }
 .ai-help-expand { padding-inline: .65rem; }
 .ai-help-answer .ai-help-answer-direct { margin: 0 0 .45rem; font-weight: 650; white-space: normal; }
@@ -87,6 +106,7 @@
 .ai-help-library > details, .ai-help-guides > details, .ai-help-sources > details { border-bottom: 1px solid var(--brand-border, #d6cec2); padding-bottom: 4px; }
 .ai-help-panel a { color: var(--brand-primary, #356c54); }
 .ai-help-history > article { display: grid; margin-block: 10px; }
+.ai-help-reply-space { min-block-size: 8.5rem; }
 .ai-help-question, .ai-help-answer { padding: 9px 11px; border-radius: 12px; white-space: pre-wrap; }
 .ai-help-question { justify-self: end; max-inline-size: 88%; background: color-mix(in srgb, var(--brand-primary, #356c54) 10%, transparent); }
 .ai-help-answer { border: 1px solid var(--brand-border, #d6cec2); }
