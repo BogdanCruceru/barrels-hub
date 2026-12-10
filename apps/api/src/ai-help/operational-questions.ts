@@ -1,8 +1,8 @@
 import type { AiHelpQuestion, AiHelpReply, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { WindowsHelpTransport, HelpTransportError, type HelpWireResult } from "./help-bridge";
 import { HelpBudget } from "./help-budget";
-import { restrictedHelpInput, unavailableAssistantCapability } from "./help-guides";
+import { normalizeHelpText, restrictedHelpInput, unavailableAssistantCapability } from "./help-guides";
 import { decodeHelpCount, solModel, solReasoning, type HelpModelProfile } from "./help-provider";
 import {
   OperationalData, OperationalReadError, effectiveOperationalFilters, operationalError, type OperationalRead,
@@ -11,6 +11,7 @@ import {
   routingByteLimit, routingInputLimit, synthesisByteLimit, synthesisInputLimit, type OperationalStep,
 } from "./operational-limits";
 import { operationalUsage, readNarrative, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
+import { OperationalReporting } from "./operational-reporting";
 
 interface OperationalContext {
   version: string;
@@ -68,6 +69,7 @@ export class OperationalQuestions {
     private readonly budget: HelpBudget,
     private readonly transport: WindowsHelpTransport,
     private readonly data: OperationalData,
+    @Optional() private readonly reporting?: OperationalReporting,
   ) {}
 
   async ask(input: AiHelpQuestion, context: OperationalContext, profile: HelpModelProfile | null): Promise<AiHelpReply> {
@@ -143,13 +145,20 @@ export class OperationalQuestions {
 
       const principal = await context.current();
       if (!principal) return await finish(response("access_changed"));
-      const filters = effectiveOperationalFilters(turn.filters, input.operationalContext);
+      const previous = input.operationalContext;
+      const intersect = previous && previous.view === turn.filters.view && previous.state && previous.state !== "all" &&
+        /\b(?:dintre (?:ele|acestea)|din cele de mai sus)\b/.test(normalizeHelpText(input.question));
+      const proposed = intersect ? { ...turn.filters, withinState: previous.state, reset: false } : turn.filters;
+      const filters = effectiveOperationalFilters(proposed, previous);
       const asOf = new Date();
-      const read = await this.data.read(principal, filters, asOf);
+      if (filters.view === "report" && (!context.reports || !this.reporting)) return await finish(response("clarify", operationalError.unavailable));
+      const readForActor = (actor: AuthPrincipal) => filters.view === "report"
+        ? this.reporting!.read(actor, filters, asOf) : this.data.read(actor, filters, asOf);
+      const read = await readForActor(principal);
       const stillReadable = async () => {
         const current = await context.current();
         if (!current) return false;
-        try { return (await this.data.read(current, filters, asOf)).proof === read.proof && !!await context.current(); }
+        try { return (await readForActor(current)).proof === read.proof && !!await context.current(); }
         catch { return false; }
       };
       if (!await stillReadable()) return await finish(response("access_changed"));

@@ -41,7 +41,7 @@ export class AiHelpService {
       this.authorization.assertCanAccessReports(principal);
       capabilities.push("reports");
     } catch { /* A principal with no reporting access receives general guidance. */ }
-    const reports = false;
+    const reports = operational && capabilities.includes("reports");
     return {
       version: helpContextVersion(principal.userId, principal.roles, principal.locationIds, capabilities, operational ? { reports } : undefined),
       guides: availableGuides(capabilities, operational, reports),

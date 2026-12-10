@@ -6,6 +6,7 @@ export const aiOperationalModes = ["all", "outstanding", "overdue", "blocked", "
 export const aiOperationalPeriods = ["any", "today", "last_week", "this_week", "next_week", "last_30_days", "this_month", "previous_month", "custom"] as const;
 export const aiOperationalKinds = ["all", "PROBLEM_REPORT", "APPROVAL_REQUEST", "SUGGESTION"] as const;
 export const aiOperationalGroups = ["none", "location", "division", "status"] as const;
+export const aiOperationalReportDomains = ["both", "tasks", "requests"] as const;
 
 const selector = z.string().trim().min(1).max(80).nullable();
 const civilDate = z.iso.date().nullable();
@@ -23,6 +24,8 @@ export const aiOperationalFiltersSchema = z.object({
   subject: selector,
   group: z.enum(aiOperationalGroups).nullable(),
   compare: z.boolean().nullable(),
+  reportDomain: z.enum(aiOperationalReportDomains).nullable(),
+  compareWith: selector,
   reset: z.boolean(),
 }).strict();
 export type AiOperationalFilters = z.infer<typeof aiOperationalFiltersSchema>;

@@ -13,7 +13,7 @@ import { OperationalQuestions } from "./operational-questions";
 const profile = configuredHelpProfile({})!;
 const filters: AiOperationalFilters = {
   view: "tasks", state: "outstanding", withinState: null, period: null, from: null, to: null, location: null,
-  division: null, assignee: "me", requestKind: null, subject: null, group: null, compare: null, reset: true,
+  division: null, assignee: "me", requestKind: null, subject: null, group: null, compare: null, reportDomain: null, compareWith: null, reset: true,
 };
 const reason = { type: "reasoning", id: "rs_abc", encrypted_content: "test-encrypted-item", summary: [] };
 const call = (change: object = {}) => ({ type: "function_call", name: "read_operational", call_id: "call_abc",
@@ -80,6 +80,23 @@ describe("Phase 3A stateless operational turn", () => {
     expect((await test.ask()).status).toBe(status);
     expect(test.transport.countOperational).not.toHaveBeenCalled();
     expect(test.reader.read).not.toHaveBeenCalled();
+  });
+
+  it("keeps an overlapping turn from dispatching while the first turn has its reserved slot", async () => {
+    const test = setup();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    test.transport.countOperational.mockImplementationOnce(async () => {
+      await pending;
+      return { http: 200, body: { input_tokens: 300 } };
+    });
+    test.budget.reserve.mockResolvedValueOnce("reserved").mockResolvedValueOnce("busy");
+    const first = test.ask();
+    await vi.waitFor(() => expect(test.transport.countOperational).toHaveBeenCalledTimes(1));
+    expect((await test.engine.ask({ ...test.input, requestId: randomUUID() }, test.ctx, profile)).status).toBe("busy");
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(1);
+    release();
+    expect((await first).status).toBe("answered");
   });
 
   it("handles expired sessions before reserving", async () => {

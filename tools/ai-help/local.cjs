@@ -53,8 +53,13 @@ async function ensureLab(pool) {
   const marker = await pool.query("SELECT current_setting('bh103.disposable_cluster', true) AS disposable");
   if (marker.rows[0]?.disposable !== "on") throw new Error("LAB_MARKER");
   const tables = await pool.query("SELECT to_regclass('public.users') AS users");
-  if (tables.rows[0]?.users && (await pool.query("SELECT 1 FROM public.users WHERE employee_code NOT IN ('aihelp-staff', 'aihelp-exec') LIMIT 1")).rowCount) {
-    throw new Error("LAB_USERS");
+  if (tables.rows[0]?.users) {
+    const { users: phaseThreeFixtures } = require("./phase3-fixture.cjs");
+    const rows = await pool.query("SELECT id,employee_code FROM public.users");
+    if (rows.rows.some(row => !["aihelp-staff", "aihelp-exec"].includes(row.employee_code) &&
+        !phaseThreeFixtures.some(user => user.username === row.employee_code && user.userId === row.id))) {
+      throw new Error("LAB_USERS");
+    }
   }
 }
 
@@ -182,7 +187,7 @@ async function main() {
       case "setup": await setup(pool); break;
       case "serve": await serve(); break;
       case "enable":
-        if (process.env.AI_HELP_LOCAL_DEVTEST !== "true") throw new Error("LAB_DISABLED");
+        if (process.env.AI_HELP_LOCAL_DEVTEST !== "true" || process.env.AI_HELP_PHASE3_LOCAL === "true") throw new Error("LAB_DISABLED");
         await pool.query("UPDATE ai_help.control SET enabled = true WHERE singleton AND model = 'gpt-6.2-sol' AND reasoning = 'high'");
         break;
       case "disable": await pool.query("UPDATE ai_help.control SET enabled = false WHERE singleton"); break;
@@ -197,6 +202,7 @@ async function main() {
         break;
       }
       case "evaluate":
+        if (process.env.AI_HELP_PHASE3_LOCAL === "true") throw new Error("LAB_PHASE2_EVALUATION_ONLY");
         try { await evaluate(pool); }
         finally { await pool.query("UPDATE ai_help.control SET enabled = false WHERE singleton"); }
         break;

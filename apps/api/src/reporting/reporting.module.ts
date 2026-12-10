@@ -13,6 +13,7 @@ import { RequestReportingXlsxService } from "./request-reporting-xlsx.service";
 @Module({
   controllers: [ReportingController, RequestReportingController],
   imports: [AuthModule],
+  exports: [ReportingService, RequestReportingService],
   providers: [
     reportBrandProvider,
     ReportingRepository,

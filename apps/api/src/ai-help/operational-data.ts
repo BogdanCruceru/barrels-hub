@@ -69,6 +69,7 @@ export function effectiveOperationalFilters(next: AiOperationalFilters, prior: A
     division: next.division ?? prior.division, assignee: next.assignee ?? prior.assignee,
     requestKind: next.requestKind ?? prior.requestKind, subject: next.subject ?? prior.subject,
     group: next.group ?? prior.group, compare: next.compare ?? prior.compare,
+    reportDomain: next.reportDomain ?? prior.reportDomain, compareWith: next.compareWith ?? prior.compareWith,
   };
 }
 
@@ -124,7 +125,7 @@ export class OperationalData {
   ) {}
 
   async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date): Promise<OperationalRead> {
-    if (filters.compare || filters.view === "report") throw new OperationalReadError("unsupported");
+    if (filters.compare || filters.compareWith || filters.reportDomain || filters.view === "report") throw new OperationalReadError("unsupported");
     const periods = operationalPeriods(filters, asOf);
     if (!periods) throw new OperationalReadError("unsupported");
     const period = periods[0];
@@ -155,7 +156,8 @@ export class OperationalData {
     }
 
     if (filters.view === "inbox") {
-      if (location || division || period || filters.assignee || filters.subject || filters.state && filters.state !== "all") {
+      const inboxState = filters.state === null || ["all", "outstanding", "unresolved"].includes(filters.state);
+      if (location || division || period || filters.assignee && filters.assignee !== "me" || filters.subject || !inboxState) {
         throw new OperationalReadError("unsupported");
       }
       const overview = await this.inbox.overview(principal, false, false, false, false, readLimit);
@@ -207,8 +209,10 @@ export class OperationalData {
         task.locationId, task.responsibleDivisionId, reasons.get(task.id)]));
     }
 
-    if (division || filters.assignee || filters.group === "division") throw new OperationalReadError("unsupported");
     const decisions = filters.view === "decisions";
+    if (division || filters.assignee && (!decisions || filters.assignee !== "me") || filters.group === "division") {
+      throw new OperationalReadError("unsupported");
+    }
     const detail = filters.view === "request";
     const requests = limited(decisions ? await this.requests.listInbox(principal, readLimit) : await this.requests.list(principal, readLimit + 1));
     const accessible = filterColumns(requests.filter(item => locationLabels.has(item.locationId)), location, period);
@@ -216,12 +220,22 @@ export class OperationalData {
       (!decisions || (item.kind === "APPROVAL_REQUEST" && item.reporterId !== principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(item.status))) &&
       (!filters.requestKind || filters.requestKind === "all" || item.kind === filters.requestKind) &&
       withState(filters.state, requestOperationalFlags(item)) && withState(filters.withinState, requestOperationalFlags(item))));
+    let relatedTask: TaskDto | undefined;
     if (detail) {
       if (!filters.subject) throw new OperationalReadError("unavailable");
       const subject = filters.subject;
       matching = matching.filter(item => matches(item.id, subject) || matches(item.code, subject));
       if (matching.length !== 1) throw new OperationalReadError("unavailable");
-      try { await this.requests.get(matching[0]!.id, principal); } catch (error) {
+      try {
+        const request = await this.requests.get(matching[0]!.id, principal);
+        if (request.assignedTaskId) {
+          relatedTask = await this.repository.withReadableTaskSnapshot(request.assignedTaskId, principal,
+            async task => task.sourceRequestId === request.id ? task : undefined).catch(error => {
+              if (error instanceof NotFoundException) return undefined;
+              throw error;
+            });
+        }
+      } catch (error) {
         if (error instanceof NotFoundException) throw new OperationalReadError("unavailable");
         throw error;
       }
@@ -233,16 +247,20 @@ export class OperationalData {
       const row = matching[0]!;
       data.facts.push(metric("request_status", "Cerere aflată în lucru", Number(!requestResolved.has(row.status))));
     }
-    data.tables.push({ title: "Cereri vizibile", columns: ["Cod", "Tip", "Stare", "Locație", "Actualizată"],
+    data.tables.push({ title: "Cereri vizibile", columns: ["Cod", "Tip", "Stare", "Locație", "Creată", "Actualizată"],
       rows: matching.slice(0, previewLimit).map(item => ({ cells: [code(item.code), item.kind, item.status,
-        locationName(item.locationId), dateCell(item.updatedAt)], destination: { route: decisions ? "inbox" : "requests", id: item.id } })) });
+        locationName(item.locationId), dateCell(item.createdAt), dateCell(item.updatedAt)], destination: { route: decisions ? "inbox" : "requests", id: item.id } })) });
+    if (relatedTask) data.tables.push({ title: "Task asociat", columns: ["Cod", "Stare", "Termen"],
+      rows: [{ cells: [code(relatedTask.code), relatedTask.status, dateCell(relatedTask.dueAt)],
+        destination: { route: "tasks", id: relatedTask.id } }] });
     if (filters.group === "location" || filters.group === "status") {
       data.tables.push(groupTable(matching, filters.group === "location" ? item => locationName(item.locationId) : item => item.status,
         "Distribuție în selecție"));
     }
     if (period) data.limits.push("Axa perioadei este data creării.");
     if (matching.length > previewLimit) data.limits.push("Tabelul afișează primele 10 cereri din selecția numărată.");
-    return finishOperationalRead(data, matching.map(item => [item.id, item.kind, item.status, item.updatedAt, item.locationId, item.sourceTaskId]));
+    return finishOperationalRead(data, [matching.map(item => [item.id, item.kind, item.status, item.updatedAt, item.locationId, item.sourceTaskId]),
+      relatedTask && [relatedTask.id, relatedTask.status, relatedTask.dueAt]]);
   }
 }
 
