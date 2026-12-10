@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-export const aiOperationalViews = ["tasks", "requests", "decisions", "workload", "inbox", "scopes", "request", "report"] as const;
+export const aiOperationalViews = ["tasks", "requests", "decisions", "workload", "inbox", "attention", "scopes", "request", "report"] as const;
 export type AiOperationalView = (typeof aiOperationalViews)[number];
 export const aiOperationalModes = ["all", "outstanding", "overdue", "blocked", "unacknowledged", "upcoming", "unresolved", "resolved", "closed"] as const;
-export const aiOperationalPeriods = ["any", "today", "last_week", "this_week", "next_week", "last_30_days", "this_month", "previous_month", "custom"] as const;
+export const aiOperationalPeriods = ["any", "today", "last_week", "this_week", "next_week", "last_7_days", "last_30_days", "last_90_days", "this_month", "previous_month", "custom"] as const;
 export const aiOperationalKinds = ["all", "PROBLEM_REPORT", "APPROVAL_REQUEST", "SUGGESTION"] as const;
 export const aiOperationalGroups = ["none", "location", "division", "status"] as const;
 export const aiOperationalReportDomains = ["both", "tasks", "requests"] as const;
@@ -29,6 +29,14 @@ export const aiOperationalFiltersSchema = z.object({
   reset: z.boolean(),
 }).strict();
 export type AiOperationalFilters = z.infer<typeof aiOperationalFiltersSchema>;
+export const aiOperationalClearFields = [
+  "state", "withinState", "period", "location", "division", "assignee", "requestKind", "subject",
+  "group", "compare", "reportDomain", "compareWith",
+] as const;
+export type AiOperationalClearField = (typeof aiOperationalClearFields)[number];
+export const aiOperationalRouteFiltersSchema = aiOperationalFiltersSchema.extend({
+  clear: z.array(z.enum(aiOperationalClearFields)).max(aiOperationalClearFields.length).optional(),
+});
 
 // The narrow subset relayed by the Windows transport for a stateless tool continuation.
 const encryptedReasoning = z.object({
@@ -59,12 +67,27 @@ export const aiOperationalNarrativeSchema = z.object({
 }).strict();
 export type AiOperationalNarrative = z.infer<typeof aiOperationalNarrativeSchema>;
 
+const operationalDestinationSchema = z.object({ route: operationalRouteSchema, id: z.uuid().optional() }).strict();
+export const aiOperationalPresentationSchema = z.object({
+  detail: z.enum(["point", "report"]),
+  conclusions: z.array(z.string().min(1).max(280)).max(4),
+  recommendations: z.array(z.object({
+    text: z.string().min(1).max(360),
+    reference: z.object({ label: z.string().min(1).max(100), destination: operationalDestinationSchema }).strict().optional(),
+  }).strict()).max(4),
+  metrics: z.array(factCode).max(6),
+}).strict();
+export type AiOperationalPresentation = z.infer<typeof aiOperationalPresentationSchema>;
+
 export const aiOperationalResultSchema = z.object({
   title: z.string().min(1).max(100),
   asOf: z.iso.datetime(),
   timezone: z.literal("Europe/Bucharest"),
   filters: aiOperationalFiltersSchema,
-  periods: z.array(z.object({ label: z.string().max(80), from: z.iso.datetime(), until: z.iso.datetime() }).strict()).max(2),
+  periodAsOf: z.iso.datetime().optional(),
+  periods: z.array(z.object({
+    label: z.string().max(80), from: z.iso.datetime(), until: z.iso.datetime(), observedUntil: z.iso.datetime().optional(),
+  }).strict()).max(2),
   locations: z.array(z.string().max(120)).max(20),
   facts: z.array(z.object({
     id: factCode, label: z.string().max(140), value: z.number().finite().nullable(),
@@ -75,11 +98,12 @@ export const aiOperationalResultSchema = z.object({
     columns: z.array(z.string().max(80)).min(1).max(8),
     rows: z.array(z.object({
       cells: z.array(z.string().max(240)).min(1).max(8),
-      destination: z.object({ route: operationalRouteSchema, id: z.uuid().optional() }).strict().optional(),
+      destination: operationalDestinationSchema.optional(),
     }).strict()).max(20),
   }).strict()).max(4),
   sources: z.array(operationalRouteSchema).min(1).max(5),
   limits: z.array(z.string().max(240)).max(12),
   narrative: aiOperationalNarrativeSchema.optional(),
+  presentation: aiOperationalPresentationSchema.optional(),
 }).strict();
 export type AiOperationalResult = z.infer<typeof aiOperationalResultSchema>;

@@ -185,6 +185,18 @@ export function guideView({ id, title, steps, route }: HelpGuide): AiHelpGuide {
   return { id, title, steps, route };
 }
 
+export function operationalSuggestions(capabilities: readonly HelpCapability[]): string[] {
+  if (!capabilities.includes("location")) return [];
+  if (capabilities.includes("reports")) return [
+    "Ce necesită atenția mea astăzi?", "Generează un raport de activitate.",
+    "Compară activitatea locațiilor.", "Analizează blocajele și întârzierile.",
+  ];
+  if (capabilities.includes("workload")) return [
+    "Ce situații necesită intervenția mea?", "Ce taskuri sunt blocate?", "Ce lucrări au termenul depășit?",
+  ];
+  return ["Ce taskuri am de rezolvat?", "Ce termene am?", "Ce cereri am trimis?"];
+}
+
 export function guideSuggestions(catalog: readonly HelpGuide[], screen: AiHelpScreen): AiHelpGuide[] {
   const scoped = catalog.filter(guide => (guide.screen === screen || (screen === "home" && guide.id === "send-notice")) &&
     (screen !== "tasks" || guide.id !== "open-tasks"));

@@ -3,7 +3,7 @@ import type { AiOperationalResult } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AiHelpMarkdown, AiHelpResult, aiHelpResultDestination } from "./AiHelpResult";
-import { mountReact } from "./test/mounted-react";
+import { dispatchClick, mountReact } from "./test/mounted-react";
 
 const id = "a1f00300-0000-4000-8000-000000080001";
 const result: AiOperationalResult = {
@@ -30,6 +30,35 @@ describe("AI help result presentation", () => {
       expect(ui.container.querySelectorAll("ol li")).toHaveLength(2);
       expect(ui.container.querySelectorAll("script, a")).toHaveLength(0);
       expect(ui.container.textContent).toContain("<script>local</script>");
+    } finally { await ui.unmount(); }
+  });
+
+  it("uses separate semantic list items for inline bullets", async () => {
+    const ui = await mountReact(<AiHelpMarkdown text={"Priorități • Verifică blocajele • Confirmă termenele\n\nAcțiuni: - Deschide Inbox - Revizuiește cererile"} />);
+    try {
+      expect([...ui.container.querySelectorAll("ul li")].map(item => item.textContent))
+        .toEqual(["Verifică blocajele", "Confirmă termenele", "Deschide Inbox", "Revizuiește cererile"]);
+      expect(ui.container.querySelector("p")?.textContent).toBe("Priorități");
+    } finally { await ui.unmount(); }
+  });
+
+  it("puts conclusions and verified actions before details and reveals zero rows only on demand", async () => {
+    const presented = { ...result, presentation: { detail: "report" as const, conclusions: ["Concluzie verificată."],
+      recommendations: [{ text: "Verifică blocajul.", reference: { label: "P3-T01 · Nord", destination: { route: "tasks" as const, id } } }],
+      metrics: ["blocked"] }, tables: [{ title: "Distribuție pe stări", columns: ["Stare", "Perioada selectată", "Perioada de comparație"],
+        rows: [{ cells: ["BLOCKED", "1", "0"] }, { cells: ["IN_PROGRESS", "0", "0"] }, { cells: ["ASSIGNED", "0", "2"] }] }] };
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={presented}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      expect([...ui.container.querySelectorAll("h4")].map(heading => heading.textContent))
+        .toEqual(["Concluzii", "Recomandări", "Indicatori", "Surse"]);
+      expect(ui.container.querySelector("details:has(table)")?.hasAttribute("open")).toBe(false);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(2);
+      expect(ui.container.querySelector("li a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      await dispatchClick(ui.container.querySelector<HTMLButtonElement>(".ai-help-table-controls")!);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(3);
+      await dispatchClick(ui.container.querySelector<HTMLButtonElement>(".ai-help-table-controls")!);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(2);
     } finally { await ui.unmount(); }
   });
 

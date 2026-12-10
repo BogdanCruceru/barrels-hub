@@ -1,5 +1,5 @@
 import {
-  aiOperationalResultSchema, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalResult,
+  aiOperationalResultSchema, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
   type AuthPrincipal, type ManagerialWorkloadItemDto, type TaskDto, type WorkRequestDto,
 } from "@barrels/contracts";
 import { Injectable, NotFoundException } from "@nestjs/common";
@@ -33,15 +33,29 @@ export type OperationalFact = AiOperationalResult["facts"][number];
 type Table = AiOperationalResult["tables"][number];
 type Choices = readonly { id: string; name: string }[];
 export type OperationalDirections = Readonly<Record<string, AiOperationalNarrative["interpretations"][number]["direction"]>>;
-export type OperationalRead = { result: AiOperationalResult; directions: OperationalDirections; proof: string };
+export type OperationalBreakdown = {
+  subject: "tasks" | "requests";
+  dimension: "location" | "division" | "status" | "approval" | "fulfillment";
+  groups: { label: string; count: number; prior?: number }[];
+  complete: boolean;
+};
+export type OperationalReferences = Readonly<Record<string, NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]>>>;
+export type OperationalRead = {
+  result: AiOperationalResult;
+  directions: OperationalDirections;
+  breakdowns?: readonly OperationalBreakdown[];
+  references?: OperationalReferences;
+  proof: string;
+};
 
 export const metric = (id: string, label: string, value: number | null,
   unit: OperationalFact["unit"] = "count", sample?: number): OperationalFact =>
   ({ id, label, value, unit, ...(sample === undefined ? {} : { sample }) });
 
-export function finishOperationalRead(result: AiOperationalResult, evidence: unknown, directions: OperationalDirections = {}): OperationalRead {
-  return { result: aiOperationalResultSchema.parse(result), directions,
-    proof: createHash("sha256").update(JSON.stringify([result, evidence, directions])).digest("hex") };
+export function finishOperationalRead(result: AiOperationalResult, evidence: unknown, directions: OperationalDirections = {},
+  breakdowns?: readonly OperationalBreakdown[], references?: OperationalReferences): OperationalRead {
+  return { result: aiOperationalResultSchema.parse(result), directions, breakdowns, references,
+    proof: createHash("sha256").update(JSON.stringify([result, evidence, directions, breakdowns, references])).digest("hex") };
 }
 
 export function operationalLabel(value: string) { return value.trim().slice(0, 100); }
@@ -59,18 +73,28 @@ const code = (value: string) => /^[\w.-]{1,60}$/.test(value) ? value : "—";
 const recentFirst = <T extends { createdAt: string; id: string }>(rows: readonly T[]) =>
   [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
 
-export function effectiveOperationalFilters(next: AiOperationalFilters, prior: AiOperationalFilters | undefined): AiOperationalFilters {
-  if (next.reset || next.view !== prior?.view) return { ...next, reset: false };
-  const inheritDates = !next.period || next.period === prior.period;
-  return { ...next, state: next.state ?? prior.state,
-    withinState: next.withinState ?? (next.state && next.state !== prior.state ? null : prior.withinState),
-    period: next.period ?? prior.period, from: next.from ?? (inheritDates ? prior.from : null),
-    to: next.to ?? (inheritDates ? prior.to : null), location: next.location ?? prior.location,
-    division: next.division ?? prior.division, assignee: next.assignee ?? prior.assignee,
-    requestKind: next.requestKind ?? prior.requestKind, subject: next.subject ?? prior.subject,
-    group: next.group ?? prior.group, compare: next.compare ?? prior.compare,
-    reportDomain: next.reportDomain ?? prior.reportDomain, compareWith: next.compareWith ?? prior.compareWith,
-  };
+export function effectiveOperationalFilters(next: AiOperationalFilters, prior: AiOperationalFilters | undefined,
+  clear: readonly AiOperationalClearField[] = []): AiOperationalFilters {
+  const resolved = { ...next, reset: false };
+  if (!next.reset && next.view === prior?.view) {
+    const inheritDates = !next.period || next.period === prior.period;
+    Object.assign(resolved, {
+      state: next.state ?? prior.state,
+      withinState: next.withinState ?? (next.state && next.state !== prior.state ? null : prior.withinState),
+      period: next.period ?? prior.period, from: next.from ?? (inheritDates ? prior.from : null),
+      to: next.to ?? (inheritDates ? prior.to : null), location: next.location ?? prior.location,
+      division: next.division ?? prior.division, assignee: next.assignee ?? prior.assignee,
+      requestKind: next.requestKind ?? prior.requestKind, subject: next.subject ?? prior.subject,
+      group: next.group ?? prior.group, compare: next.compare ?? prior.compare,
+      reportDomain: next.reportDomain ?? prior.reportDomain, compareWith: next.compareWith ?? prior.compareWith,
+    });
+  }
+  for (const field of clear) resolved[field] = null;
+  if (clear.includes("period")) resolved.from = resolved.to = null;
+  if (clear.includes("state") && !next.withinState) resolved.withinState = null;
+  if (clear.includes("group") || clear.includes("location") && resolved.group === "location" ||
+      clear.includes("division") && resolved.group === "division") resolved.compareWith = null;
+  return resolved;
 }
 
 export function taskOperationalFlags(task: Pick<TaskDto, "status" | "dueAt" | "acknowledgedAt">, time: number) {
@@ -105,14 +129,35 @@ function filterColumns<T extends { locationId: string; createdAt: string }>(list
   return list.filter(row => (!location || row.locationId === location) && (!period || inOperationalPeriod(field(row), period)));
 }
 
-function groupTable<T>(rows: readonly T[], label: (row: T) => string, title: string): Table {
-  const groups = new Map<string, number>();
+function groupedRows<T>(rows: readonly T[], keyFor: (row: T) => string, labelFor: (key: string) => string,
+  subject: OperationalBreakdown["subject"], dimension: "location" | "division" | "status", locations: Iterable<string>) {
+  const totals = new Map<string, number>(dimension === "location" ? [...locations].map(id => [id, 0]) : []);
   for (const row of rows) {
-    const key = label(row);
-    groups.set(key, (groups.get(key) ?? 0) + 1);
+    const key = keyFor(row);
+    totals.set(key, (totals.get(key) ?? 0) + 1);
   }
-  return { title, columns: ["Grup", "Total"], rows: [...groups]
-    .sort(([a], [b]) => a.localeCompare(b, "ro")).slice(0, previewLimit).map(([key, count]) => ({ cells: [key, String(count)] })) };
+  const groups = [...totals].map(([key, count]) => ({ label: labelFor(key), count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "ro"));
+  const table: Table = { title: "Distribuție în selecție", columns: ["Grup", "Total"],
+    rows: groups.slice(0, previewLimit).map(({ label, count }) => ({ cells: [label, String(count)] })) };
+  const breakdown: OperationalBreakdown = { subject, dimension, groups, complete: true };
+  return { table, breakdown };
+}
+
+function taskReference(task: TaskDto, location: string): NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]> {
+  const label = [code(task.code), location].filter(value => value && value !== "—").join(" · ");
+  return { label: label.slice(0, 100) || "Deschide taskul", destination: { route: "tasks", id: task.id } };
+}
+
+function recommendTasks(tasks: readonly TaskDto[], asOf: number, locationName: (id: string) => string) {
+  const refs: Record<string, NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]>> = {};
+  const scheduled = [...tasks].sort((a, b) => (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") ||
+    a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  for (const fact of ["overdue", "blocked", "unacknowledged", "upcoming"] as const) {
+    const example = scheduled.find(task => taskOperationalFlags(task, asOf)[fact]);
+    if (example) refs[fact] = taskReference(example, locationName(example.locationId));
+  }
+  return refs;
 }
 
 @Injectable()
@@ -124,9 +169,9 @@ export class OperationalData {
     private readonly inbox: AttentionOverviewService,
   ) {}
 
-  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date): Promise<OperationalRead> {
+  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf): Promise<OperationalRead> {
     if (filters.compare || filters.compareWith || filters.reportDomain || filters.view === "report") throw new OperationalReadError("unsupported");
-    const periods = operationalPeriods(filters, asOf);
+    const periods = operationalPeriods(filters, periodAsOf);
     if (!periods) throw new OperationalReadError("unsupported");
     const period = periods[0];
     const catalog = await this.repository.listTaskFilterCatalog(principal.userId);
@@ -139,9 +184,57 @@ export class OperationalData {
     const locationName = (id: string) => locationLabels.get(id) ?? "—";
     const divisionName = (id: string | null | undefined) => id ? (divisionLabels.get(id) ?? "—") : "Neatribuită";
     const result = (title: string, source: AiOperationalResult["sources"][number]): AiOperationalResult => ({
-      title, sources: [source], asOf: asOf.toISOString(), timezone: operationalTimezone, filters, periods,
+      title, sources: [source], asOf: asOf.toISOString(), timezone: operationalTimezone, filters, periods, ...(periods.length ? { periodAsOf: periodAsOf.toISOString() } : {}),
       locations: scoped.slice(0, 20).map(item => operationalLabel(item.name)), facts: [], tables: [], limits: [],
     });
+
+    if (filters.view === "attention") {
+      if (location || division || filters.assignee || filters.subject || filters.requestKind && filters.requestKind !== "all" ||
+          filters.state && filters.state !== "all" || filters.withinState || filters.group && filters.group !== "none" ||
+          filters.period && !["today", "any"].includes(filters.period)) throw new OperationalReadError("unsupported");
+      const data = result("Priorități operaționale", "tasks");
+      data.periods = []; // Current conditions and today's due dates, rather than a creation-date cohort.
+      delete data.periodAsOf;
+      if (!scoped.length) {
+        data.limits.push("Contul nu are locații active autorizate pentru analiză.");
+        return finishOperationalRead(data, []);
+      }
+      const manager = principal.roles.some(role => workManagers.some(allowed => allowed === role));
+      const [rawTasks, rawRequests, overview, workload] = await Promise.all([
+        this.repository.listReadableTasks(principal, undefined, readLimit + 1),
+        this.requests.list(principal, readLimit + 1),
+        this.inbox.overview(principal, false, false, false, false, readLimit),
+        manager ? this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() }) : Promise.resolve([]),
+      ]);
+      const tasks = limited(rawTasks).filter(task => locationLabels.has(task.locationId) &&
+        (manager || task.assigneeId === principal.userId) && taskOpen.has(task.status));
+      const requests = limited(rawRequests).filter(item => locationLabels.has(item.locationId) && requestOperationalFlags(item).unresolved);
+      const time = asOf.getTime();
+      const today = operationalPeriods({ ...filters, period: "today" }, asOf)![0]!;
+      const dueToday = tasks.filter(task => taskOperationalFlags(task, time).upcoming && inOperationalPeriod(task.dueAt, today));
+      const workloadVisible = limited(workload).filter(item => locationLabels.has(item.task.locationId));
+      data.facts.push(...taskFacts(tasks, time, new Map()), metric("due_today", "Termene rămase pentru astăzi", dueToday.length),
+        metric("inbox_actions", "Situații distincte care necesită acțiune", overview.actionCount),
+        metric("pending_requests", "Cereri nerezolvate", requests.length));
+      if (manager) {
+        data.facts.push(metric("workload_actions", "Taskuri distincte cu semnale Workload", workloadVisible.length));
+        data.sources.push("workload");
+      }
+      data.sources.push("inbox", "requests");
+      data.limits.push("Blocajele, termenele și semnalele Inbox sau Workload se pot suprapune. Termenele de astăzi pornesc de la momentul consultării.");
+      const references = recommendTasks(tasks, time, locationName);
+      const due = [...dueToday].sort((a, b) => a.dueAt!.localeCompare(b.dueAt!))[0];
+      if (due) references.due_today = taskReference(due, locationName(due.locationId));
+      const pending = recentFirst(requests).at(-1);
+      if (pending) references.pending_requests = { label: ([code(pending.code), locationName(pending.locationId)].join(" · ")).slice(0, 100),
+        destination: { route: "requests", id: pending.id } };
+      return finishOperationalRead(data, [
+        tasks.map(task => [task.id, task.status, task.dueAt, task.acknowledgedAt]).sort(),
+        requests.map(item => [item.id, item.status]).sort(),
+        overview.taskActions.map(item => item.task.id).sort(), overview.entries.map(item => [item.id, item.action]).sort(),
+        workloadVisible.map(item => [item.task.id, item.reasons]).sort(),
+      ], {}, undefined, references);
+    }
 
     if (filters.view === "scopes") {
       if (period || filters.assignee || filters.subject) throw new OperationalReadError("unsupported");
@@ -194,11 +287,15 @@ export class OperationalData {
           locationName(task.locationId), divisionName(task.responsibleDivisionId), dateCell(task.dueAt)],
           destination: { route: "tasks", id: task.id },
         })) });
+      let breakdown: OperationalBreakdown | undefined;
       if (filters.group && filters.group !== "none") {
-        const label = filters.group === "location" ? (task: TaskDto) => locationName(task.locationId)
-          : filters.group === "division" ? (task: TaskDto) => divisionName(task.responsibleDivisionId)
+        const key = filters.group === "location" ? (task: TaskDto) => task.locationId
+          : filters.group === "division" ? (task: TaskDto) => task.responsibleDivisionId ?? ""
             : (task: TaskDto) => task.status;
-        data.tables.push(groupTable(found, label, "Distribuție în selecție"));
+        const label = filters.group === "location" ? locationName : filters.group === "division" ? divisionName : (value: string) => value;
+        const grouped = groupedRows(found, key, label, "tasks", filters.group, locationLabels.keys());
+        data.tables.push(grouped.table);
+        breakdown = grouped.breakdown;
       }
       data.limits.push("Termenul depășit privește taskurile active neblocate. Un blocaj poate avea și un termen în trecut.");
       if (workloadView) data.limits.push("Motivele Workload se pot suprapune. Fiecare task contribuie o singură dată la total.");
@@ -206,7 +303,8 @@ export class OperationalData {
       if (found.length > previewLimit) data.limits.push("Tabelul afișează primele 10 taskuri din selecția numărată.");
       // Canonical row IDs and decisions stay in process and prove the same current set on recheck.
       return finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
-        task.locationId, task.responsibleDivisionId, reasons.get(task.id)]));
+        task.locationId, task.responsibleDivisionId, reasons.get(task.id)]), {}, breakdown && [breakdown],
+        recommendTasks(found, asOf.getTime(), locationName));
     }
 
     const decisions = filters.view === "decisions";
@@ -253,14 +351,18 @@ export class OperationalData {
     if (relatedTask) data.tables.push({ title: "Task asociat", columns: ["Cod", "Stare", "Termen"],
       rows: [{ cells: [code(relatedTask.code), relatedTask.status, dateCell(relatedTask.dueAt)],
         destination: { route: "tasks", id: relatedTask.id } }] });
+    let breakdown: OperationalBreakdown | undefined;
     if (filters.group === "location" || filters.group === "status") {
-      data.tables.push(groupTable(matching, filters.group === "location" ? item => locationName(item.locationId) : item => item.status,
-        "Distribuție în selecție"));
+      const byLocation = filters.group === "location";
+      const grouped = groupedRows(matching, item => byLocation ? item.locationId : item.status,
+        value => byLocation ? locationName(value) : value, "requests", filters.group, locationLabels.keys());
+      data.tables.push(grouped.table);
+      breakdown = grouped.breakdown;
     }
     if (period) data.limits.push("Axa perioadei este data creării.");
     if (matching.length > previewLimit) data.limits.push("Tabelul afișează primele 10 cereri din selecția numărată.");
     return finishOperationalRead(data, [matching.map(item => [item.id, item.kind, item.status, item.updatedAt, item.locationId, item.sourceTaskId]),
-      relatedTask && [relatedTask.id, relatedTask.status, relatedTask.dueAt]]);
+      relatedTask && [relatedTask.id, relatedTask.status, relatedTask.dueAt]], {}, breakdown && [breakdown]);
   }
 }
 

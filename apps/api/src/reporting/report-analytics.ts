@@ -1,4 +1,4 @@
-export type ReportCohort = { from: string; until: string };
+export type ReportCohort = { from: string; until: string; observedUntil?: string };
 export type ReportDimension = "location" | "division" | "approval" | "fulfillment";
 
 export interface ReportAggregate {
@@ -38,7 +38,7 @@ export const requestClosedStates = ["CLOSED", "APPROVED", "REJECTED", "ACCEPTED"
 
 export function reportCohorts(parameter: string) {
   return `cohorts AS (
-    SELECT (ordinality - 1)::int AS cohort, (period->>'from')::timestamptz AS starts, (period->>'until')::timestamptz AS ends
+    SELECT (ordinality - 1)::int AS cohort, (period->>'from')::timestamptz AS starts, coalesce(period->>'observedUntil', period->>'until')::timestamptz AS ends
     FROM jsonb_array_elements(${parameter}::jsonb) WITH ORDINALITY AS input(period, ordinality)
   )`;
 }

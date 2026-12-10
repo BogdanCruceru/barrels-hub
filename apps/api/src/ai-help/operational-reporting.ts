@@ -14,9 +14,9 @@ import { ReportingService } from "../reporting/reporting.service";
 import { RequestReportingService } from "../reporting/request-reporting.service";
 import { normalizeHelpText } from "./help-guides";
 import {
-  finishOperationalRead, metric, operationalLabel, OperationalReadError, type OperationalFact,
+  finishOperationalRead, metric, operationalLabel, OperationalReadError, type OperationalBreakdown, type OperationalFact,
 } from "./operational-data";
-import { operationalPeriods, operationalTimezone } from "./operational-periods";
+import { equivalentOperationalPeriods, operationalPeriods, operationalTimezone } from "./operational-periods";
 
 type Table = AiOperationalResult["tables"][number];
 const activeTaskStates: TaskStatus[] = ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"];
@@ -38,11 +38,11 @@ export class OperationalReporting {
     private readonly requests: RequestReportingService,
   ) {}
 
-  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date) {
+  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf) {
     this.authorization.assertCanAccessReports(principal);
     if (filters.subject || filters.withinState) throw new OperationalReadError("unsupported");
     const effectiveFilters = { ...filters, period: !filters.period || filters.period === "any" ? "last_30_days" as const : filters.period };
-    const periods = operationalPeriods(effectiveFilters, asOf);
+    const periods = operationalPeriods(effectiveFilters, periodAsOf);
     if (!periods?.length) throw new OperationalReadError("unsupported");
     return this.database.transaction(async tx => {
       await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
@@ -106,7 +106,7 @@ export class OperationalReporting {
 
       const result: AiOperationalResult = {
         title: domain === "tasks" ? "Raport operațional · Taskuri" : domain === "requests" ? "Raport operațional · Cereri" : "Raport operațional",
-        asOf: asOf.toISOString(), timezone: operationalTimezone, filters: effectiveFilters, periods,
+        asOf: asOf.toISOString(), timezone: operationalTimezone, filters: effectiveFilters, periods, periodAsOf: periodAsOf.toISOString(),
         locations: scopedLocations.slice(0, 20).map(item => operationalLabel(item.name)), sources: ["reports"],
         facts: [], tables: [], limits: [
           "Cohortele folosesc data creării. Stările și termenele sunt cele observabile la momentul raportului.",
@@ -128,23 +128,36 @@ export class OperationalReporting {
         result.tables.push(distributionTable(requestRows, "Cereri pe stări", workRequestStatuses));
         result.limits.push("Cereri nerezolvate sunt cele fără stare terminală. Rezolvat și închis sunt indicatori separați.");
       }
+      const breakdowns: OperationalBreakdown[] = [];
       if (dimensions.length) {
         const names = new Map([...catalog.locations, ...catalog.divisions].map(item => [item.id, operationalLabel(item.name)]));
-        if (taskRows.length) result.tables.push(groupTable(taskRows, "Taskuri pe grupuri", names, dimensions));
-        if (requestRows.length) result.tables.push(groupTable(requestRows, "Cereri pe grupuri", names, requestDimensions));
+        const scopedLabels = new Map(scopedLocations.map(item => [item.id, operationalLabel(item.name)]));
+        const include = (rows: ReportAggregate[], label: string, subject: OperationalBreakdown["subject"],
+          grouping: ReportDimension[]) => {
+          if (!rows.length) return;
+          const grouped = groupBreakdowns(rows, subject, names, scopedLabels, grouping);
+          breakdowns.push(...grouped);
+          result.tables.push(groupTable(rows, label, grouped));
+        };
+        include(taskRows, "Taskuri pe grupuri", "tasks", dimensions);
+        include(requestRows, "Cereri pe grupuri", "requests", requestDimensions);
         result.limits.push("Se afișează maximum 10 grupuri pe dimensiune. Totalurile folosesc toate rândurile eligibile.");
       }
       if (divisionIds.length && requestRows.length) result.limits.push("Filtrul de divizie la Cereri folosește dimensiunile de aprobare sau de îndeplinire. O cerere este numărată o singură dată în total.");
       if (periods.length === 2) {
-        if (taskRows[0] && taskRows[1]) {
-          comparison(result.facts, directions, "tasks", "Taskuri", taskRows[0].total, taskRows[1].total);
-          comparison(result.facts, directions, "resolution", "Durată de rezolvare", taskRows[0].resolutionHours, taskRows[1].resolutionHours,
-            "hours", taskRows[0].measured, taskRows[1].measured);
+        if (equivalentOperationalPeriods(periods[0]!, periods[1]!)) {
+          if (taskRows[0] && taskRows[1]) {
+            comparison(result.facts, directions, "tasks", "Taskuri", taskRows[0].total, taskRows[1].total);
+            comparison(result.facts, directions, "resolution", "Durată de rezolvare", taskRows[0].resolutionHours, taskRows[1].resolutionHours,
+              "hours", taskRows[0].measured, taskRows[1].measured);
+          }
+          if (requestRows[0] && requestRows[1]) comparison(result.facts, directions, "requests", "Cereri", requestRows[0].total, requestRows[1].total);
+          result.limits.push("Intervalele păstrează același număr de zile locale. Când ziua curentă este parțială, comparația folosește o limită echivalentă.");
+        } else {
+          result.limits.push("Intervalele observate au durate locale diferite. Totalurile sunt descriptive. Diferențele, procentele și tendințele sunt indisponibile.");
         }
-        if (requestRows[0] && requestRows[1]) comparison(result.facts, directions, "requests", "Cereri", requestRows[0].total, requestRows[1].total);
-        result.limits.push("Comparația folosește același număr de zile locale complete. O bază zero permite diferență absolută.");
       }
-      return finishOperationalRead(result, [locationIds, divisionIds, assignee, taskRows, requestRows], directions);
+      return finishOperationalRead(result, [locationIds, divisionIds, assignee, taskRows, requestRows], directions, breakdowns);
     });
   }
 }
@@ -219,20 +232,32 @@ function distributionTable(rows: readonly ReportAggregate[], title: string, stat
   return { title, columns: tableColumns("Stare", rows), rows: entries };
 }
 
-function groupTable(rows: readonly ReportAggregate[], title: string, names: ReadonlyMap<string, string>,
-  dimensions: readonly ReportDimension[]): Table {
+function groupBreakdowns(rows: readonly ReportAggregate[], subject: OperationalBreakdown["subject"],
+  names: ReadonlyMap<string, string>, locations: ReadonlyMap<string, string>, dimensions: readonly ReportDimension[]): OperationalBreakdown[] {
+  return dimensions.map(dimension => {
+    const counts = rows.map(row => new Map(row.groups.filter(item => item.dimension === dimension).map(group => [group.key, group.total])));
+    const selected = counts[0]!;
+    const prior = counts[1];
+    const complete = rows.every((row, i) => [...counts[i]!.values()].reduce((sum, count) => sum + count, 0) === row.total);
+    const keys = new Set([...selected.keys(), ...(prior?.keys() ?? [])]);
+    if (dimension === "location" && complete) for (const key of locations.keys()) keys.add(key);
+    const values = [...keys].map(key => ({
+      label: key === "unassigned" ? "Neatribuită" : names.get(key) ?? "Etichetă indisponibilă",
+      count: selected.get(key) ?? 0, ...(prior ? { prior: prior.get(key) ?? 0 } : {}),
+    })).sort((a, b) => b.count + (b.prior ?? 0) - a.count - (a.prior ?? 0) || a.label.localeCompare(b.label, "ro"));
+    return { subject, dimension, groups: values.slice(0, 10), complete: complete && values.length <= 10 };
+  });
+}
+
+function groupTable(rows: readonly ReportAggregate[], title: string, breakdowns: readonly OperationalBreakdown[]): Table {
   const dimensionLabels: Record<ReportDimension, string> = {
     location: "Locație", division: "Divizie responsabilă", approval: "Divizie de aprobare", fulfillment: "Divizie de îndeplinire",
   };
-  const perDimension = dimensions.flatMap(dimension => {
-    const groups = new Map<string, number>();
-    for (const row of rows) for (const group of row.groups.filter(item => item.dimension === dimension)) {
-      groups.set(group.key, (groups.get(group.key) ?? 0) + group.total);
-    }
-    return [...groups].sort(([keyA, a], [keyB, b]) => b - a || keyA.localeCompare(keyB)).slice(0, 10).map(([key]) => ({
-      cells: [dimensionLabels[dimension], key === "unassigned" ? "Neatribuită" : names.get(key) ?? "Etichetă indisponibilă",
-        ...rows.map(row => String(row.groups.find(group => group.dimension === dimension && group.key === key)?.total ?? "—"))],
-    }));
-  });
-  return { title, columns: ["Dimensiune", ...tableColumns("Grup", rows)], rows: perDimension };
+  return {
+    title, columns: ["Dimensiune", ...tableColumns("Grup", rows)],
+    rows: breakdowns.flatMap(breakdown => breakdown.groups.map(group => ({
+      cells: [dimensionLabels[breakdown.dimension as ReportDimension], group.label, String(group.count),
+        ...(group.prior === undefined ? [] : [String(group.prior)])],
+    }))),
+  };
 }

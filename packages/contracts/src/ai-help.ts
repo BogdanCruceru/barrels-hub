@@ -35,7 +35,7 @@ export const aiHelpCatalogSchema = z.object({
   version: z.string().min(1).max(50),
   contextVersion,
   generationEnabled: z.boolean(),
-  operational: z.object({ reports: z.boolean() }).strict().optional(),
+  operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
 }).strict();
@@ -48,6 +48,7 @@ export const aiHelpQuestionSchema = z.object({
   question: z.string().trim().min(2).max(600),
   operational: z.literal(true).optional(),
   operationalContext: aiOperationalFiltersSchema.optional(),
+  operationalPeriodAsOf: z.iso.datetime().optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
 }).strict();
 export type AiHelpQuestion = z.input<typeof aiHelpQuestionSchema>;

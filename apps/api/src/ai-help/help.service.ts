@@ -7,7 +7,7 @@ import { writesEnabled } from "../communications/communication-access";
 import { DatabaseService } from "../database/database.service";
 import { HelpBudget } from "./help-budget";
 import {
-  availableGuides, guideSuggestions, guideVersion, guideView, helpContextVersion, type HelpCapability,
+  availableGuides, guideSuggestions, guideVersion, guideView, helpContextVersion, operationalSuggestions, type HelpCapability,
 } from "./help-guides";
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { HelpQuestions } from "./help-questions";
@@ -59,12 +59,12 @@ export class AiHelpService {
 
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
-    const { guides, version, reports } = this.context(principal, operational);
+    const { guides, version, reports, capabilities } = this.context(principal, operational);
     const profile = this.profile();
     const generationEnabled = profile ? await this.budget.enabled(profile).catch(() => false) : false;
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
-      ...(operational ? { operational: { reports } } : {}),
+      ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
     };

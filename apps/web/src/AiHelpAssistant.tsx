@@ -24,6 +24,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const panelId = useId();
   const titleId = useId();
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [catalog, setCatalog] = useState<AiHelpCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -176,6 +177,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
       .slice(-2).map(turn => turn.question.slice(0, 200));
     const mostRecentContext = [...turns].reverse().find(turn => turn.reply?.result || turn.reply?.sources.length)?.reply;
     const operationalContext = visibleCatalog.operational ? mostRecentContext?.result?.filters : undefined;
+    const operationalPeriodAsOf = operationalContext ? mostRecentContext?.result?.periodAsOf : undefined;
     pending.current = controller;
     followsLatest.current = true;
     setWorking(true);
@@ -185,7 +187,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
     try {
       const reply = await askAiHelp(token, {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
-        ...(visibleCatalog.operational ? { operational: true as const, ...(operationalContext ? { operationalContext } : {}) } : {}),
+        ...(visibleCatalog.operational ? { operational: true as const,
+          ...(operationalContext ? { operationalContext } : {}), ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
+        } : {}),
       }, controller.signal);
       if (controller.signal.aborted) return;
       if (reply.status === "access_changed") {
@@ -207,10 +211,12 @@ export function AiHelpAssistant({ token }: { token: string }) {
     }
   }
 
+  const suggestedQuestions = visibleCatalog?.operational?.suggestions?.length ? visibleCatalog.operational.suggestions :
+    suggestions.map(guide => guide.title);
   const suggestionList = <div className="ai-help-guides">
-    {suggestions.map(guide => canAsk ? <button className="ai-help-suggestion" key={guide.id} type="button"
-      onClick={() => { setQuestion(guide.title); input.current?.focus({ preventScroll: true }); }}>{guide.title}</button> :
-      <details key={guide.id}><summary>{guide.title}</summary>
+    {canAsk ? suggestedQuestions.map(text => <button className="ai-help-suggestion" key={text} type="button"
+      onClick={() => { setQuestion(text); input.current?.focus({ preventScroll: true }); }}>{text}</button>) :
+      suggestions.map(guide => <details key={guide.id}><summary>{guide.title}</summary>
         <GuideDetails guide={guide} location={location} onNavigate={close} />
       </details>)}
   </div>;
@@ -223,7 +229,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
       }}>
       <span aria-hidden="true">✦</span>
     </button>
-    <dialog className="ai-help-panel" data-operational={visibleCatalog?.operational ? "true" : undefined} id={panelId} ref={panel} aria-labelledby={titleId}
+    <dialog className="ai-help-panel" data-operational={visibleCatalog?.operational ? "true" : undefined}
+      data-expanded={expanded ? "true" : undefined} id={panelId} ref={panel} aria-labelledby={titleId}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDown={event => {
         if (event.key === "Escape" && !window.matchMedia(mobileWidth).matches) {
@@ -234,7 +241,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
       {open && <>
         <header className="ai-help-heading">
           <h2 ref={title} tabIndex={-1} id={titleId}>Asistent AI</h2>
-          <button type="button" className="ai-help-close" aria-label="Închide asistentul" onClick={close}>×</button>
+          <div className="ai-help-heading-actions">
+            <button type="button" className="ai-help-expand" aria-pressed={expanded}
+              onClick={() => setExpanded(value => !value)}>{expanded ? "Restrânge panoul" : "Extinde panoul"}</button>
+            <button type="button" className="ai-help-close" aria-label="Închide asistentul" onClick={close}>×</button>
+          </div>
         </header>
         <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri" tabIndex={0}
           onScroll={({ currentTarget: view }) => {
@@ -263,7 +274,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
             {turns.map(turn => <article key={turn.id}>
               <p className="ai-help-question">{turn.question}</p>
               {turn.reply && <div className="ai-help-answer">
-                <AiHelpMarkdown text={turn.reply.text} />
+                {turn.reply.result?.presentation ? <p className="ai-help-answer-direct">{turn.reply.text}</p> :
+                  <AiHelpMarkdown text={turn.reply.text} />}
                 {turn.reply.result && <AiHelpResult result={turn.reply.result} location={location} onNavigate={close} />}
                 {turn.reply.sources.length > 0 && <div className="ai-help-sources" aria-label="Surse">
                   {turn.reply.sources.map(guide => <details key={guide.id}><summary>{guide.title}</summary>

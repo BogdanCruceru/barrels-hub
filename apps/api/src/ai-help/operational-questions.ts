@@ -2,7 +2,7 @@ import type { AiHelpQuestion, AiHelpReply, AiOperationalNarrative, AuthPrincipal
 import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { WindowsHelpTransport, HelpTransportError, type HelpWireResult } from "./help-bridge";
 import { HelpBudget } from "./help-budget";
-import { normalizeHelpText, restrictedHelpInput, unavailableAssistantCapability } from "./help-guides";
+import { restrictedHelpInput, unavailableAssistantCapability } from "./help-guides";
 import { decodeHelpCount, solModel, solReasoning, type HelpModelProfile } from "./help-provider";
 import {
   OperationalData, OperationalReadError, effectiveOperationalFilters, operationalError, type OperationalRead,
@@ -10,7 +10,9 @@ import {
 import {
   routingByteLimit, routingInputLimit, synthesisByteLimit, synthesisInputLimit, type OperationalStep,
 } from "./operational-limits";
-import { operationalUsage, readNarrative, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
+import { operationalUsage, readNarrativeOutcome, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
+import { operationalIntent } from "./operational-intent";
+import { operationalNarrativeReason, presentOperational } from "./operational-presentation";
 import { OperationalReporting } from "./operational-reporting";
 
 interface OperationalContext {
@@ -45,22 +47,8 @@ function rejection(http: number): { status: Status; uncertain: boolean } {
   return { status: http === 408 || http === 504 ? "timeout" : "unavailable", uncertain: true };
 }
 
-const conditions: Record<AiOperationalNarrative["recommendations"][number]["action"], RegExp> = {
-  review_blocks: /^(?:current_)?blocked$/,
-  prioritize_deadlines: /^(?:current_)?(?:overdue|upcoming)$/,
-  check_assignments: /^(?:current_)?unacknowledged$/,
-  review_inbox: /^inbox_actions$/,
-  review_pending: /^(?:current_)?pending_requests$/,
-};
-
 export function verifiedOperationalNarrative(narrative: AiOperationalNarrative, read: OperationalRead) {
-  const values = new Map(read.result.facts.map(fact => [fact.id, fact.value]));
-  const supported = (id: string) => values.has(id) && values.get(id) !== null;
-  if (!narrative.observations.every(supported) ||
-      !narrative.interpretations.every(item => supported(item.fact) && read.directions[item.fact] === item.direction) ||
-      !narrative.recommendations.every(item => item.facts.every(id =>
-        conditions[item.action].test(id) && (values.get(id) ?? 0) > 0))) return null;
-  return narrative;
+  return operationalNarrativeReason(narrative, read) === "accepted" ? narrative : null;
 }
 
 @Injectable()
@@ -81,11 +69,14 @@ export class OperationalQuestions {
     const unsupported = unavailableAssistantCapability(input.question, true);
     if (unsupported) return response("guide", unsupported);
     if (!profile || profile.model !== solModel || profile.effort !== solReasoning) return response("disabled");
-    if (requestsFormalReport(input) && !context.reports) return response("clarify", operationalError.unavailable);
-    const routePayload = routingPayload(input, context.reports);
+    const intent = operationalIntent(input);
+    if (requestsFormalReport(input, intent.continuation) && !context.reports) return response("clarify", operationalError.unavailable);
+    const reports = context.reports && !intent.attention;
+    const routePayload = routingPayload(input, reports);
     if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit) return response("clarify");
     let reserved = false;
     let inFlight = false;
+    let narrative: AiOperationalNarrative | undefined;
     const began = Date.now();
 
     const finish = async (reply: AiHelpReply, uncertain = false) => {
@@ -93,7 +84,7 @@ export class OperationalQuestions {
       reserved = false;
       return reply;
     };
-    const call = async (step: OperationalStep, perform: () => Promise<HelpWireResult>, cap: number) => {
+    const call = async (step: OperationalStep, perform: () => Promise<HelpWireResult>, cap: number, read?: OperationalRead) => {
       if (!await this.budget.claimOperationalStep(input.requestId, profile, step)) {
         return { failure: response("disabled"), uncertain: false };
       }
@@ -122,7 +113,11 @@ export class OperationalQuestions {
           return { failure: response("invalid"), uncertain: true };
         }
         const providerModel = (wire.body as { model: string }).model;
-        await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, usage, providerModel });
+        const decoded = read ? readNarrativeOutcome(wire.body) : undefined;
+        const narrativeValidation = decoded?.narrative && read
+          ? operationalNarrativeReason(decoded.narrative, read) : decoded?.validation;
+        if (narrativeValidation === "accepted") narrative = decoded?.narrative;
+        await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, usage, providerModel, narrativeValidation });
       }
       inFlight = false;
       return { wire };
@@ -140,20 +135,33 @@ export class OperationalQuestions {
 
       const routed = await call("route", () => this.transport.operational(routePayload, false, profile.timeoutMs), routingInputLimit);
       if (routed.failure) return await finish(routed.failure, routed.uncertain);
-      const turn = readRoute(routed.wire.body, context.reports);
+      const turn = readRoute(routed.wire.body, reports);
       if (!turn) return await finish(response("clarify"));
 
       const principal = await context.current();
       if (!principal) return await finish(response("access_changed"));
-      const previous = input.operationalContext;
-      const intersect = previous && previous.view === turn.filters.view && previous.state && previous.state !== "all" &&
-        /\b(?:dintre (?:ele|acestea)|din cele de mai sus)\b/.test(normalizeHelpText(input.question));
-      const proposed = intersect ? { ...turn.filters, withinState: previous.state, reset: false } : turn.filters;
-      const filters = effectiveOperationalFilters(proposed, previous);
+      const previous = intent.continuation ? input.operationalContext : undefined;
+      const intersect = previous && previous.view === turn.filters.view && previous.state && previous.state !== "all" && intent.intersects;
+      const comparison = previous?.view === "report" && intent.comparePrior;
+      if (comparison && turn.filters.view !== "report") return await finish(response("clarify"));
+      let proposed = intersect ? { ...turn.filters, withinState: previous.state, reset: false } : turn.filters;
+      if (comparison) proposed = { ...previous, compare: true, reset: false };
+      if (intent.attention) {
+        proposed = { view: "attention", period: "today", reset: true, state: null, withinState: null, from: null, to: null,
+          location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
+          reportDomain: null, compareWith: null };
+      }
+      const clear = intent.attention || comparison ? [] : turn.clear;
+      const filters = effectiveOperationalFilters(proposed, previous, clear);
       const asOf = new Date();
-      if (filters.view === "report" && (!context.reports || !this.reporting)) return await finish(response("clarify", operationalError.unavailable));
+      const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
+      const samePeriod = previous && filters.view === previous.view && filters.period === previous.period &&
+        filters.from === previous.from && filters.to === previous.to;
+      const periodAsOf = samePeriod && !proposed.reset && !intent.newPeriod &&
+        lastPeriodAsOf && lastPeriodAsOf.getTime() <= asOf.getTime() ? lastPeriodAsOf : asOf;
+      if (filters.view === "report" && (!reports || !this.reporting)) return await finish(response("clarify", operationalError.unavailable));
       const readForActor = (actor: AuthPrincipal) => filters.view === "report"
-        ? this.reporting!.read(actor, filters, asOf) : this.data.read(actor, filters, asOf);
+        ? this.reporting!.read(actor, filters, asOf, periodAsOf) : this.data.read(actor, filters, asOf, periodAsOf);
       const read = await readForActor(principal);
       const stillReadable = async () => {
         const current = await context.current();
@@ -163,23 +171,24 @@ export class OperationalQuestions {
       };
       if (!await stillReadable()) return await finish(response("access_changed"));
 
-      const synthesis = synthesisPayload(routePayload.input, turn, read.result, context.reports, read.directions);
+      const present = (resultNarrative?: AiOperationalNarrative) => {
+        const { text, presentation } = presentOperational(read, intent, resultNarrative);
+        const data = { ...read.result, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
+        return response(resultNarrative ? "answered" : "incomplete", text, data);
+      };
+      const synthesis = synthesisPayload(routePayload.input, turn, read, reports, intent.attention);
       if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit) {
-        const partial = await finish(response("incomplete", messages.incomplete, read.result));
+        const partial = await finish(present());
         return await stillReadable() ? partial : response("access_changed");
       }
       const countedSynthesis = await call("synthesis_count", () => this.transport.countOperational(synthesis, true), synthesisInputLimit);
       if (countedSynthesis.failure) return await finish(countedSynthesis.failure, countedSynthesis.uncertain);
       if (!await stillReadable()) return await finish(response("access_changed"));
 
-      const synthesized = await call("synthesis", () => this.transport.operational(synthesis, true, profile.timeoutMs), synthesisInputLimit);
+      const synthesized = await call("synthesis", () => this.transport.operational(synthesis, true, profile.timeoutMs), synthesisInputLimit, read);
       if (synthesized.failure) return await finish(synthesized.failure, synthesized.uncertain);
       if (!await stillReadable()) return await finish(response("access_changed"));
-      const narrative = readNarrative(synthesized.wire.body);
-      const verified = narrative && verifiedOperationalNarrative(narrative, read);
-      const reply = verified ? response("answered", messages.answered, { ...read.result, narrative: verified })
-        : response("incomplete", messages.incomplete, read.result);
-      const settled = await finish(reply);
+      const settled = await finish(present(narrative));
       return await stillReadable() ? settled : response("access_changed");
     } catch (error) {
       let reply = response(error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable");
@@ -198,8 +207,8 @@ export class OperationalQuestions {
   }
 }
 
-function requestsFormalReport(input: AiHelpQuestion) {
+function requestsFormalReport(input: AiHelpQuestion, continuation: boolean) {
   return /\b(?:raport(?:ul|e|ele)?|statistic\w*|compar\w*|tendint\w*)\b/i.test(
     input.question.normalize("NFKD").replace(/\p{M}/gu, ""),
-  ) || input.operationalContext?.view === "report";
+  ) || continuation && input.operationalContext?.view === "report";
 }

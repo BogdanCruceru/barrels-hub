@@ -44,6 +44,9 @@
 
 .ai-help-panel[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .ai-help-panel[data-operational="true"] { inline-size: min(520px, calc(100vw - 24px)); }
+@media (min-width: 720px) {
+  .ai-help-panel[data-expanded="true"] { inline-size: min(900px, calc(100vw - 24px)); }
+}
 .ai-help-panel h2 { margin: 0; font-size: 1.12rem; }
 .ai-help-heading, .ai-help-compose { padding: 10px 16px; }
 .ai-help-heading {
@@ -71,6 +74,9 @@
   border-radius: 10px;
 }
 .ai-help-panel .ai-help-close { inline-size: 44px; padding: 0; font-size: 1.35rem; }
+.ai-help-heading-actions { display: flex; align-items: center; gap: .45rem; }
+.ai-help-expand { padding-inline: .65rem; }
+.ai-help-answer .ai-help-answer-direct { margin: 0 0 .45rem; font-weight: 650; white-space: normal; }
 .ai-help-guides { display: grid; gap: 7px; }
 .ai-help-panel .ai-help-suggestion { text-align: start; padding: 8px 10px; }
 .ai-help-panel summary { cursor: pointer; min-block-size: 44px; align-content: center; }
@@ -90,7 +96,9 @@
 .ai-help-result { min-inline-size: 0; margin-top: .75rem; }
 .ai-help-result h4 { margin: .85rem 0 .4rem; font-size: .96rem; }
 .ai-help-result-context { color: var(--rt-text-muted, #4a5d50); font-size: .82rem; }
-.ai-help-result ul { padding-inline-start: 1.25rem; }
+.ai-help-result :is(ul, ol) { padding-inline-start: 1.25rem; }
+.ai-help-result-details { margin-block: .35rem; }
+.ai-help-table-controls { padding-inline: .6rem; }
 .ai-help-periods { margin-block: .55rem; }
 .ai-help-metrics {
   display: grid;
@@ -109,7 +117,6 @@
 .ai-help-table { max-inline-size: 100%; margin-block: .7rem; overflow-x: auto; overscroll-behavior-x: contain; }
 .ai-help-table:focus-visible { outline-offset: -2px; }
 .ai-help-table table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
-.ai-help-table caption { text-align: start; font-weight: 650; padding-bottom: .35rem; }
 .ai-help-table th, .ai-help-table td { min-inline-size: 3.2rem; padding: .45rem .4rem; border-bottom: 1px solid var(--brand-border, #d6cec2); text-align: start; vertical-align: top; overflow-wrap: normal; }
 .ai-help-table th:first-child, .ai-help-table td:first-child { min-inline-size: 4.4rem; }
 .ai-help-table th { background: color-mix(in srgb, var(--brand-primary, #356c54) 8%, transparent); }
@@ -143,6 +150,7 @@
 .ai-help-compose button:disabled { opacity: .58; }
 
 @media (max-width: 719px) {
+  .ai-help-panel .ai-help-expand { display: none; }
   .ai-help-panel[data-operational="true"] { inline-size: 100%; }
   .ai-help-panel {
     inset: var(--ai-help-offset, 0) 0 auto;

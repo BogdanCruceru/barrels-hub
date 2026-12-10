@@ -137,6 +137,55 @@ async function verifyReads(app) {
   });
 }
 
+async function verifyFindings(app) {
+  const data = app.get(load("ai-help/operational-data.js").OperationalData);
+  const reports = app.get(load("ai-help/operational-reporting.js").OperationalReporting);
+  const attention = app.get(load("work-requests/task-attention.service.js").TaskAttentionService);
+  const inbox = app.get(load("work-requests/attention-overview.service.js").AttentionOverviewService);
+  const { presentOperational } = load("ai-help/operational-presentation.js");
+  const { operationalIntent } = load("ai-help/operational-intent.js");
+  const exec = principals.get("exns");
+  const observation = new Date("2026-12-10T15:00:00.000Z");
+  const intent = question => operationalIntent({ question });
+
+  await test("rank_unresolved_problems_from_canonical_report", async () => {
+    const criteria = input({ view: "report", period: "last_30_days", reportDomain: "requests",
+      state: "unresolved", requestKind: "PROBLEM_REPORT", group: "location" });
+    const read = await reports.read(exec, criteria, observation);
+    assert.deepEqual(read.breakdowns[0].groups, [{ label:"Nord", count:4 },{ label:"Sud", count:1 }]);
+    assert.equal(facts(read).current_requests,5);
+    assert.match(presentOperational(read,intent("Care dintre locațiile mele are cele mai multe probleme nerezolvate?")).text,
+      /^Nord are cele mai multe sesizări nerezolvate, cu 4 din 5\.$/);
+    const compared = await reports.read(exec, { ...criteria, compare:true }, new Date(observation.getTime()+86_400_000), observation);
+    assert.deepEqual(compared.result.periods[0],read.result.periods[0]);
+    assert.equal(compared.result.periods[1].from,"2026-10-11T21:00:00.000Z");
+    assert.equal(compared.result.periods[1].observedUntil,"2026-11-10T15:00:00.000Z");
+    assert.equal(facts(compared).current_requests,5);
+  });
+  await test("attention_uses_canonical_workload_and_inbox_with_verified_references", async () => {
+    const criteria = input({ view:"attention", period:"today" });
+    for (const key of ["exns","dno","a","ex0"]) {
+      const actor = principals.get(key);
+      const read = await data.read(actor,criteria,asOf);
+      const totals = facts(read);
+      if (key === "ex0") { assert.deepEqual(read.result.locations,[]); assert.deepEqual(totals,{}); continue; }
+      const overview = await inbox.overview(actor, false, false, false, false, 1000);
+      assert.equal(totals.inbox_actions,overview.actionCount);
+      assert.ok(totals.overdue > 0 && totals.blocked > 0);
+      if (key === "a") assert.equal(totals.workload_actions,undefined);
+      else {
+        const workload = await attention.workload(actor,{maxVisible:1000,time:asOf.getTime()});
+        assert.equal(totals.workload_actions,new Set(workload.filter(item => actor.locationIds.includes(item.task.locationId)).map(item => item.task.id)).size);
+      }
+      const referenced = read.references.overdue.destination.id;
+      const taskRead = await data.read(actor,input(),asOf);
+      assert.ok(taskRead.result.tables[0].rows.some(row => row.destination.id===referenced));
+      assert.ok(presentOperational(read,intent("Ce necesită atenția mea astăzi?")).presentation.recommendations
+        .some(item => item.reference?.destination.id===referenced));
+    }
+  });
+}
+
 async function verifyBudget(db) {
   const { HelpBudget } = load("ai-help/help-budget.js");
   const { configuredHelpProfile } = load("ai-help/help-provider.js");
@@ -189,8 +238,11 @@ async function main() {
     const baseline=(await db.query("SELECT count(*)::int attempts FROM ai_help.phase3_attempts")).rows[0].attempts;
     api("reflect-metadata");
     app=await api("@nestjs/core").NestFactory.createApplicationContext(load("app.module.js").AppModule,{logger:false,abortOnError:false});
-    await verifyReads(app);
-    await verifyBudget(db);
+    if (process.argv[2] === "--findings") await verifyFindings(app);
+    else {
+      await verifyReads(app);
+      await verifyBudget(db);
+    }
     assert.equal((await assertLab(db)).enabled,false);
     assert.equal((await db.query("SELECT count(*)::int attempts FROM ai_help.phase3_attempts")).rows[0].attempts,baseline);
     console.log(JSON.stringify({ cases:proof, count:proof.length, networkRequests:0, verifiedDb:"barrels_ai_help_devtest" }));

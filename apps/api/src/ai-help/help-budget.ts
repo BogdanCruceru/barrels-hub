@@ -14,6 +14,7 @@ type HelpBudgetDatabase = DatabaseTransaction & {
 };
 type ReserveResult = "reserved" | "disabled" | "duplicate" | "busy" | "budget";
 export interface OperationalStepEvidence {
+  narrativeValidation?: import("./operational-presentation").NarrativeValidation;
   http: number;
   elapsedMs: number;
   requestReference?: string;
@@ -160,7 +161,7 @@ export class HelpBudget {
     const cost = evidence.usage?.estimatedNanos ?? operationalCountAllowance(evidence.countedInput ?? 0);
     const update = {
       ...(evidence.uncertain ? { observed: new Date().toISOString() } : { finished: new Date().toISOString() }),
-      http: evidence.http, durationMs: evidence.elapsedMs, model: evidence.providerModel,
+      http: evidence.http, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
       requestReference: evidence.requestReference, countedInput: evidence.countedInput,
       input: evidence.usage?.input, output: evidence.usage?.output, reasoning: evidence.usage?.reasoning,
       responseNanos: evidence.usage?.estimatedNanos, nanos: cost,

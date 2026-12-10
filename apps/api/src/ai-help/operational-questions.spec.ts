@@ -5,10 +5,13 @@ import { HelpTransportError, type WindowsHelpTransport } from "./help-bridge";
 import type { HelpBudget } from "./help-budget";
 import { configuredHelpProfile } from "./help-provider";
 import { effectiveOperationalFilters, finishOperationalRead, metric, OperationalReadError, taskOperationalFlags, type OperationalData } from "./operational-data";
-import { operationalPeriods } from "./operational-periods";
+import { civilDay, equivalentOperationalPeriods, inOperationalPeriod, operationalPeriods } from "./operational-periods";
 import { operationalReservation } from "./operational-limits";
 import { isOperationalQuestion, readRoute, routingPayload } from "./operational-provider";
 import { OperationalQuestions } from "./operational-questions";
+import { operationalIntent } from "./operational-intent";
+import { presentOperational } from "./operational-presentation";
+import type { OperationalReporting } from "./operational-reporting";
 
 const profile = configuredHelpProfile({})!;
 const filters: AiOperationalFilters = {
@@ -30,9 +33,9 @@ const result = finishOperationalRead({
 const observation = (message: object = { observations: ["blocked"], interpretations: [], recommendations: [{ action: "review_blocks", facts: ["blocked"] }] }) =>
   envelope([{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(message) }] }]);
 
-function setup() {
+function setup(reports = false) {
   const principal: AuthPrincipal = { userId: randomUUID(), displayName: "A", roles: ["STAFF"], locationIds: [randomUUID()] };
-  const ctx = { version: "a".repeat(64), userId: principal.userId, reports: false,
+  const ctx = { version: "a".repeat(64), userId: principal.userId, reports,
     current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
   const budget = {
     reserve: vi.fn<HelpBudget["reserve"]>().mockResolvedValue("reserved"),
@@ -45,10 +48,11 @@ function setup() {
     operational: vi.fn<WindowsHelpTransport["operational"]>().mockResolvedValueOnce(envelope([reason, call()])).mockResolvedValue(observation()),
   };
   const reader = { read: vi.fn<OperationalData["read"]>().mockResolvedValue(result) };
+  const reporting = { read: vi.fn<OperationalReporting["read"]>().mockResolvedValue(result) };
   const engine = new OperationalQuestions(budget as unknown as HelpBudget, transport as unknown as WindowsHelpTransport,
-    reader as unknown as OperationalData);
+    reader as unknown as OperationalData, reporting as unknown as OperationalReporting);
   const input: AiHelpQuestion = { requestId: randomUUID(), contextVersion: ctx.version, question: "Ce taskuri restante am?", screen: "tasks", operational: true };
-  return { principal, ctx, budget, transport, reader, engine, input, ask: () => engine.ask(input, ctx, profile) };
+  return { principal, ctx, budget, transport, reader, reporting, engine, input, ask: () => engine.ask(input, ctx, profile) };
 }
 
 describe("Phase 3A stateless operational turn", () => {
@@ -160,6 +164,88 @@ describe("Phase 3A stateless operational turn", () => {
     expect(reply.status).toBe("incomplete");
     expect(reply.result?.narrative).toBeUndefined();
     expect(reply.result?.facts).toEqual(result.result.facts);
+    expect(test.budget.recordOperationalStep).toHaveBeenLastCalledWith(test.input.requestId, "synthesis",
+      expect.objectContaining({ http: 200, narrativeValidation: "recommendation" }));
+  });
+
+  it.each([["group_0_0", "answered", "accepted"], ["group_nord", "incomplete", "unknown_fact"]] as const)(
+    "answers the location ranking when the model selects %s", async (fact, status, validation) => {
+      const test = setup();
+      test.input.question = "Care dintre locațiile mele are cele mai multe probleme nerezolvate?";
+      const rankedFilters = { ...filters, view: "requests", requestKind: "PROBLEM_REPORT", state: "unresolved", group: "location",
+        assignee: null } as const;
+      const read = finishOperationalRead({ ...result.result, filters: rankedFilters, facts: [metric("total", "Sesizări", 5)] }, [],
+        {}, [{ subject: "requests", dimension: "location", complete: true, groups: [{ label: "Nord", count: 4 }, { label: "Sud", count: 1 }] }]);
+      test.reader.read.mockResolvedValue(read);
+      test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason, call({ arguments: JSON.stringify(rankedFilters) })]))
+        .mockResolvedValueOnce(observation({ observations: [fact], interpretations: [], recommendations: [] }));
+
+      const reply = await test.ask();
+      expect(reply).toMatchObject({ status, text: "Nord are cele mai multe sesizări nerezolvate, cu 4 din 5.",
+        result: { presentation: { detail: "point", conclusions: ["Pentru Sud, selecția conține 1 sesizare nerezolvată."] } } });
+      expect(test.budget.recordOperationalStep).toHaveBeenLastCalledWith(test.input.requestId, "synthesis",
+        expect.objectContaining({ http: 200, narrativeValidation: validation }));
+      const synthesis = test.transport.operational.mock.calls[1]![0];
+      expect(synthesis).toMatchObject({ text: { format: { strict: true, schema: { properties: {
+        observations: { items: { enum: ["total", "group_0_0", "group_0_1"] } },
+      } } } } });
+      const wire = JSON.stringify(synthesis);
+      expect(wire).not.toContain("Nord");
+      expect(wire).not.toContain("Sud");
+      expect(wire).toContain(String.raw`\"count\":4`);
+    });
+
+  it("uses a fresh, authorized attention overview after a filtered report", async () => {
+    const test = setup(true);
+    test.input.question = "Ce îmi recomanzi să fac astăzi pentru a îmbunătăți activitatea operațională?";
+    test.input.operationalContext = { ...filters, view: "report", location: "Nord", requestKind: "PROBLEM_REPORT" };
+    const attention = { ...filters, view: "attention", period: "today", reset: false, state: null, assignee: null } as const;
+    const link = { label: "P3-T01 · Nord", destination: { route: "tasks", id: test.principal.userId } } as const;
+    const read = finishOperationalRead({ ...result.result, filters: attention, facts: [
+      metric("overdue", "Termene depășite", 2), metric("blocked", "Blocaje", 1), metric("inbox_actions", "Acțiuni", 1),
+    ] }, [], {}, undefined, { overdue: link });
+    test.reader.read.mockResolvedValue(read);
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason, call({ arguments: JSON.stringify(attention) })]))
+      .mockResolvedValueOnce(observation({ observations: ["blocked"], interpretations: [], recommendations: [{ action: "wrong", facts: ["blocked"] }] }));
+
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "incomplete", text: expect.stringContaining("2 lucrări cu termen depășit"),
+      result: { presentation: { recommendations: [expect.objectContaining({ reference: link }), expect.anything(), expect.anything()] } } });
+    expect(test.reader.read).toHaveBeenCalledWith(test.principal, attention, expect.any(Date), expect.any(Date));
+    const [route, synthesis] = test.transport.operational.mock.calls.map(args => args[0]);
+    expect(route).toMatchObject({ tools: [{ name: "read_operational", parameters: { properties: { view: { enum: ["attention"] } } } }] });
+    expect(JSON.stringify(route)).not.toContain("filtre_anterioare");
+    expect(JSON.stringify(synthesis)).not.toContain(link.destination.id);
+    expect(JSON.stringify(synthesis)).not.toContain(link.label);
+    expect(test.reporting.read).not.toHaveBeenCalled();
+    expect(test.budget.claimOperationalStep).toHaveBeenCalledTimes(4);
+  });
+
+  it("pins the selected report and reference instant for a continuation comparison", async () => {
+    const test = setup(true);
+    const previous = { ...filters, view: "report", period: "last_30_days", location: "Nord", requestKind: "PROBLEM_REPORT",
+      state: "unresolved", reportDomain: "requests", assignee: null } as const;
+    const routed = { ...previous, period: "last_week", location: "Sud", clear: ["requestKind"], reset: true };
+    const anchor = "2026-01-05T15:00:00.000Z";
+    Object.assign(test.input, { question: "Compară rezultatele cu perioada precedentă", operationalContext: previous, operationalPeriodAsOf: anchor });
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify(routed) })])).mockResolvedValueOnce(observation());
+
+    await test.ask();
+    expect(test.reader.read).not.toHaveBeenCalled();
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal,
+      { ...previous, compare: true, reset: false }, expect.any(Date), new Date(anchor));
+    expect(test.transport.operational.mock.calls[0]![0]).toMatchObject({ tools: [{ name: "read_report" }] });
+  });
+
+  it("discloses low samples and refuses to rank an incomplete set", () => {
+    const read = { ...result, result: { ...result.result, filters: { ...filters, view: "report" as const },
+      facts: [metric("current_tasks", "Taskuri", 1), metric("previous_tasks", "Taskuri", 0)] },
+      directions: { delta_resolution: "insufficient" as const } };
+    expect(presentOperational(read, operationalIntent({ ...setup().input, question: "Generează un raport de activitate." }),
+      { observations: [], interpretations: [], recommendations: [] }).presentation.conclusions.join()).toContain("Eșantionul");
+    expect(presentOperational(read, operationalIntent({ ...setup().input, question: "Care locație are cele mai multe taskuri?" }))
+      .presentation.conclusions).toContain("Grupurile disponibile nu permit stabilirea unui clasament pentru întreaga selecție.");
   });
 
   it.each([
@@ -189,13 +275,71 @@ describe("operational filters and local calendar", () => {
     expect(isOperationalQuestion({ ...input, question: "Ce taskuri restante îmi sunt atribuite?" })).toBe(true);
   });
 
-  it("compares whole local days and preserves DST boundaries", () => {
-    expect(operationalPeriods({ ...filters, period: "this_month", compare: true }, new Date("2026-12-09T22:00:00.000Z")))
-      .toEqual([{ label: "Perioada selectată", from: "2026-11-30T22:00:00.000Z", until: "2026-12-09T22:00:00.000Z" },
-        { label: "Perioada de comparație", from: "2026-10-31T22:00:00.000Z", until: "2026-11-09T22:00:00.000Z" }]);
-    const dst = operationalPeriods({ ...filters, period: "custom", from: "2026-03-29", to: "2026-03-29" }, new Date("2026-03-30"));
-    expect(dst).toEqual([{ label: "Perioada selectată", from: "2026-03-28T22:00:00.000Z", until: "2026-03-29T21:00:00.000Z" }]);
+  it("distinguishes narrowing, widening and changing subjects", () => {
+    const prior = { ...filters, state: "unresolved", view: "requests", requestKind: "PROBLEM_REPORT",
+      location: "Nord", division: "OPS" } as const;
+    const next = { ...prior, state: null, location: null, division: null, requestKind: null, reset: false };
+    const mentions = (question: string) => operationalIntent({ ...setup().input, question, operationalContext: prior });
+    expect(mentions("Dar numai cele din Sud?").continuation).toBe(true);
+    expect(effectiveOperationalFilters({ ...next, location: "Sud" }, prior)).toMatchObject({
+      location: "Sud", division: "OPS", requestKind: "PROBLEM_REPORT", state: "unresolved",
+    });
+    expect(mentions("Extinde selecția la toate locațiile, fără filtrul de stare.").continuation).toBe(true);
+    expect(effectiveOperationalFilters(next, prior, ["location", "state"])).toMatchObject({
+      location: null, state: null, division: "OPS", requestKind: "PROBLEM_REPORT",
+    });
+    expect(mentions("Ce taskuri am de rezolvat?").continuation).toBe(false);
+    expect(mentions("Ce necesită atenția mea astăzi?")).toMatchObject({ continuation: false, attention: true });
+    expect(mentions("Compară activitatea locațiilor în ultimele 90 de zile.").newPeriod).toBe(true);
   });
+
+  it.each([["last_7_days", 7], ["last_30_days", 30], ["last_90_days", 90]] as const)(
+    "keeps all %s when adding a comparison", (period, length) => {
+      const now = new Date("2026-12-10T15:00:00.000Z");
+      const selection = { ...filters, view: "report", period } as const;
+      const [initial] = operationalPeriods(selection, now)!;
+      const [current, previous] = operationalPeriods({ ...selection, compare: true }, now)!;
+      expect(current).toEqual(initial);
+      expect(current).toMatchObject({ until: "2026-12-10T22:00:00.000Z", observedUntil: now.toISOString() });
+      expect(previous!.until).toBe(current!.from);
+      for (const window of [current!, previous!]) {
+        const civil = (value: string) => Date.parse(civilDay(new Date(value)));
+        expect((civil(window.until) - civil(window.from)) / 86_400_000).toBe(length);
+      }
+      expect(equivalentOperationalPeriods(current!, previous!)).toBe(true);
+      expect(inOperationalPeriod(now.toISOString(), current!)).toBe(false);
+      expect(inOperationalPeriod("2026-12-10T14:59:59.999Z", current!)).toBe(true);
+      if (length === 30) {
+        expect(civilDay(new Date(current!.from))).toBe("2026-11-11");
+        expect(previous).toMatchObject({ from: "2026-10-11T21:00:00.000Z", observedUntil: "2026-11-10T15:00:00.000Z" });
+      }
+    });
+
+  it("crosses years and leap months with inclusive civil dates", () => {
+    const selection = { ...filters, view: "report", period: "last_7_days", compare: true } as const;
+    const [current, previous] = operationalPeriods(selection, new Date("2027-01-02T09:00:00Z"))!;
+    expect(current).toMatchObject({ from: "2026-12-26T22:00:00.000Z", until: "2027-01-02T22:00:00.000Z" });
+    expect(previous).toMatchObject({ from: "2026-12-19T22:00:00.000Z", observedUntil: "2026-12-26T09:00:00.000Z" });
+    const [leap] = operationalPeriods({ ...selection, period: "custom", from: "2024-02-29", to: "2024-03-01",
+      compare: false }, new Date("2024-03-02T12:00:00Z"))!;
+    expect(leap).toMatchObject({ from: "2024-02-28T22:00:00.000Z", until: "2024-03-01T22:00:00.000Z" });
+  });
+
+  it.each([["2026-03-29", "2026-03-28T22:00:00.000Z", "2026-03-29T21:00:00.000Z"],
+    ["2026-10-25", "2026-10-24T21:00:00.000Z", "2026-10-25T22:00:00.000Z"]] as const)(
+    "preserves the Bucharest midnight boundaries for DST day %s", (day, from, until) => {
+      const selection = { ...filters, view: "report", period: "custom", from: day, to: day, compare: true } as const;
+      const [complete, priorComplete] = operationalPeriods(selection, new Date(until))!;
+      expect(complete).toMatchObject({ from, until });
+      expect(equivalentOperationalPeriods(complete!, priorComplete!)).toBe(true);
+      const [partial, prior] = operationalPeriods(selection, new Date(Date.parse(from) + 6 * 3_600_000))!;
+      expect(Date.parse(partial!.observedUntil!) - Date.parse(from)).toBe(Date.parse(prior!.observedUntil!) - Date.parse(prior!.from));
+      expect(equivalentOperationalPeriods(partial!, prior!)).toBe(true);
+      if (day === "2026-10-25") {
+        const [long, short] = operationalPeriods(selection, new Date("2026-10-25T21:30:00Z"))!;
+        expect(equivalentOperationalPeriods(long!, short!)).toBe(false);
+      }
+    });
 
   it("separates overdue from blocked, equality and legacy missing values", () => {
     const now = Date.parse("2026-12-10T00:00:00Z");
