@@ -1,7 +1,7 @@
 import { aiHelpGeneralGuides, aiHelpRoutes, type AiHelpCatalog, type AiHelpGuide, type AiHelpReply, type AiHelpScreen } from "@barrels/contracts";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, type Location } from "react-router-dom";
-import { ApiError, askAiHelp, getAiHelpCatalog } from "./api";
+import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
 import { appNavigationState } from "./app-navigation";
 import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult } from "./AiHelpResult";
 import "./ai-help.css";
@@ -38,6 +38,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const [catalog, setCatalog] = useState<AiHelpCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const turnsRef = useRef(turns);
+  useLayoutEffect(() => { turnsRef.current = turns; }, [turns]);
   const [question, setQuestion] = useState("");
   const [working, setWorking] = useState(false);
   const [revealing, setRevealing] = useState<string | null>(null);
@@ -103,10 +105,30 @@ export function AiHelpAssistant({ token }: { token: string }) {
         setRevealing(null);
         setCatalogLoading(true);
       }
-      void getAiHelpCatalog(token, screen, request.signal).then(result => {
+      const timer = window.setTimeout(() => request.abort(), 8_000);
+      const candidates = turnsRef.current.flatMap(turn => {
+        const data = turn.reply?.result;
+        const proof = turn.reply?.operationalProof;
+        return data && proof ? [{ id: turn.id, filters: data.filters, asOf: data.asOf,
+          ...(data.periodAsOf ? { periodAsOf: data.periodAsOf } : {}), proof }] : [];
+      });
+      const removeWithdrawn = (visible: readonly string[]) => {
+        const revoked = new Set(candidates.filter(item => !visible.includes(item.id)).map(item => item.id));
+        if (!revoked.size) return;
+        setRevealing(id => id && revoked.has(id) ? null : id);
+        setTurns(items => items.filter(turn => !revoked.has(turn.id)));
+        setNotice("Rezultatele anterioare care nu mai pot fi verificate au fost retrase.");
+      };
+      void getAiHelpCatalog(token, screen, request.signal).then(async result => {
         if (request.signal.aborted) return;
         if (lastVersion.current && lastVersion.current !== result.contextVersion) {
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
+        } else if (candidates.length) {
+          const checked = result.revalidation ? await revalidateAiHelp(token, {
+            contextVersion: result.contextVersion, results: candidates,
+          }, request.signal) : { visible: [] };
+          if (request.signal.aborted) return;
+          removeWithdrawn(checked.visible);
         }
         lastVersion.current = result.contextVersion;
         setCatalog(result);
@@ -114,9 +136,16 @@ export function AiHelpAssistant({ token }: { token: string }) {
         if (request.signal.aborted) return;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           clearContext("Sesiunea sau accesul s-a schimbat.");
-        } else setCatalog(null);
+        } else {
+          removeWithdrawn([]);
+          setCatalog(null);
+        }
       }).finally(() => {
-        if (!request.signal.aborted) setCatalogLoading(false);
+        window.clearTimeout(timer);
+        if (active === request) {
+          if (request.signal.aborted) removeWithdrawn([]);
+          setCatalogLoading(false);
+        }
       });
     };
     const onFocus = () => load(false);
@@ -124,7 +153,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const poll = window.setInterval(onFocus, 30_000);
     window.addEventListener("focus", onFocus);
     return () => {
-      active?.abort();
+      const request = active;
+      active = null;
+      request?.abort();
       window.clearInterval(poll);
       window.removeEventListener("focus", onFocus);
     };
@@ -242,6 +273,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
     try {
       const reply = await askAiHelp(token, {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
+        ...(visibleCatalog.revalidation ? { revalidation: true as const } : {}),
         ...(visibleCatalog.operational ? { operational: true as const,
           ...(operationalContext ? { operationalContext } : {}), ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
         } : {}),

@@ -1,7 +1,8 @@
 #Requires -Version 7.4
 param(
     [Parameter(Mandatory)][ValidateSet('Count', 'Generate', 'Models', 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize')][string]$Operation,
-    [Parameter(Mandatory)][ValidateRange(1, 120)][int]$TimeoutSeconds
+    [Parameter(Mandatory)][ValidateRange(1, 120)][int]$TimeoutSeconds,
+    [switch]$GuardedDispatch
 )
 
 Set-StrictMode -Version Latest
@@ -70,7 +71,7 @@ try {
         $databaseUri.AbsolutePath -cne '/barrels_ai_help_devtest' -or
         $databaseUri.Query -or $databaseUri.Fragment) { throw 'LOCAL_DATABASE_REQUIRED' }
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-    $inputText = [Console]::In.ReadToEnd()
+    $inputText = if ($GuardedDispatch) { [Console]::In.ReadLine() } else { [Console]::In.ReadToEnd() }
     $phaseThree = $Operation -cin 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize'
     $isCount = $Operation -cin 'Count', 'CountRoute', 'CountSynthesis'
     $synthesis = $Operation -cin 'CountSynthesis', 'Synthesize'
@@ -116,10 +117,6 @@ try {
             $maxOutput = if ($synthesis) { 4096 } else { 1024 }
             if ($argsBody.store -cne $false -or $argsBody.service_tier -cne 'default' -or
                 $argsBody.truncation -cne 'disabled' -or $argsBody.max_output_tokens -ne $maxOutput) { throw 'PHASE3_LIMITS' }
-            if (!$synthesis) {
-                $fields += 'include'
-                if (@($argsBody.include).Count -ne 1 -or $argsBody.include[0] -cne 'reasoning.encrypted_content') { throw 'PHASE3_REASONING' }
-            }
         }
         if (@($argsBody.Keys | Where-Object { $_ -cnotin $fields }).Count) { throw 'PHASE3_FIELDS' }
         $path = if ($isCount) { '/v1/responses/input_tokens' } else { '/v1/responses' }
@@ -154,6 +151,11 @@ try {
     if ($verb -eq 'POST') {
         $requestArgs.ContentType = 'application/json; charset=utf-8'
         $requestArgs.Body = [Text.Encoding]::UTF8.GetBytes($inputText)
+    }
+    if ($GuardedDispatch) {
+        [Console]::Out.WriteLine('AI_HELP_READY')
+        [Console]::Out.Flush()
+        if ([Console]::In.ReadLine() -cne 'DISPATCH') { throw 'DISPATCH_CANCELLED' }
     }
     $response = Invoke-WebRequest @requestArgs
     $result = @{ http = [int]$response.StatusCode; body = $null }

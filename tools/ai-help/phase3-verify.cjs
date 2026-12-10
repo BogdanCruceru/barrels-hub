@@ -329,14 +329,17 @@ async function verifyBudget(db) {
       assert.equal(await budget.claimOperationalStep(turn,profile,"route"),false);
       assert.equal(await budget.claimOperationalStep(turn,profile,"route_count"),true);
       assert.equal(await budget.claimOperationalStep(turn,profile,"route_count"),false);
+      assert.equal(await budget.beginDispatch(turn,profile,"route_count"),true);
       await budget.recordOperationalStep(turn,"route_count",{http:200,elapsedMs:10,countedInput:230});
       assert.equal(await budget.claimOperationalStep(turn,profile,"route"),true);
+      assert.equal(await budget.beginDispatch(turn,profile,"route"),true);
       await budget.recordOperationalStep(turn,"route",{http:200,elapsedMs:15,usage:{input:230,output:110,reasoning:30,estimatedNanos:1_560_000}});
       await budget.settleOperational(turn,"answered",25);
       const row=(await db.query("SELECT state,charged_nanos,steps FROM ai_help.phase3_attempts WHERE request_id=$1",[turn])).rows[0];
       assert.deepEqual([row.state,Number(row.charged_nanos),row.steps.length],["settled",2_710_000,2]);
       assert.equal(await new HelpBudget(adapter,3).reserve(actor,unknown,profile,true),"reserved");
       assert.equal(await budget.claimOperationalStep(unknown,profile,"route_count"),true);
+      assert.equal(await budget.beginDispatch(unknown,profile,"route_count"),true);
       await budget.settleOperational(unknown,"timeout",20,true);
       const held=(await db.query("SELECT state,charged_nanos,reserved_nanos FROM ai_help.phase3_attempts WHERE request_id=$1",[unknown])).rows[0];
       assert.deepEqual([held.state,held.charged_nanos,Number(held.reserved_nanos)],["unknown",null,operationalReservation]);

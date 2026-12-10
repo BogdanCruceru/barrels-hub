@@ -1,4 +1,5 @@
-import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
 import { Injectable, Optional, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { AuthService } from "../auth/auth.service";
@@ -10,12 +11,15 @@ import {
   availableGuides, guideSuggestions, guideVersion, guideView, helpContextVersion, operationalSuggestions, type HelpCapability,
 } from "./help-guides";
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
+import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
 import { OperationalQuestions } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
 
 @Injectable()
 export class AiHelpService {
+  private readonly receiptKey = process.env.JWT_SECRET ?? randomBytes(32);
+
   constructor(
     private readonly auth: AuthService,
     private readonly authorization: AuthorizationService,
@@ -73,20 +77,23 @@ export class AiHelpService {
   }
 
   private profile() {
-    return localAiHelpEligible(process.env) && this.database.enabled ? configuredHelpProfile(process.env) : null;
+    if (!this.database.enabled) return null;
+    if (hostedHelpConfig(process.env)) return configuredHelpProfile({});
+    return localAiHelpEligible(process.env) ? configuredHelpProfile(process.env) : null;
   }
 
   private operational(requested: boolean) {
     return requested && this.budget.phase === 3 && !!this.operationalQuestions && !!this.profile();
   }
 
-  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false): Promise<AiHelpCatalog> {
+  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const profile = this.profile();
     const generationEnabled = profile ? await this.budget.enabled(profile).catch(() => false) : false;
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
+      ...(operational && proof ? { revalidation: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
@@ -103,8 +110,46 @@ export class AiHelpService {
       } catch { return null; }
     };
     if (operational && isOperationalQuestion(input)) {
-      return this.operationalQuestions!.ask(input, { ...context, current }, this.profile());
+      const reply = await this.operationalQuestions!.ask(input, { ...context, current }, this.profile());
+      if (reply.result && reply.operationalProof) {
+        const proof = reply.operationalProof;
+        const signature = this.sign(principal.userId, context.version, { ...reply.result, id: reply.requestId }, proof);
+        return { ...reply, operationalProof: proof + "." + signature };
+      }
+      return reply;
     }
     return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current() }, this.profile());
+  }
+
+  private sign(userId: string, contextVersion: string,
+    result: Omit<AiHelpRevalidation["results"][number], "proof">, proof: string) {
+    return createHmac("sha256", this.receiptKey).update(JSON.stringify([
+      "barrels-ai-operational-proof-v1", userId, contextVersion, result.id, result.filters, result.asOf, result.periodAsOf, proof,
+    ])).digest("hex");
+  }
+
+  async revalidate(input: AiHelpRevalidation, principal: AuthPrincipal, token: string) {
+    if (!this.operationalQuestions || !input.results.length) return { visible: [] };
+    const context = await this.context(principal, true);
+    if (context.version !== input.contextVersion) return { visible: [] };
+    const now = Date.now();
+    const candidates = input.results.filter(result => {
+      const [proof, signature] = result.proof.split(".") as [string, string];
+      const issued = Date.parse(result.asOf);
+      if (issued > now || now - issued > 3_600_000) return false;
+      return timingSafeEqual(Buffer.from(signature,"hex"), Buffer.from(this.sign(principal.userId, context.version, result, proof),"hex"));
+    });
+    const visible: string[] = [];
+    // Sequential reads limit pool pressure. An elapsed refresh budget fails closed for the remainder.
+    for (const result of candidates) {
+      if (Date.now() - now > 4_000) break;
+      try {
+        const proof = await this.operationalQuestions.currentProof(principal, result, context.reports);
+        if (proof && proof === result.proof.split(".")[0]) visible.push(result.id);
+      } catch { /* Missing, changed or unavailable results are withdrawn. */ }
+    }
+    const current = await this.auth.verify(token).catch(() => null);
+    if (!current || (await this.context(current, true).catch(() => null))?.version !== context.version) return { visible: [] };
+    return { visible };
   }
 }

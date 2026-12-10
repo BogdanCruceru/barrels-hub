@@ -1,12 +1,12 @@
 import {
-  aiOperationalResultSchema, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
+  aiOperationalResultSchema, workRequestStatuses, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
   type AuthPrincipal, type ManagerialWorkloadItemDto, type TaskDto, type WorkRequestDto,
 } from "@barrels/contracts";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { AttentionOverviewService } from "../work-requests/attention-overview.service";
 import { TaskAttentionService } from "../work-requests/task-attention.service";
-import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
+import { WorkRequestsRepository, type OperationalReadWindow } from "../work-requests/work-requests.repository";
 import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { normalizeHelpText } from "./help-guides";
 import { inOperationalPeriod, operationalPeriods, operationalTimezone, type OperationalPeriod } from "./operational-periods";
@@ -125,6 +125,23 @@ function withState(state: AiOperationalFilters["state"], flags: Partial<Record<N
   return state === null || state === "all" || flags[state] === true;
 }
 
+function narrowStatuses(filters: ReadonlyArray<AiOperationalFilters["state"]>, supported: Partial<Record<string, readonly string[]>>) {
+  const selections = filters.flatMap(filter => filter && supported[filter] ? [supported[filter]!] : []);
+  return selections[0]?.filter(status => selections.every(set => set.includes(status)));
+}
+
+function taskStatusSelection(state: AiOperationalFilters["state"], within: AiOperationalFilters["state"], blockedPastDeadline: boolean) {
+  if (blockedPastDeadline) return ["BLOCKED"];
+  return narrowStatuses([state, within], { outstanding: [...taskOpen], unresolved: [...taskOpen], overdue: [...taskDeadline],
+    upcoming: [...taskDeadline], blocked: ["BLOCKED"], unacknowledged: ["ASSIGNED"], resolved: ["RESOLVED"], closed: ["ADMIN_CLOSED"] });
+}
+
+const unresolvedRequests = workRequestStatuses.filter(status => !requestResolved.has(status));
+function requestStatusSelection(state: AiOperationalFilters["state"], within: AiOperationalFilters["state"], decisions: boolean) {
+  const selected = narrowStatuses([state, within], { outstanding: unresolvedRequests, unresolved: unresolvedRequests,
+    resolved: ["RESOLVED", "VERIFIED"], closed: [...requestClosed] });
+  return decisions ? ["SUBMITTED", "IN_REVIEW"].filter(status => !selected || selected.includes(status)) : selected;
+}
 function limited<T>(rows: T[]): T[] {
   if (rows.length > readLimit) throw new OperationalReadError("narrow");
   return rows;
@@ -175,6 +192,27 @@ export class OperationalData {
     private readonly inbox: AttentionOverviewService,
   ) {}
 
+  async selectLocal(principal: AuthPrincipal, question: string) {
+    const words = (value: string) => normalizeHelpText(value).replace(/[^a-z0-9]+/g, " ").trim();
+    const text = " " + words(question) + " ";
+    const catalog = await this.repository.listTaskFilterCatalog(principal.userId);
+    const named = (choices: Choices) => choices.filter(choice => {
+      const name = words(choice.name);
+      return name.length >= 2 && text.includes(" " + name + " ");
+    }).sort((a, b) => text.indexOf(words(a.name)) - text.indexOf(words(b.name)));
+    const locations = named(catalog.locations.filter(item => principal.locationIds.includes(item.id)));
+    const divisions = named(catalog.divisions);
+    const subject = question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/i)?.[0]?.toUpperCase() ?? null;
+    const namesPerson = /\b(?:atribuit\w*|repartizat\w*)\s+(?:lui|catre)\s+|\btaskur\w*\s+(?:(?:ale|de)\s+)?lui\s+|\bexecutantul\s+(?:este\s+|numit\s+)/.test(text);
+    const namedLocation = /\bloca[tț]i[ae]\s*[:„"«]|\b(?:din|la) loca[tț]ia\s+\p{L}/iu.test(question);
+    const namedDivision = /\bdivizi[ae]\s*[:„"«]|\b(?:din|la) divizia\s+\p{L}/iu.test(question);
+    const dates = question.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
+    return { location: locations[0]?.id ?? null, division: divisions[0]?.id ?? null,
+      secondLocation: locations[1]?.id ?? null, secondDivision: divisions[1]?.id ?? null,
+      needsClarification: namesPerson || namedLocation && !locations.length || namedDivision && !divisions.length ||
+        locations.length > 2 || divisions.length > 2 || dates.length !== 0 && dates.length !== 2,
+      subject, from: dates.length === 2 ? dates[0]! : null, to: dates.length === 2 ? dates[1]! : null };
+  }
   async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf): Promise<OperationalRead> {
     if (filters.compare || filters.compareWith || filters.reportDomain || filters.view === "report") throw new OperationalReadError("unsupported");
     const periods = operationalPeriods(filters, periodAsOf);
@@ -187,6 +225,8 @@ export class OperationalData {
     const locationLabels = new Map(locations.map(item => [item.id, operationalLabel(item.name)]));
     const divisionLabels = new Map(catalog.divisions.map(item => [item.id, operationalLabel(item.name)]));
     const scoped = locations.filter(item => !location || item.id === location);
+    const locationWindow = { locations: scoped.map(item => item.id) };
+    const periodWindow = period ? { from: period.from, until: period.observedUntil ?? period.until } : {};
     const locationName = (id: string) => locationLabels.get(id) ?? "—";
     const divisionName = (id: string | null | undefined) => id ? (divisionLabels.get(id) ?? "—") : "Neatribuită";
     const result = (title: string, source: AiOperationalResult["sources"][number]): AiOperationalResult => ({
@@ -207,8 +247,9 @@ export class OperationalData {
       }
       const manager = principal.roles.some(role => workManagers.some(allowed => allowed === role));
       const [rawTasks, rawRequests, overview, workload] = await Promise.all([
-        this.repository.listReadableTasks(principal, undefined, readLimit + 1),
-        this.requests.list(principal, readLimit + 1),
+        this.repository.listReadableTasks(principal, undefined, readLimit + 1, { ...locationWindow,
+          ...(manager ? {} : { assignee: principal.userId }), statuses: [...taskOpen] }),
+        this.requests.list(principal, readLimit + 1, { ...locationWindow, statuses: unresolvedRequests }),
         this.inbox.overview(principal, false, false, false, false, true, readLimit),
         manager ? this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() }) : Promise.resolve([]),
       ]);
@@ -274,14 +315,22 @@ export class OperationalData {
       if (workloadView && !principal.roles.some(role => workManagers.some(manager => manager === role))) {
         throw new OperationalReadError("unavailable");
       }
-      const workload = workloadView ? limited(await this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() })) : null;
+      const byDue = filters.state === "upcoming" || filters.state === "overdue";
+      const blockedPastDeadline = filtersBlockedPastDeadline(filters);
+      const selection = taskStatusSelection(filters.state, filters.withinState, blockedPastDeadline);
+      const window: OperationalReadWindow = { ...locationWindow, ...periodWindow,
+        ...(byDue ? { dateField: "due" as const } : {}), ...(division ? { division } : {}),
+        ...(filters.assignee === "me" ? { assignee: principal.userId } : {}),
+        ...(selection ? { statuses: selection } : {}),
+        ...(blockedPastDeadline || filters.state === "overdue" || filters.withinState === "overdue" ? { dueBefore: asOf.toISOString() } : {}),
+        ...(filters.state === "upcoming" || filters.withinState === "upcoming" ? { dueAfter: asOf.toISOString() } : {}),
+      };
+      const workload = workloadView ? limited(await this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime(), window })) : null;
       const reasons = new Map(workload?.map(item => [item.task.id, item.reasons]));
-      const readable = workload?.map(item => item.task) ?? limited(await this.repository.listReadableTasks(principal, undefined, readLimit + 1));
+      const readable = workload?.map(item => item.task) ?? limited(await this.repository.listReadableTasks(principal, undefined, readLimit + 1, window));
       const rows = readable.filter(task => locationLabels.has(task.locationId));
       const visibleAssignees = [...new Map(rows.map(task => [task.assigneeId, { id: task.assigneeId, name: task.assigneeName }])).values()];
       const assignee = filters.assignee === "me" ? principal.userId : selected(visibleAssignees, filters.assignee);
-      const byDue = filters.state === "upcoming" || filters.state === "overdue";
-      const blockedPastDeadline = filtersBlockedPastDeadline(filters);
       const limitedRows = filterColumns(rows, location, period, byDue ? row => row.dueAt : undefined);
       const found = recentFirst(limitedRows.filter(task => {
         if (division && task.responsibleDivisionId !== division || assignee && task.assigneeId !== assignee) return false;
@@ -326,7 +375,14 @@ export class OperationalData {
       throw new OperationalReadError("unsupported");
     }
     const detail = filters.view === "request";
-    const requests = limited(decisions ? await this.requests.listInbox(principal, true, readLimit) : await this.requests.list(principal, readLimit + 1));
+    const kind = decisions ? "APPROVAL_REQUEST" : filters.requestKind === "all" ? null : filters.requestKind;
+    const statuses = requestStatusSelection(filters.state, filters.withinState, decisions);
+    const window: OperationalReadWindow = { ...locationWindow, ...periodWindow,
+      ...(kind ? { kind } : {}), ...(statuses ? { statuses } : {}),
+      ...(detail && filters.subject ? { subject: filters.subject } : {}), ...(decisions ? { decisionsOnly: true } : {}),
+    };
+    const requests = limited(decisions ? await this.requests.listInbox(principal, true, readLimit, window)
+      : await this.requests.list(principal, readLimit + 1, window));
     const accessible = filterColumns(requests.filter(item => locationLabels.has(item.locationId)), location, period);
     let matching = recentFirst(accessible.filter(item =>
       (!decisions || (item.kind === "APPROVAL_REQUEST" && item.reporterId !== principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(item.status))) &&

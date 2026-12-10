@@ -46,7 +46,14 @@ function simulation(capabilities: readonly HelpCapability[], source?: string, te
     },
   }));
   const budget = {
+    phase: 2 as const,
     enabled: vi.fn(async () => true),
+    claimLegacyGuideCount: vi.fn(async () => true),
+    beginDispatch: vi.fn(async () => true),
+    claimOperationalStep: vi.fn(async () => true),
+    cancelUndispatched: vi.fn(async () => undefined),
+    recordOperationalStep: vi.fn(async () => undefined),
+    settleOperational: vi.fn(async () => undefined),
     reserve: vi.fn(async () => "reserved" as const),
     claimGeneration: vi.fn(async () => true),
     settle: vi.fn(async () => undefined),
@@ -54,7 +61,11 @@ function simulation(capabilities: readonly HelpCapability[], source?: string, te
   const context = {
     version: "scoped", guides: availableGuides(capabilities), capabilities, userId: randomUUID(), stillAllowed: vi.fn(async () => true),
   };
-  return { context, budget, count, generate, engine: new HelpQuestions(budget, { count, generate }) };
+  const engine = new HelpQuestions(budget, {
+    count: async (payload, guard) => { await guard(); return count(payload); },
+    generate: async (payload, _timeout, guard) => { await guard(); return generate(payload); },
+  });
+  return { context, budget, count, generate, engine };
 }
 
 describe.each([{ fixture: "staff" as const, capabilities: staff }, { fixture: "executive" as const, capabilities: executive }])(
@@ -81,7 +92,9 @@ describe.each([{ fixture: "staff" as const, capabilities: staff }, { fixture: "e
       expect(test.generate).toHaveBeenCalledTimes(1);
       const [payload] = test.count.mock.calls[0]!;
       const context = JSON.parse(payload.input);
-      expect(context).toMatchObject({ acces: [...capabilities], ecran: scenario.screen, anterior: scenario.previous ?? [] });
+      expect(context).toMatchObject({ acces: [...capabilities], ecran: scenario.screen });
+      expect(payload.input).not.toContain(scenario.question);
+      for (const previous of scenario.previous ?? []) expect(payload.input).not.toContain(previous);
       expect(context).not.toHaveProperty("userId");
       expect(payloadGuideIds(payload)).toContain(expected);
       expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThanOrEqual(maxHelpPayloadBytes);
@@ -114,7 +127,7 @@ describe("AI help product grounding", () => {
     const question = "Sunt manager. Cum îmi organizez activitatea?";
     const guides = selectGuides(availableGuides(executive), "home", question);
     const payload = makeHelpPayload(profile, question, [], guides, { screen: "home", capabilities: executive })!;
-    expect(payloadGuideIds(payload)).toEqual(expect.arrayContaining(["workload-priorities", "inbox-notices", "request-task-flow", "reports-filters"]));
+    expect(payloadGuideIds(payload)).toEqual(expect.arrayContaining(["workload-priorities", "inbox-notices", "request-task-flow"]));
     expect(payload).toMatchObject({ store: false, service_tier: "default", truncation: "disabled", max_output_tokens: 4096,
       model: "gpt-6.2-sol", reasoning: { effort: "high" } });
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThanOrEqual(maxHelpPayloadBytes);
@@ -127,7 +140,8 @@ describe("AI help product grounding", () => {
       screen: "requests", capabilities: staff,
     })!;
     expect(Buffer.byteLength(JSON.stringify(payload), "utf8")).toBeLessThanOrEqual(maxHelpPayloadBytes);
-    expect(JSON.parse(payload.input)).toMatchObject({ intrebare: question, anterior: [latest] });
+    expect(payload.input).not.toContain(question);
+    expect(payload.input).not.toContain(latest);
     expect(payloadGuideIds(payload)[0]).toBe("open-requests");
   });
 

@@ -72,6 +72,37 @@ async function begin(db, count, reservation, expectedAttempts) {
   }
 }
 
+const journalStages = new Set(["route_count","route","synthesis_count","synthesis","guide_count","guide"]);
+const journalStates = new Set(["counting","running","unknown","settled"]);
+const journalOutcomes = new Set(["answered","clarify","guide","disabled","unavailable","budget","busy","duplicate",
+  "timeout","incomplete","invalid","access_changed","upstream_auth","upstream_quota"]);
+
+const stepDispatch = new Set(["sent","not_sent"]);
+const narrativeVerdicts = new Set(["accepted","envelope","incomplete","message","schema","unknown_fact","direction","recommendation"]);
+const nonnegative = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const decimal = value => typeof value === "string" && /^\d{1,15}$/.test(value) ? value : undefined;
+const requestReference = value => typeof value === "string" && /^req_[A-Za-z0-9_-]{1,100}$/.test(value) ? value : undefined;
+
+function redactedEvidence(row) {
+  if (!row) return undefined;
+  return {
+    state: journalStates.has(row.state) ? row.state : undefined,
+    outcome: journalOutcomes.has(row.outcome) ? row.outcome : undefined,
+    charged_nanos: decimal(row.charged_nanos), response_nanos: decimal(row.response_nanos),
+    counted_input: nonnegative(row.counted_input), input_tokens: nonnegative(row.input_tokens),
+    output_tokens: nonnegative(row.output_tokens), reasoning_tokens: nonnegative(row.reasoning_tokens),
+    duration_ms: nonnegative(row.duration_ms),
+    steps: Array.isArray(row.steps) ? row.steps.filter(step => step && journalStages.has(step.step)).map(step => ({
+      step: step.step, state: step.finished ? "finished" : step.observed ? "unknown" : step.started ? "started" : "claimed",
+      dispatch: stepDispatch.has(step.dispatch) ? step.dispatch : undefined,
+      http: nonnegative(step.http), durationMs: nonnegative(step.durationMs), countedInput: nonnegative(step.countedInput),
+      input: nonnegative(step.input), output: nonnegative(step.output), reasoning: nonnegative(step.reasoning),
+      requestReference: requestReference(step.requestReference),
+      narrativeValidation: narrativeVerdicts.has(step.narrativeValidation) ? step.narrativeValidation : undefined,
+    })) : undefined,
+  };
+}
+
 async function evaluate(db, file, verifiedModel, selected, expectedAttempts) {
   const { operationalReservation } = api("./dist/ai-help/operational-limits.js");
 
@@ -126,8 +157,9 @@ async function evaluate(db, file, verifiedModel, selected, expectedAttempts) {
       const elapsed=Math.round(performance.now()-started);
       const evidence=(await db.query("SELECT state,charged_nanos,response_nanos,counted_input,input_tokens,output_tokens,reasoning_tokens,duration_ms,steps,outcome FROM ai_help.phase3_attempts WHERE request_id=$1",[requestId])).rows[0];
       const accepted=http===200 && reply.status==="answered" && check(reply);
-      record({event:"turn_finish",label,actor,requestId,http,elapsed,accepted,evidence,reply});
-      results.push({label,actor,status:reply.status,accepted,elapsed,evidence});
+      const metrics=redactedEvidence(evidence);
+      record({event:"turn_finish",label,actor,requestId,http,elapsed,accepted,status:reply.status,evidence:metrics});
+      results.push({label,actor,status:reply.status,accepted,elapsed,evidence:metrics});
       if(reply.result) ctx.last=reply.result.filters;
       if(!evidence || evidence.state!=="settled" || stopStatuses.has(reply.status)){
         stopReason=evidence?.state==="unknown"?"unreconciled_attempt":reply.status;
@@ -187,8 +219,10 @@ async function main(){
   try { await evaluate(db,file,verifiedModel,selected,expectedAttempts); }
   finally { await db.end(); }
 }
-main().catch(error=>{
+if (require.main === module) main().catch(error=>{
   const issue=error.code??error.message;
   console.error(typeof issue==="string"&&/^(?:PHASE3_[A-Z_]+|[0-9A-Z]{5})$/.test(issue)?issue:"PHASE3_EVALUATION_UNVERIFIED");
   process.exitCode=1;
 });
+
+module.exports = { redactedEvidence };

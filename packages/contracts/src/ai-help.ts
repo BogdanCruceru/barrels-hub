@@ -35,6 +35,7 @@ export const aiHelpCatalogSchema = z.object({
   version: z.string().min(1).max(50),
   contextVersion,
   generationEnabled: z.boolean(),
+  revalidation: z.literal(true).optional(),
   operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
@@ -47,6 +48,7 @@ export const aiHelpQuestionSchema = z.object({
   screen: aiHelpScreenSchema,
   question: z.string().trim().min(2).max(600),
   operational: z.literal(true).optional(),
+  revalidation: z.literal(true).optional(),
   operationalContext: aiOperationalFiltersSchema.optional(),
   operationalPeriodAsOf: z.iso.datetime().optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
@@ -62,5 +64,16 @@ export const aiHelpReplySchema = z.object({
   text: z.string().min(1).max(1_200),
   sources: z.array(aiHelpGuideSchema).max(3),
   result: aiOperationalResultSchema.optional(),
+  operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
 }).strict();
 export type AiHelpReply = z.infer<typeof aiHelpReplySchema>;
+
+export const aiHelpRevalidationSchema = z.object({
+  contextVersion,
+  results: z.array(z.object({
+    id: z.uuid(), filters: aiOperationalFiltersSchema, asOf: z.iso.datetime(), periodAsOf: z.iso.datetime().optional(),
+    proof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/),
+  }).strict()).max(12),
+}).strict();
+export type AiHelpRevalidation = z.infer<typeof aiHelpRevalidationSchema>;
+export const aiHelpRevalidationResponseSchema = z.object({ visible: z.array(z.uuid()).max(12) }).strict();

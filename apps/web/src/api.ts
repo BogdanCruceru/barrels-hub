@@ -1,7 +1,7 @@
 import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import {
-  aiHelpCatalogSchema, aiHelpReplySchema, type AiHelpQuestion, type AiHelpScreen,
+  aiHelpCatalogSchema, aiHelpReplySchema, aiHelpRevalidationResponseSchema, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen,
 } from "@barrels/contracts";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -295,7 +295,7 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
 }
 
 export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
-  return performRequest(`/help/catalog?screen=${screen}&operational=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));
 }
 
@@ -306,6 +306,11 @@ export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSig
   }), apiUrl, true, async response => aiHelpReplySchema.parse(await response.json()));
 }
 
+export function revalidateAiHelp(token: string, input: AiHelpRevalidation, signal: AbortSignal) {
+  return performRequest("/help/revalidate", authorized(token, {
+    method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
+  }), apiUrl, true, async response => aiHelpRevalidationResponseSchema.parse(await response.json()));
+}
 function authorized(token: string, options: RequestInit = {}): RequestInit {
   return {
     ...options,

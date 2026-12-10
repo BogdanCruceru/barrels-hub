@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import type { QueryResultRow } from "pg";
 import type { AddressInfo } from "node:net";
 import type { AiOperationalFilters, AuthPrincipal, CreateWorkRequestInput, ProblemTriageCommand, RoleCode, WorkRequestDto } from "@barrels/contracts";
 import { Module, type INestApplication } from "@nestjs/common";
@@ -46,6 +47,7 @@ import { PushDeliveryService } from "../push/push-delivery.service";
 import { PushRecipientResolver } from "../push/push-recipient-resolver";
 import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
+import { LinkedApprovalsService } from "./linked-approvals.service";
 import { AttentionOverviewService } from "./attention-overview.service";
 import { TaskAttentionController } from "./task-attention.controller";
 import { TaskAttentionService } from "./task-attention.service";
@@ -276,7 +278,8 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     const profile = configuredHelpProfile({})!;
     const budget = {
       phase: 3, enabled: vi.fn(async () => true), reserve: vi.fn(async () => "reserved"),
-      claimOperationalStep: vi.fn(async () => true), recordOperationalStep: vi.fn(async () => undefined),
+      claimOperationalStep: vi.fn(async () => true), beginDispatch: vi.fn(async () => true),
+      cancelUndispatched: vi.fn(async () => undefined), recordOperationalStep: vi.fn(async () => undefined),
       settleOperational: vi.fn(async () => undefined),
     };
     const envelope = (output: unknown[]) => ({ http: 200, body: {
@@ -293,7 +296,10 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
           call_id: "call_uxv26", arguments: JSON.stringify(filters) }])),
     };
     const localBudget = budget as unknown as HelpBudget;
-    const simulatedTransport = wire as unknown as WindowsHelpTransport;
+    const simulatedTransport: WindowsHelpTransport = {
+      countOperational: async (payload, synthesis, guard) => { await guard(); return wire.countOperational(payload, synthesis); },
+      operational: async (payload, synthesis, _timeout, guard) => { await guard(); return wire.operational(payload, synthesis); },
+    } as WindowsHelpTransport;
     const questions = new OperationalQuestions(localBudget, simulatedTransport, data, reports);
     const help = new AiHelpService(realAuth, authorization, db, { enabled: false } as AttachmentsConfig,
       localBudget, new HelpQuestions(localBudget, simulatedTransport), questions);
@@ -369,9 +375,15 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     const token = await openRenewableSession(f.source.userId);
     const catalog = await fakes.help.catalog(f.source, "requests", true);
     const before = await fakes.help.ask({ requestId: randomUUID(), screen: "requests", operational: true,
-      contextVersion: catalog.contextVersion, question: "Care este starea cererii?" }, f.source, token);
+      contextVersion: catalog.contextVersion, question: "Care este starea cererii " + request.code + "?", revalidation: true }, f.source, token);
     expect(before.status).toBe("answered");
     expect(before.result?.tables[0]?.rows[0]?.destination?.id).toBe(request.id);
+    const proof = { id: before.requestId, asOf: before.result!.asOf, filters: before.result!.filters, proof: before.operationalProof! };
+    expect(proof.proof).toMatch(/^[a-f0-9]{64}\.[a-f0-9]{64}$/);
+    const revalidation = { contextVersion: catalog.contextVersion, results: [proof] };
+    expect(await fakes.help.revalidate(revalidation, f.source, token)).toEqual({ visible: [before.requestId] });
+    expect(await fakes.help.revalidate({ ...revalidation, results: [{ ...proof, id: randomUUID() }] }, f.source, token))
+      .toEqual({ visible: [] });
     expect(JSON.stringify(fakes.wire.operational.mock.calls)).not.toContain("PRIVATE_SYNTHETIC_REPORT");
     expect((await service.listInbox(f.source, true, 1)).map(row => row.id)).toEqual([request.id]);
     expect((await service.listInbox(f.targetManager, true)).map(row => row.id)).toContain(request.id);
@@ -387,6 +399,7 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
       contextVersion: catalog.contextVersion, question: "Dar care este starea acum?", operationalContext: before.result?.filters } as const;
     expect(await fakes.help.ask(next, f.source, token)).toMatchObject({ status: "access_changed", sources: [] });
     expect((await fakes.help.catalog(f.source, "requests", true)).contextVersion).toBe(catalog.contextVersion);
+    expect(await fakes.help.revalidate(revalidation, f.source, token)).toEqual({ visible: [] });
     await db.query("UPDATE user_management_scopes SET active=false WHERE id=$1", [f.sourceA]);
     expect(await realAuth.verify(token)).toMatchObject({ roles: f.source.roles, locationIds: f.source.locationIds });
     expect((await fakes.help.catalog(f.source, "requests", true)).contextVersion).not.toBe(catalog.contextVersion);
@@ -912,5 +925,63 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
       } finally { query.mockRestore(); }
     }
     console.info("PERF-01-SLICE-2", JSON.stringify(evidence));
+  });
+
+  it("returns the complete narrow selection from over 1,000 older items and attaches only authorized decisions", async () => {
+    const f = await fixture();
+    const recent = await create(f.executive, { ...report(f.a), submissionMode: "ASSIGN_DIRECTLY",
+      responsibleDivisionId: f.finance, assigneeId: f.financeExecutor.userId,
+      dueAt: new Date(Date.now() + 60_000).toISOString() });
+    const task = await service.transitionTask(recent.assignedTaskId!, { action: "ACKNOWLEDGE" }, f.financeExecutor);
+    const linkService = new LinkedApprovalsService(repo, new AdminTaskResponsibleDivisionRepository(db, repo),
+      new TaskManagementScopeAuthorization(authorization), audit);
+    const approval = await linkService.create(task.id, { title: "Decizie sintetică", description: "Laborator citiri limitate",
+      requestedDecision: "Confirmare sintetică", blocksCompletion: false }, randomUUID(), f.financeExecutor);
+    const older = "2001-01-01T10:00:00.000Z";
+    await db.query(`WITH copies AS (
+      SELECT gen_random_uuid() id,gen_random_uuid() task_id,n FROM generate_series(1,1050) n
+    ), new_requests AS (
+      INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at)
+      SELECT c.id,$1,c.id::text,wr.payload||jsonb_build_object('id',c.id,'createdAt',$6::text,'updatedAt',$6::text,
+        'code','QA-'||c.n,'assignedTaskId',c.task_id),$6::text::timestamptz,$6::text::timestamptz
+        FROM copies c CROSS JOIN work_requests wr WHERE wr.id=$2 RETURNING id
+    ) INSERT INTO tasks(id,source_request_id,location_id,assignee_id,responsible_division_id,payload,created_at,updated_at)
+      SELECT c.task_id,r.id,$3,$4,$5,t.payload||jsonb_build_object('id',c.task_id,'sourceRequestId',r.id,
+        'createdAt',$6::text,'updatedAt',$6::text,'code','QT-'||c.n),$6::text::timestamptz,$6::text::timestamptz
+      FROM copies c JOIN new_requests r ON c.id=r.id CROSS JOIN tasks t WHERE t.id=$7`,
+    [f.executive.userId, recent.id, f.a, f.financeExecutor.userId, f.finance, older, task.id]);
+    const calls: { sql: string; args?: readonly unknown[]; returned: number }[] = [];
+    const transaction = db.transaction.bind(db);
+    const observed = vi.spyOn(db, "transaction").mockImplementation(work => transaction(tx => work({
+      query: async <Row extends QueryResultRow>(sql: string, args?: readonly unknown[]) => {
+        const result = await tx.query<Row>(sql, args);
+        if (sql.includes("LIMIT $") && (sql.includes("FROM tasks") || sql.includes("FROM work_requests"))) {
+          calls.push({ sql, args, returned: result.rows.length });
+        }
+        return result;
+      },
+    })));
+    try {
+      const now = new Date(Date.now() + 1000);
+      const day = aiFilters({ period: "today", location: f.a });
+      const { data } = assistant(day);
+      const fact = (result: Awaited<ReturnType<OperationalData["read"]>>) => result.result.facts.find(item => item.id === "total")?.value;
+      expect(fact(await data.read(f.wide, day, now))).toBe(1);
+      expect(fact(await data.read(f.executive, { ...day, view: "requests", requestKind: "PROBLEM_REPORT" }, now))).toBe(1);
+      const decisions = await data.read(f.executive,{ ...day, view: "decisions" },now);
+      expect(fact(decisions)).toBe(1);
+      expect(decisions.result.tables[0]?.rows[0]?.destination?.id).toBe(approval.id);
+      expect(fact(await data.read(f.wide,{ ...day, view: "decisions" },now))).toBe(0);
+      expect(calls.map(call => call.returned)).toEqual(expect.arrayContaining([1, 0]));
+      expect(calls.filter(call => call.sql.includes("WITH eligible AS")).map(call => call.returned)).toEqual([1, 0]);
+      expect(calls.every(call => call.returned <= 1 && call.args!.includes(1001))).toBe(true);
+      const limitedQuery = calls.find(call => call.sql.includes("FROM tasks WHERE id IN"))!;
+      const explain = await db.query<{ "QUERY PLAN": { Plan: { "Actual Rows": number } }[] }>(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + limitedQuery.sql, limitedQuery.args);
+      expect(explain.rows[0]!["QUERY PLAN"][0]!.Plan["Actual Rows"]).toBe(1);
+      expect(await assistant(day).data.read(f.executive, { ...day, period: null }, now).catch(error => error.reason)).toBe("narrow");
+      console.info("BLOCK1-BOUNDED", JSON.stringify({ olderTasks: 1050, olderRequests: 1050,
+        narrowTasks: 1, narrowRequests: 1, linkedVisible: 1, linkedForbidden: 0, linkedSetQueries: 2, truncated: false }));
+    } finally { observed.mockRestore(); }
   });
 });

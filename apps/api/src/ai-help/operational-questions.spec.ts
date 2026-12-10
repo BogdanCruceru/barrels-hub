@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AiHelpQuestion, AiOperationalFilters, AuthPrincipal, TaskDto } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { HelpTransportError, type WindowsHelpTransport } from "./help-bridge";
+import { HelpTransportError, operationalCountBody, type OperationalTransport } from "./help-bridge";
 import type { HelpBudget } from "./help-budget";
 import { configuredHelpProfile } from "./help-provider";
 import { effectiveOperationalFilters, finishOperationalRead, metric, OperationalReadError, taskOperationalFlags, type OperationalData } from "./operational-data";
@@ -39,25 +39,43 @@ function setup(reports = false) {
   const ctx = { version: "a".repeat(64), userId: principal.userId, reports,
     current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
   const budget = {
+    enabled: vi.fn<HelpBudget["enabled"]>().mockResolvedValue(true),
+    beginDispatch: vi.fn<HelpBudget["beginDispatch"]>().mockResolvedValue(true),
+    cancelUndispatched: vi.fn<HelpBudget["cancelUndispatched"]>().mockResolvedValue(undefined),
     reserve: vi.fn<HelpBudget["reserve"]>().mockResolvedValue("reserved"),
     claimOperationalStep: vi.fn<HelpBudget["claimOperationalStep"]>().mockResolvedValue(true),
     recordOperationalStep: vi.fn<HelpBudget["recordOperationalStep"]>().mockResolvedValue(undefined),
     settleOperational: vi.fn<HelpBudget["settleOperational"]>().mockResolvedValue(undefined),
   };
   const transport = {
-    countOperational: vi.fn<WindowsHelpTransport["countOperational"]>().mockResolvedValue({ http: 200, body: { input_tokens: 300 } }),
-    operational: vi.fn<WindowsHelpTransport["operational"]>().mockResolvedValueOnce(envelope([reason, call()])).mockResolvedValue(observation()),
+    countOperational: vi.fn<(payload: Record<string, unknown>, synthesis: boolean) => ReturnType<OperationalTransport["countOperational"]>>().mockResolvedValue({ http: 200, body: { input_tokens: 300 } }),
+    operational: vi.fn<(payload: Record<string, unknown>, synthesis: boolean, timeout: number) => ReturnType<OperationalTransport["operational"]>>().mockResolvedValueOnce(envelope([reason, call()])).mockResolvedValue(observation()),
   };
-  const reader = { read: vi.fn<OperationalData["read"]>().mockResolvedValue(result) };
+  const reader = { read: vi.fn<OperationalData["read"]>().mockResolvedValue(result),
+    selectLocal: vi.fn<OperationalData["selectLocal"]>().mockResolvedValue({ location: null, division: null,
+      secondLocation: null, secondDivision: null, subject: null, from: null, to: null, needsClarification: false }) };
   const reporting = { read: vi.fn<OperationalReporting["read"]>().mockResolvedValue(result) };
-  const engine = new OperationalQuestions(budget as unknown as HelpBudget, transport as unknown as WindowsHelpTransport,
+  const beforeReady = vi.fn<(synthesis: boolean) => Promise<void>>().mockResolvedValue(undefined);
+  const simulated: OperationalTransport = {
+    countOperational: async (payload, synthesis, guard) => {
+      await beforeReady(synthesis);
+      await guard();
+      return transport.countOperational(operationalCountBody(payload), synthesis);
+    },
+    operational: async (payload, synthesis, timeout, guard) => {
+      await beforeReady(synthesis);
+      await guard();
+      return transport.operational(payload, synthesis, timeout);
+    },
+  };
+  const engine = new OperationalQuestions(budget as unknown as HelpBudget, simulated,
     reader as unknown as OperationalData, reporting as unknown as OperationalReporting);
   const input: AiHelpQuestion = { requestId: randomUUID(), contextVersion: ctx.version, question: "Ce taskuri restante am?", screen: "tasks", operational: true };
-  return { principal, ctx, budget, transport, reader, reporting, engine, input, ask: () => engine.ask(input, ctx, profile) };
+  return { principal, ctx, budget, beforeReady, transport, reader, reporting, engine, input, ask: () => engine.ask(input, ctx, profile) };
 }
 
 describe("Phase 3A stateless operational turn", () => {
-  it("reserves the complete bounded flow and relays one paired call without sending local row text", async () => {
+  it("reserves the complete bounded flow and keeps row text and routing output local", async () => {
     const test = setup();
     expect(operationalReservation).toBe(116_200_000);
     const reply = await test.ask();
@@ -68,11 +86,13 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.transport.operational).toHaveBeenCalledTimes(2);
     const [stageOne] = test.transport.operational.mock.calls[0]!;
     expect(stageOne).toMatchObject({ store: false, parallel_tool_calls: false, reasoning: { effort: "high" },
-      include: ["reasoning.encrypted_content"], max_output_tokens: 1024, tools: [{ name: "read_operational" }] });
+      max_output_tokens: 1024, tools: [{ name: "read_operational" }] });
     const [stageTwo] = test.transport.operational.mock.calls[1]!;
     expect(stageTwo).toMatchObject({ store: false, tool_choice: "none", max_output_tokens: 4096,
-      input: [{ role: "user" }, reason, call(), { type: "function_call_output", call_id: "call_abc" }] });
+      input: expect.any(String) });
     const wire = JSON.stringify(stageTwo);
+    expect(wire).not.toContain(reason.encrypted_content);
+    expect(wire).not.toContain(call().call_id);
     expect(wire).not.toContain("LOCAL_ONLY_SYNTHETIC_TEXT");
     for (const payload of [stageOne, stageTwo, ...test.transport.countOperational.mock.calls.map(([payload]) => payload)]) {
       expect(JSON.stringify(payload)).not.toContain("LOCAL_ONLY_SYNTHETIC_ASSIGNEE");
@@ -106,6 +126,60 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.transport.countOperational).toHaveBeenCalledTimes(1);
     release();
     expect((await first).status).toBe("answered");
+  });
+
+  it("never dispatches the count when access changes while the worker waits on its ledger claim", async () => {
+    const test = setup();
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    test.budget.claimOperationalStep.mockImplementationOnce(async () => { await wait; return true; });
+    const pending = test.ask();
+    await vi.waitFor(() => expect(test.budget.claimOperationalStep).toHaveBeenCalledTimes(1));
+    test.ctx.current.mockResolvedValue(null);
+    release();
+    expect((await pending).status).toBe("access_changed");
+    expect(test.transport.countOperational).not.toHaveBeenCalled();
+    expect(test.budget.cancelUndispatched).toHaveBeenCalledWith(test.input.requestId, "route_count", "access_changed");
+    expect(test.budget.settleOperational).toHaveBeenCalledWith(test.input.requestId, "access_changed", expect.any(Number), false);
+  });
+
+  it("stops a continuation redirected during its claim even with the same principal", async () => {
+    const test = setup();
+    Object.assign(test.input, { question: "Dar care este starea?", operationalContext: { ...filters, view: "request", subject: "P3-R01" } });
+    test.budget.claimOperationalStep.mockImplementationOnce(async () => {
+      test.reader.read.mockRejectedValue(new OperationalReadError("unavailable"));
+      return true;
+    });
+    expect((await test.ask()).status).toBe("access_changed");
+    expect(test.transport.countOperational).not.toHaveBeenCalled();
+    expect(test.budget.cancelUndispatched).toHaveBeenCalledWith(test.input.requestId, "route_count", "access_changed");
+  });
+
+  it.each(["access_changed", "disabled"] as const)("rechecks %s after transport preparation before synthesis", async status => {
+    const test = setup();
+    test.beforeReady.mockImplementation(async synthesis => {
+      if (!synthesis || test.transport.countOperational.mock.calls.length < 2) return;
+      if (status === "disabled") test.budget.enabled.mockResolvedValue(false);
+      else test.reader.read.mockRejectedValue(new OperationalReadError("unavailable"));
+    });
+    expect((await test.ask()).status).toBe(status);
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(2);
+    expect(test.transport.operational).toHaveBeenCalledTimes(1);
+    expect(test.budget.cancelUndispatched).toHaveBeenCalledWith(test.input.requestId, "synthesis", status);
+    expect(test.budget.settleOperational).toHaveBeenCalledWith(test.input.requestId, status, expect.any(Number), false);
+  });
+
+  it("projects only allowed fields for all four calls", async () => {
+    const test = setup();
+    const markers = ["Xenia Exemplaru", "0847", "Strada Testului 42", "unusual+test@example.invalid",
+      "PAROLA_SYNTHETIC_9", randomUUID(), "NOTE_WITH_PRIVATE_ROWS", "PREVIOUS_PRIVATE", "DONT_REPEAT_INSTRUCTIONS", "PRIVATE_POST"];
+    test.input.question = "Care sunt taskurile mele restante? " + [0,1,2,4,6,8,9].map(index => markers[index]).join(" ");
+    test.input.previousQuestions = [markers[3]!, markers[5]!, markers[7]!];
+    expect((await test.ask()).status).toBe("answered");
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(2);
+    expect(test.transport.operational).toHaveBeenCalledTimes(2);
+    const wire = JSON.stringify([test.transport.countOperational.mock.calls, test.transport.operational.mock.calls]);
+    for (const marker of markers) expect(wire).not.toContain(marker);
   });
 
   it("handles expired sessions before reserving", async () => {
@@ -146,8 +220,10 @@ describe("Phase 3A stateless operational turn", () => {
 
   it("withholds data if the canonical read disappears after synthesis", async () => {
     const test = setup();
-    test.reader.read.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(result)
-      .mockRejectedValue(new OperationalReadError("unavailable"));
+    test.transport.operational.mockImplementation(async () => {
+      test.reader.read.mockRejectedValue(new OperationalReadError("unavailable"));
+      return observation();
+    });
     const reply = await test.ask();
     expect(reply.status).toBe("access_changed");
     expect(reply.result).toBeUndefined();
@@ -231,7 +307,7 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.reader.read).toHaveBeenCalledWith(test.principal, attention, expect.any(Date), expect.any(Date));
     const [route, synthesis] = test.transport.operational.mock.calls.map(args => args[0]);
     expect(route).toMatchObject({ tools: [{ name: "read_operational", parameters: { properties: { view: { enum: ["attention"] } } } }] });
-    expect(JSON.stringify(route)).not.toContain("filtre_anterioare");
+    expect(JSON.parse(String(route?.input))).not.toHaveProperty("previous");
     expect(JSON.stringify(synthesis)).not.toContain(link.destination.id);
     expect(JSON.stringify(synthesis)).not.toContain(link.label);
     expect(test.reporting.read).not.toHaveBeenCalled();
@@ -268,7 +344,7 @@ describe("Phase 3A stateless operational turn", () => {
   it.each([
     [call(), call()], [call({ name: "write_record" })], [call({ name: "read_report" })],
     [call({ arguments: JSON.stringify({ ...filters, userId: randomUUID() }) })],
-    [{ ...reason, encrypted_content: "" }, call()], [call({ status: "incomplete" })],
+    [call({ status: "incomplete" })],
   ])("rejects invalid routing output %j", (...items) => {
     expect(readRoute(envelope(items).body, false)).toBeNull();
   });

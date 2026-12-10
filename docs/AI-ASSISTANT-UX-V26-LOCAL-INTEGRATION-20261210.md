@@ -61,3 +61,7 @@ FINAL-05 rămâne **UNKNOWN / intermittent white screen** pentru profilul Produc
 Pe branch-ul local de integrare, revenirea se face cu generarea oprită și `git revert -m 1 <SHA-merge>` după review, apoi cu buildurile pereche Web/API ale primului părinte. Schema de aplicație rămâne LEGACY v24, iar cele două registre locale se păstrează pentru reconciliere. Revizuiește starea aplicației și a ciornelor înainte de orice schimbare a buildului din browser. [Procedura generală de revenire](RELEASE-ROLLBACK.md)
 
 Acceptarea Product Owner din 10 decembrie aparține candidatului AI `1d48f089`. Candidatul rezultat din integrare a trecut calificarea tehnică locală și rămâne în așteptarea review-ului independent, a acceptării integrate și a autorizării unei validări cu modelul real.
+
+## Continuarea integrării
+
+Remedierea constatărilor independente, calificarea locală și planul pentru Development/Test sunt documentate în [Blocul 1](AI-ASSISTANT-UX-V26-BLOCK1-REMEDIATION.md) și [planul Blocului 2](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md). Documentul de față rămâne evidența candidatului 5761f490.

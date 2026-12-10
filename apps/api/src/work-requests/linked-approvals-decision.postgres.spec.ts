@@ -64,8 +64,9 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
   let work: WorkRequestsService;
   let catalog: AdminTaskResponsibleDivisionRepository;
   beforeAll(async () => {
+    await harness.ensureDisposableClusterRoles();
     created = await harness.createDatabase("bh103_decision_behavior");
-    db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
+    db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString, API_SCHEMA_POLICY: "apply" }));
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     audit = new AuditService(db);

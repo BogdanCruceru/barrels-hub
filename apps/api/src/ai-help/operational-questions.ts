@@ -1,6 +1,7 @@
-import type { AiHelpQuestion, AiHelpReply, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
-import { Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
-import { WindowsHelpTransport, HelpTransportError, type HelpWireResult } from "./help-bridge";
+import type { AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
+import { Inject, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { AI_HELP_TRANSPORT, HelpDispatchRefused, HelpTransportError,
+  operationalCountBody, type BeforeHelpDispatch, type HelpWireResult, type OperationalTransport } from "./help-bridge";
 import { HelpBudget } from "./help-budget";
 import { restrictedHelpInput, unavailableAssistantCapability } from "./help-guides";
 import { decodeHelpCount, solModel, solReasoning, type HelpModelProfile } from "./help-provider";
@@ -11,7 +12,7 @@ import {
   routingByteLimit, routingInputLimit, synthesisByteLimit, synthesisInputLimit, type OperationalStep,
 } from "./operational-limits";
 import { operationalUsage, readNarrativeOutcome, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
-import { operationalIntent } from "./operational-intent";
+import { operationalHints, operationalIntent } from "./operational-intent";
 import { operationalNarrativeReason, presentOperational } from "./operational-presentation";
 import { OperationalReporting } from "./operational-reporting";
 
@@ -55,11 +56,20 @@ export function verifiedOperationalNarrative(narrative: AiOperationalNarrative, 
 export class OperationalQuestions {
   constructor(
     private readonly budget: HelpBudget,
-    private readonly transport: WindowsHelpTransport,
+    @Inject(AI_HELP_TRANSPORT) private readonly transport: OperationalTransport,
     private readonly data: OperationalData,
     @Optional() private readonly reporting?: OperationalReporting,
   ) {}
 
+  async currentProof(principal: AuthPrincipal, result: AiHelpRevalidation["results"][number], reports: boolean) {
+    const asOf = new Date(result.asOf);
+    const period = result.periodAsOf ? new Date(result.periodAsOf) : asOf;
+    if (result.filters.view === "report" && (!reports || !this.reporting)) return null;
+    const read = result.filters.view === "report"
+      ? await this.reporting!.read(principal, result.filters, asOf, period)
+      : await this.data.read(principal, result.filters, asOf, period);
+    return read.proof;
+  }
   async ask(input: AiHelpQuestion, context: OperationalContext, profile: HelpModelProfile | null): Promise<AiHelpReply> {
     const response = (status: Status, message = messages[status], data?: AiHelpReply["result"]): AiHelpReply => ({
       requestId: input.requestId, status, text: message, sources: [], ...(data ? { result: data } : {}),
@@ -73,20 +83,34 @@ export class OperationalQuestions {
     if (requestsFormalReport(input, intent.continuation) && !context.reports) return response("clarify", operationalError.unavailable);
     const reports = context.reports && !intent.attention;
     const previous = intent.continuation ? input.operationalContext : undefined;
-    if (previous?.view === "request" && previous.subject) {
-      // Routing can revoke access to an individual request without changing the actor's grants.
+    const priorReadable = async () => {
       const actor = await context.current();
-      if (!actor) return response("access_changed");
+      if (!actor) return false;
+      if (previous?.view !== "request" || !previous.subject) return true;
+      // Routing can revoke access to one request while the actor retains the same grants.
       const now = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : now;
       try {
         await this.data.read(actor, previous, now, lastPeriodAsOf <= now ? lastPeriodAsOf : now);
+        return !!await context.current();
       } catch (error) {
-        return response(error instanceof OperationalReadError ? "access_changed" : "unavailable");
+        if (error instanceof OperationalReadError) return false;
+        throw error;
       }
-    }
-    const routePayload = routingPayload(input, reports);
-    if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit) return response("clarify");
+    };
+    try { if (!await priorReadable()) return response("access_changed"); }
+    catch { return response("unavailable"); }
+    const actor = await context.current();
+    if (!actor) return response("access_changed");
+    const hints = operationalHints(input);
+    if (!hints.topic && !hints.continuation) return response("clarify");
+    const local = await this.data.selectLocal(actor, input.question).catch(() => null);
+    if (!local) return response("unavailable");
+    if (local.needsClarification || intent.newPeriod && !local.from && !hints.period) return response("clarify");
+    if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
+    const routePayload = routingPayload(input, reports, local);
+    if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
+        Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256) return response("clarify");
     let reserved = false;
     let inFlight = false;
     let narrative: AiOperationalNarrative | undefined;
@@ -97,13 +121,29 @@ export class OperationalQuestions {
       reserved = false;
       return reply;
     };
-    const call = async (step: OperationalStep, perform: () => Promise<HelpWireResult>, cap: number, read?: OperationalRead) => {
+    const call = async (step: OperationalStep, perform: (guard: BeforeHelpDispatch) => Promise<HelpWireResult>,
+      cap: number, allowed: () => Promise<boolean>, read?: OperationalRead) => {
       if (!await this.budget.claimOperationalStep(input.requestId, profile, step)) {
         return { failure: response("disabled"), uncertain: false };
       }
-      inFlight = true;
+      let wire: HelpWireResult;
       const started = Date.now();
-      const wire = await perform();
+      try {
+        wire = await perform(async () => {
+          if (!await this.budget.beginDispatch(input.requestId, profile, step)) throw new HelpDispatchRefused("disabled");
+          const [enabled, readable] = await Promise.all([this.budget.enabled(profile), allowed()]);
+          if (!enabled) throw new HelpDispatchRefused("disabled");
+          if (!readable) throw new HelpDispatchRefused("access_changed");
+          inFlight = true;
+        });
+        if (!inFlight) throw new HelpTransportError("unavailable");
+      } catch (error) {
+        if (!inFlight) {
+          const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
+          await this.budget.cancelUndispatched(input.requestId, step, reason);
+        }
+        throw error;
+      }
       const elapsedMs = Date.now() - started;
       const evidence = { http: wire.http, elapsedMs, requestReference: wire.requestReference };
       if (wire.http !== 200) {
@@ -142,13 +182,13 @@ export class OperationalQuestions {
       reserved = true;
       if (!await context.current()) return await finish(response("access_changed"));
 
-      const countedRoute = await call("route_count", () => this.transport.countOperational(routePayload, false), routingInputLimit);
+      const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
       if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
       if (!await context.current()) return await finish(response("access_changed"));
 
-      const routed = await call("route", () => this.transport.operational(routePayload, false, profile.timeoutMs), routingInputLimit);
+      const routed = await call("route", guard => this.transport.operational(routePayload, false, profile.timeoutMs, guard), routingInputLimit, priorReadable);
       if (routed.failure) return await finish(routed.failure, routed.uncertain);
-      const turn = readRoute(routed.wire.body, reports);
+      const turn = readRoute(routed.wire.body, routePayload.tools.some(tool => tool.name === "read_report"));
       if (!turn) return await finish(response("clarify"));
 
       const principal = await context.current();
@@ -161,7 +201,14 @@ export class OperationalQuestions {
       const refineDeadline = previous && (previous.view === "tasks" || previous.view === "workload") &&
         intent.intersects && intent.pastDeadline && otherState !== undefined &&
         (otherState === null || ["all", "outstanding", "unresolved", "overdue"].includes(otherState));
-      let proposed = intersect ? { ...turn.filters, withinState: previous.state, reset: false } : turn.filters;
+      if (local.subject && turn.filters.view !== "request") return await finish(response("clarify"));
+      const planned = { ...turn.filters, location: local.location, division: local.division,
+        compare: turn.filters.view === "report" && hints.comparison ? true : turn.filters.compare,
+        compareWith: turn.filters.group === "division" ? local.secondDivision : local.secondLocation,
+        subject: turn.filters.view === "request" ? local.subject : null,
+        period: local.from ? "custom" as const : hints.period ?? turn.filters.period, from: local.from, to: local.to,
+        assignee: hints.personal ? "me" : null };
+      let proposed = intersect ? { ...planned, withinState: previous.state, reset: false } : planned;
       if (refineDeadline) {
         proposed = previous.state === "overdue" && previous.withinState === "blocked" ? previous :
           { ...previous, state: "blocked", withinState: "overdue", reset: false };
@@ -195,25 +242,31 @@ export class OperationalQuestions {
       const present = (resultNarrative?: AiOperationalNarrative) => {
         const { text, presentation } = presentOperational(read, intent, resultNarrative);
         const data = { ...read.result, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
-        return response(resultNarrative ? "answered" : "incomplete", text, data);
+        const reply = response(resultNarrative ? "answered" : "incomplete", text, data);
+        return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;
       };
-      const synthesis = synthesisPayload(routePayload.input, turn, read, reports, intent.attention);
-      if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit) {
+      const synthesis = synthesisPayload(input, local, read);
+      if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit ||
+          Buffer.byteLength(JSON.stringify(operationalCountBody(synthesis))) > synthesisInputLimit - 256) {
         const partial = await finish(present());
         return await stillReadable() ? partial : response("access_changed");
       }
-      const countedSynthesis = await call("synthesis_count", () => this.transport.countOperational(synthesis, true), synthesisInputLimit);
+      const countedSynthesis = await call("synthesis_count", guard => this.transport.countOperational(synthesis, true, guard), synthesisInputLimit, stillReadable);
       if (countedSynthesis.failure) return await finish(countedSynthesis.failure, countedSynthesis.uncertain);
       if (!await stillReadable()) return await finish(response("access_changed"));
 
-      const synthesized = await call("synthesis", () => this.transport.operational(synthesis, true, profile.timeoutMs), synthesisInputLimit, read);
+      const synthesized = await call("synthesis", guard => this.transport.operational(synthesis, true, profile.timeoutMs, guard), synthesisInputLimit, stillReadable, read);
       if (synthesized.failure) return await finish(synthesized.failure, synthesized.uncertain);
       if (!await stillReadable()) return await finish(response("access_changed"));
       const settled = await finish(present(narrative));
       return await stillReadable() ? settled : response("access_changed");
     } catch (error) {
       let reply = response(error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable");
+      if (error instanceof HelpDispatchRefused) reply = response(error.code);
       if (error instanceof OperationalReadError) reply = response("clarify", operationalError[error.reason]);
+      if (error && typeof error === "object" && (error as { code?: string }).code === "57014") {
+        reply = response("clarify", operationalError.narrow);
+      }
       if (error instanceof ServiceUnavailableException) {
         const details = error.getResponse();
         if (typeof details === "object" && (details as { error?: string }).error === "attention_read_limit") {

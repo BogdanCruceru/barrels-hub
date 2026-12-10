@@ -97,7 +97,7 @@ import {
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
   WorkRequestReviewDecisionConflictError,
-  WorkRequestsRepository,
+  WorkRequestsRepository, type OperationalReadWindow,
 } from "./work-requests.repository";
 
 function initialStatus(kind: WorkRequestKind, hasRecommendation: boolean): WorkRequestStatus {
@@ -395,8 +395,8 @@ export class WorkRequestsService {
     return this.projectRequest(request, principal);
   }
 
-  async list(principal: AuthPrincipal, limit?: number): Promise<WorkRequestDto[]> {
-    const entries = await this.repository.listAuthorizedPostgres(principal.userId, false, limit);
+  async list(principal: AuthPrincipal, limit?: number, window?: OperationalReadWindow): Promise<WorkRequestDto[]> {
+    const entries = await this.repository.listAuthorizedPostgres(principal.userId, false, limit, window);
     let visible: WorkRequestDto[];
     if (entries) {
       visible = entries.map(({ request, canManageIndependent, hasTriageDivision, comment }) =>
@@ -647,12 +647,22 @@ export class WorkRequestsService {
     return request;
   }
 
-  async listInbox(principal: AuthPrincipal, includeTriage = true, limit?: number): Promise<WorkRequestDto[]> {
-    const [requests, entries] = await Promise.all([
-      this.repository.list(this.repository.persistent),
-      this.repository.listAuthorizedPostgres(principal.userId, true),
+  async listInbox(principal: AuthPrincipal, includeTriage = true, limit?: number, window?: OperationalReadWindow): Promise<WorkRequestDto[]> {
+    const bounded = this.repository.persistent && limit !== undefined;
+    const selection = bounded ? window ?? { locations: principal.locationIds } : undefined;
+    const [requests, entries, linkedEntries] = await Promise.all([
+      selection ? [] : this.repository.list(this.repository.persistent),
+      this.repository.listAuthorizedPostgres(principal.userId, true, selection ? limit! + 1 : undefined, selection, includeTriage),
+      selection ? this.repository.listLinkedInboxEntries(principal.userId, limit! + 1, selection) : [],
     ]);
-    const linked: WorkRequestDto[] = [];
+    if (selection && linkedEntries.length + (entries?.length ?? 0) > limit!) {
+      throw new ServiceUnavailableException({ error: "attention_read_limit" });
+    }
+    const linked: WorkRequestDto[] = linkedEntries.map(({ request, approval, comment }) => {
+      const projected = this.projectRequestFields(request, principal.userId, false, comment);
+      return { ...projected, linkedApproval: projected.decisionComment
+        ? { ...approval, decisionComment: projected.decisionComment } : approval };
+    });
     for (const request of requests) {
       if (!request.sourceTaskId) continue;
       const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);

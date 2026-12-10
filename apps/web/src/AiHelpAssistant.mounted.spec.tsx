@@ -4,13 +4,14 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHelpGeneralGuides, type AiOperationalFilters } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
-import { askAiHelp, getAiHelpCatalog } from "./api";
+import { askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
 import { advanceTimers, dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
 
 vi.mock("./api", async importOriginal => ({
   ...await importOriginal<typeof import("./api")>(),
   askAiHelp: vi.fn(),
   getAiHelpCatalog: vi.fn(),
+  revalidateAiHelp: vi.fn(),
 }));
 
 function fixture(initialDraft = "") {
@@ -189,6 +190,51 @@ describe("native help panel", () => {
       expect(calls[1]?.[1].operationalContext).toEqual(filters);
       expect(calls[2]?.[1].operationalContext).toBeUndefined();
       expect(calls[2]?.[1].previousQuestions).toHaveLength(1);
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it("withdraws only inaccessible replies on focus and reopening while a reveal is active", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const router = fixture("Ciornă păstrată");
+    const filters: AiOperationalFilters = { view: "request", state: null, withinState: null, period: null,
+      from: null, to: null, location: null, division: null, assignee: null, requestKind: null, subject: "P3-R01",
+      group: null, compare: null, reportDomain: null, compareWith: null, reset: false };
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false }, revalidation: true }));
+    const tokens = ["a".repeat(64) + "." + "b".repeat(64), "c".repeat(64) + "." + "d".repeat(64)];
+    let count = 0;
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => {
+      const first = count++ === 0;
+      return { requestId: sent.requestId, status: "answered", text: first ? "Rezultatul rămas autorizat." :
+        "Rezultat retras. " + "Text în afișare progresivă. ".repeat(20), sources: [],
+        operationalProof: tokens[first ? 0 : 1], result: { title: "Cerere", asOf: "2026-12-10T09:00:00.000Z",
+          timezone: "Europe/Bucharest", filters: { ...filters, subject: first ? "P3-R01" : "P3-R02" },
+          periods: [], locations: [], facts: [], tables: [], sources: ["requests"], limits: [] } };
+    });
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      const panelTrigger = mounted.container.querySelector(".ai-help-trigger")!;
+      await dispatchClick(panelTrigger);
+      const panel = mounted.container.querySelector("dialog")!;
+      for (let turn = 0; turn < 2; turn++) {
+        if (turn) await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
+        await dispatchClick(panel.querySelector(".ai-help-suggestion")!);
+        await dispatchEventInAct(panel.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      expect(panel.querySelector(".ai-help-answer[aria-busy=true]")?.textContent).toContain("Rezultat retras");
+      const first = vi.mocked(askAiHelp).mock.calls[0]![1].requestId;
+      vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: [first] });
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(panel.textContent).toContain("Rezultatul rămas autorizat.");
+      expect(panel.textContent).not.toContain("Rezultat retras");
+      await advanceTimers(3_000);
+      expect(panel.textContent).not.toContain("Text în afișare progresivă.");
+      await dispatchClick(panel.querySelector(".ai-help-close")!);
+      vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: [] });
+      await dispatchClick(panelTrigger);
+      expect(panel.textContent).not.toContain("Rezultatul rămas autorizat.");
+      expect(vi.mocked(revalidateAiHelp).mock.calls[1]?.[1].results.map(item => item.proof)).toEqual([tokens[0]]);
+      expect(mounted.container.querySelector("input")?.value).toBe("Ciornă păstrată");
+      expect(askAiHelp).toHaveBeenCalledTimes(2);
     } finally { await mounted.unmount(); router.dispose(); }
   });
 

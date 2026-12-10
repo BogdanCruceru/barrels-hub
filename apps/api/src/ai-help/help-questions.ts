@@ -1,6 +1,6 @@
 import type { AiHelpGuide, AiHelpQuestion, AiHelpReply } from "@barrels/contracts";
-import type { HelpBudget } from "./help-budget";
-import { HelpTransportError, type HelpTransport, type HelpWireResult } from "./help-bridge";
+import type { GuideStep, HelpBudget, OperationalStepEvidence } from "./help-budget";
+import { HelpDispatchRefused, HelpTransportError, type BeforeHelpDispatch, type HelpTransport, type HelpWireResult } from "./help-bridge";
 import {
   guideView, operationalLookup, recommendsUnavailableSection, restrictedHelpInput, selectGuides, unavailableAssistantCapability,
   unavailableHelpTopic, type HelpCapability, type HelpGuide,
@@ -46,7 +46,8 @@ interface HelpQuestionContext {
 
 export class HelpQuestions {
   constructor(
-    private readonly budget: Pick<HelpBudget, "enabled" | "reserve" | "claimGeneration" | "settle">,
+    private readonly budget: Pick<HelpBudget, "phase" | "enabled" | "reserve" | "claimGeneration" | "settle" |
+      "claimLegacyGuideCount" | "claimOperationalStep" | "beginDispatch" | "cancelUndispatched" | "recordOperationalStep" | "settleOperational">,
     private readonly transport: HelpTransport,
   ) {}
 
@@ -94,16 +95,45 @@ export class HelpQuestions {
     let providerModel: string | undefined;
     let countDurationMs: number | undefined;
     let generationDurationMs: number | undefined;
-    const finish = async (result: AiHelpReply, unknown = false) => {
-      await this.budget.settle(input.requestId, {
-        outcome: result.status, count, usage, requestReference, durationMs: Date.now() - started,
+    const phased = this.budget.phase === 3;
+    const record = (step: GuideStep, evidence: OperationalStepEvidence) => phased
+      ? this.budget.recordOperationalStep(input.requestId, step, evidence) : Promise.resolve();
+    const finish = async (result: AiHelpReply, unknown = false, outcome: string = result.status) => {
+      if (phased) await this.budget.settleOperational(input.requestId, outcome, Date.now() - started, unknown);
+      else await this.budget.settle(input.requestId, {
+        outcome, count, usage, requestReference, durationMs: Date.now() - started,
         providerHttp, providerModel, countDurationMs, generationDurationMs,
       }, unknown);
       return checkedReply(result);
     };
-    const reject = (wire: HelpWireResult) => {
+    const reject = async (step: GuideStep, wire: HelpWireResult, elapsedMs: number) => {
       const { status, unknown } = providerRejection(wire.http);
+      await record(step, { http: wire.http, requestReference: wire.requestReference, elapsedMs, uncertain: unknown });
       return finish(reply(status, fallback), unknown);
+    };
+    const call = async (step: GuideStep, perform: (guard: BeforeHelpDispatch) => Promise<HelpWireResult>) => {
+      const claimed = phased ? await this.budget.claimOperationalStep(input.requestId, profile, step)
+        : step === "guide_count" ? await this.budget.claimLegacyGuideCount(input.requestId, profile)
+          : await this.budget.claimGeneration(input.requestId, profile, count!);
+      if (!claimed) throw new HelpDispatchRefused("disabled");
+      dispatched = false;
+      try {
+        const wire = await perform(async () => {
+          if (!await this.budget.beginDispatch(input.requestId, profile, step)) throw new HelpDispatchRefused("disabled");
+          const [enabled, allowed] = await Promise.all([this.budget.enabled(profile), context.stillAllowed()]);
+          if (!enabled) throw new HelpDispatchRefused("disabled");
+          if (!allowed) throw new HelpDispatchRefused("access_changed");
+          dispatched = true;
+        });
+        if (!dispatched) throw new HelpTransportError("unavailable");
+        return wire;
+      } catch (error) {
+        if (!dispatched && phased) {
+          const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
+          await this.budget.cancelUndispatched(input.requestId, step, reason);
+        }
+        throw error;
+      }
     };
 
     try {
@@ -111,14 +141,15 @@ export class HelpQuestions {
       if (reservation !== "reserved") return await checkedReply(reply(reservation, fallback));
       reserved = true;
       if (!await context.stillAllowed()) return await finish(reply("access_changed"));
-      if (!await this.budget.enabled(profile)) return await finish(reply("disabled", fallback));
-      dispatched = true;
       const countStarted = Date.now();
-      const measured = await this.transport.count(payload).finally(() => { countDurationMs = Date.now() - countStarted; });
+      const measured = await call("guide_count", guard => this.transport.count(payload, guard))
+        .finally(() => { countDurationMs = Date.now() - countStarted; });
       requestReference = measured.requestReference;
       providerHttp = measured.http;
-      if (measured.http !== 200) return await reject(measured);
+      if (measured.http !== 200) return await reject("guide_count", measured, countDurationMs ?? 0);
       const inputTokens = decodeHelpCount(measured.body);
+      await record("guide_count", { http: measured.http, requestReference: measured.requestReference, elapsedMs: countDurationMs ?? 0,
+        countedInput: inputTokens, uncertain: inputTokens === undefined || inputTokens > maxHelpInputTokens });
       if (inputTokens === undefined) return await finish(reply("invalid", fallback), true);
       count = inputTokens;
       dispatched = false;
@@ -126,20 +157,20 @@ export class HelpQuestions {
         return await finish(reply("clarify", fallback, "Poți reformula întrebarea mai scurt? A depășit limita de context."), true);
       }
       if (!await context.stillAllowed()) return await finish(reply("access_changed"));
-      if (!await this.budget.claimGeneration(input.requestId, profile, count)) return await finish(reply("disabled", fallback));
-      dispatched = true;
       requestReference = undefined;
       providerHttp = undefined;
       const generationStarted = Date.now();
-      const wire = await this.transport.generate(payload, profile.timeoutMs)
+      const wire = await call("guide", guard => this.transport.generate(payload, profile.timeoutMs, guard))
         .finally(() => { generationDurationMs = Date.now() - generationStarted; });
       requestReference = wire.requestReference;
       providerHttp = wire.http;
-      if (wire.http !== 200) return await reject(wire);
+      if (wire.http !== 200) return await reject("guide", wire, generationDurationMs ?? 0);
 
       const decoded = decodeHelpGeneration(wire.body, profile.model, payloadGuideIds(payload));
       usage = decoded.usage ?? undefined;
       providerModel = decoded.providerModel;
+      await record("guide", { http: wire.http, requestReference: wire.requestReference, elapsedMs: generationDurationMs ?? 0,
+        usage, providerModel, uncertain: !usage });
       if (decoded.kind !== "answer") return await finish(reply(decoded.kind, fallback), !usage);
       const { answer } = decoded;
       const answerSources = answer.sources.map(id => selected.find(guide => guide.id === id)!).map(guideView);
@@ -148,9 +179,11 @@ export class HelpQuestions {
       }
       return await finish(reply(answer.kind, answerSources, answer.text));
     } catch (error) {
-      const status = error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";
+      const status = error instanceof HelpDispatchRefused ? error.code
+        : error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";
       if (reserved) {
-        try { return await finish(reply(status, fallback), dispatched && !usage); }
+        try { return await finish(reply(status, status === "access_changed" ? [] : fallback), dispatched && !usage,
+          dispatched ? status : status + "_not_dispatched"); }
         catch { /* The database keeps the reservation if settlement is unavailable. */ }
       }
       return checkedReply(reply(status, fallback));

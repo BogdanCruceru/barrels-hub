@@ -22,7 +22,14 @@ const generated = {
 
 function fixture() {
   const budget = {
+    phase: 2 as const,
     enabled: vi.fn(async () => true),
+    claimLegacyGuideCount: vi.fn(async () => true),
+    beginDispatch: vi.fn(async () => true),
+    claimOperationalStep: vi.fn(async () => true),
+    cancelUndispatched: vi.fn(async () => undefined),
+    recordOperationalStep: vi.fn(async () => undefined),
+    settleOperational: vi.fn(async () => undefined),
     reserve: vi.fn<() => Promise<"reserved" | "busy" | "duplicate" | "budget">>(async () => "reserved"),
     claimGeneration: vi.fn(async () => true),
     settle: vi.fn(async () => undefined),
@@ -36,7 +43,10 @@ function fixture() {
     capabilities: ["general", "location", "communications"] as const,
     stillAllowed: vi.fn(async () => true),
   };
-  const service = new HelpQuestions(budget, transport);
+  const service = new HelpQuestions(budget, {
+    count: async (_payload, guard) => { await guard(); return transport.count(); },
+    generate: async (_payload, _timeout, guard) => { await guard(); return transport.generate(); },
+  });
   const question: AiHelpQuestion = {
     requestId: randomUUID(), screen: "home", contextVersion: context.version, question: "Cum raportez o problemă?",
   };
@@ -80,7 +90,7 @@ describe("AI help catalog and pricing", () => {
     expect(payload).toMatchObject({ store: false, service_tier: "default", model: "gpt-6.2-sol",
       reasoning: { effort: "high" }, max_output_tokens: 4_096, truncation: "disabled" });
     expect(payload && payloadGuideIds(payload)).toEqual(["reports-filters"]);
-    expect(makeHelpPayload(profile, "漢".repeat(600), [], guides, { screen: "reports", capabilities: ["reports"] })).toBeNull();
+    expect(makeHelpPayload(profile, "漢".repeat(600), [], guides, { screen: "reports", capabilities: ["reports"] })?.input).not.toContain("漢");
   });
 
   it("rejects foreign sources, links produced by the model, mismatched model and fabricated usage", () => {
@@ -124,6 +134,19 @@ describe("AI help guarded question without paid calls", () => {
     expect((await service.ask({ ...question, question: text }, context, profile)).status).toBe(status);
     expect(budget.reserve).not.toHaveBeenCalled();
     expect(transport.count).not.toHaveBeenCalled();
+  });
+
+  it("blocks guided generation when access is revoked during the ledger claim", async () => {
+    const { service, question, context, budget, transport } = fixture();
+    budget.claimGeneration.mockImplementationOnce(async () => {
+      context.stillAllowed.mockResolvedValue(false);
+      return true;
+    });
+    expect((await service.ask(question, context, profile)).status).toBe("access_changed");
+    expect(transport.count).toHaveBeenCalledTimes(1);
+    expect(transport.generate).not.toHaveBeenCalled();
+    expect(budget.settle).toHaveBeenLastCalledWith(question.requestId,
+      expect.objectContaining({ count: 300, outcome: "access_changed_not_dispatched" }), false);
   });
 
   it("stops a generation above the exact input cap", async () => {

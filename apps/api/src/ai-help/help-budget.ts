@@ -1,4 +1,5 @@
 import type { DatabaseTransaction } from "../database/database.service";
+import type { HostedHelpBinding } from "./hosted-help-config";
 import {
   countAllowance, helpDayBudget, helpMonthBudget, helpReservation, helpUserDayLimit, localPhaseTwoBudget,
   type HelpModelProfile, type HelpUsage,
@@ -12,6 +13,13 @@ import {
 type HelpBudgetDatabase = DatabaseTransaction & {
   transaction<T>(work: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>;
 };
+export type GuideStep = "guide_count" | "guide";
+export type JournalStep = OperationalStep | GuideStep;
+const guideSteps: readonly JournalStep[] = ["guide_count", "guide"];
+const stepInfo = (step: JournalStep) => guideSteps.includes(step)
+  ? { index: guideSteps.indexOf(step), reservation: helpReservation }
+  : { index: (operationalSteps as readonly JournalStep[]).indexOf(step), reservation: operationalReservation };
+
 type ReserveResult = "reserved" | "disabled" | "duplicate" | "busy" | "budget";
 export interface OperationalStepEvidence {
   narrativeValidation?: import("./operational-presentation").NarrativeValidation;
@@ -58,11 +66,22 @@ const phaseThreeLedger = "ai_help.phase3_attempts";
 const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nanos", "bh103.ai_help_phase3_cap_nanos");
 
 export class HelpBudget {
-  constructor(private readonly database: HelpBudgetDatabase, readonly phase: 2 | 3 = 2) {}
+  constructor(private readonly database: HelpBudgetDatabase, readonly phase: 2 | 3 = 2,
+    private readonly hosted?: HostedHelpBinding) {}
 
   private get ledger() { return this.phase === 3 ? phaseThreeLedger : historyLedger; }
 
   private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
+    if (this.hosted) {
+      const relation = lock ? "ai_help.lock_control()" : "ai_help.control";
+      const { rows } = await database.query<{ cap_nanos: string }>(
+        "SELECT cap_nanos FROM " + relation + " WHERE singleton AND enabled AND model = $1 AND reasoning = $2 " +
+        "AND current_database() = $3 AND instance_binding = $4 AND runtime_role = current_user " +
+        "AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)",
+        [profile.model, profile.effort, this.hosted.database, this.hosted.instance],
+      );
+      return rows[0]?.cap_nanos === String(phaseThreeBudget) ? phaseThreeBudget : null;
+    }
     if (this.phase === 2) return phaseTwoCap(database, profile, lock);
     const control = phaseThreeControl + " AND current_database() = 'barrels_ai_help_devtest'";
     const { rows } = await database.query<{ cap_nanos: string | null }>(
@@ -115,7 +134,7 @@ export class HelpBudget {
       if (Number(tally.active) > 0) return "busy";
       if (Number(tally.total_nanos) + reservation > cap) {
         // Leave another user's funded request in place.
-        await tx.query(`UPDATE ai_help.control SET enabled = false WHERE singleton AND NOT EXISTS (
+        if (!this.hosted) await tx.query(`UPDATE ai_help.control SET enabled = false WHERE singleton AND NOT EXISTS (
           SELECT 1 FROM ${all} WHERE state IN ('counting', 'running')
         )`);
         return "budget";
@@ -134,34 +153,73 @@ export class HelpBudget {
     return this.database.transaction(async tx => {
       const cap = await this.cap(tx, profile, true);
       if (cap === null || !await this.withinCap(tx, cap)) return false;
-      const result = await tx.query(`UPDATE ${this.ledger} SET state = 'running', counted_input = $2
+      const result = await tx.query(`UPDATE ${this.ledger} SET state = 'running', counted_input = $2, outcome = 'guide_claimed'
         WHERE request_id = $1 AND state = 'counting'`, [requestId, count]);
       return result.rowCount === 1;
     });
   }
 
-  claimOperationalStep(requestId: string, profile: HelpModelProfile, step: OperationalStep): Promise<boolean> {
+  claimOperationalStep(requestId: string, profile: HelpModelProfile, step: JournalStep): Promise<boolean> {
     if (this.phase !== 3) return Promise.resolve(false);
-    const index = operationalSteps.indexOf(step);
+    const { index, reservation } = stepInfo(step);
     return this.database.transaction(async tx => {
       const cap = await this.cap(tx, profile, true);
       if (cap === null || !await this.withinCap(tx, cap)) return false;
       const result = await tx.query(`UPDATE ai_help.phase3_attempts SET state = 'running',
-          steps = steps || jsonb_build_array(jsonb_build_object('step', $2::text, 'started', clock_timestamp()))
+          steps = steps || jsonb_build_array(jsonb_build_object('step', $2::text, 'claimed', clock_timestamp()))
         WHERE request_id = $1 AND state IN ('counting', 'running') AND reserved_nanos = $4
           AND jsonb_array_length(steps) = $3::int
-          AND ($3::int = 0 OR steps -> ($3::int - 1) ->> 'http' = '200')`,
-      [requestId, step, index, operationalReservation]);
+          AND ($3::int = 0 OR (steps -> ($3::int - 1) ? 'finished' AND steps -> ($3::int - 1) ->> 'http' = '200'))`,
+      [requestId, step, index, reservation]);
       return result.rowCount === 1;
     });
   }
 
-  async recordOperationalStep(requestId: string, step: OperationalStep, evidence: OperationalStepEvidence): Promise<void> {
-    const index = operationalSteps.indexOf(step);
+  claimLegacyGuideCount(requestId: string, profile: HelpModelProfile): Promise<boolean> {
+    return this.database.transaction(async tx => {
+      const cap = await this.cap(tx, profile, true);
+      if (cap === null || !await this.withinCap(tx, cap)) return false;
+      const result = await tx.query("UPDATE ai_help.attempts SET outcome = 'guide_count_claimed' " +
+        "WHERE request_id = $1 AND state = 'counting' AND outcome IS NULL", [requestId]);
+      return result.rowCount === 1;
+    });
+  }
+
+  beginDispatch(requestId: string, profile: HelpModelProfile, step: JournalStep): Promise<boolean> {
+    return this.database.transaction(async tx => {
+      const cap = await this.cap(tx, profile, true);
+      if (cap === null || !await this.withinCap(tx, cap)) return false;
+      if (this.phase === 2) {
+        const result = await tx.query("UPDATE ai_help.attempts SET outcome = $3 " +
+          "WHERE request_id = $1 AND outcome = $2 AND state IN ('counting', 'running')",
+          [requestId, step + "_claimed", step + "_dispatching"]);
+        return result.rowCount === 1;
+      }
+      const { index } = stepInfo(step);
+      const result = await tx.query(`UPDATE ai_help.phase3_attempts SET
+        steps = jsonb_set(steps, ARRAY[$2::text], (steps -> $2::int) || jsonb_build_object('started', clock_timestamp()))
+        WHERE request_id = $1 AND state = 'running' AND steps -> $2::int ->> 'step' = $3
+          AND NOT ((steps -> $2::int) ?| ARRAY['started', 'finished', 'observed'])`, [requestId, index, step]);
+      return result.rowCount === 1;
+    });
+  }
+
+  async cancelUndispatched(requestId: string, step: JournalStep, reason: string): Promise<void> {
+    if (this.phase === 2) return;
+    const { index } = stepInfo(step);
+    const result = await this.database.query(`UPDATE ai_help.phase3_attempts SET
+        steps = jsonb_set(steps, ARRAY[$2::text], (steps -> $2::int) ||
+          jsonb_build_object('dispatch', 'not_sent', 'reason', $4::text, 'finished', clock_timestamp(), 'nanos', 0))
+      WHERE request_id = $1 AND state = 'running' AND steps -> $2::int ->> 'step' = $3
+        AND NOT ((steps -> $2::int) ?| ARRAY['finished', 'observed'])`, [requestId, index, step, reason]);
+    if (result.rowCount !== 1) throw new Error("Unsent AI step could not be reconciled");
+  }
+  async recordOperationalStep(requestId: string, step: JournalStep, evidence: OperationalStepEvidence): Promise<void> {
+    const { index } = stepInfo(step);
     const cost = evidence.usage?.estimatedNanos ?? operationalCountAllowance(evidence.countedInput ?? 0);
     const update = {
       ...(evidence.uncertain ? { observed: new Date().toISOString() } : { finished: new Date().toISOString() }),
-      http: evidence.http, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
+      dispatch: 'sent', http: evidence.http, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
       requestReference: evidence.requestReference, countedInput: evidence.countedInput,
       input: evidence.usage?.input, output: evidence.usage?.output, reasoning: evidence.usage?.reasoning,
       responseNanos: evidence.usage?.estimatedNanos, nanos: cost,
@@ -169,6 +227,7 @@ export class HelpBudget {
     const result = await this.database.query(`UPDATE ai_help.phase3_attempts SET
         steps = jsonb_set(steps, ARRAY[$2::text], (steps -> $2::int) || $3::jsonb)
       WHERE request_id = $1 AND state = 'running' AND steps -> $2::int ->> 'step' = $4
+        AND (steps -> $2::int) ? 'started'
         AND NOT ((steps -> $2::int) ?| ARRAY['finished', 'observed'])`, [requestId, index, JSON.stringify(update), step]);
     if (result.rowCount !== 1) throw new Error("AI operational step could not be reconciled");
   }
