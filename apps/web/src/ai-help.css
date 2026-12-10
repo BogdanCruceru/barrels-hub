@@ -1,0 +1,112 @@
+.topbar-actions:has(> .ai-help-trigger) {
+  align-items: center;
+  flex-direction: row;
+  flex-shrink: 0;
+}
+
+.ai-help-trigger {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.ai-help-trigger:hover, .ai-help-trigger[aria-expanded="true"] { background: rgb(255 255 255 / 13%); }
+.ai-help-trigger:focus-visible, .ai-help-panel :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.ai-help-panel {
+  position: fixed;
+  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) auto;
+  z-index: 20;
+  box-sizing: border-box;
+  inline-size: min(390px, calc(100vw - 24px));
+  margin: 0;
+  padding: 0;
+  max-inline-size: none;
+  max-block-size: none;
+  min-inline-size: 0;
+  color: var(--rt-text, #1d2921);
+  background: var(--brand-surface, #fffdf8);
+  border: 1px solid var(--brand-border, #d6cec2);
+  border-radius: 18px;
+  box-shadow: 0 16px 54px rgb(15 29 36 / 23%);
+  overflow: hidden;
+}
+
+.ai-help-panel[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ai-help-panel h2 { margin: 0; font-size: 1.12rem; }
+.ai-help-heading, .ai-help-compose { padding: 10px 16px; }
+.ai-help-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--brand-border, #d6cec2);
+}
+.ai-help-content {
+  padding: 8px 16px 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  min-inline-size: 0;
+  font-size: .94rem;
+}
+.ai-help-intro { color: var(--rt-text-muted, #4a5d50); }
+.ai-help-panel button {
+  min-block-size: 44px;
+  color: inherit;
+  border: 1px solid var(--brand-border, #d6cec2);
+  background: var(--brand-surface, #fffdf8);
+  border-radius: 10px;
+}
+.ai-help-panel .ai-help-close { inline-size: 44px; padding: 0; font-size: 1.35rem; }
+.ai-help-guides { display: grid; gap: 7px; }
+.ai-help-panel .ai-help-suggestion { text-align: start; padding: 8px 10px; }
+.ai-help-panel summary { cursor: pointer; min-block-size: 44px; align-content: center; }
+.ai-help-panel details ol { padding-inline-start: 24px; }
+.ai-help-panel li + li { margin-top: 5px; }
+.ai-help-library { margin-block: 8px; }
+.ai-help-library > details, .ai-help-guides > details, .ai-help-sources > details { border-bottom: 1px solid var(--brand-border, #d6cec2); padding-bottom: 4px; }
+.ai-help-panel a { color: var(--brand-primary, #356c54); }
+.ai-help-history > article { display: grid; margin-block: 10px; }
+.ai-help-question, .ai-help-answer { padding: 9px 11px; border-radius: 12px; white-space: pre-wrap; }
+.ai-help-question { justify-self: end; max-inline-size: 88%; background: color-mix(in srgb, var(--brand-primary, #356c54) 10%, transparent); }
+.ai-help-answer { border: 1px solid var(--brand-border, #d6cec2); }
+.ai-help-answer p { margin: 0 0 4px; }
+.ai-help-progress { color: var(--brand-primary, #356c54); }
+.ai-help-compose { display: grid; gap: 5px; border-top: 1px solid var(--brand-border, #d6cec2); }
+.ai-help-compose label { font-size: .85rem; }
+.ai-help-compose textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 6px 9px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--brand-border, #d6cec2);
+  border-radius: 9px;
+  font-size: 16px;
+  resize: none;
+}
+.ai-help-compose button { justify-self: end; padding-inline: 12px; }
+.ai-help-compose button[type="submit"]:enabled { background: var(--brand-primary, #356c54); color: white; }
+.ai-help-compose button:disabled { opacity: .58; }
+
+@media (max-width: 719px) {
+  .ai-help-panel {
+    inset: var(--ai-help-offset, 0) 0 auto;
+    inline-size: 100%;
+    block-size: var(--ai-help-height, 100dvh);
+    border: 0;
+    border-radius: 0;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+}

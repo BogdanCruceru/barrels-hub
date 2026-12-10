@@ -1,5 +1,6 @@
 import { z } from "zod";
 export * from "./communications";
+export * from "./ai-help";
 
 export const workRequestKinds = ["PROBLEM_REPORT", "APPROVAL_REQUEST", "SUGGESTION"] as const;
 export type WorkRequestKind = (typeof workRequestKinds)[number];
