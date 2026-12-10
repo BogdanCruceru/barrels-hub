@@ -8,7 +8,8 @@ export function operationalIntent(input: AiHelpQuestion) {
   const attention = advise && (!specific || /\b(?:sinteza|situatia generala|activitatea operationala)\b/.test(text));
   const newPeriod = /\b(?:ultim\w*\s+\d+|luna aceasta|luna curenta|saptamana aceasta|intre\s+\d+|pe data de)\b/.test(text);
   const comparePrior = !newPeriod && /\b(?:compara|comparati\w*|comparatie)\b.*\b(?:perioada precedenta|perioada anterioara|intervalul precedent|intervalul anterior)\b/.test(text);
-  const intersects = /\b(?:dintre (?:ele|acestea)|din cele de mai sus)\b/.test(text);
+  const intersects = /\b(?:dintre (?:ele|acestea|(?:taskurile|cele) blocate)|din cele de mai sus)\b/.test(text);
+  const pastDeadline = /\btermen(?:ul|e|ele)? (?:este |sunt )?depasit\w*\b/.test(text);
   const fresh = attention || /\b(?:in general|de la zero|alta intrebare|schimba subiectul|renunta la selectia)\b/.test(text);
   const continuation = !!input.operationalContext && !fresh && (comparePrior || intersects ||
     /^(?:dar|si|iar|aceleasi|numai|doar|din ce|extinde|restrange|pastreaza|fara)\b/.test(text) ||
@@ -17,7 +18,7 @@ export function operationalIntent(input: AiHelpQuestion) {
     : /\b(?:cel\w* mai putine|cel\w* mai putini|cel\w* mai mic)\b/.test(text) ? "lowest" : null;
   const rankingDimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
   const detailed = !ranking && /\b(?:raport\w*|compar\w*|tabel\w*|distribut\w*|evoluti\w*|detali\w*)\b/.test(text);
-  return { text, advise, attention, continuation, intersects, newPeriod, comparePrior, ranking, rankingDimension, detailed } as const;
+  return { text, advise, attention, continuation, intersects, pastDeadline, newPeriod, comparePrior, ranking, rankingDimension, detailed } as const;
 }
 
 export type OperationalIntent = ReturnType<typeof operationalIntent>;

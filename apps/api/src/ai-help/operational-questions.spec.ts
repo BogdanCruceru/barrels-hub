@@ -27,7 +27,8 @@ const envelope = (items: unknown[]) => ({ http: 200, requestReference: "req_SYNT
 const result = finishOperationalRead({
   title: "Taskuri", asOf: "2026-12-10T00:00:00.000Z", timezone: "Europe/Bucharest", filters, periods: [], locations: ["Nord sintetic"],
   facts: [metric("blocked", "Taskuri blocate", 1), metric("overdue", "Termene depășite", 0)],
-  tables: [{ title: "Titlu local", columns: ["Titlu"], rows: [{ cells: ["LOCAL_ONLY_SYNTHETIC_TEXT"] }] }],
+  tables: [{ title: "Titlu local", columns: ["Titlu", "Executant"],
+    rows: [{ cells: ["LOCAL_ONLY_SYNTHETIC_TEXT", "LOCAL_ONLY_SYNTHETIC_ASSIGNEE"] }] }],
   sources: ["tasks"], limits: [],
 }, "nonce");
 const observation = (message: object = { observations: ["blocked"], interpretations: [], recommendations: [{ action: "review_blocks", facts: ["blocked"] }] }) =>
@@ -73,6 +74,10 @@ describe("Phase 3A stateless operational turn", () => {
       input: [{ role: "user" }, reason, call(), { type: "function_call_output", call_id: "call_abc" }] });
     const wire = JSON.stringify(stageTwo);
     expect(wire).not.toContain("LOCAL_ONLY_SYNTHETIC_TEXT");
+    for (const payload of [stageOne, stageTwo, ...test.transport.countOperational.mock.calls.map(([payload]) => payload)]) {
+      expect(JSON.stringify(payload)).not.toContain("LOCAL_ONLY_SYNTHETIC_ASSIGNEE");
+    }
+    expect(reply.result?.tables[0]?.rows[0]?.cells).toContain("LOCAL_ONLY_SYNTHETIC_ASSIGNEE");
     expect(wire).not.toContain(test.principal.locationIds[0]);
     expect(wire).not.toContain("Nord sintetic");
     expect(wire).not.toContain(test.principal.userId);
@@ -267,6 +272,24 @@ describe("operational filters and local calendar", () => {
     expect(routingPayload({ ...setup().input, operationalContext: previous }, false).input).not.toContain("Nord");
   });
 
+  it.each([
+    ["workload", null, "Dar dintre acestea, care au termenul depășit?"],
+    ["tasks", "me", "Dar dintre cele blocate, care au termenul depășit?"],
+  ] as const)("refines blocked tasks from %s even if the routing model only repeats the blocked filter", async (view, assignee, question) => {
+    const test = setup();
+    const previous = { ...filters, view, state: "blocked", location: "Nord", division: "OPS", assignee,
+      period: "this_month", reset: false } as const;
+    Object.assign(test.input, { question, operationalContext: previous });
+    test.transport.operational.mockReset()
+      .mockResolvedValueOnce(envelope([call({ arguments: JSON.stringify({ ...filters, state: "blocked",
+        assignee: null, clear: ["location", "division", "assignee", "period"] }) })]))
+      .mockResolvedValue(observation());
+    const reply = await test.ask();
+    expect(reply.status).toBe("answered");
+    expect(test.reader.read).toHaveBeenCalledWith(test.principal, { ...previous, withinState: "overdue" },
+      expect.any(Date), expect.any(Date));
+  });
+
   it("keeps procedural Phase 2 questions in the guidance flow with an operational context attached", () => {
     const input = { ...setup().input, operationalContext: filters };
     for (const question of ["Sunt manager. Cum îmi organizez activitatea?", "Cum gestionez o problemă care nu a fost rezolvată?"]) {
@@ -345,7 +368,7 @@ describe("operational filters and local calendar", () => {
     const now = Date.parse("2026-12-10T00:00:00Z");
     const flags = (status: TaskDto["status"], dueAt?: string) => taskOperationalFlags({ status, dueAt }, now);
     expect(flags("ASSIGNED", "2026-12-09T00:00:00Z")).toMatchObject({ overdue: true, unacknowledged: true });
-    expect(flags("BLOCKED", "2026-12-09T00:00:00Z")).toMatchObject({ overdue: false, outstanding: true, blocked: true });
+    expect(flags("BLOCKED", "2026-12-09T00:00:00Z")).toMatchObject({ pastDeadline: true, overdue: false, outstanding: true, blocked: true });
     expect(flags("IN_PROGRESS", "2026-12-10T00:00:00Z")).toMatchObject({ overdue: false, upcoming: true });
     expect(flags("ACKNOWLEDGED")).toMatchObject({ overdue: false, upcoming: false });
   });

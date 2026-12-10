@@ -57,7 +57,7 @@ async function verifyReads(app) {
     assert.deepEqual(codes(own), [taskCode(1),taskCode(2)]);
     assert.deepEqual([facts(own).total,facts(own).overdue,facts(own).blocked,facts(own).unacknowledged],[2,1,1,1]);
     const narrower = await data.read(a, input({ assignee: "me", state: "overdue", withinState: "blocked" }), asOf);
-    assert.equal(facts(narrower).total,0);
+    assert.deepEqual(codes(narrower),[taskCode(2)]);
   });
   await test("denials_and_indistinguishable_requests", async () => {
     const unavailable = error => error.reason === "unavailable";
@@ -186,6 +186,127 @@ async function verifyFindings(app) {
   });
 }
 
+async function withCloseoutTaskFixture(app, db, verify) {
+  const database = app.get(load("database/database.service.js").DatabaseService);
+  const { query, transaction } = database;
+  // The Product Owner can change a synthetic task during acceptance. Replay the blocked
+  // case through the normal SQL using a session-local snapshot, without re-seeding the lab.
+  await db.query("CREATE TEMP TABLE tasks AS SELECT * FROM public.tasks");
+  const fixture = await db.query(
+    "UPDATE pg_temp.tasks SET payload=(payload-'closedAt'-'closureReason'-'managerDecision') || jsonb_build_object('status','BLOCKED') WHERE id=$1",
+    [id(8,2)]);
+  assert.equal(fixture.rowCount,1);
+  database.query = db.query.bind(db);
+  database.transaction = async work => {
+    await db.query("BEGIN");
+    try { return await work(db); }
+    finally { await db.query("ROLLBACK"); }
+  };
+  try { await verify(); }
+  finally {
+    database.query = query;
+    database.transaction = transaction;
+    await db.query("DROP TABLE pg_temp.tasks");
+  }
+}
+
+async function verifyCloseout(app, db) {
+  const data = app.get(load("ai-help/operational-data.js").OperationalData);
+  const repository = app.get(load("work-requests/work-requests.repository.js").WorkRequestsRepository);
+  const requests = app.get(load("work-requests/work-requests.service.js").WorkRequestsService);
+  const { presentOperational } = load("ai-help/operational-presentation.js");
+  const { operationalIntent } = load("ai-help/operational-intent.js");
+  const { readableTaskIds } = load("authorization/task-read.policy.js");
+  const { independentRequestAccess } = load("authorization/independent-request.policy.js");
+  const staff = principals.get("a");
+  const manager = principals.get("dno");
+  const taskId = id(8,2);
+  const requestId = id(7,12);
+  await withCloseoutTaskFixture(app,db,async () => {
+    await test("authorized_assignee_in_task_and_workload_projection", async () => {
+      const canonical = await repository.withReadableTaskSnapshot(taskId,manager,task=>task);
+      assert.ok(canonical.assigneeName);
+      for (const view of ["tasks","workload"]) {
+        const { result } = await data.read(manager,input({ view, state:"blocked" }),asOf);
+        const table = result.tables[0];
+        assert.equal(table.columns.at(-1),"Executant");
+        assert.deepEqual(table.rows.map(row=>[row.destination.id,row.cells.at(-1)]),[[taskId,canonical.assigneeName]]);
+      }
+      await db.query("UPDATE pg_temp.tasks SET payload=payload-'assigneeName' WHERE id=$1",[taskId]);
+      try {
+        const unnamed = await data.read(manager,input({ state:"blocked" }),asOf);
+        assert.equal(unnamed.result.tables[0].rows[0].cells.at(-1),"Indisponibil");
+      } finally {
+        await db.query("UPDATE pg_temp.tasks SET payload=payload || jsonb_build_object('assigneeName',$2::text) WHERE id=$1",
+          [taskId,canonical.assigneeName]);
+      }
+    });
+    await test("blocked_then_past_deadline_uses_both_filters_and_describes_the_result", async () => {
+      const selection = input({ state:"blocked" });
+      const combined = { ...selection, withinState:"overdue" };
+      const due = new Date("2026-12-08T07:00:00.000Z");
+      const before = new Date(due.getTime() - 1);
+      const intent = operationalIntent({ question:"Dar dintre acestea, care au termenul depășit?" });
+      assert.deepEqual(codes(await data.read(manager,selection,before)),[taskCode(2)]);
+      for (const observation of [before,due]) {
+        const empty = await data.read(manager,combined,observation);
+        assert.deepEqual(codes(empty),[]);
+        assert.equal(presentOperational(empty,intent).text,"Niciun task blocat din selecția ta nu are termenul depășit.");
+      }
+      assert.deepEqual(codes(await data.read(manager,input({ state:"overdue" }),asOf)),[taskCode(1)]);
+      for (const [actor, view, assignee] of [[manager,"tasks",null],[manager,"workload",null],[staff,"tasks","me"]]) {
+        const elapsed = await data.read(actor,{ ...combined, view, assignee },asOf);
+        assert.deepEqual(codes(elapsed),[taskCode(2)]);
+        assert.equal(facts(elapsed).overdue,0);
+        assert.equal(presentOperational(elapsed,intent).text,"Dintre taskurile blocate, unul are și termenul depășit.");
+      }
+    });
+  });
+  await test("deep_links_resolve_canonical_records_and_fail_closed_when_revoked", async () => {
+    const request = await requests.get(requestId,staff);
+    const linked = await data.read(staff,input({ view:"request", subject:requestCode(12) }),asOf);
+    assert.deepEqual(linked.result.tables.map(table=>table.rows[0].destination),[
+      { route:"requests", id:request.id }, { route:"tasks", id:taskId },
+    ]);
+    const attention = await data.read(manager,input({ view:"attention", period:"today" }),asOf);
+    const reference = attention.references.overdue.destination;
+    assert.equal(reference.route,"tasks");
+    assert.equal((await repository.withReadableTaskSnapshot(reference.id,manager,task=>task)).id,id(8,1));
+    for (const task of [id(8,6),id(8,99)]) {
+      await assert.rejects(() => repository.withReadableTaskSnapshot(task,staff,row=>row),error=>error.getStatus()===404);
+    }
+    for (const item of [id(7,8),id(7,99)]) {
+      await assert.rejects(() => requests.get(item,staff),error=>error.getStatus()===404);
+    }
+    const reachable = async () => [
+      (await readableTaskIds(db,staff.userId,[taskId])).has(taskId),
+      await independentRequestAccess(db,staff.userId,requestId,"read"),
+    ];
+    assert.deepEqual(await reachable(),[true,true]);
+    await db.query("BEGIN");
+    try {
+      // The session shadows only the authorization inputs. The persistent users are never edited.
+      await db.query("CREATE TEMP TABLE users ON COMMIT DROP AS SELECT id, active, roles, location_ids FROM public.users WHERE id=$1",[staff.userId]);
+      await db.query("UPDATE pg_temp.users SET location_ids='[]' WHERE id=$1",[staff.userId]);
+      assert.deepEqual(await reachable(),[false,false]);
+    } finally { await db.query("ROLLBACK"); }
+    assert.deepEqual(await reachable(),[true,true]);
+  });
+  await test("report_comparison_preserves_civil_period_and_observation", async () => {
+    const reports = app.get(load("ai-help/operational-reporting.js").OperationalReporting);
+    const selection = input({ view:"report", period:"last_30_days", reportDomain:"requests" });
+    const observation = new Date("2026-12-10T15:00:00.000Z");
+    const executive = principals.get("exns");
+    const initial = await reports.read(executive,selection,observation);
+    const compare = await reports.read(executive,{ ...selection, compare:true },new Date("2026-12-11T09:00:00Z"),observation);
+    assert.equal(compare.result.timezone,"Europe/Bucharest");
+    assert.deepEqual(compare.result.periods[0],initial.result.periods[0]);
+    assert.deepEqual(compare.result.periods[1],{ label:"Perioada de comparație", from:"2026-10-11T21:00:00.000Z",
+      until:"2026-11-10T22:00:00.000Z",observedUntil:"2026-11-10T15:00:00.000Z" });
+    assert.equal(facts(compare).current_requests,facts(initial).current_requests);
+  });
+}
+
 async function verifyBudget(db) {
   const { HelpBudget } = load("ai-help/help-budget.js");
   const { configuredHelpProfile } = load("ai-help/help-provider.js");
@@ -239,6 +360,7 @@ async function main() {
     api("reflect-metadata");
     app=await api("@nestjs/core").NestFactory.createApplicationContext(load("app.module.js").AppModule,{logger:false,abortOnError:false});
     if (process.argv[2] === "--findings") await verifyFindings(app);
+    else if (process.argv[2] === "--closeout") await verifyCloseout(app,db);
     else {
       await verifyReads(app);
       await verifyBudget(db);

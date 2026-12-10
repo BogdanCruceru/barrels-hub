@@ -97,10 +97,16 @@ export function effectiveOperationalFilters(next: AiOperationalFilters, prior: A
   return resolved;
 }
 
+export function filtersBlockedPastDeadline({ view, state, withinState }: AiOperationalFilters) {
+  return (view === "tasks" || view === "workload") &&
+    (state === "blocked" && withinState === "overdue" || state === "overdue" && withinState === "blocked");
+}
+
 export function taskOperationalFlags(task: Pick<TaskDto, "status" | "dueAt" | "acknowledgedAt">, time: number) {
   const due = task.dueAt ? Date.parse(task.dueAt) : NaN;
+  const pastDeadline = due < time;
   return {
-    outstanding: taskOpen.has(task.status), overdue: taskDeadline.has(task.status) && due < time,
+    pastDeadline, outstanding: taskOpen.has(task.status), overdue: taskDeadline.has(task.status) && pastDeadline,
     blocked: task.status === "BLOCKED", unacknowledged: task.status === "ASSIGNED" && !task.acknowledgedAt,
     upcoming: taskDeadline.has(task.status) && due >= time, unresolved: taskOpen.has(task.status),
     resolved: task.status === "RESOLVED", closed: task.status === "ADMIN_CLOSED",
@@ -275,16 +281,22 @@ export class OperationalData {
       const visibleAssignees = [...new Map(rows.map(task => [task.assigneeId, { id: task.assigneeId, name: task.assigneeName }])).values()];
       const assignee = filters.assignee === "me" ? principal.userId : selected(visibleAssignees, filters.assignee);
       const byDue = filters.state === "upcoming" || filters.state === "overdue";
-      const flags = (task: TaskDto) => taskOperationalFlags(task, asOf.getTime());
+      const blockedPastDeadline = filtersBlockedPastDeadline(filters);
       const limitedRows = filterColumns(rows, location, period, byDue ? row => row.dueAt : undefined);
-      const found = recentFirst(limitedRows.filter(task => (!division || task.responsibleDivisionId === division) &&
-        (!assignee || task.assigneeId === assignee) && withState(filters.state, flags(task)) && withState(filters.withinState, flags(task))));
+      const found = recentFirst(limitedRows.filter(task => {
+        if (division && task.responsibleDivisionId !== division || assignee && task.assigneeId !== assignee) return false;
+        const flags = taskOperationalFlags(task, asOf.getTime());
+        // The compound selection checks the elapsed deadline on blocked tasks; the overdue metric keeps its definition.
+        return blockedPastDeadline ? flags.blocked && flags.pastDeadline :
+          withState(filters.state, flags) && withState(filters.withinState, flags);
+      }));
       const data = result(workloadView ? "Workload · situații care necesită intervenție" : "Taskuri", workloadView ? "workload" : "tasks");
       data.facts.push(metric("total", workloadView ? "Taskuri distincte cu semnale Workload" : "Taskuri selectate", found.length),
         ...taskFacts(found, asOf.getTime(), reasons));
-      data.tables.push({ title: "Taskuri vizibile", columns: ["Cod", "Stare", "Locație", "Divizie", "Termen"],
+      data.tables.push({ title: "Taskuri vizibile", columns: ["Cod", "Stare", "Locație", "Divizie", "Termen", "Executant"],
         rows: found.slice(0, previewLimit).map(task => ({ cells: [code(task.code), task.status,
-          locationName(task.locationId), divisionName(task.responsibleDivisionId), dateCell(task.dueAt)],
+          locationName(task.locationId), divisionName(task.responsibleDivisionId), dateCell(task.dueAt),
+          operationalLabel(task.assigneeName ?? "") || "Indisponibil"],
           destination: { route: "tasks", id: task.id },
         })) });
       let breakdown: OperationalBreakdown | undefined;
@@ -297,7 +309,9 @@ export class OperationalData {
         data.tables.push(grouped.table);
         breakdown = grouped.breakdown;
       }
-      data.limits.push("Termenul depășit privește taskurile active neblocate. Un blocaj poate avea și un termen în trecut.");
+      data.limits.push(blockedPastDeadline
+        ? "Selecția include taskurile blocate cu termen strict anterior consultării. Indicatorul general «Termen depășit» numără taskurile active neblocate."
+        : "Termenul depășit privește taskurile active neblocate. Un blocaj poate avea și un termen în trecut.");
       if (workloadView) data.limits.push("Motivele Workload se pot suprapune. Fiecare task contribuie o singură dată la total.");
       if (period) data.limits.push(byDue ? "Axa perioadei este termenul taskului." : "Axa perioadei este data creării.");
       if (found.length > previewLimit) data.limits.push("Tabelul afișează primele 10 taskuri din selecția numărată.");

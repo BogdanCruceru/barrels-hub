@@ -97,6 +97,25 @@ describe("AI help result presentation", () => {
     } finally { await ui.unmount(); }
   });
 
+  it("shows both inclusive civil periods and their partial observation in Europe/Bucharest", async () => {
+    const comparative: AiOperationalResult = { ...result, asOf: "2026-12-10T15:00:00.000Z",
+      periods: [
+        { label: "Perioada selectată", from: "2026-11-10T22:00:00.000Z", until: "2026-12-10T22:00:00.000Z",
+          observedUntil: "2026-12-10T15:00:00.000Z" },
+        { label: "Perioada de comparație", from: "2026-10-11T21:00:00.000Z", until: "2026-11-10T22:00:00.000Z",
+          observedUntil: "2026-11-10T15:00:00.000Z" },
+      ] };
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={comparative}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      const current = ui.container.querySelector(".ai-help-periods li:first-child")?.textContent;
+      const prior = ui.container.querySelector(".ai-help-periods li:last-child")?.textContent;
+      expect(current).toMatch(/Perioada selectată 11 nov\. 2026 – 10 dec\. 2026 · date până la .*17:00/);
+      expect(prior).toMatch(/Perioada de comparație 12 oct\. 2026 – 10 nov\. 2026 · date până la .*17:00/);
+      expect(ui.container.querySelector(".ai-help-result-context")?.textContent).toMatch(/17:00 · Europe\/Bucharest/);
+    } finally { await ui.unmount(); }
+  });
+
   it("renders evidence in semantic tables and links only into the verified application routes", async () => {
     const ui = await mountReact(<MemoryRouter><AiHelpResult result={result}
       location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);

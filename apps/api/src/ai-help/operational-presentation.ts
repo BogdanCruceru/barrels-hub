@@ -1,5 +1,5 @@
 import { aiOperationalActions, type AiOperationalNarrative, type AiOperationalPresentation } from "@barrels/contracts";
-import type { OperationalFact, OperationalRead } from "./operational-data";
+import { filtersBlockedPastDeadline, type OperationalFact, type OperationalRead } from "./operational-data";
 import type { OperationalIntent } from "./operational-intent";
 
 type Action = AiOperationalNarrative["recommendations"][number]["action"];
@@ -55,6 +55,7 @@ function requestWords(read: OperationalRead, unresolved = false): [string, strin
 }
 
 function taskWords(read: OperationalRead): [string, string] {
+  if (filtersBlockedPastDeadline(read.result.filters)) return ["task blocat cu termen depășit", "taskuri blocate cu termen depășit"];
   switch (read.result.filters.state) {
     case "blocked": return ["task blocat", "taskuri blocate"];
     case "overdue": return ["task cu termen depășit", "taskuri cu termen depășit"];
@@ -157,7 +158,11 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     if (view === "inbox") text = "În Inbox ai " + amount(value("inbox_actions") ?? 0, "situație care necesită acțiune", "situații care necesită acțiune") +
       " și " + amount(value("inbox_unread") ?? 0, "informare necitită", "informări necitite") + ".";
     else if (view === "scopes") text = "Poți consulta " + amount(value("locations") ?? 0, "locație", "locații") + " în aria ta.";
-    else if (view === "request") {
+    else if (filtersBlockedPastDeadline(result.filters)) {
+      const total = value("total") ?? 0;
+      text = total === 0 ? "Niciun task blocat din selecția ta nu are termenul depășit."
+        : "Dintre taskurile blocate, " + (total === 1 ? "unul are" : numeric(total) + " au") + " și termenul depășit.";
+    } else if (view === "request") {
       const row = result.tables[0]?.rows[0];
       const status = row?.cells[2];
       text = row && status ? "Cererea " + row.cells[0] + " este " +

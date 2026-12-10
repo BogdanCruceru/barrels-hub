@@ -144,14 +144,23 @@ export class OperationalQuestions {
       const intersect = previous && previous.view === turn.filters.view && previous.state && previous.state !== "all" && intent.intersects;
       const comparison = previous?.view === "report" && intent.comparePrior;
       if (comparison && turn.filters.view !== "report") return await finish(response("clarify"));
+      const otherState = previous?.state === "blocked" ? previous.withinState :
+        previous?.withinState === "blocked" ? previous.state : undefined;
+      const refineDeadline = previous && (previous.view === "tasks" || previous.view === "workload") &&
+        intent.intersects && intent.pastDeadline && otherState !== undefined &&
+        (otherState === null || ["all", "outstanding", "unresolved", "overdue"].includes(otherState));
       let proposed = intersect ? { ...turn.filters, withinState: previous.state, reset: false } : turn.filters;
+      if (refineDeadline) {
+        proposed = previous.state === "overdue" && previous.withinState === "blocked" ? previous :
+          { ...previous, state: "blocked", withinState: "overdue", reset: false };
+      }
       if (comparison) proposed = { ...previous, compare: true, reset: false };
       if (intent.attention) {
         proposed = { view: "attention", period: "today", reset: true, state: null, withinState: null, from: null, to: null,
           location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
           reportDomain: null, compareWith: null };
       }
-      const clear = intent.attention || comparison ? [] : turn.clear;
+      const clear = intent.attention || comparison || refineDeadline ? [] : turn.clear;
       const filters = effectiveOperationalFilters(proposed, previous, clear);
       const asOf = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
