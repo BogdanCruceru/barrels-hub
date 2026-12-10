@@ -1,5 +1,5 @@
 import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { AuthService } from "../auth/auth.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -11,6 +11,8 @@ import {
 } from "./help-guides";
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { HelpQuestions } from "./help-questions";
+import { OperationalQuestions } from "./operational-questions";
+import { isOperationalQuestion } from "./operational-provider";
 
 @Injectable()
 export class AiHelpService {
@@ -21,9 +23,10 @@ export class AiHelpService {
     private readonly attachments: AttachmentsConfig,
     private readonly budget: HelpBudget,
     private readonly questions: HelpQuestions,
+    @Optional() private readonly operationalQuestions?: OperationalQuestions,
   ) {}
 
-  private context(principal: AuthPrincipal) {
+  private context(principal: AuthPrincipal, operational: boolean) {
     const capabilities: HelpCapability[] = ["general"];
     if (principal.locationIds.length) {
       capabilities.push("location");
@@ -38,11 +41,11 @@ export class AiHelpService {
       this.authorization.assertCanAccessReports(principal);
       capabilities.push("reports");
     } catch { /* A principal with no reporting access receives general guidance. */ }
+    const reports = false;
     return {
-      version: helpContextVersion(principal.userId, principal.roles, principal.locationIds, capabilities),
-      guides: availableGuides(capabilities),
-      capabilities,
-      userId: principal.userId,
+      version: helpContextVersion(principal.userId, principal.roles, principal.locationIds, capabilities, operational ? { reports } : undefined),
+      guides: availableGuides(capabilities, operational, reports),
+      capabilities, operational, reports, userId: principal.userId,
     };
   }
 
@@ -50,27 +53,35 @@ export class AiHelpService {
     return localAiHelpEligible(process.env) && this.database.enabled ? configuredHelpProfile(process.env) : null;
   }
 
-  async catalog(principal: AuthPrincipal, screen: AiHelpScreen): Promise<AiHelpCatalog> {
-    const { guides, version } = this.context(principal);
+  private operational(requested: boolean) {
+    return requested && this.budget.phase === 3 && !!this.operationalQuestions && !!this.profile();
+  }
+
+  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false): Promise<AiHelpCatalog> {
+    const operational = this.operational(requested);
+    const { guides, version, reports } = this.context(principal, operational);
     const profile = this.profile();
     const generationEnabled = profile ? await this.budget.enabled(profile).catch(() => false) : false;
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
+      ...(operational ? { operational: { reports } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
     };
   }
 
   ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string): Promise<AiHelpReply> {
-    const context = this.context(principal);
-    return this.questions.ask(input, {
-      ...context,
-      stillAllowed: async () => {
-        try {
-          const current = await this.auth.verify(token);
-          return !!current && this.context(current).version === context.version;
-        } catch { return false; }
-      },
-    }, this.profile());
+    const operational = this.operational(input.operational === true);
+    const context = this.context(principal, operational);
+    const current = async () => {
+      try {
+        const authenticated = await this.auth.verify(token);
+        return authenticated && this.context(authenticated, operational).version === context.version ? authenticated : null;
+      } catch { return null; }
+    };
+    if (operational && isOperationalQuestion(input)) {
+      return this.operationalQuestions!.ask(input, { ...context, current }, this.profile());
+    }
+    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current() }, this.profile());
   }
 }

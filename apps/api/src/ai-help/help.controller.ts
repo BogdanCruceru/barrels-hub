@@ -10,10 +10,10 @@ export class AiHelpController {
 
   @Get("catalog")
   @Header("Cache-Control", "private, no-store")
-  catalog(@Req() request: AuthenticatedRequest, @Query("screen") input: unknown) {
+  catalog(@Req() request: AuthenticatedRequest, @Query("screen") input: unknown, @Query("operational") operational?: string) {
     const screen = aiHelpScreenSchema.safeParse(input);
     if (!screen.success) throw new BadRequestException({ error: "ai_help_input_invalid", message: "Secțiunea este invalidă." });
-    return this.help.catalog(request.principal, screen.data);
+    return this.help.catalog(request.principal, screen.data, operational === "1");
   }
 
   @Post("questions")

@@ -132,7 +132,7 @@ export function operationalLookup(value: string): boolean {
     !/\b(?:tipuri|tipurile|categorii|inseamna|diferenta)\b|^(?:cum|unde|cand)\b/.test(question);
 }
 
-export function unavailableAssistantCapability(value: string): string | undefined {
+export function unavailableAssistantCapability(value: string, operational = false): string | undefined {
   const question = normalizeHelpText(value);
   if (/\b(?:analiz\w*|interprete\w*|citest\w*|rezum\w*|extrag\w*)\b/.test(question) &&
       /\b(?:pdf|document\w*|fotografi\w*|poza|poze|atasament\w*|fisier\w*)\b/.test(question)) {
@@ -141,7 +141,7 @@ export function unavailableAssistantCapability(value: string): string | undefine
   if (/\b(?:voce|vocal\w*|audio)\b/.test(question) && /\b(?:poti|convers\w*|vorbi\w*|raspunz\w*)\b/.test(question)) {
     return "Conversațiile vocale sunt o funcție viitoare. Acum îți pot răspunde în scris despre utilizarea aplicației.";
   }
-  if (/\b(?:raport|rapoarte)\s+inteligent\w*\b/.test(question)) {
+  if (!operational && /\b(?:raport|rapoarte)\s+inteligent\w*\b/.test(question)) {
     return "Rapoartele inteligente sunt o funcție viitoare. Acum îți pot explica folosirea secțiunilor disponibile în aplicație.";
   }
   const asksForSteps = /\b(?:explic\w*|indrum\w*|ghidez\w*|arati cum|spui cum|spune-mi cum)\b/.test(question);
@@ -170,8 +170,15 @@ export function recommendsUnavailableSection(catalog: readonly HelpGuide[], valu
      (/\brapoarte(?:le)?\b/.test(text) && !catalog.some(guide => guide.capability === "reports")));
 }
 
-export function availableGuides(capabilities: readonly HelpCapability[]): HelpGuide[] {
-  return guides.filter(guide => capabilities.includes(guide.capability));
+export function availableGuides(capabilities: readonly HelpCapability[], operational = false, reports = false): HelpGuide[] {
+  return guides.filter(guide => capabilities.includes(guide.capability)).map(guide => {
+    if (!operational || guide.id !== "assistant-scope") return guide;
+    return { ...guide, steps: [
+      "Asistentul explică funcțiile și pașii din Report & Track și consultă datele operaționale pe care le poți vedea deja.",
+      ...(reports ? ["Poți cere rapoarte, comparații și recomandări bazate pe indicatorii verificați din locațiile tale autorizate."] : []),
+      "Poți cere starea taskurilor și cererilor, termene, blocaje și situații din Inbox. Analiza fișierelor, vocea și acțiunile din conversație sunt funcții viitoare.",
+    ] };
+  });
 }
 
 export function guideView({ id, title, steps, route }: HelpGuide): AiHelpGuide {
@@ -221,6 +228,8 @@ export function selectGuides(catalog: readonly HelpGuide[], screen: AiHelpScreen
   }).slice(0, 6);
 }
 
-export function helpContextVersion(userId: string, roles: readonly string[], locations: readonly string[], capabilities: readonly HelpCapability[]) {
-  return createHash("sha256").update(JSON.stringify([guideVersion, userId, [...roles].sort(), [...locations].sort(), [...capabilities].sort()])).digest("hex");
+export function helpContextVersion(userId: string, roles: readonly string[], locations: readonly string[],
+  capabilities: readonly HelpCapability[], operational?: { reports: boolean }) {
+  const values = [guideVersion, userId, [...roles].sort(), [...locations].sort(), [...capabilities].sort()];
+  return createHash("sha256").update(JSON.stringify(operational ? [...values, operational] : values)).digest("hex");
 }

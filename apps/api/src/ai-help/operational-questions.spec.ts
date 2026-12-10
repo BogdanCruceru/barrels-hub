@@ -1,0 +1,183 @@
+import { randomUUID } from "node:crypto";
+import type { AiHelpQuestion, AiOperationalFilters, AuthPrincipal, TaskDto } from "@barrels/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { HelpTransportError, type WindowsHelpTransport } from "./help-bridge";
+import type { HelpBudget } from "./help-budget";
+import { configuredHelpProfile } from "./help-provider";
+import { effectiveOperationalFilters, finishOperationalRead, metric, OperationalReadError, taskOperationalFlags, type OperationalData } from "./operational-data";
+import { operationalPeriods } from "./operational-periods";
+import { operationalReservation } from "./operational-limits";
+import { isOperationalQuestion, readRoute, routingPayload } from "./operational-provider";
+import { OperationalQuestions } from "./operational-questions";
+
+const profile = configuredHelpProfile({})!;
+const filters: AiOperationalFilters = {
+  view: "tasks", state: "outstanding", withinState: null, period: null, from: null, to: null, location: null,
+  division: null, assignee: "me", requestKind: null, subject: null, group: null, compare: null, reset: true,
+};
+const reason = { type: "reasoning", id: "rs_abc", encrypted_content: "test-encrypted-item", summary: [] };
+const call = (change: object = {}) => ({ type: "function_call", name: "read_operational", call_id: "call_abc",
+  arguments: JSON.stringify(filters), ...change });
+const envelope = (items: unknown[]) => ({ http: 200, requestReference: "req_SYNTHETIC_ABC",
+  body: { model: profile.model, service_tier: "default", status: "completed", output: items,
+    usage: { input_tokens: 300, output_tokens: 128, output_tokens_details: { reasoning_tokens: 82 }, total_tokens: 428 } } });
+const result = finishOperationalRead({
+  title: "Taskuri", asOf: "2026-12-10T00:00:00.000Z", timezone: "Europe/Bucharest", filters, periods: [], locations: ["Nord sintetic"],
+  facts: [metric("blocked", "Taskuri blocate", 1), metric("overdue", "Termene depășite", 0)],
+  tables: [{ title: "Titlu local", columns: ["Titlu"], rows: [{ cells: ["LOCAL_ONLY_SYNTHETIC_TEXT"] }] }],
+  sources: ["tasks"], limits: [],
+}, "nonce");
+const observation = (message: object = { observations: ["blocked"], interpretations: [], recommendations: [{ action: "review_blocks", facts: ["blocked"] }] }) =>
+  envelope([{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(message) }] }]);
+
+function setup() {
+  const principal: AuthPrincipal = { userId: randomUUID(), displayName: "A", roles: ["STAFF"], locationIds: [randomUUID()] };
+  const ctx = { version: "a".repeat(64), userId: principal.userId, reports: false,
+    current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
+  const budget = {
+    reserve: vi.fn<HelpBudget["reserve"]>().mockResolvedValue("reserved"),
+    claimOperationalStep: vi.fn<HelpBudget["claimOperationalStep"]>().mockResolvedValue(true),
+    recordOperationalStep: vi.fn<HelpBudget["recordOperationalStep"]>().mockResolvedValue(undefined),
+    settleOperational: vi.fn<HelpBudget["settleOperational"]>().mockResolvedValue(undefined),
+  };
+  const transport = {
+    countOperational: vi.fn<WindowsHelpTransport["countOperational"]>().mockResolvedValue({ http: 200, body: { input_tokens: 300 } }),
+    operational: vi.fn<WindowsHelpTransport["operational"]>().mockResolvedValueOnce(envelope([reason, call()])).mockResolvedValue(observation()),
+  };
+  const reader = { read: vi.fn<OperationalData["read"]>().mockResolvedValue(result) };
+  const engine = new OperationalQuestions(budget as unknown as HelpBudget, transport as unknown as WindowsHelpTransport,
+    reader as unknown as OperationalData);
+  const input: AiHelpQuestion = { requestId: randomUUID(), contextVersion: ctx.version, question: "Ce taskuri restante am?", screen: "tasks", operational: true };
+  return { principal, ctx, budget, transport, reader, engine, input, ask: () => engine.ask(input, ctx, profile) };
+}
+
+describe("Phase 3A stateless operational turn", () => {
+  it("reserves the complete bounded flow and relays one paired call without sending local row text", async () => {
+    const test = setup();
+    expect(operationalReservation).toBe(116_200_000);
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "answered", result: { narrative: { observations: ["blocked"] } } });
+    expect(test.budget.reserve).toHaveBeenCalledWith(test.ctx.userId, test.input.requestId, profile, true);
+    expect(test.budget.claimOperationalStep.mock.calls.map(args => args[2])).toEqual(["route_count", "route", "synthesis_count", "synthesis"]);
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(2);
+    expect(test.transport.operational).toHaveBeenCalledTimes(2);
+    const [stageOne] = test.transport.operational.mock.calls[0]!;
+    expect(stageOne).toMatchObject({ store: false, parallel_tool_calls: false, reasoning: { effort: "high" },
+      include: ["reasoning.encrypted_content"], max_output_tokens: 1024, tools: [{ name: "read_operational" }] });
+    const [stageTwo] = test.transport.operational.mock.calls[1]!;
+    expect(stageTwo).toMatchObject({ store: false, tool_choice: "none", max_output_tokens: 4096,
+      input: [{ role: "user" }, reason, call(), { type: "function_call_output", call_id: "call_abc" }] });
+    const wire = JSON.stringify(stageTwo);
+    expect(wire).not.toContain("LOCAL_ONLY_SYNTHETIC_TEXT");
+    expect(wire).not.toContain(test.principal.locationIds[0]);
+    expect(wire).not.toContain("Nord sintetic");
+    expect(wire).not.toContain(test.principal.userId);
+  });
+
+  it.each(["budget", "busy", "duplicate", "disabled"] as const)("makes no dispatch after %s", async status => {
+    const test = setup();
+    test.budget.reserve.mockResolvedValue(status);
+    expect((await test.ask()).status).toBe(status);
+    expect(test.transport.countOperational).not.toHaveBeenCalled();
+    expect(test.reader.read).not.toHaveBeenCalled();
+  });
+
+  it("handles expired sessions before reserving", async () => {
+    const test = setup();
+    test.ctx.current.mockResolvedValue(null);
+    expect((await test.ask()).status).toBe("access_changed");
+    expect(test.budget.reserve).not.toHaveBeenCalled();
+  });
+
+  it("blocks formal reports for the Staff principal before aggregation or dispatch", async () => {
+    const test = setup();
+    test.input.question = "Pregătește un raport managerial pe ultimele 30 de zile";
+    expect((await test.ask()).status).toBe("clarify");
+    expect(test.reader.read).not.toHaveBeenCalled();
+    expect(test.budget.reserve).not.toHaveBeenCalled();
+  });
+
+  it("withholds unauthorized results after scope drift and reconciles the known first call", async () => {
+    const test = setup();
+    test.reader.read.mockResolvedValueOnce(result).mockResolvedValue({ ...result, proof: "scope-revoked" });
+    expect(await test.ask()).toMatchObject({ status: "access_changed", sources: [] });
+    expect(test.transport.operational).toHaveBeenCalledTimes(1);
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(1);
+    expect(test.budget.settleOperational).toHaveBeenLastCalledWith(test.input.requestId, "access_changed", expect.any(Number), false);
+  });
+
+  it("withholds data if the canonical read disappears after synthesis", async () => {
+    const test = setup();
+    test.reader.read.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(result)
+      .mockRejectedValue(new OperationalReadError("unavailable"));
+    const reply = await test.ask();
+    expect(reply.status).toBe("access_changed");
+    expect(reply.result).toBeUndefined();
+    expect(test.transport.operational).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("holds the entire reservation after timeout in synthesis=%s", async (synthesis) => {
+    const test = setup();
+    test.transport.operational.mockReset();
+    if (synthesis) test.transport.operational.mockResolvedValueOnce(envelope([reason, call()]));
+    test.transport.operational.mockRejectedValueOnce(new HelpTransportError("timeout"));
+    expect((await test.ask()).status).toBe("timeout");
+    expect(test.transport.operational).toHaveBeenCalledTimes(synthesis ? 2 : 1);
+    expect(test.budget.settleOperational).toHaveBeenLastCalledWith(test.input.requestId, "timeout", expect.any(Number), true);
+  });
+
+  it("records a known rate rejection before ending the turn", async () => {
+    const test = setup();
+    test.transport.countOperational.mockResolvedValueOnce({ http: 429, body: null, requestReference: "req_SYNTHETIC_QUOTA" });
+    expect((await test.ask()).status).toBe("upstream_quota");
+    expect(test.transport.operational).not.toHaveBeenCalled();
+    expect(test.budget.recordOperationalStep).toHaveBeenCalledWith(test.input.requestId, "route_count", expect.objectContaining({ http: 429 }));
+  });
+
+  it("rejects unsupported narratives without changing verified numbers", async () => {
+    const test = setup();
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason, call()]))
+      .mockResolvedValueOnce(observation({ observations: ["overdue"], interpretations: [],
+        recommendations: [{ action: "prioritize_deadlines", facts: ["overdue"] }] }));
+    const reply = await test.ask();
+    expect(reply.status).toBe("incomplete");
+    expect(reply.result?.narrative).toBeUndefined();
+    expect(reply.result?.facts).toEqual(result.result.facts);
+  });
+
+  it.each([
+    [call(), call()], [call({ name: "write_record" })], [call({ name: "read_report" })],
+    [call({ arguments: JSON.stringify({ ...filters, userId: randomUUID() }) })],
+    [{ ...reason, encrypted_content: "" }, call()], [call({ status: "incomplete" })],
+  ])("rejects invalid routing output %j", (...items) => {
+    expect(readRoute(envelope(items).body, false)).toBeNull();
+  });
+});
+
+describe("operational filters and local calendar", () => {
+  it("preserves verified filters and honors an explicit reset", () => {
+    const previous = { ...filters, location: "Nord", division: "OPS" } as const;
+    const change = { ...filters, state: "blocked", assignee: null, reset: false } as const;
+    expect(effectiveOperationalFilters(change, previous)).toMatchObject({ location: "Nord", division: "OPS", assignee: "me", state: "blocked" });
+    expect(effectiveOperationalFilters({ ...change, reset: true }, previous)).toMatchObject({ location: null, division: null });
+    expect(isOperationalQuestion({ ...setup().input, question: "Dar numai cele blocate?", operationalContext: previous })).toBe(true);
+    expect(routingPayload({ ...setup().input, operationalContext: previous }, false).input).not.toContain("Nord");
+  });
+
+  it("compares whole local days and preserves DST boundaries", () => {
+    expect(operationalPeriods({ ...filters, period: "this_month", compare: true }, new Date("2026-12-09T22:00:00.000Z")))
+      .toEqual([{ label: "Perioada selectată", from: "2026-11-30T22:00:00.000Z", until: "2026-12-09T22:00:00.000Z" },
+        { label: "Perioada de comparație", from: "2026-10-31T22:00:00.000Z", until: "2026-11-09T22:00:00.000Z" }]);
+    const dst = operationalPeriods({ ...filters, period: "custom", from: "2026-03-29", to: "2026-03-29" }, new Date("2026-03-30"));
+    expect(dst).toEqual([{ label: "Perioada selectată", from: "2026-03-28T22:00:00.000Z", until: "2026-03-29T21:00:00.000Z" }]);
+  });
+
+  it("separates overdue from blocked, equality and legacy missing values", () => {
+    const now = Date.parse("2026-12-10T00:00:00Z");
+    const flags = (status: TaskDto["status"], dueAt?: string) => taskOperationalFlags({ status, dueAt }, now);
+    expect(flags("ASSIGNED", "2026-12-09T00:00:00Z")).toMatchObject({ overdue: true, unacknowledged: true });
+    expect(flags("BLOCKED", "2026-12-09T00:00:00Z")).toMatchObject({ overdue: false, outstanding: true, blocked: true });
+    expect(flags("IN_PROGRESS", "2026-12-10T00:00:00Z")).toMatchObject({ overdue: false, upcoming: true });
+    expect(flags("ACKNOWLEDGED")).toMatchObject({ overdue: false, upcoming: false });
+  });
+});

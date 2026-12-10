@@ -351,8 +351,8 @@ export class WorkRequestsService {
     return this.projectRequest(request, principal);
   }
 
-  async list(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    const entries = await this.repository.listAuthorizedPostgres(principal.userId);
+  async list(principal: AuthPrincipal, limit?: number): Promise<WorkRequestDto[]> {
+    const entries = await this.repository.listAuthorizedPostgres(principal.userId, limit);
     let visible: WorkRequestDto[];
     if (entries) {
       visible = entries.map(({ request, canManageIndependent, comment }) =>
@@ -419,8 +419,9 @@ export class WorkRequestsService {
     return request;
   }
 
-  async listInbox(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    const requests = await this.repository.list();
+  async listInbox(principal: AuthPrincipal, limit?: number): Promise<WorkRequestDto[]> {
+    const requests = limit === undefined ? await this.repository.list() : await this.repository.readInboxCandidates(principal, limit + 1);
+    if (limit !== undefined && requests.length > limit) throw new ServiceUnavailableException({ error: "attention_read_limit" });
     const linked: WorkRequestDto[] = [];
     for (const request of requests) {
       if (!request.sourceTaskId) continue;
@@ -833,11 +834,12 @@ export class WorkRequestsService {
     }
   }
 
-  async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
+  async listManagerNotifications(principal: AuthPrincipal, limit?: number): Promise<ManagerNotificationDto[]> {
     const locations = this.managerLocations(principal);
     if (!locations.length) return [];
     if (this.repository.persistent) {
-      const rows = await this.repository.listLatestManagerNotices(principal.userId, locations);
+      const rows = await this.repository.listLatestManagerNotices(principal.userId, locations, limit === undefined ? undefined : limit + 1);
+      if (limit !== undefined && rows.length > limit) throw new ServiceUnavailableException({ error: "attention_read_limit" });
       return rows.map(({ notice, task }) => this.toManagerNotificationDto(notice, principal.userId, task));
     }
     const readable = new Map((await this.listTasks(principal)).map(task => [task.id, task]));

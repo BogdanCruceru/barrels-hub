@@ -12,9 +12,14 @@ export class HelpTransportError extends Error {
   constructor(readonly code: "timeout" | "unavailable") { super(code); }
 }
 
-type Operation = "Count" | "Generate" | "Models";
+export interface OperationalTransport {
+  countOperational(payload: Record<string, unknown>, synthesis: boolean): Promise<HelpWireResult>;
+  operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number): Promise<HelpWireResult>;
+}
 
-export class WindowsHelpTransport implements HelpTransport {
+type Operation = "Count" | "Generate" | "Models" | "CountRoute" | "Route" | "CountSynthesis" | "Synthesize";
+
+export class WindowsHelpTransport implements HelpTransport, OperationalTransport {
   private readonly script = join(__dirname, "../../../../tools/ai-help/Invoke-AiHelpOpenAI.ps1");
 
   count({ model, input, instructions, text, reasoning }: HelpProviderPayload) {
@@ -23,6 +28,16 @@ export class WindowsHelpTransport implements HelpTransport {
 
   generate(payload: HelpProviderPayload, timeoutMs: number) {
     return this.invoke("Generate", payload, timeoutMs);
+  }
+
+  countOperational(payload: Record<string, unknown>, synthesis: boolean) {
+    const { model, input, instructions, text, reasoning, tools, tool_choice, parallel_tool_calls } = payload;
+    return this.invoke(synthesis ? "CountSynthesis" : "CountRoute",
+      { model, input, instructions, text, reasoning, tools, tool_choice, parallel_tool_calls }, 15_000);
+  }
+
+  operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number) {
+    return this.invoke(synthesis ? "Synthesize" : "Route", payload, timeoutMs);
   }
 
   models(profile: HelpModelProfile) {

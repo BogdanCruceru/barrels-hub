@@ -132,12 +132,12 @@ export interface HelpUsage {
   estimatedNanos: number;
 }
 
-export function decodeHelpUsage(value: unknown): HelpUsage | null {
+export function decodeHelpUsage(value: unknown, inputLimit = maxHelpInputTokens, outputLimit = maxHelpOutputTokens): HelpUsage | null {
   const usage = record(value);
   const input = tokens(usage?.input_tokens);
   const output = tokens(usage?.output_tokens);
   const reasoning = tokens(record(usage?.output_tokens_details)?.reasoning_tokens);
-  if (input === undefined || output === undefined || input > maxHelpInputTokens || output > maxHelpOutputTokens ||
+  if (input === undefined || output === undefined || input > inputLimit || output > outputLimit ||
       (reasoning ?? 0) > output || (usage?.total_tokens !== undefined && usage.total_tokens !== input + output)) return null;
   const detail = record(usage?.input_tokens_details);
   const cached = detail?.cached_tokens === undefined ? 0 : tokens(detail.cached_tokens);

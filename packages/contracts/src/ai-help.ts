@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { aiOperationalFiltersSchema, aiOperationalResultSchema } from "./ai-operational";
+export * from "./ai-operational";
 export { aiHelpGeneralGuides } from "./ai-help-guides";
 
 export const aiHelpScreenSchema = z.enum([
@@ -11,6 +13,7 @@ export const aiHelpRoutes = {
   requests: "/requests",
   tasks: "/tasks",
   inbox: "/inbox",
+  workload: "/workload",
   communications: "/communications",
   reports: "/admin/reports",
 } as const;
@@ -18,7 +21,7 @@ export type AiHelpRoute = keyof typeof aiHelpRoutes;
 
 const guideId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const contextVersion = z.string().regex(/^[a-f0-9]{64}$/);
-const route = z.enum(["home", "requests", "tasks", "inbox", "communications", "reports"]);
+const route = z.enum(["home", "requests", "tasks", "inbox", "communications", "workload", "reports"]);
 export const aiHelpGuideSchema = z.object({
   id: guideId,
   title: z.string().min(1).max(100),
@@ -32,6 +35,7 @@ export const aiHelpCatalogSchema = z.object({
   version: z.string().min(1).max(50),
   contextVersion,
   generationEnabled: z.boolean(),
+  operational: z.object({ reports: z.boolean() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
 }).strict();
@@ -42,6 +46,8 @@ export const aiHelpQuestionSchema = z.object({
   contextVersion,
   screen: aiHelpScreenSchema,
   question: z.string().trim().min(2).max(600),
+  operational: z.literal(true).optional(),
+  operationalContext: aiOperationalFiltersSchema.optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
 }).strict();
 export type AiHelpQuestion = z.input<typeof aiHelpQuestionSchema>;
@@ -54,5 +60,6 @@ export const aiHelpReplySchema = z.object({
   ]),
   text: z.string().min(1).max(1_200),
   sources: z.array(aiHelpGuideSchema).max(3),
+  result: aiOperationalResultSchema.optional(),
 }).strict();
 export type AiHelpReply = z.infer<typeof aiHelpReplySchema>;

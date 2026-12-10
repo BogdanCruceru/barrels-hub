@@ -40,6 +40,7 @@ interface HelpQuestionContext {
   guides: readonly HelpGuide[];
   capabilities: readonly HelpCapability[];
   userId: string;
+  operational?: boolean;
   stillAllowed(): Promise<boolean>;
 }
 
@@ -61,7 +62,7 @@ export class HelpQuestions {
     if ([input.question, ...previous].some(restrictedHelpInput)) {
       return reply("guide", [], "Scrie o întrebare despre aplicație, folosind exemple fictive și fără date personale sau chei de acces.");
     }
-    const unavailable = unavailableAssistantCapability(input.question);
+    const unavailable = unavailableAssistantCapability(input.question, context.operational);
     if (unavailable) {
       const scope = context.guides.find(guide => guide.id === "assistant-scope");
       return checkedReply(reply("guide", scope ? [guideView(scope)] : [], unavailable));
@@ -72,7 +73,9 @@ export class HelpQuestions {
     const selected = selectGuides(context.guides, input.screen, input.question, previous);
     const fallback = selected.slice(0, 3).map(guideView);
     if (operationalLookup(input.question)) {
-      return checkedReply(reply("guide", fallback, "Consultarea datelor din cont va fi disponibilă într-o etapă viitoare. Acum te pot ghida către secțiunea unde le poți verifica în aplicație."));
+      return checkedReply(reply("guide", fallback, context.operational
+        ? "Poți preciza ce date vrei să consulți, de exemplu taskurile blocate sau cererile în așteptare?"
+        : "Consultarea datelor din cont va fi disponibilă într-o etapă viitoare. Acum te pot ghida către secțiunea unde le poți verifica în aplicație."));
     }
     if (!selected.length) return reply("clarify");
     if (!profile) return checkedReply(reply("disabled", fallback));

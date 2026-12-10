@@ -36,7 +36,7 @@ import {
   type OutboxEvent,
 } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
-import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
+import { assertLinkedApprovalRetry, canDecideLinkedApproval, LINKED_APPROVAL_DECISION_SQL, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
 
 const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('id',id,'reporterId',reporter_id)
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
@@ -468,14 +468,17 @@ export class WorkRequestsRepository {
     });
   }
 
-  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
-    if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
+  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction, limit?: number): Promise<TaskDto[]> {
+    if (!this.database?.enabled) {
+      const tasks = await this.filterReadableTasks(principal, await this.listTasks());
+      return limit === undefined ? tasks : tasks.slice(0, limit);
+    }
     // Projection and authorization share one database snapshot.
     const result = await (transaction ?? this.database).query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}
-       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
-      [principal.userId, null],
+       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC, id LIMIT $3::int`,
+      [principal.userId, null, limit ?? null],
     );
     return result.rows.map(taskFromRow);
   }
@@ -504,13 +507,13 @@ export class WorkRequestsRepository {
     return rows[0]!;
   }
 
-  async listLatestManagerNotices(userId: string, locations: string[]) {
+  async listLatestManagerNotices(userId: string, locations: string[], limit?: number) {
     const result = await this.database!.query<TaskRow & { notice: ManagerNotificationRecord }>(`
       WITH latest AS (${latestManagerNotices})
       SELECT n.payload AS notice,tasks.payload,tasks.due_at,tasks.blocked_review_at,tasks.assignee_id,
         tasks.location_id,tasks.responsible_division_id,tasks.source_request_id,${taskDisplayProjection}
-      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC`,
-      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes]);
+      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC LIMIT $6::int`,
+      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes, limit ?? null]);
     return result.rows.map(row => ({ notice: row.notice, task: taskFromRow(row) }));
   }
 
@@ -657,7 +660,7 @@ export class WorkRequestsRepository {
     return id ? this.findById(id) : undefined;
   }
 
-  async listAuthorizedPostgres(userId: string): Promise<AuthorizedRequestListEntry[] | undefined> {
+  async listAuthorizedPostgres(userId: string, limit?: number): Promise<AuthorizedRequestListEntry[] | undefined> {
     if (!this.database?.enabled) return undefined;
     // Access and the latest audit event must describe the same statement snapshot.
     // Generic linked reads remain reporter-only and use the canonical approval location.
@@ -674,6 +677,7 @@ export class WorkRequestsRepository {
         SELECT id, source_task_id, created_at, can_manage_independent, ${requestReadProjection}
         FROM scoped
         WHERE reporter_id=$1 OR can_manage_independent
+        ORDER BY created_at DESC, id LIMIT $2::int
       )
       SELECT v.payload, v.can_manage_independent, decision.actor_id AS decision_actor_id,
         decision.metadata->'decisionComment' AS decision_comment, decision.metadata->'decidedAt' AS decision_at
@@ -684,12 +688,45 @@ export class WorkRequestsRepository {
           AND ${approvalDecisionAuditMatch("v.id", "v.source_task_id")}
         ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1
       ) decision ON true
-      ORDER BY v.created_at DESC`, [userId]);
+      ORDER BY v.created_at DESC, v.id`, [userId, limit ?? null]);
     return result.rows.map(row => ({
       request: row.payload,
       canManageIndependent: row.can_manage_independent,
       comment: readApprovalDecisionComment(row.decision_actor_id, row.decision_comment, row.decision_at),
     }));
+  }
+
+  async readInboxCandidates(principal: AuthPrincipal, limit: number): Promise<WorkRequestDto[]> {
+    if (!this.database?.enabled) throw new ServiceUnavailableException("Persistent Inbox required");
+    // Match the potentially visible Inbox rows before limiting. The service rechecks the
+    // canonical workflow and current per-row authority before using any candidate.
+    const { rows } = await this.database.query<PayloadRow<WorkRequestDto>>(`
+      SELECT ${requestReadProjection} FROM (
+        SELECT r.* FROM work_requests r JOIN users u ON u.id=$1 AND u.active
+        WHERE (
+          (${INDEPENDENT_REQUEST_SCOPE_SQL}) AND (
+            (r.reporter_id=u.id AND (
+              (r.payload->>'kind'='APPROVAL_REQUEST' AND r.payload->>'status' IN ('APPROVED','REJECTED')) OR
+              (r.payload->>'kind'='SUGGESTION' AND r.payload->>'status' IN ('ACCEPTED','REJECTED'))
+            )) OR (
+              (${INDEPENDENT_REQUEST_MANAGER_SQL}) AND
+              (r.payload->>'kind'<>'APPROVAL_REQUEST' OR r.reporter_id<>u.id) AND (
+                (r.payload->>'kind' IN ('APPROVAL_REQUEST','SUGGESTION') AND r.payload->>'status'='SUBMITTED') OR
+                (r.payload->>'kind'='PROBLEM_REPORT' AND
+                  (r.payload->>'status'='AWAITING_TRIAGE' OR r.payload->'assignmentProposal'->>'status'='PENDING'))
+              )
+            )
+          )
+        ) OR (
+          r.source_task_id IS NOT NULL AND u.location_ids @> jsonb_build_array(r.approval_location_id) AND (
+            (r.reporter_id=u.id AND r.payload->>'kind'='APPROVAL_REQUEST' AND r.payload->>'status' IN ('APPROVED','REJECTED')) OR
+            (r.payload->>'status' IN ('SUBMITTED','IN_REVIEW') AND EXISTS (
+              SELECT 1 FROM work_requests wr WHERE wr.id=r.id AND (${LINKED_APPROVAL_DECISION_SQL})))
+          )
+        )
+        ORDER BY r.created_at DESC, r.id LIMIT $2::int
+      ) candidates`, [principal.userId, limit]);
+    return rows.map(row => row.payload);
   }
 
   async list(): Promise<WorkRequestDto[]> {

@@ -4,6 +4,10 @@ import { AuthModule } from "../auth/auth.module";
 import { AuthorizationModule } from "../authorization/authorization.module";
 import { DatabaseModule } from "../database/database.module";
 import { DatabaseService } from "../database/database.service";
+import { WorkRequestsModule } from "../work-requests/work-requests.module";
+import { phaseThreeLocal } from "./operational-limits";
+import { OperationalData } from "./operational-data";
+import { OperationalQuestions } from "./operational-questions";
 import { WindowsHelpTransport } from "./help-bridge";
 import { HelpBudget } from "./help-budget";
 import { AiHelpController } from "./help.controller";
@@ -11,12 +15,14 @@ import { HelpQuestions } from "./help-questions";
 import { AiHelpService } from "./help.service";
 
 @Module({
-  imports: [AuthModule, AuthorizationModule, DatabaseModule, AttachmentsModule],
+  imports: [AuthModule, AuthorizationModule, DatabaseModule, AttachmentsModule, WorkRequestsModule],
   controllers: [AiHelpController],
   providers: [
-    AiHelpService,
-    { provide: HelpBudget, inject: [DatabaseService], useFactory: (database: DatabaseService) => new HelpBudget(database) },
-    { provide: HelpQuestions, inject: [HelpBudget], useFactory: (budget: HelpBudget) => new HelpQuestions(budget, new WindowsHelpTransport()) },
+    AiHelpService, OperationalData, OperationalQuestions, WindowsHelpTransport,
+    { provide: HelpBudget, inject: [DatabaseService],
+      useFactory: (database: DatabaseService) => new HelpBudget(database, phaseThreeLocal(process.env) ? 3 : 2) },
+    { provide: HelpQuestions, inject: [HelpBudget, WindowsHelpTransport],
+      useFactory: (budget: HelpBudget, transport: WindowsHelpTransport) => new HelpQuestions(budget, transport) },
   ],
 })
 export class AiHelpModule {}

@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 param(
-    [Parameter(Mandatory)][ValidateSet('Count', 'Generate', 'Models')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('Count', 'Generate', 'Models', 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize')][string]$Operation,
     [Parameter(Mandatory)][ValidateRange(1, 120)][int]$TimeoutSeconds
 )
 
@@ -71,13 +71,59 @@ try {
         $databaseUri.Query -or $databaseUri.Fragment) { throw 'LOCAL_DATABASE_REQUIRED' }
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $inputText = [Console]::In.ReadToEnd()
-    if ([Text.Encoding]::UTF8.GetByteCount($inputText) -gt 2500) { throw 'PAYLOAD_SIZE' }
+    $phaseThree = $Operation -cin 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize'
+    $isCount = $Operation -cin 'Count', 'CountRoute', 'CountSynthesis'
+    $synthesis = $Operation -cin 'CountSynthesis', 'Synthesize'
+    $byteLimit = if ($synthesis) { 16384 } elseif ($phaseThree) { 8192 } else { 2500 }
+    if ([Text.Encoding]::UTF8.GetByteCount($inputText) -gt $byteLimit) { throw 'PAYLOAD_SIZE' }
     $argsBody = ConvertFrom-Json -InputObject $inputText -AsHashtable
     if ($argsBody.model -cnotmatch '\Agpt-6\.2-sol(?:-\d{4}-\d{2}-\d{2})?\z') { throw 'MODEL_INVALID' }
     $name = $argsBody.model
     if ($Operation -eq 'Models') {
         $path = '/v1/models'
         $verb = 'GET'
+    } elseif ($phaseThree) {
+        if ($env:AI_HELP_PHASE3_LOCAL -cne 'true' -or $env:AI_HELP_EXPECTED_PHASE3_CAP_NANOS -cne '5000000000' -or
+            $name -cne 'gpt-6.2-sol' -or $argsBody.reasoning.effort -cne 'high' -or
+            $argsBody.instructions -isnot [string] -or $argsBody.parallel_tool_calls -cne $false) { throw 'PHASE3_PROFILE' }
+        $approvedTools = @($argsBody.tools)
+        if ($approvedTools.Count -lt 1 -or $approvedTools.Count -gt 2 -or
+            @($approvedTools | Where-Object { $_.type -cne 'function' -or $_.name -cnotin 'read_operational','read_report' -or
+                $_.strict -cne $true -or $_.parameters -isnot [System.Collections.IDictionary] -or
+                @($_.Keys | Where-Object { $_ -cnotin 'type','name','strict','parameters','description' }).Count }).Count) {
+            throw 'PHASE3_TOOLS'
+        }
+        $fields = @('model','input','instructions','reasoning','tools','tool_choice','parallel_tool_calls')
+        if ($synthesis) {
+            $fields += 'text'
+            if ($argsBody.tool_choice -cne 'none' -or $argsBody.input -isnot [array] -or @($argsBody.input).Count -gt 6 -or
+                $argsBody.text.format.name -cne 'operational_observations' -or $argsBody.text.format.strict -cne $true) {
+                throw 'PHASE3_SYNTHESIS'
+            }
+            $items = @($argsBody.input)
+            $calls = @($items | Where-Object { $_['type'] -ceq 'function_call' })
+            $results = @($items | Where-Object { $_['type'] -ceq 'function_call_output' })
+            if ($calls.Count -ne 1 -or $results.Count -ne 1 -or $calls[0].call_id -cne $results[0].call_id -or
+                $items[0].role -cne 'user' -or $results[0].output -isnot [string] -or
+                @($items | Where-Object { $_['type'] -cnotin $null,'reasoning','function_call','function_call_output' }).Count) {
+                throw 'PHASE3_INPUT_ITEMS'
+            }
+        } elseif ($argsBody.tool_choice -cne 'auto' -or $argsBody.input -isnot [string]) {
+            throw 'PHASE3_ROUTE'
+        }
+        if (!$isCount) {
+            $fields += @('store','service_tier','max_output_tokens','truncation')
+            $maxOutput = if ($synthesis) { 4096 } else { 1024 }
+            if ($argsBody.store -cne $false -or $argsBody.service_tier -cne 'default' -or
+                $argsBody.truncation -cne 'disabled' -or $argsBody.max_output_tokens -ne $maxOutput) { throw 'PHASE3_LIMITS' }
+            if (!$synthesis) {
+                $fields += 'include'
+                if (@($argsBody.include).Count -ne 1 -or $argsBody.include[0] -cne 'reasoning.encrypted_content') { throw 'PHASE3_REASONING' }
+            }
+        }
+        if (@($argsBody.Keys | Where-Object { $_ -cnotin $fields }).Count) { throw 'PHASE3_FIELDS' }
+        $path = if ($isCount) { '/v1/responses/input_tokens' } else { '/v1/responses' }
+        $verb = 'POST'
     } else {
         $verb = 'POST'
         if ($argsBody.input -isnot [string] -or $argsBody.instructions -isnot [string] -or
@@ -116,11 +162,41 @@ try {
     if ($result.http -eq 200) {
         $json = ConvertFrom-Json -InputObject $response.Content -AsHashtable
         if ($Operation -eq 'Models') { $result.body = @{ visible = $name -cin @($json.data | ForEach-Object { $_.id }) } }
-        elseif ($Operation -eq 'Count') { $result.body = @{ input_tokens = $json.input_tokens } }
+        elseif ($isCount) { $result.body = @{ input_tokens = $json.input_tokens } }
+        elseif ($Operation -ceq 'Route') {
+            $result.body = @{
+                model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage
+                output = @($json.output | ForEach-Object {
+                    if ($_.type -ceq 'reasoning') {
+                        $item = @{ type = 'reasoning'; id = $_.id; encrypted_content = $_.encrypted_content; summary = @($_.summary) }
+                        if ($_['status']) { $item.status = $_['status'] }
+                        $item
+                    } elseif ($_.type -ceq 'function_call') {
+                        $item = @{ type = 'function_call'; name = $_.name; call_id = $_.call_id; arguments = $_.arguments }
+                        if ($_['id']) { $item.id = $_['id'] }
+                        if ($_['status']) { $item.status = $_['status'] }
+                        $item
+                    } else { @{ type = 'unusable' } }
+                })
+            }
+        }
+        elseif ($Operation -ceq 'Synthesize') {
+            $result.body = @{
+                model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage
+                output = @($json.output | Where-Object { $_['type'] -cne 'reasoning' } | ForEach-Object {
+                    if ($_['type'] -ceq 'message' -and $_['role'] -ceq 'assistant') {
+                        @{ type = 'message'; role = 'assistant'; content = @($_.content | ForEach-Object {
+                            if ($_['type'] -ceq 'output_text') { @{ type = 'output_text'; text = $_.text } }
+                            else { @{ type = 'unusable' } }
+                        }) }
+                    } else { @{ type = 'unusable' } }
+                })
+            }
+        }
         else {
             $result.body = @{
                 model = $json.model; status = $json.status; service_tier = $json.service_tier
-                incomplete_details = $json.incomplete_details; usage = $json.usage
+                incomplete_details = $json['incomplete_details']; usage = $json.usage
                 output = @($json.output | Where-Object { $_.type -ceq 'message' -and $_.role -ceq 'assistant' } | ForEach-Object {
                     @{ type = 'message'; role = 'assistant'; content = @($_.content | Where-Object { $_.type -ceq 'output_text' } | ForEach-Object {
                         @{ type = 'output_text'; text = $_.text }
