@@ -16,7 +16,9 @@ function objectsClient(sdk, config) {
     requireValue(
       ((/^bh-photo22-[a-z]+-[a-z0-9]+$/.test(isolatedHost) && endpoint === "http://" + isolatedHost + ":9000") ||
         (isolatedHost==="release-b-source" && endpoint==="http://127.0.0.1:59110") ||
-        (isolatedHost==="release-b-restore" && endpoint==="http://127.0.0.1:59113")) &&
+        (isolatedHost==="release-b-restore" && endpoint==="http://127.0.0.1:59113") ||
+        (isolatedHost==="ux-v26-lab-source" && endpoint==="http://127.0.0.1:59310") ||
+        (isolatedHost==="ux-v26-lab-restore" && endpoint==="http://127.0.0.1:59313")) &&
         region === "us-east-1",
       "PRIVATE_S3_TARGET",
     );
@@ -42,7 +44,7 @@ function objectsClient(sdk, config) {
     "HeadObjectCommand",
     "GetObjectCommand",
   ]);
-  if (local && isolatedHost!=="release-b-source")
+  if (local && !["release-b-source", "ux-v26-lab-source"].includes(isolatedHost))
     for (const name of ["CreateBucketCommand", "PutObjectCommand", "GetBucketPolicyCommand"])
       allow.add(name);
   client.middlewareStack.add(
@@ -104,8 +106,11 @@ function objectsClient(sdk, config) {
       );
       if (item.mime) requireValue(obj.ContentType === item.mime, "S3_MIME_MISMATCH");
       const historicalDispositionAbsent = !local && project==="ogjorcenpvkrknjvarve" &&
-        item.kind==="document" && /^communications\/[0-9a-f-]{36}\/document\.pdf$/.test(item.key)
-        && obj.ContentDisposition == null;
+        item.kind==="document" && item.mime==="application/pdf" &&
+        (item.key==="communications/"+item.attachment+"/document.pdf" ||
+          item.key==="objects/"+item.attachment+"/document.pdf") &&
+        /^[0-9a-f-]{36}$/.test(item.attachment) &&
+        head.ContentDisposition == null && obj.ContentDisposition == null;
       if(item.kind==="document") requireValue((obj.ContentDisposition==="attachment" || historicalDispositionAbsent) && obj.CacheControl==="private, no-store","PDF_HEADERS");
       const chunks = [];
       let size = 0;

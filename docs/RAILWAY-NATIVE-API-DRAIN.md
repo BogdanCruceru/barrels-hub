@@ -1,5 +1,9 @@
 # Drenarea API la înlocuirea unui deployment Railway
 
+## Reutilizarea în UX v26 · 10 decembrie 2026
+
+Checkpointurile UX v26 au folosit oprirea nativă controlată când era necesară excluderea writerilor. Operatorul a confirmat drain-ul, a reconciliat writerii și URL-urile PUT semnate, a capturat snapshotul sub gardă și a repornit exact API-ul anterior când planul permitea. Restore-ul independent și verificarea candidatului au continuat cu serviciul disponibil. Indisponibilitatea observată este măsurată prin eșantionare și raportată distinct de durata întregii operațiuni. [Profilul Recovery LEGACY v24](RECOVERY-LEGACY-V24.md) · [Durate UX v26](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md#recovery-și-durate-observate)
+
 ## Rezultat găzduit · Development/Test · 26 noiembrie 2026
 
 **PASS.** Railway a înlocuit API-ul normal cu un API în mentenanță și a semnalat singura replică normală. Numai prima retragere, a replicii fără configurația 60/0, a necesitat consola operatorului. Toate orele de mai jos sunt ale Bucureștiului.

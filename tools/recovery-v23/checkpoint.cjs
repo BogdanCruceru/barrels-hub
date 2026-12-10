@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const C = require("./catalog.cjs");
-const { storageSql, planStorage, requireValue } = require("./photo-storage.cjs");
+const { storageSql, storageSqlLegacyV24, planStorage, planStorageLegacyV24, requireValue } = require("./photo-storage.cjs");
 const stable = (value) =>
   Array.isArray(value)
     ? value.map(stable)
@@ -54,6 +54,14 @@ async function foreignKeys(rows) {
   return keys.length;
 }
 async function snapshot(client, verifyV23) {
+  return snapshotForProfile(client, verifyV23, null);
+}
+async function snapshotLegacyV24(client, { verifyV23, verifyV24 }) {
+  requireValue(typeof verifyV23 === "function" && typeof verifyV24 === "function", "V24_VERIFIERS_REQUIRED");
+  return snapshotForProfile(client, verifyV23, verifyV24);
+}
+async function snapshotForProfile(client, verifyV23, verifyV24) {
+  const legacyV24 = verifyV24 !== null;
   const rows = async (q, args) => (await client.query(q, args)).rows;
   const [tx] = await rows(
     "SELECT current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS ro,current_setting('server_version_num') AS version",
@@ -69,12 +77,19 @@ async function snapshot(client, verifyV23) {
   const ledger = (await rows("SELECT version FROM public.schema_migrations ORDER BY version")).map(
     (r) => r.version,
   );
-  const [origin] = await rows("SELECT origin FROM public.schema_initialization");
-  requireValue(
-    (ledger.length === 23 && ledger.every((v, i) => v === i + 1) && origin?.origin === "LEGACY") ||
-      (ledger.length===7 && ledger.every((v,i)=>v===i+17) && origin?.origin==="CLEAN_BASELINE"),
-    "V23_LEDGER",
-  );
+  const origins = await rows("SELECT origin FROM public.schema_initialization");
+  const [origin] = origins;
+  if (legacyV24) {
+    requireValue(origins.length === 1 && origin?.origin === "LEGACY" &&
+      ledger.length === 24 && ledger.every((v, i) => v === i + 1), "V24_LEDGER");
+    await verifyV24({ query: (q, v) => client.query(q, v) });
+  } else {
+    requireValue(
+      (ledger.length === 23 && ledger.every((v, i) => v === i + 1) && origin?.origin === "LEGACY") ||
+        (ledger.length===7 && ledger.every((v,i)=>v===i+17) && origin?.origin==="CLEAN_BASELINE"),
+      "V23_LEDGER",
+    );
+  }
   const relations = (await rows(C.tablelist)).map(({ oid, ...r }) => ({
     ...r,
     acl: r.acl.sort((a, b) => canonical(a).localeCompare(canonical(b))),
@@ -93,15 +108,15 @@ async function snapshot(client, verifyV23) {
     policies = (await rows(C.policies)).map((p) => ({ ...p, roles: p.roles.sort() }));
   const databaseAccess = await rows(C.grantsSql);
   const storage = {};
-  for (const [k, q] of Object.entries(storageSql)) storage[k] = await rows(q);
-  const objects = planStorage(storage),
+  for (const [k, q] of Object.entries(legacyV24 ? storageSqlLegacyV24 : storageSql)) storage[k] = await rows(q);
+  const objects = legacyV24 ? planStorageLegacyV24(storage) : planStorage(storage),
     fkCount = await foreignKeys(rows);
   const [marker] = await rows(
     "SELECT count(*)::int AS cutover FROM public.outbox_events WHERE deduplication_key='push.cutover.v1' AND event_type='push.cutover'",
   );
   requireValue(marker.cutover === 1, "PUSH_CUTOVER_MARKER");
   return {
-    version: 23,
+    version: legacyV24 ? 24 : 23,
     origin: origin.origin,
     ledger,
     relations,
@@ -137,4 +152,4 @@ function compare(expected, actual) {
     objects: actual.objects.length,
   };
 }
-module.exports = { snapshot, compare, canonical };
+module.exports = { snapshot, snapshotLegacyV24, compare, canonical };

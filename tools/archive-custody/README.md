@@ -1,5 +1,11 @@
 # Windows archive custody
 
+## UX v26 custody and qualified restore
+
+The existing Windows CurrentUser custody tooling was reused for the four UX v26 recovery points. Development/Test preparation accepted a successful DPAPI reuse check after a full Windows boot, scoped to the Development/Test slot and the Windows operator profile used in that check. Commercial and Client Production each used their own configured slot for their independently verified recovery points. Recheck the intended slot from the active profile before a future protected operation.
+
+Keep the ciphertext and independent download in the authorized custody for the exact instance. Verify filename, size, SHA-256, sealed headers and the inner manifest before restoring the independent copy. Use the isolated lab procedure to verify database and private object parity, effective RLS and candidate/fallback startup. [LEGACY v24 recovery procedure](../../docs/RECOVERY-LEGACY-V24.md) · [Recorded checkpoints](../../docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
 Use these commands from a reviewed Git checkout under the authorized Windows operator's profile. [Canonical backup procedure](../../docs/BACKUP-RESTORE.md#windows-archive-password-custody)
 
 | File | Purpose |
@@ -55,4 +61,4 @@ Use the authorized archive command with `-Manual` and `-STA` if the saved entry 
 pwsh -NoProfile -File .\tools\archive-custody\test-container-labels.ps1
 ```
 
-Earlier evidence established DPAPI reuse across processes, encrypted headers, independent download with matching SHA-256, isolated restore and masked fallback. Successful UX v25 runs reused the Commercial and Client Production slots. The available Windows boot metadata does not establish a full host restart. [Historical evidence and limits](../../docs/BACKUP-RESTORE.md#verified-use-and-source-custody)
+Earlier evidence established DPAPI reuse across processes, encrypted headers, independent download with matching SHA-256, isolated restore and masked fallback. Successful UX v25 runs reused the Commercial and Client Production slots. The UX v25 Windows boot evidence did not establish a full host restart. See the later scoped Development/Test result above. [Historical evidence and limits](../../docs/BACKUP-RESTORE.md#verified-use-and-source-custody)

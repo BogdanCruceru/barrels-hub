@@ -1,3 +1,11 @@
+# Common AI project context — UX v26 · 10 December 2026
+
+UX v26 is installed and accepted **46/46** physically and **41/41** locally including the prototype. Development/Test 22/22, Commercial 14/14 and Client Production 10/10 anonymous under Rule 14. LEGACY v24, ledger 1–24, was preserved. Commercial reached Operational Clean State with the inactive `QA_FOTO_180805` exception retained. Product Owner recorded no observations.
+
+Use backend authorization for each operation. AI Assistant is a separate development. Its future integration must apply the UX v26 backend checks before sending any data to the AI provider. Check the current worktree and exact common ancestor at that stage. [Project orientation](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md) · [AI handover](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
+
+## Prior cumulative source
+
 # Project context · UX v25.1 Informări · 8 December 2026
 
 Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope. API and database baselines remain LEGACY v24, ledger 1–24.

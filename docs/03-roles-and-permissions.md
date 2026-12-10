@@ -1,5 +1,25 @@
 # Roluri și permisiuni
 
+## UX v26 — Autoritate managerială
+
+Verificarea backend se face pentru operația curentă și ținta exactă. **`Role != Location access != Membership != Management Scope`**. Rolul permite tipul autorității. Accesul explicit delimitează locațiile. Membership stabilește eligibilitatea de a primi lucrări, iar management scope stabilește aria managerială. Accesul gol nu acordă acces global.
+
+| Rol sau context | Atribuire directă a problemei | Triaj descentralizat |
+| --- | --- | --- |
+| STAFF și roluri fără grant managerial aplicabil | Raportare normală în locațiile accesibile | Conform politicii proprii a raportorului, fără acțiune managerială de triaj |
+| DIVISION_MANAGER | Opțională, selectată implicit în formularul nou, pe perechea exactă locație–divizie activă cu grant aplicabil | Probleme independente rutate către perechea gestionată |
+| LOCATION_MANAGER | Obligatorie unde există autoritate pe locație și executanți eligibili | Probleme din locația gestionată și accesibilă |
+| EXECUTIVE_MANAGER | Obligatorie unde accesul explicit și eligibilitatea permit | Probleme în locațiile accesibile, conform politicii operației |
+| Roluri manageriale combinate | Reuniunea granturilor complete, fiecare verificat la propria țintă | O singură vizibilitate și acțiune pentru același Request când granturile se suprapun |
+
+Lipsa executanților confirmată de backend permite raportarea normală. Asocierea Location–Division și entitățile trebuie să fie active pentru eligibilitatea nouă. Managerul Financiar Contabil cu grant în A și Location Manager în B are autoritate pentru Tehnic în B dacă echipa este eligibilă. Accesul la A și autoritatea integrală din B nu acordă drepturi pentru Tehnic în A.
+
+Divizia de triaj este opțională pentru raportarea normală. Fără rută, triajul rămâne la Executive și Location Manager conform accesului. Pentru rută activă, Division Manager poate tria cu scope exact. Redirecționarea cere autoritate curentă asupra sursei și o destinație activă asociată aceleiași locații. Noua rută decide accesul prin triaj. Raportorul și ceilalți actori își păstrează granturile independente valabile. Atașamentele `REPORT` urmează citirea autorizată a Requestului înainte de emiterea unui nou URL. URL-urile deja emise își păstrează durata de valabilitate.
+
+Revocările sunt verificate prin starea curentă inclusiv în sesiuni existente. RESOLVE cere executantul, starea, versiunea, termenul, regulile aprobărilor și accesul curent al executantului la locație în tranzacție. Politicile de Task, reatribuire, self-review, autoatribuire, Approval Requests, linked approvals, Sugestii și Informări se aplică separat.
+
+Administrarea și rapoartele Executive-only mențin propriile controale backend. Rezumatul administrativ distinge accesul, eligibilitatea, granturile configurate și efectul lor operațional pentru acțiunile proiectate. Acesta nu acordă un drept universal asupra Taskurilor. Rolurile funcționale și speciale sunt păstrate, inclusiv `DEPARTMENT_MANAGER`. [Proiectare](04-system-design.md#ux-v26--cereri-autoritate-și-administrare) · [Decizii aprobate](09-business-decisions.md#ux-v26--decizii-aprobate)
+
 ## Informări în Release B
 
 Orice coleg activ poate selecta destinatari activi din aceeași instanță. API-ul verifică participarea activă pentru istoric, listă, fișiere și emiterea URL-urilor semnate. Numai creatorul activ poate adăuga participanți sau vedea starea individuală a citirii. Fiecare participant își actualizează propriile preferințe și progres. Rolul Executive, Membership, Management Scope și accesul la Rapoarte nu acordă acces implicit la conversație. Producerea și livrarea notificărilor verifică eligibilitatea destinatarului. Se păstrează regula 14 pentru Client Production, inclusiv verificarea efectelor secundare ale citirilor. [Modelul și autorizarea Informărilor](RELEASE-B-INFORMARI-v23.md#date-și-autorizare)

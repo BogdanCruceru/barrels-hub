@@ -1,5 +1,17 @@
 # Barrel Hub operational state
 
+## UX v26 across all three instances
+
+UX v26 — Manager Authority & Administration is deployed and physically accepted. Product Owner recorded **46/46 PASS** with no observations. Development/Test passed 22/22, Commercial 14/14 and Client Production 10/10 under rule 14. Separately, local UX acceptance is **41/41 PASS**, including the prototype. The date and time of the individual Client device checks were not supplied.
+
+Direct Task assignment, decentralized triage and redirection, multiple scoped responsibilities, current location access for RESOLVE and the unified Administration are active on the reviewed releases. All three kept LEGACY v24, ledger 1–24, and the Informări UX v25.1 behavior. The exact deployed sources, fallback images and acceptance limits are in the dated records. [Baselines](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
+Commercial reached **Operational Clean State Verified** after removal of 80 UX v26 QA database records and two associated Storage objects. The Product Owner accepted the retained inactive `QA_FOTO_180805` history. Its published attachment protection and required audit remain in force. Physical purge remains unperformed. Commercial Provisioning & Demo Reset is separate future work. [Commercial Clean policy](REPORT-TRACK-COMMERCIAL-CLEAN.md)
+
+The shared LEGACY v24 reader and documented recovery procedure extend the previously published v23 reader and DPAPI custody. Four instance-specific independent restores passed and their cutoffs remain tied to the exact archives. The Development/Test DPAPI reuse gate after a full Windows boot applies to the demonstrated operator profile and slot. The future Update Manager Recovery Engine and AI Assistant integration remain separate. [Recovery](BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points) · [AI handover](AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
+
+The sections below preserve earlier accepted baselines and dated limitations.
+
 ## UX v25.1 Informări across all three instances
 
 Product Owner accepted **16/16** physical checks, split **Android 8/8** and **iPhone 8/8**, with no observations. Development/Test passed 8/8, Commercial 4/4 with fixture limits, and Client Production 4/4 read-only under rule 14. UX v25 **56/56**, UX v24 **80/80** and Release B v23 **118/118** retain their separate historical scope.

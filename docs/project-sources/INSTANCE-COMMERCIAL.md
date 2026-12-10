@@ -1,3 +1,16 @@
+# Commercial — UX v26 · 10 December 2026
+
+Android 7/7 and iPhone 7/7, total **14/14 PASS**. The pre-release archive restored 68/68 datasets and 4/4 objects. The separate pre-cleanup archive restored 68/68 and 6/6. UX v26 cleanup removed 80 QA rows and two Storage objects. Operational Clean State was verified with the accepted inactive `QA_FOTO_180805` exception. Full physical QA purge was not performed.
+
+- Exact Web and API source `ac182a3ddf51ae191ec8caf76da4b6d0f455be99`.
+- API deployment `3a16b689-cf43-49ab-9422-ad81044e45fb`. Web deployment `d9f62a1e-8828-4686-979c-65c386619163`.
+- Compatible API fallback `696a111d7da577d884c5c781778d4baabeaa44fe`, deployment `a39b7480-664a-4d48-919c-29a063109d75`.
+- PostgreSQL LEGACY v24, ledger 1–24. DATABASE MIGRATION: NO.
+
+[Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md) · [Checkpoint inventory and hash evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
+## Prior cumulative source
+
 # Commercial · UX v25.1 Informări · 8 December 2026
 
 Web `58a71d5ae941f9e99dde34bf97aadbe145b47d09` and deployment `371b27e7-ca37-4f44-be3b-14b6ae62135e` reported SUCCESS. API `5aa5c87acbb42dfd24f5c31c686e3beb5d3ab9d2` and deployment `410aeb22-8954-4d49-9a5a-97ebed606f3d` were unchanged. LEGACY v24, ledger 1–24, remains the schema baseline.

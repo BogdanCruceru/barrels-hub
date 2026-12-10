@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "priorPublication": "7f351400acb024c0ebb6ae334b3d070012827fc7",
+  "profile": "LEGACY-v24",
+  "ledger": {
+    "from": 1,
+    "to": 24
+  },
+  "assets": [
+    {
+      "file": "tools/recovery-v23/archive-tables.cjs",
+      "name": "archive-tables.cjs",
+      "qualifiedSha256": "01da03b688ab510ef4096ce43eff9b13f314c7ffbc3ff92728be10f11f3f363c",
+      "gitLfSha256": "4dfc47c15c3d9cdfa87387efca6f4434aa9b5437763afa2d7be7acf88620bacb",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/bootstrap-extension-owners.sql",
+      "name": "bootstrap-extension-owners.sql",
+      "qualifiedSha256": "7a368f79baa1cd77c3acb5b6f3a85e22d4c7be3139ad6e48efe0c32a03602892",
+      "gitLfSha256": "e1d83df5ab8ad21f3e70a77f9cd7dbe7514f8d7eaec13388bdd75939e3b74031",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/catalog.cjs",
+      "name": "catalog.cjs",
+      "qualifiedSha256": "30a1b1b3716981026a7de9b733f791dcf59a072030854b2d53c74f0a7524be2f",
+      "gitLfSha256": "791cb3e822444124aa95cb7dc199b09bb04bb38b50e345a86837a9edf4d195a8",
+      "previouslyPublishedUnchanged": true
+    },
+    {
+      "file": "tools/recovery-v23/checkpoint.cjs",
+      "name": "checkpoint.cjs",
+      "qualifiedSha256": "775ea6f6ca98bced5f934cff6f4676983c2951a1ba794cafe2f9a399c27de908",
+      "gitLfSha256": "775ea6f6ca98bced5f934cff6f4676983c2951a1ba794cafe2f9a399c27de908",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/client-vault-acl.cjs",
+      "name": "client-vault-acl.cjs",
+      "qualifiedSha256": "62c56b58fede2be9cbbd49cfb3d822575c761588a35f39741ac8aad377d62b07",
+      "gitLfSha256": "62c56b58fede2be9cbbd49cfb3d822575c761588a35f39741ac8aad377d62b07",
+      "previouslyPublishedUnchanged": true
+    },
+    {
+      "file": "tools/recovery-v23/database-access.cjs",
+      "name": "database-access.cjs",
+      "qualifiedSha256": "0db926c050a622c94a7897240023b17b63d4beae8a5477502c0f8df26c243861",
+      "gitLfSha256": "01eabcf2c6ae34a6d82b21da0eb8c0c4304df6a097d7271bb37de4692e7adb05",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/photo-storage.cjs",
+      "name": "photo-storage.cjs",
+      "qualifiedSha256": "064b614c6c95ae26267b5f81594be8f446077d3a4c87911b065249e828390b7c",
+      "gitLfSha256": "064b614c6c95ae26267b5f81594be8f446077d3a4c87911b065249e828390b7c",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/provider-realtime-bootstrap.sql",
+      "name": "provider-realtime-bootstrap.sql",
+      "qualifiedSha256": "2f02101601cbcf6b6bc6e8e33f45d702d00f1044adbf5d46f13b54dc725ecdae",
+      "gitLfSha256": "2c2491b6d00f025d49dd22f2ad16a54a43e2c1a0d77a5e11414ed3ff8852f1fd",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/s3.cjs",
+      "name": "s3.cjs",
+      "qualifiedSha256": "f0844d9af4f0dce03b46a66235241af079949750cc05357658936f42ad95a507",
+      "gitLfSha256": "f0844d9af4f0dce03b46a66235241af079949750cc05357658936f42ad95a507",
+      "previouslyPublishedUnchanged": false
+    },
+    {
+      "file": "tools/recovery-v23/structure.sql",
+      "name": "structure.sql",
+      "qualifiedSha256": "42aa390f0d59da5e4ec9e38142d0891acaef34782796a82526cc136d579047d1",
+      "gitLfSha256": "1a0aef7dcf580a8e180ffc20f080bb531c52e1a01f39f29e09f65e13c9224586",
+      "previouslyPublishedUnchanged": true
+    },
+    {
+      "file": "tools/recovery-v23/verify-rows.cjs",
+      "name": "verify-rows.cjs",
+      "qualifiedSha256": "b5df19baa94040d11db3a01ffc0f64c496cb4f5272889a77e6172a97cfada5b8",
+      "gitLfSha256": "9a20a952e37531a9b600c93687864fefc773d92d84eed091f1a6991b7477a2c3",
+      "previouslyPublishedUnchanged": false
+    }
+  ],
+  "pdfFixture": {
+    "qualifiedSha256": "91b9f7e2ecdb57614acd6f97ab39eb76fe76f0d76eec957c1558c54b382bc596",
+    "publishedSha256": "b765d5c4aef05b28f4dc7ae940a403886be6959f24cab7962565466e6a7b379e",
+    "change": "relative module imports only"
+  }
+}

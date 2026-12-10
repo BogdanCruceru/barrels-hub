@@ -1,5 +1,25 @@
 # Instance registry
 
+## UX v26 accepted baselines
+
+UX v26 — Manager Authority & Administration is physically accepted on all three isolated instances. Each remains on PostgreSQL LEGACY v24, ledger 1–24. This table records the delivered state from the release receipts and the closing read-only Railway verification of 10 December 2026.
+
+| Instance | Web and API source SHA | API deployment | Web deployment | Compatible API fallback SHA and deployment |
+| --- | --- | --- | --- | --- |
+| Development/Test | `bf0b346a54305fd3e0c5c183a7e4082c7f683040` | `39b4cdbe-c09d-4db0-841c-9687f3014e1f` | `ae0bf5d5-3504-4417-a126-f10c8a6c2ff1` | `fefb6a673523d2db937c74cacc7560bd9d204a62` / `5cd9652f-d34d-4bfb-8850-f61ffc03ed0e` |
+| Commercial | `ac182a3ddf51ae191ec8caf76da4b6d0f455be99` | `3a16b689-cf43-49ab-9422-ad81044e45fb` | `d9f62a1e-8828-4686-979c-65c386619163` | `696a111d7da577d884c5c781778d4baabeaa44fe` / `a39b7480-664a-4d48-919c-29a063109d75` |
+| Client Production | `deda110a861dbb46115435090d527bb86e252859` | `a3f33c50-82da-40e5-b6cd-fb6696676b93` | `a669457b-3ca7-407e-b3af-4e973691fc03` | `303fbb03c4f55bb065232f4c7690af380b58d749` / `1bcb85eb-2936-4089-a2c7-208030e91f84` |
+
+| Instance | Railway project | Provider environment | API service | Web service |
+| --- | --- | --- | --- | --- |
+| Development/Test | `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941` | `d1e67287-4880-47c7-aae5-f98f48141298` | `c1bb2912-88df-49d1-9d47-d8de2338050c` | `424378c4-f2a9-48b1-a95c-620871339aa8` |
+| Commercial | `e46cb947-e96d-4fbe-8812-cefb98b64425` | `05f0f479-ad4a-4594-a747-465f008784bb` | `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d` | `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1` |
+| Client Production | `a8c01a79-56d9-4e44-a50b-b9f5d406b381` | `864f7470-3b98-467a-9f60-e0042c87df99` | `c0e77764-8416-4994-8c87-d42384cc60f8` | `e0d6b60a-98f9-443a-a48d-e12c2acf970e` |
+
+For the six services, autodeploy was off and there were zero deployment triggers at the closing verification. The fallback deployments remained available for rollback. Development/Test and Client Production retain Barrels Hub branding. Commercial retains Report & Track. Keep provider targets, data, Storage and custody separate. [Acceptance](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md) · [Rollback](RELEASE-ROLLBACK.md#ux-v26-release-fără-migrare) · [Recovery points](BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points)
+
+The baselines below record earlier checkpoints.
+
 ## UX v25.1 Informări accepted baselines
 
 | Instance | Active Web SHA / deployment | Active API SHA / deployment | Physical acceptance |

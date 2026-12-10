@@ -1,5 +1,20 @@
 # Specificația ecranelor
 
+## UX v26 — Manager Authority & Administration
+
+Home păstrează cele patru acțiuni. Formularul „Raportează o problemă” afișează modul autorizat pentru locația selectată. Atribuirea directă pentru Division Manager este bifată implicit în fiecare formular nou eligibil și se poate debifa. Pentru Executive și Location Manager cu autoritate și executanți eligibili, formularul intră direct în atribuire. Dacă backendul confirmă lipsa eligibililor sau actorul poate doar raporta, folosește raportarea obișnuită. În acest mod, „Divizia responsabilă (opțional)” pornește goală și listează doar asocierile active. În modul direct, divizia este obligatorie, se preselectează când este unică, iar executantul rămâne o alegere explicită. Termenul folosește `TaskDeadlinePicker`. Descrierea și atașamentele rămân când se schimbă modul. Formularul nou folosește identitate, ciornă și selecții proprii.
+
+În Cereri și Inbox, triajul rămâne contextual. Ruta este vizibilă când există. Atribuirea și redirecționarea sunt afișate când backendul confirmă capabilitatea. Redirecționarea arată sursa, destinația eligibilă și motivul opțional. Istoricul este disponibil în detaliul autorizat. Rezultatele incerte și conflictele sunt reconciliate înainte de o nouă comandă.
+
+| Zonă | Design acceptat |
+| --- | --- |
+| ADMIN-01 | Acces direct la Utilizatori, Locații, Divizii. Rapoartele rămân separat. |
+| ADMIN-02 | Listă compactă cu căutare după nume și username, filtrare, editor unic pe locații și configurare centralizată a responsabilităților. Salvare agregată, PIN fără afișarea valorii existente și protecție pentru modificările nesalvate. |
+| ADMIN-03 | Aceeași relație Location–Division se administrează din ambele perspective, cu stare și istoric păstrate. Asocierea singură nu acordă acces, membership sau management scope. |
+| ADMIN-04 | Rezumat lateral desktop și extensibil pe mobil, cu autoritatea confirmată de backend separată de schimbările încă nesalvate. |
+
+Când proiecțiile sau capabilitățile API lipsesc, Web păstrează fluxurile compatibile și afișează limitele reale ale versiunii. Nu dubla acțiunile din Inbox în Workload. [Autoritate](03-roles-and-permissions.md#ux-v26--autoritate-managerială) · [Acceptare](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
+
 ## UX v25.1 — Trimiterea unei Informări noi
 
 Formularul pornește cu un identificator distinct la fiecare reintrare. Prima publicare creează ciorna dacă lipsește, indiferent de atașamente. Dacă pregătirea fișierelor a creat deja ciorna, formularul o reutilizează.

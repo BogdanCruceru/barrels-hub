@@ -1,3 +1,11 @@
+# Common release and recovery — UX v26 · 10 December 2026
+
+LEGACY v24, ledger 1–24, stayed unchanged. Prepare online and confirm the exact target. Publish controlled sources, capture one coherent instance checkpoint, verify encrypted independent download and restore in isolation, confirm compatible fallback, then promote API, pass its gate and promote Web. Verify the served build and collect physical acceptance. Development/Test and eligible Commercial do not require a formal maintenance window. Client Production uses risk-proportionate protection and rule 14.
+
+Independent restores passed at 68/68 datasets and 43/43 objects for Development/Test, 68/68 and 4/4 for Commercial pre-release, 68/68 and 6/6 for Commercial pre-cleanup, and 69/69 and 45/45 for Client Production. The Development/Test DPAPI after-full-boot proof applies to the demonstrated slot and Windows profile. A compatible API fallback preserves RESOLVE and routed data. An application rollback leaves database history and saved revocations intact. [Recovery procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RECOVERY-LEGACY-V24.md) · [Checkpoint inventory and hash evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points) · [Release and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+## Prior cumulative source
+
 # Release and recovery · UX v25.1 Informări · 8 December 2026
 
 This hotfix changes Web only. A compatible Web rollback retains the API and LEGACY v24, ledger 1–24. Verify current Railway availability and exact instance before an authorized rollback.
