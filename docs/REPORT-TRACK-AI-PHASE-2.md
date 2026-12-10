@@ -28,7 +28,11 @@ Generările au folosit 3.322 tokeni de intrare și 943 tokeni de ieșire, dintre
 
 După restartul containerului dedicat, registrul a rămas identic cu dovada evaluării, controlul a rămas oprit, iar readiness a revenit la HTTP 200. Răspunsurile sintetice complete și ID-urile de cereri sunt păstrate local în phase2-evaluate-20261210.jsonl, în dosarul privat al laboratorului.
 
-Aplicația pentru acceptare este disponibilă la http://127.0.0.1:4189/. Shortcutul local „Deschide Report & Track AI” din dosarul privat ReportTrackAI-DevTest-Phase2-Lab redeschide componentele dedicate și afișează accesul conturilor sintetice numai pe desktopul Windows. Lansatorul a trecut verificarea identității și a stării de funcționare a serviciilor. Generarea rămâne oprită. Activarea pentru acceptarea Product Owner se face numai cu buget explicit aprobat și păstrează registrul existent. Acceptarea fizică pe telefon rămâne deschisă.
+Aplicația pentru acceptare este disponibilă la http://127.0.0.1:4189/. Shortcutul local „Deschide Report & Track AI” din dosarul privat ReportTrackAI-DevTest-Phase2-Lab redeschide componentele dedicate și afișează accesul conturilor sintetice numai pe desktopul Windows. Lansatorul a trecut verificarea identității și a stării de funcționare a serviciilor. Product Owner a acceptat validarea tehnică 10/10 și a autorizat activarea locală pentru testare manuală, cu date sintetice. Acceptarea interacțiunii și a interfeței rămâne deschisă.
+
+Plafonul pentru sesiunea de acceptare este 0,532684 USD cumulat. Acesta include cei 0,032684 USD contabilizați pentru lotul reconciliat și maximum 0,50 USD suplimentar. Laboratorul păstrează plafonul în setarea de bază de date `bh103.ai_help_phase2_cap_nanos`, iar API-ul local verifică valoarea exactă prin `AI_HELP_EXPECTED_PHASE2_CAP_NANOS`. Suma cheltuită și rezervările nerezolvate sunt preluate din registrul existent. Fiecare întrebare necesită o rezervă de 0,06596 USD înainte de numărare. API-ul verifică din nou plafonul înainte de generare. Dacă fondurile rămase nu acoperă încă o rezervă și nu există cereri în zbor, încercarea respinsă oprește controlul de generare. Verificarea pragului a folosit tranzacții anulate, fără cereri OpenAI sau modificări în registru.
+
+Shortcutul „Oprește Report & Track AI” din același dosar privat dezactivează expedierea pentru toate procesele, fără restart. Cererile deja revendicate rămân contabilizate. Registrul și plafonul persistă, iar aplicația locală și ghidurile rămân disponibile.
 
 ## Utilizarea în aplicație
 
