@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog } from "./api";
 import { appNavigationState } from "./app-navigation";
+import { AiHelpMarkdown, AiHelpResult } from "./AiHelpResult";
 import "./ai-help.css";
 
 type Turn = { id: string; question: string; reply?: AiHelpReply };
@@ -170,9 +171,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
     if (!canAsk || !visibleCatalog || next.length < 2 || pending.current) return;
     const id = crypto.randomUUID();
     const controller = new AbortController();
-    const previousQuestions = turns.filter(turn => turn.reply && (turn.reply.status === "answered" ||
+    const previousQuestions = turns.filter(turn => turn.reply && !turn.reply.result && (turn.reply.status === "answered" ||
       turn.reply.status === "clarify" || (turn.reply.status === "guide" && turn.reply.sources.length > 0)))
       .slice(-2).map(turn => turn.question.slice(0, 200));
+    const mostRecentContext = [...turns].reverse().find(turn => turn.reply?.result || turn.reply?.sources.length)?.reply;
+    const operationalContext = visibleCatalog.operational ? mostRecentContext?.result?.filters : undefined;
     pending.current = controller;
     followsLatest.current = true;
     setWorking(true);
@@ -182,6 +185,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
     try {
       const reply = await askAiHelp(token, {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
+        ...(visibleCatalog.operational ? { operational: true as const, ...(operationalContext ? { operationalContext } : {}) } : {}),
       }, controller.signal);
       if (controller.signal.aborted) return;
       if (reply.status === "access_changed") {
@@ -219,7 +223,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
       }}>
       <span aria-hidden="true">✦</span>
     </button>
-    <dialog className="ai-help-panel" id={panelId} ref={panel} aria-labelledby={titleId}
+    <dialog className="ai-help-panel" data-operational={visibleCatalog?.operational ? "true" : undefined} id={panelId} ref={panel} aria-labelledby={titleId}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDown={event => {
         if (event.key === "Escape" && !window.matchMedia(mobileWidth).matches) {
@@ -239,7 +243,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
             if (size && (view.clientWidth !== size.width || view.clientHeight !== size.height)) return;
             followsLatest.current = view.scrollHeight - view.clientHeight - view.scrollTop <= 24;
           }}>
-          <p className="ai-help-intro">Întreabă cum folosești Report &amp; Track. Folosește exemple fictive.</p>
+          <p className="ai-help-intro">{visibleCatalog?.operational
+            ? "Întreabă despre aplicație, taskurile și cererile pe care ai acces să le vezi."
+            : "Întreabă cum folosești Report & Track. Folosește exemple fictive."}</p>
           {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
             <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
           {canAsk && hasConversation ? <details className="ai-help-suggestions">
@@ -257,7 +263,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
             {turns.map(turn => <article key={turn.id}>
               <p className="ai-help-question">{turn.question}</p>
               {turn.reply && <div className="ai-help-answer">
-                <p>{turn.reply.text}</p>
+                <AiHelpMarkdown text={turn.reply.text} />
+                {turn.reply.result && <AiHelpResult result={turn.reply.result} location={location} onNavigate={close} />}
                 {turn.reply.sources.length > 0 && <div className="ai-help-sources" aria-label="Surse">
                   {turn.reply.sources.map(guide => <details key={guide.id}><summary>{guide.title}</summary>
                     <GuideDetails guide={guide} location={location} onNavigate={close} />

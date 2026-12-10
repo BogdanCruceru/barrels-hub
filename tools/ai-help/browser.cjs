@@ -132,7 +132,31 @@ async function exerciseScroll(page, panel, width, releaseReply, pageScrollBefore
 
 }
 
+function sampleReport() {
+  return {
+    title: "Raport operațional", asOf: "2026-12-09T22:00:00.000Z", timezone: "Europe/Bucharest",
+    filters: { view:"report", state:null, withinState:null, period:"this_month", from:null, to:null, location:null,
+      division:null, assignee:null, requestKind:null, subject:null, group:"location", compare:true, reportDomain:"both", compareWith:null, reset:false },
+    periods: [{ label:"Perioada selectată", from:"2026-11-30T22:00:00.000Z", until:"2026-12-09T22:00:00.000Z" },
+      { label:"Perioada de comparație", from:"2026-10-31T22:00:00.000Z", until:"2026-11-09T22:00:00.000Z" }],
+    locations:["Nord","Sud"],
+    facts:[
+      {id:"current_tasks",label:"Taskuri în perioada selectată",value:5,unit:"count"},
+      {id:"previous_tasks",label:"Taskuri în perioada de comparație",value:2,unit:"count"},
+      {id:"current_blocked",label:"Taskuri blocate",value:1,unit:"count"},
+      {id:"current_resolution_hours",label:"Durată mediană de rezolvare",value:72,unit:"hours",sample:1},
+    ],
+    tables:[{ title:"Taskuri pe locații", columns:["Locație","Perioada selectată","Perioada de comparație"],
+      rows:[{cells:["Nord","3","2"]},{cells:["Sud","2","0"]}] }],
+    sources:["reports"], limits:["Cohortele sunt definite după data creării. Cazuri sintetice."],
+    narrative:{ observations:["current_tasks","current_blocked"],interpretations:[],
+      recommendations:[{action:"review_blocks",facts:["current_blocked"]}] },
+  };
+}
+
 async function exercise(browser, options, target, label, executive, mode) {
+  const phaseThree = mode === "phase3";
+  const scrollMode = mode === "scroll" || phaseThree;
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
   let submissions = 0;
   let releaseReply;
@@ -154,25 +178,30 @@ async function exercise(browser, options, target, label, executive, mode) {
         await route.abort();
         throw new Error("Generation attempted with the feature disabled");
       }
-      const text = mode === "scroll"
+      const text = scrollMode
         ? "Răspuns simulat " + submissions + ".\n" + "Deschide ghidul și completează câmpurile necesare.\n".repeat(10)
         : "Deschide Acasă și alege Raportează o problemă. Completează formularul, apoi apasă Trimite cererea.";
-      if (mode === "scroll" && submissions === 11) await delayedReply;
+      if (scrollMode && submissions === 11) await delayedReply;
+      if (phaseThree) {
+        assert.equal(question.operational,true);
+        if (submissions > 1) assert.deepEqual(question.operationalContext,sampleReport().filters);
+      }
       return route.fulfill({ headers: { "Access-Control-Allow-Origin": target.origin }, json: {
         requestId: question.requestId,
         status: "answered",
-        text,
+        text: phaseThree ? "## Rezumat sintetic\n" + text + "\n- **Indicatori verificați**\n- Set de date sintetic" : text,
+        ...(phaseThree ? { result:sampleReport() } : {}),
         sources: [{ id: "report-problem", title: "Cum raportez o problemă?", route: "home",
           steps: ["În Acasă, alege Raportează o problemă.", "Completează formularul și apasă Trimite cererea."] }],
       } });
     });
     const page = await context.newPage();
-    if (mode === "scroll") {
+    if (scrollMode) {
       page.setDefaultTimeout(8500);
       console.log("CHECK", label);
     }
     await page.goto(target.origin);
-    await page.getByLabel("Nume utilizator", { exact: true }).fill(executive ? "aihelp-exec" : "aihelp-staff");
+    await page.getByLabel("Nume utilizator", { exact: true }).fill(phaseThree ? "ai-p3-exns" : executive ? "aihelp-exec" : "aihelp-staff");
     await page.getByLabel("PIN", { exact: true }).fill(process.env.AI_HELP_LAB_PIN);
     await page.getByRole("button", { name: "Intră în aplicație" }).click();
     const trigger = page.getByRole("button", { name: "Asistent AI", exact: true });
@@ -192,14 +221,14 @@ async function exercise(browser, options, target, label, executive, mode) {
     await panel.locator(".ai-help-guides").getByText("Cum raportez o problemă?", { exact: true }).waitFor();
     assert.equal(await panel.evaluate(element => element.matches(":modal")), options.viewport.width < 720);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    if (mode === "scroll") {
+    if (scrollMode) {
       await exerciseScroll(page, panel, options.viewport.width, releaseReply, scrollBefore);
 
       assert.equal(submissions, 11);
     } else if (mode !== "disabled") {
       await panel.getByRole("button", { name: "Cum raportez o problemă?" }).click();
       await panel.getByRole("button", { name: "Trimite", exact: true }).click();
-      const answer = panel.getByRole("log").locator(".ai-help-answer > p");
+      const answer = panel.getByRole("log").locator(".ai-help-answer .ai-help-markdown > p");
       await answer.waitFor();
       assert.match(await answer.textContent(), /Completează formularul/);
       assert.equal(submissions, 1);
@@ -207,15 +236,31 @@ async function exercise(browser, options, target, label, executive, mode) {
       assert.equal(await panel.getByRole("textbox").count(), 0);
       assert.equal(submissions, 0);
     }
+    if (phaseThree) {
+      await page.setViewportSize(options.viewport);
+      await page.waitForFunction(width => innerWidth === width, options.viewport.width);
+      await page.waitForFunction(mobile => document.querySelector(".ai-help-panel[open]")?.matches(":modal") === mobile,
+        options.viewport.width < 720);
+      const current = panel.locator(".ai-help-result").last();
+      assert.equal(await current.locator("dd").first().textContent(),"5");
+      assert.equal(await current.locator("tbody tr").count(),2);
+      assert.equal(await current.getByRole("link",{name:"Rapoarte",exact:true}).getAttribute("href"),"/admin/reports");
+      assert.equal(await panel.locator(".ai-help-markdown strong").last().textContent(),"Indicatori verificați");
+      await current.evaluate(element => {
+        const view=element.closest(".ai-help-content");
+        view.scrollTop+=element.getBoundingClientRect().top-view.getBoundingClientRect().top-9;
+      });
+      await assertDocked(panel);
+    }
     if (mode !== "scroll") await page.screenshot({ path: join(output, `${target.brand}-${label}-${mode}.png`) });
     // Real viewport resizes may reflow the page. Verify closing at the current size.
-    const expectedScroll = mode === "scroll" ? await page.evaluate(() => window.scrollY) : scrollBefore;
+    const expectedScroll = scrollMode ? await page.evaluate(() => window.scrollY) : scrollBefore;
     await panel.getByRole("button", { name: "Închide asistentul" }).click();
 
     assert.equal(page.url(), path);
     assert.equal(await draft.inputValue(), "Ciornă sintetică păstrată");
     assert.equal(await page.evaluate(() => window.scrollY), expectedScroll, "Closing leaves the page position unchanged");
-    if (mode !== "scroll" && executive && options.viewport.width < 720) {
+    if (!scrollMode && executive && options.viewport.width < 720) {
       await page.getByRole("button", { name: "Administrativ", exact: true }).click();
       await page.getByRole("menuitem", { name: "Rapoarte", exact: true }).waitFor();
     }
@@ -231,11 +276,11 @@ async function exercise(browser, options, target, label, executive, mode) {
 
 async function main() {
   const mode = process.argv[2] ?? "simulated";
-  if (!["simulated", "disabled", "scroll"].includes(mode) || !/^\d{4}$/.test(process.env.AI_HELP_LAB_PIN ?? "") ||
+  if (!["simulated", "disabled", "scroll", "phase3"].includes(mode) || !/^\d{4}$/.test(process.env.AI_HELP_LAB_PIN ?? "") ||
       (mode !== "scroll" && (!output || !isAbsolute(output) || !relative(join(__dirname, "../.."), output).startsWith("..")))) {
     throw new Error("LOCAL_UX_TARGET");
   }
-  const testTargets = mode === "scroll" ? [{ ...targets[0], origin: process.env.AI_HELP_SCROLL_URL ?? targets[0].origin }] : targets;
+  const testTargets = (mode === "scroll" || mode === "phase3") ? [{ ...targets[0], origin: process.env.AI_HELP_SCROLL_URL ?? targets[0].origin }] : targets;
   if (testTargets.some(target => !allowed.has(target.origin) || target.origin === "http://127.0.0.1:4188")) {
     throw new Error("LOCAL_UX_TARGET");
   }

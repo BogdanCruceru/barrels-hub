@@ -43,6 +43,7 @@
 }
 
 .ai-help-panel[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ai-help-panel[data-operational="true"] { inline-size: min(520px, calc(100vw - 24px)); }
 .ai-help-panel h2 { margin: 0; font-size: 1.12rem; }
 .ai-help-heading, .ai-help-compose { padding: 10px 16px; }
 .ai-help-heading {
@@ -83,6 +84,37 @@
 .ai-help-question { justify-self: end; max-inline-size: 88%; background: color-mix(in srgb, var(--brand-primary, #356c54) 10%, transparent); }
 .ai-help-answer { border: 1px solid var(--brand-border, #d6cec2); }
 .ai-help-answer p { margin: 0 0 4px; }
+.ai-help-markdown, .ai-help-result { white-space: normal; }
+.ai-help-markdown h3, .ai-help-result h3 { margin: 0 0 .45rem; font-size: 1.1rem; }
+.ai-help-markdown p, .ai-help-markdown ol, .ai-help-markdown ul { margin-block: .35rem .7rem; }
+.ai-help-result { min-inline-size: 0; margin-top: .75rem; }
+.ai-help-result h4 { margin: .85rem 0 .4rem; font-size: .96rem; }
+.ai-help-result-context { color: var(--rt-text-muted, #4a5d50); font-size: .82rem; }
+.ai-help-result ul { padding-inline-start: 1.25rem; }
+.ai-help-periods { margin-block: .55rem; }
+.ai-help-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+  gap: .4rem;
+  margin: .45rem 0 .7rem;
+}
+.ai-help-metrics > div {
+  padding: .5rem;
+  border: 1px solid var(--brand-border, #d6cec2);
+  border-radius: .55rem;
+}
+.ai-help-metrics dt { font-size: .8rem; }
+.ai-help-metrics dd { margin: .2rem 0 0; font-size: 1.08rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ai-help-metrics small { display: block; margin-top: .15rem; color: var(--rt-text-muted, #4a5d50); font-size: .75rem; font-weight: 400; }
+.ai-help-table { max-inline-size: 100%; margin-block: .7rem; overflow-x: auto; overscroll-behavior-x: contain; }
+.ai-help-table:focus-visible { outline-offset: -2px; }
+.ai-help-table table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.ai-help-table caption { text-align: start; font-weight: 650; padding-bottom: .35rem; }
+.ai-help-table th, .ai-help-table td { min-inline-size: 3.2rem; padding: .45rem .4rem; border-bottom: 1px solid var(--brand-border, #d6cec2); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.ai-help-table th:first-child, .ai-help-table td:first-child { min-inline-size: 4.4rem; }
+.ai-help-table th { background: color-mix(in srgb, var(--brand-primary, #356c54) 8%, transparent); }
+.ai-help-table a { white-space: nowrap; }
+.ai-help-result-sources { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 .ai-help-progress { color: var(--brand-primary, #356c54); }
 .ai-help-compose {
   display: grid;
@@ -111,6 +143,7 @@
 .ai-help-compose button:disabled { opacity: .58; }
 
 @media (max-width: 719px) {
+  .ai-help-panel[data-operational="true"] { inline-size: 100%; }
   .ai-help-panel {
     inset: var(--ai-help-offset, 0) 0 auto;
     inline-size: 100%;

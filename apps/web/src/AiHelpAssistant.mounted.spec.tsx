@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { aiHelpGeneralGuides } from "@barrels/contracts";
+import { aiHelpGeneralGuides, type AiOperationalFilters } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
 import { askAiHelp, getAiHelpCatalog } from "./api";
 import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
@@ -157,6 +157,37 @@ describe("native help panel", () => {
       await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
       expect(mounted.container.textContent).not.toContain("Răspuns păstrat între secțiuni");
       expect(mounted.container.textContent).not.toContain("Răspuns întârziat după deconectare");
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it("preserves operational filters across a turn and switches context to the latest guide", async () => {
+    const router = fixture();
+    const filters: AiOperationalFilters = { view: "tasks", state: "blocked", withinState: null, period: null,
+      from: null, to: null, location: null, division: null, assignee: "me", requestKind: null, subject: null,
+      group: null, compare: null, reportDomain: null, compareWith: null, reset: false };
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false } }));
+    vi.mocked(askAiHelp)
+      .mockImplementationOnce(async (_token, sent) => ({
+        requestId: sent.requestId, status: "answered", text: "Fapte verificate", sources: [],
+        result: { title: "Taskuri", asOf: "2026-12-10T09:00:00.000Z", timezone: "Europe/Bucharest", filters,
+          periods: [], locations: [], facts: [], tables: [], sources: ["tasks"], limits: [] },
+      }))
+      .mockImplementation(async (_token, sent) => ({ requestId: sent.requestId, status: "answered",
+        text: "Ghid verificat", sources: [aiHelpGeneralGuides[0]!] }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      for (let turn = 0; turn < 3; turn++) {
+        const panel = mounted.container.querySelector("dialog")!;
+        if (turn === 1) await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
+        await dispatchClick(panel.querySelector(".ai-help-suggestion")!);
+        await dispatchEventInAct(panel.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      const calls = vi.mocked(askAiHelp).mock.calls;
+      expect(calls.map(call => call[1].operational)).toEqual([true, true, true]);
+      expect(calls[1]?.[1].operationalContext).toEqual(filters);
+      expect(calls[2]?.[1].operationalContext).toBeUndefined();
+      expect(calls[2]?.[1].previousQuestions).toHaveLength(1);
     } finally { await mounted.unmount(); router.dispose(); }
   });
 

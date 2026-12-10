@@ -181,6 +181,14 @@ describe("operational filters and local calendar", () => {
     expect(routingPayload({ ...setup().input, operationalContext: previous }, false).input).not.toContain("Nord");
   });
 
+  it("keeps procedural Phase 2 questions in the guidance flow with an operational context attached", () => {
+    const input = { ...setup().input, operationalContext: filters };
+    for (const question of ["Sunt manager. Cum îmi organizez activitatea?", "Cum gestionez o problemă care nu a fost rezolvată?"]) {
+      expect(isOperationalQuestion({ ...input, question })).toBe(false);
+    }
+    expect(isOperationalQuestion({ ...input, question: "Ce taskuri restante îmi sunt atribuite?" })).toBe(true);
+  });
+
   it("compares whole local days and preserves DST boundaries", () => {
     expect(operationalPeriods({ ...filters, period: "this_month", compare: true }, new Date("2026-12-09T22:00:00.000Z")))
       .toEqual([{ label: "Perioada selectată", from: "2026-11-30T22:00:00.000Z", until: "2026-12-09T22:00:00.000Z" },

@@ -42,7 +42,7 @@ const base = { model: solModel, store: false, service_tier: "default", truncatio
 
 export function isOperationalQuestion(input: AiHelpQuestion): boolean {
   const text = normalizeHelpText(input.question);
-  if (/\b(?:cum|unde)\b.*\b(?:folosesc|trimit|atasez|raportez|preiau|accesez|navighez|filtrez)\b/.test(text)) return false;
+  if (/\b(?:cum|unde)\b.*\b(?:folosesc|trimit|atasez|raportez|preiau|accesez|navighez|filtrez|organizez|gestionez)\b/.test(text)) return false;
   return !!input.operationalContext && /^(?:dar|si|numai|doar|din ce|care dintre|iar|aceleasi)\b/.test(text) ||
     /\b(?:compara|rezuma|cate|cati|situatii necesita|activitatea|ce se intampla cu)\b/.test(text) ||
     /\b(?:raport|rapoarte)\b.*\b(?:zile|activitate|luna|comparativ|perioada|inteligent\w*)\b/.test(text) ||

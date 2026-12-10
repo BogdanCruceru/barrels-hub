@@ -1,5 +1,7 @@
 # Report & Track AI Help Assistant · Phase 2
 
+Acest document păstrează validarea Phase 2. Pentru candidatul local cu acces operațional și rapoarte, consultă [Phase 3](REPORT-TRACK-AI-PHASE-3.md).
+
 ## Stare și baseline
 
 Candidatul local folosește Web DevTest acceptat la `a5bff1d7942f45b6a467ce2a2fb5d2b03a298c7d`. API-ul DevTest verificat în Railway rula `083b355464c9dfb6022f87cd3b9f9147c3b65ec4`. Cele trei commituri intermediare țin de interfața Informări. Referința documentară `main` este `fe9a5cdec4bc9eec9265bc18ade009b841bf5b68`. Ramura de lucru este `codex/report-track-ai-assistant`. Promovarea și integrarea comună se decid separat, după probele locale.
