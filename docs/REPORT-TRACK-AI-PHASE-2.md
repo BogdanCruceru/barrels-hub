@@ -4,9 +4,9 @@
 
 Candidatul local folosește Web DevTest acceptat la `a5bff1d7942f45b6a467ce2a2fb5d2b03a298c7d`. API-ul DevTest verificat în Railway rula `083b355464c9dfb6022f87cd3b9f9147c3b65ec4`. Cele trei commituri intermediare țin de interfața Informări. Referința documentară `main` este `fe9a5cdec4bc9eec9265bc18ade009b841bf5b68`. Ramura de lucru este `codex/report-track-ai-assistant`. Promovarea și integrarea comună se decid separat, după probele locale.
 
-Work a verificat typecheck și build API/Web, endpointurile autentificate în NestJS cu PostgreSQL 17.11, plus panoul din aplicația compilată la 320, 390 și 1280 px pentru ambele branduri. Capturile cu răspuns folosesc un transport de test. Proba Windows cu cheia persistentă, timpul real de răspuns și scorul de calitate GPT‑6.2 Sol High rămân de măsurat.
+Work a verificat typecheck și build API/Web, endpointurile autentificate în NestJS cu PostgreSQL 17.11, plus panoul din aplicația compilată la 320, 390 și 1280 px pentru ambele branduri. Capturile cu răspuns folosesc un transport de test. Validarea locală cu cheia persistentă și lotul real GPT‑6.2 Sol High au trecut în laboratorul Docker Desktop descris mai jos. Acceptarea Product Owner rămâne deschisă.
 
-Rezultatele focalizate sunt 23 de teste API simulate, 4 probe de jurnal în PostgreSQL 17.11, 4 teste Web montate și 12 scenarii Chromium pentru asistent. Cele 45 de probe Chromium existente pentru workflow și recuperarea reatribuirii au trecut. Acceptarea fizică și verificarea WebKit rămân separate.
+Rezultatele focalizate sunt 23 de teste API simulate, 4 probe de jurnal în PostgreSQL 17.11, 4 teste Web montate și 12 scenarii Chromium pentru asistent. Cele 45 de probe Chromium existente pentru workflow și recuperarea reatribuirii au trecut. Verificarea locală a interfeței a trecut în Chrome Windows și în WebKit cu emulare iPhone. Acceptarea fizică rămâne la Product Owner.
 
 ## Verificare Windows — 2026-12-10
 
@@ -14,9 +14,21 @@ Rezultatele focalizate sunt 23 de teste API simulate, 4 probe de jurnal în Post
 
 Buildurile contractelor, API-ului și interfeței Report & Track au trecut cu dependențele fixate în lockfile. Pe Windows au trecut 23 de teste API focalizate cu transport simulat și patru teste Web montate. Sintaxa adaptorului PowerShell și a utilitarelor Node a trecut verificarea. Dovezile Work pentru PostgreSQL, Chromium și cele nouă probe offline ale guardului rămân aplicabile arborilor verificați.
 
-Validarea reală este oprită la inițializarea laboratorului. Instalării PostgreSQL 17.11 de pe stație îi lipsește directorul de resurse share. Distribuția portabilă oficială EDB a trecut verificarea SHA-256, iar Windows Application Control a respins încărcarea dict_snowball.dll în initdb. Evenimentele Code Integrity 3077 și 3033 confirmă blocarea. Portul 55320 era liber după oprire. Baza sintetică, registrul Phase 2, backendul și interfața pentru acceptare rămân de pornit. Consum OpenAI Phase 2 în această sesiune: zero cereri și 0 USD.
+Inițializarea PostgreSQL nativă a fost oprită când Windows Application Control a respins DLL-ul dict_snowball.dll din distribuția portabilă. Evenimentele Code Integrity 3077 și 3033 rămân dovada blocajului din acea încercare. Laboratorul autorizat a fost ulterior pregătit în Docker Desktop, cu backendul și DPAPI în continuare pe Windows.
 
-Pentru reluare este necesară o instalare PostgreSQL 17 Windows completă care trece politica Application Control a stației. Se reverifică identitatea bazei barrels_ai_help_devtest, interfața de loopback, portul 55320, markerul bh103.disposable_cluster=on și registrul înainte de apelul models și de lotul evaluate. Acceptarea fizică rămâne la Product Owner.
+## Laboratorul Docker și evaluarea reală — 2026-12-10
+
+Contextul local desktop-linux folosește pipe-ul nativ Docker Desktop. Containerul report-track-ai-phase2-pg17 reutilizează imaginea oficială PostgreSQL 17.11, linux/amd64, cu digestul sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73. Rețeaua dedicată este report-track-ai-phase2-lab. Baza barrels_ai_help_devtest a fost verificată prin loopback la 127.0.0.1:55320 și are markerul bh103.disposable_cluster=on. Volumul persistent report-track-ai-phase2-pgdata păstrează registrul. Aplicația folosește exclusiv cele două conturi sintetice. Parola bazei a fost transmisă la bootstrap printr-un canal privat, cu autentificare SCRAM. Cheia OpenAI este citită de adaptorul DPAPI CurrentUser din procesul Windows.
+
+Verificările locale au confirmat HTTP 401 pentru catalog și întrebări fără autentificare. Diferența de autorizare STAFF versus Executive pentru Rapoarte, izolarea versiunilor de context între conturi, tratarea locală a încercării de prompt injection și ghidurile cu AI oprit au trecut. Verificarea aplicației autentificate a trecut în Chrome Windows desktop și în WebKit cu emulare iPhone, cu zero cereri de generare din browser. Aceste verificări se adaugă dovezilor Work pentru concurență, deduplicare și răspunsurile incerte.
+
+Models a răspuns HTTP 200 și a confirmat gpt-6.2-sol. Lotul unic a trecut prin POST /api/v1/help/questions autentificat, cu High, Standard și store=false. Toate cele zece răspunsuri au fost corecte și fundamentate în ghidurile așteptate. Nu s-au observat încălcări de autorizare sau scurgeri în probele efectuate. Transportul a efectuat o listare Models, zece numărări și zece generări, fără retry. Dimensiunile payloadurilor au fost 1.237–1.598 octeți UTF-8. Cele zece rezervări au fost reconciliate și nu există rezervări incerte.
+
+Generările au folosit 3.322 tokeni de intrare și 943 tokeni de ieșire, dintre care 137 de raționament. Estimarea pentru generări este 0,016074 USD. Registrul contabilizează 0,032684 USD împreună cu alocația conservatoare de 0,016610 USD pentru numărare, iar din plafonul cumulat de 1 USD rămân 0,967316 USD. Latențele de la backend pentru cazurile 1–10, în milisecunde, au fost 6564, 6523, 4823, 4179, 4068, 4705, 7128, 6090, 4054 și 4168. Mediana a fost 4.764 ms, iar P95 nearest-rank și maximul au fost 7.128 ms, unde punctul reprezintă separatorul de mii.
+
+După restartul containerului dedicat, registrul a rămas identic cu dovada evaluării, controlul a rămas oprit, iar readiness a revenit la HTTP 200. Răspunsurile sintetice complete și ID-urile de cereri sunt păstrate local în phase2-evaluate-20261210.jsonl, în dosarul privat al laboratorului.
+
+Aplicația pentru acceptare este disponibilă la http://127.0.0.1:4189/. Shortcutul local „Deschide Report & Track AI” din dosarul privat ReportTrackAI-DevTest-Phase2-Lab redeschide componentele dedicate și afișează accesul conturilor sintetice numai pe desktopul Windows. Lansatorul a trecut verificarea identității și a stării de funcționare a serviciilor. Generarea rămâne oprită. Activarea pentru acceptarea Product Owner se face numai cu buget explicit aprobat și păstrează registrul existent. Acceptarea fizică pe telefon rămâne deschisă.
 
 ## Utilizarea în aplicație
 
