@@ -1,4 +1,4 @@
-import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@barrels/contracts";
+import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto, RoleCode } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -77,6 +77,13 @@ export class AdminOrganizationRepository {
     work: (transaction: DatabaseTransaction) => Promise<Result>,
   ): Promise<Result> {
     return this.database.transaction(work);
+  }
+
+  async lockActiveUserRoles(userId: string, transaction: DatabaseTransaction): Promise<RoleCode[]> {
+    const result = await transaction.query<{ roles: RoleCode[] }>(
+      "SELECT roles FROM users WHERE id = $1 AND active FOR SHARE", [userId],
+    );
+    return result.rows[0]?.roles ?? [];
   }
 
   async listLocations(): Promise<AdminLocationDto[]> {

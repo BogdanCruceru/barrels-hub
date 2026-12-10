@@ -16,6 +16,8 @@ import {
 import { useAuth } from "./auth";
 import { brand } from "./brand";
 import { AppBackNavigation, appNavigationState } from "./app-navigation";
+import { adminCategories } from "./AdminWorkspace";
+import { confirmDiscardDraft, managedNavigationBlocker } from "./NavigationLeaveGuard";
 import { FollowUpFeedback } from "./FollowUpFeedback";
 import type { ShellCounters } from "./attention-overview";
 
@@ -25,6 +27,7 @@ type CounterSlot = { inFlight: boolean; pending: boolean };
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
+  const adminWorkspace = adminCategories.some(({ path }) => path === location.pathname.replace(/\/$/, ""));
   const chatDetail = /^\/communications\/(?!new\/?$)[^/]+\/?$/.test(location.pathname);
   const shell = useRef<HTMLDivElement>(null);
   const bottomNav = useRef<HTMLElement>(null);
@@ -320,6 +323,14 @@ export function AppShell(): React.JSX.Element {
   }, [adminMenuOpen]);
 
   const logout = async (): Promise<void> => {
+    if (adminWorkspace) {
+      const reason = managedNavigationBlocker();
+      if (reason?.pending) {
+        window.alert(reason.message);
+        return;
+      }
+      if (reason && !confirmDiscardDraft()) return;
+    }
     setLogoutError(null);
     try {
       await auth.logout();
@@ -329,7 +340,7 @@ export function AppShell(): React.JSX.Element {
   };
 
   const layout = (
-    <div ref={shell} className={chatDetail ? "app-shell chat-detail" : "app-shell"}>
+    <div ref={shell} className={chatDetail ? "app-shell chat-detail" : adminWorkspace ? "app-shell administration-shell" : "app-shell"}>
       <header className="topbar">
         <Link aria-label="Acasă" className="topbar-brand" to="/" state={navigationState}
           onClick={event => {
@@ -338,20 +349,16 @@ export function AppShell(): React.JSX.Element {
           <img className="topbar-logo" src={brand.logo.headerSrc ?? brand.logo.src} alt={brand.logo.alt} />
           <div>
             {brand.logo.compact ? <p className="eyebrow">{brand.headerLabel}</p> : null}
-            <strong>{auth.principal?.displayName}</strong>
+            <strong>{adminWorkspace ? "Administrare" : auth.principal?.displayName}</strong>
           </div>
         </Link>
         <div className="topbar-actions">
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <>
               <div className="desktop-admin-actions">
+                {adminWorkspace ? <div className="admin-operator"><strong>{auth.principal.displayName}</strong><small>Executive Manager</small></div> : null}
                 <nav aria-label="Administrare" className="admin-navigation">
-                  <NavLink className="ghost admin-link" state={navigationState} to="/admin/users">
-                    Utilizatori
-                  </NavLink>
-                  <NavLink className="ghost admin-link" state={navigationState} to="/admin/organization">
-                    Organizare
-                  </NavLink>
+                  {!adminWorkspace && adminCategories.map(({ path, label }) => <NavLink key={path} className="ghost admin-link" state={navigationState} to={path}>{label}</NavLink>)}
                   <NavLink className="ghost admin-link" state={navigationState} to="/admin/reports">
                     Rapoarte
                   </NavLink>
@@ -360,7 +367,10 @@ export function AppShell(): React.JSX.Element {
                   Ieșire
                 </button>
               </div>
-              <div className="mobile-admin-menu" ref={adminMenuRef}>
+              {adminWorkspace ? <div className="mobile-admin-actions">
+                <NavLink className="ghost admin-link" state={navigationState} to="/admin/reports">Rapoarte</NavLink>
+                <button className="ghost" onClick={() => void logout()} type="button">Ieșire</button>
+              </div> : <div className="mobile-admin-menu" ref={adminMenuRef}>
                 <button
                   aria-controls="mobile-admin-menu-items"
                   aria-expanded={adminMenuOpen}
@@ -379,24 +389,9 @@ export function AppShell(): React.JSX.Element {
                     id="mobile-admin-menu-items"
                     role="menu"
                   >
-                    <NavLink
-                      className="mobile-admin-menu-link"
-                      onClick={() => setAdminMenuOpen(false)}
-                      role="menuitem"
-                      state={navigationState}
-                      to="/admin/users"
-                    >
-                      Utilizatori
-                    </NavLink>
-                    <NavLink
-                      className="mobile-admin-menu-link"
-                      onClick={() => setAdminMenuOpen(false)}
-                      role="menuitem"
-                      state={navigationState}
-                      to="/admin/organization"
-                    >
-                      Organizare
-                    </NavLink>
+                    {adminCategories.map(({ path, label }) => <NavLink
+                      key={path} className="mobile-admin-menu-link" onClick={() => setAdminMenuOpen(false)}
+                      role="menuitem" state={navigationState} to={path}>{label}</NavLink>)}
                     <NavLink
                       className="mobile-admin-menu-link"
                       onClick={() => setAdminMenuOpen(false)}
@@ -419,7 +414,7 @@ export function AppShell(): React.JSX.Element {
                     </button>
                   </div>
                 ) : null}
-              </div>
+              </div>}
             </>
           ) : (
             <button className="ghost" onClick={() => void logout()} type="button">

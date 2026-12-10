@@ -1,5 +1,6 @@
 import {
   type AdminCreateUserInput,
+  type AdminOrganizationPersonDto,
   type AdminUpdateUserInput,
   type AdminUserAccessStateDto,
   type AdminUserDto,
@@ -22,6 +23,7 @@ import { IdentityService, type UserMutationContext } from "../auth/identity.serv
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import { AdminUserAccessService, requireAccessTransaction } from "./admin-user-access.service";
+import { AdminAuthorityProjection } from "./admin-authority-projection";
 
 @Injectable()
 export class AdminUsersService {
@@ -32,6 +34,7 @@ export class AdminUsersService {
     private readonly organization: OrganizationService,
     @Optional() private readonly access?: AdminUserAccessService,
     @Optional() private readonly catalog?: AdminOrganizationRepository,
+    @Optional() private readonly authority?: AdminAuthorityProjection,
   ) {}
 
   async list(principal: AuthPrincipal): Promise<AdminUserDto[]> {
@@ -39,7 +42,7 @@ export class AdminUsersService {
     return this.identity.listAdminUsers();
   }
 
-  async accessState(userId: string, principal: AuthPrincipal): Promise<AdminUserAccessStateDto> {
+  async accessState(userId: string, principal: AuthPrincipal, includeAuthority = false): Promise<AdminUserAccessStateDto> {
     this.authorization.assertCanAdministerUsers(principal);
     if (!isUUID(userId))
       throw new BadRequestException({
@@ -51,11 +54,23 @@ export class AdminUsersService {
       this.assertAccessSupported(context);
       const user = await this.identity.findAdminUser(userId, context);
       if (!user) throw new NotFoundException("Utilizatorul nu a fost găsit.");
-      return this.access!.snapshot(user, requireAccessTransaction(context.transaction));
+      const state = await this.access!.snapshot(user, requireAccessTransaction(context.transaction));
+      return this.withAuthority(state, includeAuthority, context);
     });
   }
 
-  async create(rawInput: unknown, principal: AuthPrincipal): Promise<AdminUserDto> {
+  async organizationPeople(dimension: string, id: string, principal: AuthPrincipal): Promise<AdminOrganizationPersonDto[]> {
+    this.authorization.assertCanAdministerUsers(principal);
+    if ((dimension !== "location" && dimension !== "division") || !isUUID(id))
+      throw new BadRequestException("Selectează o locație sau o divizie validă.");
+    return this.identity.withUserMutation([principal.userId], async context => {
+      await this.assertCurrentAdmin(principal, context);
+      if (!this.authority) throw new ServiceUnavailableException("Proiecția administrativă este indisponibilă.");
+      return this.authority.people(requireAccessTransaction(context.transaction), dimension, id);
+    });
+  }
+
+  async create(rawInput: unknown, principal: AuthPrincipal, includeAuthority = false): Promise<AdminUserDto> {
     this.authorization.assertCanAdministerUsers(principal);
     return this.identity.withUserMutation([principal.userId], async (context) => {
       await this.assertCurrentAdmin(principal, context);
@@ -85,18 +100,19 @@ export class AdminUsersService {
         },
         context.transaction,
       );
-      return input.accessConfiguration
-        ? this.access!.reconcile(
+      const state = input.accessConfiguration
+        ? await this.access!.reconcile(
             saved,
             input.accessConfiguration,
             principal,
             requireAccessTransaction(context.transaction),
           )
         : saved;
+      return this.withAuthority(state, includeAuthority, context);
     });
   }
 
-  async update(userId: string, rawInput: unknown, principal: AuthPrincipal): Promise<AdminUserDto> {
+  async update(userId: string, rawInput: unknown, principal: AuthPrincipal, includeAuthority = false): Promise<AdminUserDto> {
     this.authorization.assertCanAdministerUsers(principal);
     return this.identity.withUserMutation([principal.userId, userId], async (context) => {
       await this.assertCurrentAdmin(principal, context);
@@ -111,13 +127,20 @@ export class AdminUsersService {
       if (input.accessConfiguration) this.assertAccessSupported(context);
       const current = await this.identity.findAdminUser(userId, context);
       if (!current) throw new NotFoundException("Utilizatorul nu a fost găsit.");
-      if (input.accessConfiguration) {
-        await this.access!.assertCurrentState(
+      const currentAccess = input.accessConfiguration
+        ? await this.access!.assertCurrentState(
           current,
           input.expectedAccessStateToken!,
           requireAccessTransaction(context.transaction),
-        );
-      }
+        )
+        : undefined;
+      const retainEmptyAccess = !input.locationIds.length && currentAccess && input.accessConfiguration &&
+        !input.accessConfiguration.memberships.length && !input.accessConfiguration.managementScopes.length && this.access!.sameAccess(
+        currentAccess, { ...current, active: input.active, roles: input.roles, locationIds: input.locationIds },
+        input.accessConfiguration,
+      );
+      if (!input.locationIds.length && !retainEmptyAccess)
+        throw new BadRequestException("Selectează cel puțin o locație pentru noua configurație.");
       if (
         userId === principal.userId &&
         (!input.active || !input.roles.includes("EXECUTIVE_MANAGER"))
@@ -148,15 +171,18 @@ export class AdminUsersService {
         },
         context.transaction,
       );
-      return input.accessConfiguration
-        ? this.access!.reconcile(
-            saved,
-            input.accessConfiguration,
-            principal,
-            requireAccessTransaction(context.transaction),
-          )
-        : saved;
+      if (!input.accessConfiguration) return saved;
+      const transaction = requireAccessTransaction(context.transaction);
+      const state = await this.access!.reconcile(saved, input.accessConfiguration, principal, transaction);
+      return this.withAuthority(state, includeAuthority, context);
     });
+  }
+
+  private async withAuthority<T extends AdminUserDto>(
+    state: T, include: boolean, context: UserMutationContext,
+  ): Promise<T> {
+    if (!include || !this.authority || !context.transaction) return state;
+    return { ...state, authority: await this.authority.user(context.transaction, state.id) };
   }
 
   private async assertCurrentAdmin(

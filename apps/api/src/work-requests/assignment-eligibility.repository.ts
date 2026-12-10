@@ -4,7 +4,7 @@ import type { QueryResultRow } from "pg";
 import { REQUEST_MANAGER_SQL } from "../authorization/independent-request.policy";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
-const activeMemberships = `
+export const ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL = `
   FROM user_location_divisions membership
   JOIN users app_user ON app_user.id = membership.user_id
   JOIN locations location ON location.id = membership.location_id
@@ -74,7 +74,7 @@ export class AssignmentEligibilityRepository {
       has_eligible: boolean;
     }>(`${reportAssignmentGrants}
       SELECT a.mandatory, d.division_id, d.code, d.name, EXISTS (
-        SELECT 1 ${activeMemberships}
+        SELECT 1 ${ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL}
         AND membership.location_id=($2::text)::uuid AND membership.division_id=d.division_id
       ) AS has_eligible
       FROM actor a LEFT JOIN authorized_divisions d ON true`, [actorId, locationId]);
@@ -100,7 +100,7 @@ export class AssignmentEligibilityRepository {
       `${reportAssignmentGrants}
         SELECT eligible.user_id, eligible.display_name
         FROM authorized_divisions d LEFT JOIN LATERAL (
-          SELECT membership.user_id, app_user.display_name ${activeMemberships}
+          SELECT membership.user_id, app_user.display_name ${ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL}
           AND membership.location_id=($2::text)::uuid AND membership.division_id=d.division_id
         ) eligible ON true
         WHERE d.division_id=$3`, [actorId, locationId, divisionId]);
@@ -111,7 +111,7 @@ export class AssignmentEligibilityRepository {
   async listActiveMemberUserIds(locationId: string, divisionId: string, transaction?: DatabaseTransaction): Promise<string[]> {
     if (this.database?.enabled) {
       const result = await (transaction ?? this.database).query<EligibleUserRow>(
-        `SELECT DISTINCT membership.user_id ${activeMemberships}
+        `SELECT DISTINCT membership.user_id ${ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL}
           AND membership.location_id = $1 AND membership.division_id = $2`,
         [locationId, divisionId],
       );
@@ -136,7 +136,7 @@ export class AssignmentEligibilityRepository {
   ): Promise<boolean> {
     if (this.database?.enabled) {
       const result = await (transaction ?? this.database).query(
-        `SELECT 1 ${activeMemberships}
+        `SELECT 1 ${ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL}
           AND membership.user_id = $1 AND membership.location_id = $2 AND membership.division_id = $3
           LIMIT 1`,
         [userId, locationId, divisionId],
@@ -152,7 +152,7 @@ export class AssignmentEligibilityRepository {
   async listActiveMemberDivisionIds(userId: string, locationId: string): Promise<string[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<{ division_id: string }>(
-        `SELECT membership.division_id ${activeMemberships}
+        `SELECT membership.division_id ${ACTIVE_ASSIGNMENT_MEMBERSHIPS_SQL}
           AND membership.user_id = $1 AND membership.location_id = $2`,
         [userId, locationId],
       );

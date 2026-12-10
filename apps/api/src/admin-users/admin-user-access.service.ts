@@ -81,7 +81,7 @@ export class AdminUserAccessService {
     user: AdminUserDto,
     expectedToken: string,
     transaction: DatabaseTransaction,
-  ): Promise<void> {
+  ): Promise<AdminUserAccessStateDto> {
     const current = await this.snapshot(user, transaction);
     if (current.accessStateToken !== expectedToken) {
       throw new ConflictException({
@@ -89,6 +89,20 @@ export class AdminUserAccessService {
         message: "Starea utilizatorului s-a schimbat. Reîncarcă datele înainte de salvare.",
       });
     }
+    return current;
+  }
+
+  sameAccess(
+    current: AdminUserAccessStateDto,
+    saved: AdminUserDto,
+    desired: AdminAccessConfigurationInput,
+  ): boolean {
+    const sameSet = (left: string[], right: string[]) =>
+      left.length === right.length && left.every(value => right.includes(value));
+    return current.active === saved.active && sameSet(current.roles, saved.roles) &&
+      sameSet(current.locationIds, saved.locationIds) &&
+      (["memberships", "managementScopes"] as const).every(collection =>
+        sameSet(current.accessConfiguration[collection].filter(row => row.active).map(key), desired[collection].map(key)));
   }
 
   // Caller holds actor + target user locks and has rechecked current Executive authority.

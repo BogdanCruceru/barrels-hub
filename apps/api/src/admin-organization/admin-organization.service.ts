@@ -49,7 +49,7 @@ export class AdminOrganizationService {
     const input = this.parseInput(adminCreateLocationSchema.safeParse(rawInput));
 
     try {
-      return await this.repository.transaction(async (transaction) => {
+      return await this.withCurrentAdministrator(principal, async (transaction) => {
         if (await this.repository.findLocationByCode(input.code, transaction)) {
           throw this.codeConflict("location");
         }
@@ -110,7 +110,7 @@ export class AdminOrganizationService {
     const input = this.parseInput(adminCreateDivisionSchema.safeParse(rawInput));
 
     try {
-      return await this.repository.transaction(async (transaction) => {
+      return await this.withCurrentAdministrator(principal, async (transaction) => {
         if (await this.repository.findDivisionByCode(input.code, transaction)) {
           throw this.codeConflict("division");
         }
@@ -174,7 +174,7 @@ export class AdminOrganizationService {
     const input = this.parseInput(adminCreateLocationDivisionSchema.safeParse(rawInput));
 
     try {
-      return await this.repository.transaction(async (transaction) => {
+      return await this.withCurrentAdministrator(principal, async (transaction) => {
         const location = await this.repository.findLocationById(input.locationId, transaction);
         if (!location) throw this.notFound("location");
 
@@ -248,13 +248,21 @@ export class AdminOrganizationService {
     return this.setLocationDivisionActive(id, false, principal);
   }
 
+  private withCurrentAdministrator<T>(principal: AuthPrincipal, work: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
+    return this.repository.transaction(async transaction => {
+      const roles = await this.repository.lockActiveUserRoles(principal.userId, transaction);
+      this.authorization.assertCanAdministerOrganizationCatalog({ ...principal, roles });
+      return work(transaction);
+    });
+  }
+
   private async updateName(
     kind: CatalogKind,
     id: string,
     input: AdminUpdateDivisionInput | AdminUpdateLocationInput,
     principal: AuthPrincipal,
   ): Promise<CatalogDto> {
-    return this.repository.transaction(async (transaction) => {
+    return this.withCurrentAdministrator(principal, async (transaction) => {
       const current = await this.findById(kind, id, transaction, true);
       if (!current) throw this.notFound(kind);
       const saved = await this.updateNameInRepository(kind, id, input.name, transaction);
@@ -283,7 +291,7 @@ export class AdminOrganizationService {
     active: boolean,
     principal: AuthPrincipal,
   ): Promise<CatalogDto> {
-    return this.repository.transaction(async (transaction) => {
+    return this.withCurrentAdministrator(principal, async (transaction) => {
       const current = await this.findById(kind, id, transaction, true);
       if (!current) throw this.notFound(kind);
       if (current.active === active) throw this.stateConflict(kind, active);
@@ -308,7 +316,7 @@ export class AdminOrganizationService {
     active: boolean,
     principal: AuthPrincipal,
   ): Promise<LocationDivisionDto> {
-    return this.repository.transaction(async (transaction) => {
+    return this.withCurrentAdministrator(principal, async (transaction) => {
       const current = await this.repository.findLocationDivisionById(id, transaction, true);
       if (!current) throw this.locationDivisionNotFound();
       if (current.active === active) throw this.mappingStateConflict(active);

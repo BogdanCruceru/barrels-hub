@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminUsersPage } from "./AdminUsersPage";
+import { AdminCatalogProvider } from "./AdminWorkspace";
 import { CreateRequestPage } from "./CreateRequestPage";
 import { button, catalogFixture, httpFixture, json, mutations, settle, submit, uid } from "./test/admin-users-fixture";
 import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, type MountedReact, runInAct } from "./test/mounted-react";
@@ -40,7 +41,11 @@ describe("clean-start current request and draft preservation", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  const node = () => createElement(MemoryRouter, null, createElement(Component));
+  const node = () => {
+    const page = createElement(Component);
+    return createElement(MemoryRouter, { initialEntries: ["/admin/users"] },
+      Component === AdminUsersPage ? createElement(AdminCatalogProvider, { children: page }) : page);
+  };
   async function mount(component: typeof Component) {
     Component = component;
     page = await mountReact(node());
@@ -49,9 +54,17 @@ describe("clean-start current request and draft preservation", () => {
   async function rerender() { await page.rerender(node()); await settle(); }
   const guidance = (title: string) => page.container.querySelector(`.setup-guidance[aria-label="${title}"]`);
   async function edit(index = 0) {
-    const controls = [...page.container.querySelectorAll("button")].filter((row) => row.textContent === "Editează accesul");
-    await dispatchClick(controls[index]!); await settle();
+    const listLink = page.container.querySelector(".admin-breadcrumb a[href='/admin/users']");
+    if (listLink) { await dispatchClick(listLink); await settle(); }
+    const users = page.container.querySelectorAll("a[data-user-id]");
+    await dispatchClick(users[index]!);
+    await settle();
   }
+  async function addUser() {
+    await dispatchClick(page.container.querySelector("a[href='/admin/users?user=new']")!);
+    await settle();
+  }
+
   const name = () => page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value;
   function locationSelect(): HTMLSelectElement {
     const label = [...page.container.querySelectorAll("label")].find((row) => row.textContent?.trim().startsWith("Locația"));
@@ -69,36 +82,42 @@ describe("clean-start current request and draft preservation", () => {
     api.catalog.locations = [];
     await mount(AdminUsersPage);
     expect(guidance("Configurează mai întâi o locație")).not.toBeNull();
+    await addUser();
     let release!: (response: Response) => void;
-    api.overrides.set("GET /admin/locations", () => new Promise((resolve) => { release = resolve; }));
-    await dispatchClick(button(page.container, "Adaugă utilizator")); await settle();
+    api.overrides.set("GET /admin/locations", () => new Promise(resolve => { release = resolve; }));
+    session.token = "synthetic-rotated";
+    await rerender();
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
-    await runInAct(() => release(json({ message: "Synthetic unavailable" }, 503))); await settle();
+    expect(submitButton().disabled).toBe(true);
+    await runInAct(() => release(json({ message: "Synthetic unavailable" }, 503)));
+    await settle();
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
-    expect(page.container.textContent).toContain("Catalogul de organizare nu a putut fi verificat");
-    expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
+    expect(page.container.textContent).toContain("Catalogul nu a putut fi încărcat");
+    expect(submitButton().disabled).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(0);
   });
 
-  it.each(["token", "principal"])("R2: old editor response cannot overwrite a newer %s context", async (change) => {
+  it.each(["token", "principal"])("R2: old editor response cannot overwrite a newer %s context", async change => {
     await mount(AdminUsersPage);
+    await edit();
     const oldState = { ...api.states.get(uid)!, displayName: "Obsolete editor" };
     let releaseCatalog!: (response: Response) => void;
     let releaseState!: (response: Response) => void;
-    api.overrides.set("GET /admin/locations", () => new Promise((resolve) => { releaseCatalog = resolve; }));
-    api.overrides.set(`GET /admin/users/${uid}/access-state`, () => new Promise((resolve) => { releaseState = resolve; }));
-    await edit();
+    api.overrides.set("GET /admin/locations", () => new Promise(resolve => { releaseCatalog = resolve; }));
+    api.overrides.set('GET /admin/users/' + uid + '/access-state', () => new Promise(resolve => { releaseState = resolve; }));
+    session.token = "synthetic-pending";
+    await rerender();
+    expect(submitButton().disabled).toBe(true);
     api.overrides.delete("GET /admin/locations");
-    api.overrides.delete(`GET /admin/users/${uid}/access-state`);
+    api.overrides.delete('GET /admin/users/' + uid + '/access-state');
     api.states.set(uid, { ...oldState, displayName: "Current verified editor" });
     if (change === "token") session.token = "synthetic-rotated";
     else session.principal = { ...session.principal!, userId: "other-synthetic-principal" };
     await rerender();
-    expect(guidance("Configurează mai întâi o locație")).toBeNull();
-    expect(page.container.querySelector('[aria-label^="Locație:"]')).toBeNull();
-    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
-    await dispatchClick(button(page.container, "Reîncarcă datele")); await settle();
     expect(name()).toBe("Current verified editor");
-    await runInAct(() => { releaseCatalog(json([])); releaseState(json(oldState)); }); await settle();
+    await runInAct(() => { releaseCatalog(json([])); releaseState(json(oldState)); });
+    await settle();
     expect(name()).toBe("Current verified editor");
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
     expect(page.container.textContent).toContain(first.name);
@@ -108,9 +127,12 @@ describe("clean-start current request and draft preservation", () => {
     const other = { ...api.states.get(uid)!, id: "10000000-0000-4000-8000-000000000002", displayName: "Current selected user" };
     api.users.push(other); api.states.set(other.id, other);
     let release!: (response: Response) => void;
-    api.overrides.set(`GET /admin/users/${uid}/access-state`, () => new Promise((resolve) => { release = resolve; }));
-    await mount(AdminUsersPage); await edit(); await edit(1);
-    await runInAct(() => release(json(api.states.get(uid)!))); await settle();
+    api.overrides.set('GET /admin/users/' + uid + '/access-state', () => new Promise(resolve => { release = resolve; }));
+    await mount(AdminUsersPage);
+    await edit();
+    await edit(1);
+    await runInAct(() => release(json(api.states.get(uid)!)));
+    await settle();
     expect(name()).toBe(other.displayName);
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
   });
@@ -119,8 +141,21 @@ describe("clean-start current request and draft preservation", () => {
     api.overrides.set("GET /admin/locations", () => json({}, 503));
     await mount(AdminUsersPage);
     expect(guidance("Configurează mai întâi o locație")).toBeNull();
-    api.catalog.locations = []; api.overrides.delete("GET /admin/locations");
-    await dispatchClick(button(page.container, "Reîncarcă organizarea")); await settle();
+    await addUser();
+    let releasePrevious!: (response: Response) => void;
+    api.overrides.set("GET /admin/locations", () => new Promise(resolve => { releasePrevious = resolve; }));
+    await dispatchClick(button(page.container, "Reîncarcă organizarea"));
+    await settle();
+    expect(submitButton().disabled).toBe(true);
+    api.catalog.locations = [];
+    api.overrides.delete("GET /admin/locations");
+    session.token = "synthetic-rotated";
+    await rerender();
+    await dispatchClick(page.container.querySelector(".admin-breadcrumb a[href='/admin/users']")!);
+    await settle();
+    expect(guidance("Configurează mai întâi o locație")).not.toBeNull();
+    await runInAct(() => releasePrevious(json(options)));
+    await settle();
     expect(guidance("Configurează mai întâi o locație")).not.toBeNull();
   });
 

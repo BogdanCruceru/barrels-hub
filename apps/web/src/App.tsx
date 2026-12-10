@@ -5,6 +5,7 @@ import {allowedPushNotificationTarget} from "./push-payload";
 import { AdminOrganizationPage } from "./AdminOrganizationPage";
 import { AdminReportsPage } from "./AdminReportsPage";
 import { AdminUsersPage } from "./AdminUsersPage";
+import { AdminWorkspace } from "./AdminWorkspace";
 import { AppShell } from "./AppShell";
 import { useAuth } from "./auth";
 import { CreateRequestPage } from "./CreateRequestPage";
@@ -101,22 +102,14 @@ function ApplicationRoutes():React.JSX.Element {
         <Route element={<RequestsPage inbox />} path="inbox" />
         <Route element={<TasksPage />} path="tasks" />
         <Route element={<ManagerialWorkloadPage />} path="workload" />
-        <Route
-          element={
-            <ExecutiveOnly>
-              <AdminUsersPage />
-            </ExecutiveOnly>
-          }
-          path="admin/users"
-        />
-        <Route
-          element={
-            <ExecutiveOnly>
-              <AdminOrganizationPage />
-            </ExecutiveOnly>
-          }
-          path="admin/organization"
-        />
+        <Route path="admin" element={<ExecutiveOnly><AdminWorkspace /></ExecutiveOnly>}>
+          <Route path="users" element={<AdminUsersPage />} />
+          <Route path="locations" element={<AdminOrganizationPage group="locations" />} />
+          <Route path="divisions" element={<AdminOrganizationPage group="divisions" />} />
+          <Route path="organization" element={<Navigate replace
+            to={new URLSearchParams(route.search).get("tab") === "divisions" ? "/admin/divisions" : "/admin/locations"}
+            state={route.state} />} />
+        </Route>
         <Route
           element={
             <ExecutiveOnly>
