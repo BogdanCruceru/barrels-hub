@@ -1,5 +1,8 @@
 import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
+import {
+  aiHelpCatalogSchema, aiHelpReplySchema, type AiHelpQuestion, type AiHelpScreen,
+} from "@barrels/contracts";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
 import { problemAssignmentOptionsSchema } from "@barrels/contracts";
@@ -290,6 +293,19 @@ async function performRequest<T>(path: string, options: RequestInit, baseUrl: st
 export function communicationApi<T>(token:string,path:string,body?:unknown,receipt?:string,signal?:AbortSignal) {
   return request<T>("/communications"+path,{...authorized(token,{method:body===undefined?"GET":"POST",body:body===undefined?undefined:JSON.stringify(body),signal}),pwaReceipt:receipt});
 }
+
+export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
+  return performRequest(`/help/catalog?screen=${screen}&operational=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+    async response => aiHelpCatalogSchema.parse(await response.json()));
+}
+
+export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal) {
+  // AI questions have their own journal and never write operational data.
+  return performRequest("/help/questions", authorized(token, {
+    method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
+  }), apiUrl, true, async response => aiHelpReplySchema.parse(await response.json()));
+}
+
 function authorized(token: string, options: RequestInit = {}): RequestInit {
   return {
     ...options,

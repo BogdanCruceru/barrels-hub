@@ -12,7 +12,7 @@ import { AuditService } from "../audit/audit.service";
 import { DatabaseService } from "../database/database.service";
 import {hiddenUnreadSql, latestSignalSql, unreadThreadsSql} from "../communications/communication.service";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
-import { TaskAttentionService } from "./task-attention.service";
+import { enforceAttentionLimit, TaskAttentionService } from "./task-attention.service";
 import { TaskConversationService } from "./task-conversation.service";
 import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsService } from "./work-requests.service";
@@ -44,17 +44,19 @@ export class AttentionOverviewService {
   ) {}
   async overview(
     actor: AuthPrincipal, includeConversation = false, includeAcknowledgements = false,
-    includeTaskStarted = false, includeGeneral=false, includeTriage = true,
+    includeTaskStarted = false, includeGeneral=false, includeTriage = true, maxVisible?: number,
   ): Promise<AttentionOverviewDto> {
-    const manager = await this.requests.listManagerNotifications(actor);
+    const manager = await this.requests.listManagerNotifications(actor, maxVisible);
     const [tasks, justifications, assignments, requests, conversationNotices, redirections] = await Promise.all([
-      this.attention.states(actor, manager),
-      this.justifications.inbox(actor),
-      this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted),
-      this.requests.listInbox(actor, includeTriage),
+      this.attention.states(actor, manager, maxVisible === undefined ? undefined : { maxVisible }),
+      this.justifications.inbox(actor, maxVisible),
+      this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted, maxVisible),
+      this.requests.listInbox(actor, includeTriage, maxVisible),
       includeConversation ? this.conversation?.inbox(actor) : undefined,
       includeTriage ? this.audit?.reporterRedirectionNotices(actor.userId) : undefined,
     ]);
+    enforceAttentionLimit(maxVisible, tasks.length, justifications.length, assignments.length, requests.length,
+      redirections?.length ?? 0);
     const states = new Map(tasks.map((s) => [s.task.id, s]));
     const entries: InboxAttentionEntryDto[] = [...(conversationNotices ?? []), ...(redirections ?? [])];
     for (const n of manager) {

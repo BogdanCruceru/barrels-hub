@@ -395,8 +395,8 @@ export class WorkRequestsService {
     return this.projectRequest(request, principal);
   }
 
-  async list(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    const entries = await this.repository.listAuthorizedPostgres(principal.userId);
+  async list(principal: AuthPrincipal, limit?: number): Promise<WorkRequestDto[]> {
+    const entries = await this.repository.listAuthorizedPostgres(principal.userId, false, limit);
     let visible: WorkRequestDto[];
     if (entries) {
       visible = entries.map(({ request, canManageIndependent, hasTriageDivision, comment }) =>
@@ -647,7 +647,7 @@ export class WorkRequestsService {
     return request;
   }
 
-  async listInbox(principal: AuthPrincipal, includeTriage = true): Promise<WorkRequestDto[]> {
+  async listInbox(principal: AuthPrincipal, includeTriage = true, limit?: number): Promise<WorkRequestDto[]> {
     const [requests, entries] = await Promise.all([
       this.repository.list(this.repository.persistent),
       this.repository.listAuthorizedPostgres(principal.userId, true),
@@ -686,6 +686,9 @@ export class WorkRequestsService {
           independent.push(await this.projectRequest(request, principal));
         }
       }
+    }
+    if (limit !== undefined && linked.length + independent.length > limit) {
+      throw new ServiceUnavailableException({ error: "attention_read_limit" });
     }
     return [...linked, ...independent]
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -1073,11 +1076,12 @@ export class WorkRequestsService {
     }
   }
 
-  async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
+  async listManagerNotifications(principal: AuthPrincipal, limit?: number): Promise<ManagerNotificationDto[]> {
     const locations = this.managerLocations(principal);
     if (!locations.length) return [];
     if (this.repository.persistent) {
-      const rows = await this.repository.listLatestManagerNotices(principal.userId, locations);
+      const rows = await this.repository.listLatestManagerNotices(principal.userId, locations, limit === undefined ? undefined : limit + 1);
+      if (limit !== undefined && rows.length > limit) throw new ServiceUnavailableException({ error: "attention_read_limit" });
       return rows.map(({ notice, task }) => this.toManagerNotificationDto(notice, principal.userId, task));
     }
     const readable = new Map((await this.listTasks(principal)).map(task => [task.id, task]));

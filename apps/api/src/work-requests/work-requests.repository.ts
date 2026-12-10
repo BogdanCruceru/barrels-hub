@@ -473,14 +473,17 @@ export class WorkRequestsRepository {
     });
   }
 
-  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
-    if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
+  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction, limit?: number): Promise<TaskDto[]> {
+    if (!this.database?.enabled) {
+      const tasks = await this.filterReadableTasks(principal, await this.listTasks());
+      return limit === undefined ? tasks : tasks.slice(0, limit);
+    }
     // Projection and authorization share one database snapshot.
     const result = await (transaction ?? this.database).query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}
-       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
-      [principal.userId, null],
+       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC, id LIMIT $3::int`,
+      [principal.userId, null, limit ?? null],
     );
     return result.rows.map(taskFromRow);
   }
@@ -509,13 +512,13 @@ export class WorkRequestsRepository {
     return rows[0]!;
   }
 
-  async listLatestManagerNotices(userId: string, locations: string[]) {
+  async listLatestManagerNotices(userId: string, locations: string[], limit?: number) {
     const result = await this.database!.query<TaskRow & { notice: ManagerNotificationRecord }>(`
       WITH latest AS (${latestManagerNotices})
       SELECT n.payload AS notice,tasks.payload,tasks.due_at,tasks.blocked_review_at,tasks.assignee_id,
         tasks.location_id,tasks.responsible_division_id,tasks.source_request_id,${taskDisplayProjection}
-      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC`,
-      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes]);
+      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC LIMIT $6::int`,
+      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes, limit ?? null]);
     return result.rows.map(row => ({ notice: row.notice, task: taskFromRow(row) }));
   }
 
@@ -672,7 +675,7 @@ export class WorkRequestsRepository {
     return id ? this.findById(id) : undefined;
   }
 
-  async listAuthorizedPostgres(userId: string, independentInbox = false): Promise<AuthorizedRequestListEntry[] | undefined> {
+  async listAuthorizedPostgres(userId: string, independentInbox = false, limit?: number): Promise<AuthorizedRequestListEntry[] | undefined> {
     if (!this.database?.enabled) return undefined;
     // Access and the latest audit event must describe the same statement snapshot.
     // Generic linked reads remain reporter-only and use the canonical approval location.
@@ -692,6 +695,7 @@ export class WorkRequestsRepository {
         SELECT id, source_task_id, created_at, can_manage_independent, has_triage_division, ${requestReadProjection}
         FROM scoped
         WHERE reporter_id=$1 OR can_manage_independent OR has_triage_division
+        ORDER BY created_at DESC, id LIMIT $3::int
       )
       SELECT v.payload, v.can_manage_independent, v.has_triage_division, d.name AS triage_division_name, decision.actor_id AS decision_actor_id,
         decision.metadata->'decisionComment' AS decision_comment, decision.metadata->'decidedAt' AS decision_at
@@ -703,7 +707,7 @@ export class WorkRequestsRepository {
           AND ${approvalDecisionAuditMatch("v.id", "v.source_task_id")}
         ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1
       ) decision ON true
-      ORDER BY v.created_at DESC`, [userId, independentInbox]);
+      ORDER BY v.created_at DESC, v.id`, [userId, independentInbox, limit ?? null]);
     return result.rows.map(row => ({
       request: row.triage_division_name ? { ...row.payload, triageDivisionName: row.triage_division_name } : row.payload,
       canManageIndependent: row.can_manage_independent,

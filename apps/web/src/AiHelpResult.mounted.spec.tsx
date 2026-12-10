@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import type { AiOperationalResult } from "@barrels/contracts";
+import { describe, expect, it } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { AiHelpMarkdown, AiHelpResult, aiHelpResultDestination } from "./AiHelpResult";
+import { dispatchClick, mountReact } from "./test/mounted-react";
+
+const id = "a1f00300-0000-4000-8000-000000080001";
+const result: AiOperationalResult = {
+  title: "Raport operațional", asOf: "2026-12-09T22:00:00.000Z", timezone: "Europe/Bucharest",
+  filters: { view: "report", state: null, withinState: null, period: "this_month", from: null, to: null,
+    location: "Nord", division: null, assignee: null, requestKind: null, subject: null, group: "location",
+    compare: true, reportDomain: "tasks", compareWith: null, reset: false },
+  periods: [{ label: "Perioada selectată", from: "2026-11-30T22:00:00.000Z", until: "2026-12-09T22:00:00.000Z" }],
+  locations: ["Nord"], facts: [{ id: "blocked", label: "Taskuri blocate", value: 1, unit: "count" },
+    { id: "resolution_hours", label: "Durată mediană", value: 72, unit: "hours", sample: 1 }],
+  tables: [{ title: "Taskuri pe stări", columns: ["Cod", "Stare"],
+    rows: [{ cells: ["P3-T01", "BLOCKED"], destination: { route: "tasks", id } }] }],
+  sources: ["reports"], limits: ["Bază comparabilă."],
+  narrative: { observations: ["blocked"], interpretations: [], recommendations: [{ action: "review_blocks", facts: ["blocked"] }] },
+};
+
+describe("AI help result presentation", () => {
+  it("uses safe Markdown elements without interpreting links or HTML", async () => {
+    const ui = await mountReact(<AiHelpMarkdown text={"## Titlu\nText **accentuat**.\n- Primul\n- Al doilea\n1. Pas\n2. Următorul\n\n<script>local</script> [link](https://example.test)"} />);
+    try {
+      expect(ui.container.querySelector("h3")?.textContent).toBe("Titlu");
+      expect(ui.container.querySelector("strong")?.textContent).toBe("accentuat");
+      expect(ui.container.querySelectorAll("ul li")).toHaveLength(2);
+      expect(ui.container.querySelectorAll("ol li")).toHaveLength(2);
+      expect(ui.container.querySelectorAll("script, a")).toHaveLength(0);
+      expect(ui.container.textContent).toContain("<script>local</script>");
+    } finally { await ui.unmount(); }
+  });
+
+  it("reveals Markdown in its semantic elements without a partial numeric value", async () => {
+    const text = "## Raport\nAu fost **1234 cazuri verificate**.\n- Continuă cu lista.";
+    const ui = await mountReact(<AiHelpMarkdown text={text} characters={16} />);
+    try {
+      expect(ui.container.querySelector("h3")?.textContent).toBe("Raport");
+      expect(ui.container.querySelector("p")?.textContent).toBe("Au fost ");
+      expect(ui.container.querySelector("strong")).toBeNull();
+      expect(ui.container.querySelector("ul")).toBeNull();
+      await ui.rerender(<AiHelpMarkdown text={text} characters={26} />);
+      expect(ui.container.querySelector("strong")?.textContent).toBe("1234 cazuri ");
+      expect(ui.container.textContent).not.toMatch(/\*\*|##/);
+      await ui.rerender(<AiHelpMarkdown text={text} />);
+      expect(ui.container.querySelector("ul li")?.textContent).toBe("Continuă cu lista.");
+    } finally { await ui.unmount(); }
+  });
+
+  it("offers a useful narrative prefix before adding authorized links and report blocks", async () => {
+    const presented = { ...result, presentation: { detail: "report" as const, conclusions: ["În Nord sunt 4 sesizări."],
+      recommendations: [{ text: "Verifică sesizările din Nord.", reference: {
+        label: "Deschide taskul", destination: { route: "tasks" as const, id },
+      } }], metrics: ["blocked"] } };
+    const render = (characters?: number) => <MemoryRouter><AiHelpResult result={presented} narrativeCharacters={characters}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>;
+    const ui = await mountReact(render(presented.presentation.conclusions[0]!.length + 10));
+    try {
+      expect(ui.container.textContent).toContain("În Nord sunt 4 sesizări.");
+      expect(ui.container.querySelector("ol li")?.textContent?.trim()).toBe("Verifică");
+      expect(ui.container.querySelector("a, table, dl")).toBeNull();
+      await ui.rerender(render());
+      expect(ui.container.querySelector("ol a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      expect(ui.container.querySelector("table")).not.toBeNull();
+      expect(ui.container.querySelector("dl")).not.toBeNull();
+    } finally { await ui.unmount(); }
+  });
+
+  it("uses separate semantic list items for inline bullets", async () => {
+    const ui = await mountReact(<AiHelpMarkdown text={"Priorități • Verifică blocajele • Confirmă termenele\n\nAcțiuni: - Deschide Inbox - Revizuiește cererile"} />);
+    try {
+      expect([...ui.container.querySelectorAll("ul li")].map(item => item.textContent))
+        .toEqual(["Verifică blocajele", "Confirmă termenele", "Deschide Inbox", "Revizuiește cererile"]);
+      expect(ui.container.querySelector("p")?.textContent).toBe("Priorități");
+    } finally { await ui.unmount(); }
+  });
+
+  it("puts conclusions and verified actions before details and reveals zero rows only on demand", async () => {
+    const presented = { ...result, presentation: { detail: "report" as const, conclusions: ["Concluzie verificată."],
+      recommendations: [{ text: "Verifică blocajul.", reference: { label: "P3-T01 · Nord", destination: { route: "tasks" as const, id } } }],
+      metrics: ["blocked"] }, tables: [{ title: "Distribuție pe stări", columns: ["Stare", "Perioada selectată", "Perioada de comparație"],
+        rows: [{ cells: ["BLOCKED", "1", "0"] }, { cells: ["IN_PROGRESS", "0", "0"] }, { cells: ["ASSIGNED", "0", "2"] }] }] };
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={presented}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      expect([...ui.container.querySelectorAll("h4")].map(heading => heading.textContent))
+        .toEqual(["Concluzii", "Recomandări", "Indicatori", "Surse"]);
+      expect(ui.container.querySelector("details:has(table)")?.hasAttribute("open")).toBe(false);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(2);
+      expect(ui.container.querySelector("li a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      await dispatchClick(ui.container.querySelector<HTMLButtonElement>(".ai-help-table-controls")!);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(3);
+      await dispatchClick(ui.container.querySelector<HTMLButtonElement>(".ai-help-table-controls")!);
+      expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(2);
+    } finally { await ui.unmount(); }
+  });
+
+  it("shows both inclusive civil periods and their partial observation in Europe/Bucharest", async () => {
+    const comparative: AiOperationalResult = { ...result, asOf: "2026-12-10T15:00:00.000Z",
+      periods: [
+        { label: "Perioada selectată", from: "2026-11-10T22:00:00.000Z", until: "2026-12-10T22:00:00.000Z",
+          observedUntil: "2026-12-10T15:00:00.000Z" },
+        { label: "Perioada de comparație", from: "2026-10-11T21:00:00.000Z", until: "2026-11-10T22:00:00.000Z",
+          observedUntil: "2026-11-10T15:00:00.000Z" },
+      ] };
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={comparative}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      const current = ui.container.querySelector(".ai-help-periods li:first-child")?.textContent;
+      const prior = ui.container.querySelector(".ai-help-periods li:last-child")?.textContent;
+      expect(current).toMatch(/Perioada selectată 11 nov\. 2026 – 10 dec\. 2026 · date până la .*17:00/);
+      expect(prior).toMatch(/Perioada de comparație 12 oct\. 2026 – 10 nov\. 2026 · date până la .*17:00/);
+      expect(ui.container.querySelector(".ai-help-result-context")?.textContent).toMatch(/17:00 · Europe\/Bucharest/);
+    } finally { await ui.unmount(); }
+  });
+
+  it("renders evidence in semantic tables and links only into the verified application routes", async () => {
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={result}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      expect(ui.container.querySelector("caption")?.textContent).toBe("Taskuri pe stări");
+      expect(ui.container.querySelector("dd")?.textContent).toBe("1");
+      expect(ui.container.textContent).toContain("72 h");
+      expect(ui.container.textContent).toContain("Eșantion 1");
+      expect(ui.container.textContent).toContain("Recomandări");
+      expect(ui.container.querySelector("tbody a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      expect(ui.container.querySelector(".ai-help-result-sources a")?.getAttribute("href")).toBe("/admin/reports");
+      expect(aiHelpResultDestination("inbox","//example.test")).toBe("/inbox");
+      expect(aiHelpResultDestination("reports",id)).toBe("/admin/reports");
+    } finally { await ui.unmount(); }
+  });
+});

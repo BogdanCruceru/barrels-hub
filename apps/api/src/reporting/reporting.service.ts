@@ -20,7 +20,9 @@ import {
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import type { DatabaseTransaction } from "../database/database.service";
 import { ReportingRepository } from "./reporting.repository";
+import type { ReportCohort, ReportDimension } from "./report-analytics";
 import {
   ReportingXlsxService,
   TASK_REPORT_XLSX_MIME,
@@ -87,6 +89,17 @@ export class ReportingService {
       timezone: TASK_REPORT_TIMEZONE,
       total: result.total,
     };
+  }
+
+  async summarizeForAssistant(principal: AuthPrincipal, where: TaskReportNormalizedFilters, generatedAt: string,
+    cohorts: readonly ReportCohort[], dimensions: readonly ReportDimension[],
+    divisionIds: readonly string[], attention: "upcoming" | "unacknowledged" | null, transaction: DatabaseTransaction) {
+    const effectiveLocationIds = this.authorization.getEffectiveReportLocationIds(principal, where.locationIds);
+    return this.repository.summarize({ effectiveLocationIds, filters: where, generatedAt }, cohorts, dimensions, divisionIds, attention, transaction);
+  }
+
+  async listAssigneesForAssistant(principal: AuthPrincipal, locationIds: readonly string[], transaction: DatabaseTransaction) {
+    return this.repository.listAssigneeOptions(this.authorization.getEffectiveReportLocationIds(principal, locationIds), transaction);
   }
 
   async listAssigneeOptions(
