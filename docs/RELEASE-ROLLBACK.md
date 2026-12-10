@@ -1,5 +1,17 @@
 # Controlled release and rollback
 
+## Client Production · UX v26, pregătire locală
+
+Planul specific identifică baseline-ul Client, fallbackul local care păstrează RESOLVE și triajul, checkpointul PostgreSQL și Storage, ordinea API/Web și verificările permise de regula 14. [Calificarea și planul Client UX v26](UX-V26-RELEASE-REVIEW-20261210.md).
+
+## Administration UX · Slice 3B, compatibilitate locală
+
+Punctul de revenire Web/API este `fefb6a673523d2db937c74cacc7560bd9d204a62`. Acesta include verificarea de autorizare RESOLVE și modul `PROBLEM_TRIAGE_READ_ONLY=true`. Slice 3B și checkpointul folosesc LEGACY v24, ledger 1–24.
+
+Web anterior pe API nou citește și salvează prin contractele existente. Proiecțiile suplimentare se cer explicit. Web nou pe API anterior poate lista și actualiza configurații valide prin aceleași endpointuri. Prezintă indisponibilitatea rezumatului de autoritate și a proiecției managerilor/membrilor. Pentru un cont istoric fără locații, API-ul anterior impune regula existentă de cel puțin o locație la editare.
+
+Rolurile, accesul, memberships, management scopes, asocierile, auditul și relațiile inactive persistă în structurile existente. Revenirea codului păstrează efectele administrative deja confirmate, inclusiv revocările. Verificați rezultatele incerte înainte de revenire. Candidatul local păstrează controlul tranzacțional RESOLVE și capabilitățile de citire ale triajului.
+
 ## Manager Authority Slice 2 — compatibilitate locală
 
 Checkpointul Slice 1 este `68629ca94f573d1aaf0e4204137573bc1674ec68`. Ambele slice-uri folosesc LEGACY v24, ledger 1–24. Înainte de utilizarea funcțiilor noi, revenirea la checkpoint este o revenire de cod pe aceeași schemă.

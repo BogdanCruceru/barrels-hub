@@ -132,13 +132,14 @@ describe("AppShell renewable logout failure UX", () => {
 
     const adminNavigation = mounted.container.querySelector('nav[aria-label="Administrare"]');
     expect(adminNavigation?.textContent).toContain("Utilizatori");
-    expect(adminNavigation?.textContent).toContain("Organizare");
+    expect(adminNavigation?.textContent).toContain("Locații");
+    expect(adminNavigation?.textContent).toContain("Divizii");
     expect(adminNavigation?.textContent).toContain("Rapoarte");
     expect(
       Array.from(adminNavigation?.querySelectorAll("a") ?? []).map((link) =>
         link.getAttribute("href"),
       ),
-    ).toEqual(["/admin/users", "/admin/organization", "/admin/reports"]);
+    ).toEqual(["/admin/users", "/admin/locations", "/admin/divisions", "/admin/reports"]);
   });
 
   it("provides the compact mobile admin menu and closes it after every existing action", async () => {
@@ -158,7 +159,8 @@ describe("AppShell renewable logout failure UX", () => {
 
     for (const [label, href] of [
       ["Utilizatori", "/admin/users"],
-      ["Organizare", "/admin/organization"],
+      ["Locații", "/admin/locations"],
+      ["Divizii", "/admin/divisions"],
       ["Rapoarte", "/admin/reports"],
     ]) {
       await dispatchClick(trigger());
@@ -171,6 +173,7 @@ describe("AppShell renewable logout failure UX", () => {
       if (!link) throw new Error(`Missing ${label} menu link`);
       await dispatchClick(link);
       expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+      await dispatchClick(mounted.container.querySelector('.bottom-nav a[href="/"]')!);
     }
 
     await dispatchClick(trigger());

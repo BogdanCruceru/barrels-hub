@@ -65,6 +65,10 @@ function requiredFixture<Value>(value: Value | undefined): Value {
 }
 
 class FakeRepository {
+  async lockActiveUserRoles(userId: string) {
+    return userId === executive.userId ? executive.roles : [];
+  }
+
   locations: AdminLocationDto[] = [
     location({ code: "ACTIVE", id: "20000000-0000-4000-8000-000000000001", name: "Active" }),
     location({

@@ -43,12 +43,14 @@ export function AppBackNavigation({ children, manager }: { children: ReactNode; 
 
 const pathname = (path: Path): string => path.pathname.replace(/\/$/, "") || "/";
 const query = (path: Path) => new URLSearchParams(path.search);
+const adminSections = ["/admin/users", "/admin/locations", "/admin/divisions"];
 
 function restoreListScroll(location: Location, top: number): (() => void) | undefined {
   const params = query(location);
   const content = document.querySelector(".app-shell > .content");
   if (!content || typeof ResizeObserver === "undefined" || params.has("taskId") || params.has("requestId") ||
-      !["/tasks", "/requests", "/inbox", "/workload", "/communications"].includes(pathname(location))) return;
+      params.has("user") || params.has("item") ||
+      !["/tasks", "/requests", "/inbox", "/workload", "/communications", ...adminSections].includes(pathname(location))) return;
 
   // The router restores scroll immediately. An asynchronous list may still be
   // too short, so allow one restoration after it has enough content.
@@ -83,6 +85,11 @@ export function backDestination(location: Path, previous?: Path): string | -1 {
   const before = previous ? pathname(previous) : "";
   const params = query(location);
   const old = previous ? query(previous) : new URLSearchParams();
+  if (adminSections.includes(path)) {
+    const detail = path === "/admin/users" ? "user" : "item";
+    if (adminSections.includes(before) || before === "/admin/reports" || before === "/") return -1;
+    return params.has(detail) ? withoutParams(location, detail) : "/";
+  }
   if (path === "/tasks" && params.has("taskId")) {
     const conversation = params.get("conversation") === "1";
     if (

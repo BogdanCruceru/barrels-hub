@@ -71,11 +71,14 @@ export const adminUpdateUserSchema = z
     displayName: z.string().trim().min(3).max(120),
     email: z.string().trim().email().max(200).nullable().optional(),
     employeeCode: usernameSchema.nullable().optional(),
-    locationIds: z.array(z.string().uuid()).min(1),
+    locationIds: z.array(z.string().uuid()),
     roles: z.array(z.enum(roleCodes)).min(1),
     secret: pinSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (!value.locationIds.length && !value.expectedAccessStateToken) {
+      context.addIssue({ code: "custom", message: "Selectează cel puțin o locație.", path: ["locationIds"] });
+    }
     if (value.accessConfiguration !== undefined && value.expectedAccessStateToken === undefined) {
       context.addIssue({
         code: "custom",
@@ -108,6 +111,8 @@ export interface AdminUserDto {
     memberships: AdminUserMembershipDto[];
     managementScopes: AdminUserManagementScopeDto[];
   };
+  // Requested for an individual saved configuration; omitted by legacy API clients.
+  authority?: AdminUserAuthorityDto;
   active: boolean;
   createdAt: string;
   displayName: string;
@@ -122,6 +127,39 @@ export interface AdminUserDto {
 export interface AdminUserAccessStateDto extends AdminUserDto {
   accessStateToken: string;
   accessConfiguration: NonNullable<AdminUserDto["accessConfiguration"]>;
+}
+
+export type AdminRelationshipIssue =
+  | "relationship_inactive"
+  | "account_inactive"
+  | "location_inactive"
+  | "location_access_missing"
+  | "division_inactive"
+  | "association_inactive"
+  | "role_incompatible"
+  | "assignee_ineligible";
+
+export interface AdminOrganizationPersonDto {
+  userId: string;
+  displayName: string;
+  locationId: string;
+  divisionId: string | null;
+  kind: "membership" | "management_scope" | "executive";
+  issue: AdminRelationshipIssue | null;
+}
+
+export interface AdminOperationalScopeDto {
+  locationId: string;
+  divisionId: string | null;
+  readsManagedTasks: boolean;
+  seesProblemQueue: boolean;
+  assignsProblemsDirectly: boolean;
+}
+
+export interface AdminUserAuthorityDto {
+  accessibleLocationIds: string[];
+  relationships: AdminOrganizationPersonDto[];
+  operationalScopes: AdminOperationalScopeDto[];
 }
 
 // Phase 1 configuration only: these records do not grant operational authority.

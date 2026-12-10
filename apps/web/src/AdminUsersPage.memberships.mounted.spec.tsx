@@ -1,43 +1,22 @@
 // @vitest-environment jsdom
-import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminUsersPage } from "./AdminUsersPage";
-import { accessTypes, type AccessType } from "./admin-user-access-model";
+import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, runInAct } from "./test/mounted-react";
 import {
-  type MountedReact,
-  dispatchClick,
-  enableReactActEnvironment,
-  mountReact,
-} from "./test/mounted-react";
-import {
-  button,
-  choice,
-  clickChoice,
-  fill,
-  httpFixture,
-  json,
-  mutations,
-  settle,
-  submit,
-  type AdminHttpFixture,
+  button, choice, clickChoice, fill, httpFixture, json, mountAdminUsers, mutations, settle, snapshotFixture, submit, tokenA, uid,
 } from "./test/admin-users-fixture";
-vi.mock("./auth", () => ({
-  useAuth: () => ({
-    token: "synthetic.session",
-    status: "authenticated",
-    principal: { roles: ["EXECUTIVE_MANAGER"] },
-  }),
-}));
 
-describe("Admin Users single-save creation and work access", () => {
-  let api: AdminHttpFixture;
-  let page: MountedReact;
+const principal = { userId: "10000000-0000-4000-8000-000000000099", roles: ["EXECUTIVE_MANAGER"] };
+let auth = { token: "synthetic.session", status: "authenticated", principal };
+vi.mock("./auth", () => ({ useAuth: () => auth }));
+
+describe("Administrative user list, account and membership editor", () => {
+  let api: ReturnType<typeof httpFixture>;
+  let page: Awaited<ReturnType<typeof mountAdminUsers>>;
   let restore: () => void;
   beforeEach(() => {
     restore = enableReactActEnvironment();
     api = httpFixture();
-    api.users = [];
+    auth = { token: "synthetic.session", status: "authenticated", principal };
     vi.stubGlobal("fetch", vi.fn(api.fetch));
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
@@ -47,276 +26,130 @@ describe("Admin Users single-save creation and work access", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  async function createForm() {
-    page = await mountReact(createElement(MemoryRouter, null, createElement(AdminUsersPage)));
-    await settle();
-    await dispatchClick(button(page.container, "Adaugă utilizator"));
-    await settle();
-    await fill(page.container, "admin-user-display-name", "Utilizator Nou");
-    await fill(page.container, "admin-user-employee-code", "USER.NEW");
+  const detail = `/admin/users?user=${uid}`;
+  async function go(path: string) { await runInAct(async () => { await page.router.navigate(path); }); await settle(); }
+  async function enter(selector: string, value: string) {
+    const target = page.container.querySelector<HTMLInputElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(target, value);
+    await dispatchEventInAct(target, new Event("input", { bubbles: true }));
+  }
+  async function inputAccount(name: string, login: string) {
+    await fill(page.container, "admin-user-display-name", name);
+    await fill(page.container, "admin-user-employee-code", login);
     await fill(page.container, "admin-user-new-secret", "4826");
   }
-  async function locations(count: number) {
-    for (const location of api.catalog.locations.slice(0, count))
-      await clickChoice(page.container, `Locație: ${location.name}`);
-  }
-  async function configure(type: AccessType, count = 1, assign = false) {
-    await clickChoice(page.container, accessTypes[type]);
-    await locations(count);
-    if (type === "STAFF" || type === "DIVISION_MANAGER")
-      await clickChoice(page.container, api.catalog.divisions[0]!.name);
-    if (assign) await clickChoice(page.container, "Poate primi taskuri în divizia administrată");
-  }
-  it.each([
-    { type: "STAFF", count: 1, assign: false },
-    { type: "STAFF", count: 3, assign: false },
-    { type: "DIVISION_MANAGER", count: 1, assign: false },
-    { type: "DIVISION_MANAGER", count: 3, assign: false },
-    { type: "DIVISION_MANAGER", count: 1, assign: true },
-    { type: "DIVISION_MANAGER", count: 3, assign: true },
-    { type: "LOCATION_MANAGER", count: 3, assign: false },
-    { type: "EXECUTIVE_MANAGER", count: 3, assign: false },
-  ] as const)(
-    "creates $type at $count locations; assignment=$assign through exactly one aggregate POST",
-    async ({ type, count, assign }) => {
-      await createForm();
-      await configure(type, count, assign);
-      expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
-      expect(page.container.querySelector('[aria-label="Rezumat acces"]')).toBeNull();
-      expect(page.container.querySelectorAll(".admin-access-pair")).toHaveLength(0);
-      expect(
-        [...page.container.querySelectorAll("legend")].map((row) => row.textContent),
-      ).not.toContain("Autoritate managerială");
-      expect(page.container.querySelector('input[aria-label^="Autoritate:"]')).toBeNull();
-      expect(page.container.textContent).not.toContain("Toată locația");
-      if (type === "LOCATION_MANAGER" || type === "DIVISION_MANAGER")
-        expect(page.container.textContent).toContain("Locații administrate");
-      if (type === "LOCATION_MANAGER")
-        expect(page.container.textContent).not.toContain("Divizia administrată");
-      if (type === "DIVISION_MANAGER")
-        expect(page.container.textContent).toContain("Divizia administrată");
-      expect(mutations(api)).toHaveLength(0);
-      await submit(page.container);
-      const writes = mutations(api);
-      expect(writes).toHaveLength(1);
-      const pairs = api.catalog.locations
-        .slice(0, count)
-        .map((row) => ({ locationId: row.id, divisionId: api.catalog.divisions[0]!.id }));
-      expect(writes[0]).toMatchObject({
-        method: "POST",
-        path: "/admin/users",
-        body: {
-          displayName: "Utilizator Nou",
-          employeeCode: "user.new",
-          secret: "4826",
-          roles: [type],
-          locationIds: pairs.map((pair) => pair.locationId),
-          accessConfiguration: {
-            memberships: type === "STAFF" || assign ? pairs : [],
-            managementScopes:
-              type === "DIVISION_MANAGER"
-                ? pairs
-                : type === "LOCATION_MANAGER"
-                  ? pairs.map((pair) => ({ ...pair, divisionId: null }))
-                  : [],
-          },
-        },
-      });
-      expect(writes[0]!.headers.get("Authorization")).toBe("Bearer synthetic.session");
-      expect(page.container.querySelector("form")).toBeNull();
-      expect(page.container.textContent).toContain(
-        "Utilizatorul a fost creat cu accesul configurat.",
-      );
-    },
-  );
-  it("functional ACCOUNTING neither selects FINANCE nor generates authority/work access", async () => {
-    await createForm();
-    await locations(1);
-    await clickChoice(page.container, "Contabilitate");
-    await submit(page.container);
-    expect(mutations(api)[0]!.body).toMatchObject({
-      roles: ["STAFF", "ACCOUNTING"],
-      accessConfiguration: { memberships: [], managementScopes: [] },
-    });
+
+  it("searches by name or username and filters inactive accounts without showing contact or credentials", async () => {
+    api.users.push({ ...api.users[0]!, id: "inactive", displayName: "Daria Neacșu", employeeCode: "daria.s",
+      email: "fixture@example.test", active: false, roles: ["STAFF", "ACCOUNTING"] });
+    page = await mountAdminUsers();
+    const status = page.container.querySelector<HTMLSelectElement>('select[aria-label="Starea contului"]')!;
+    const rows = () => [...page.container.querySelectorAll("[data-user-id]")];
+    expect(rows()).toHaveLength(2);
+    expect(page.container.textContent).not.toContain("fixture@example.test");
+    await enter('input[type="search"]', "Neacsu");
+    expect(rows().map(row => row.getAttribute("data-user-id"))).toEqual(["inactive"]);
+    await enter('input[type="search"]', "daria.s");
+    expect(rows()).toHaveLength(1);
+    status.value = "active";
+    await dispatchEventInAct(status, new Event("change", { bubbles: true }));
+    expect(rows()).toHaveLength(0);
+    status.value = "inactive";
+    await dispatchEventInAct(status, new Event("change", { bubbles: true }));
+    expect(rows()[0]?.textContent).toContain("Angajat / Staff · Contabilitate");
   });
-  it("FINANCE manager does not receive ACCOUNTING and task eligibility defaults off", async () => {
-    await createForm();
-    await configure("DIVISION_MANAGER");
-    expect(choice(page.container, "Poate primi taskuri în divizia administrată").checked).toBe(
-      false,
-    );
-    expect(choice(page.container, "Contabilitate").checked).toBe(false);
-    expect(page.container.querySelector('[aria-label="Rezumat acces"]')).toBeNull();
-    await submit(page.container);
-    expect(mutations(api)[0]!.body!.roles).toEqual(["DIVISION_MANAGER"]);
-  });
-  it("uses non-pilot admin catalog locations and excludes inactive new locations", async () => {
-    await createForm();
-    expect(choice(page.container, "Locație: Locație nouă din catalog").disabled).toBe(false);
-    expect(
-      page.container.querySelector('input[aria-label="Locație: Locație veche (inactivă)"]'),
-    ).toBeNull();
-    expect(api.requests.some((request) => request.path === "/locations")).toBe(false);
-    expect(api.requests.some((request) => request.path === "/admin/location-divisions")).toBe(true);
-  });
-  it.each(["STAFF", "DIVISION_MANAGER"] as const)(
-    "blocks invalid multi-location %s combinations instead of dropping pairs",
-    async (type) => {
-      api.catalog.mappings = api.catalog.mappings.filter(
-        (row) =>
-          !(
-            row.locationId === api.catalog.locations[1]!.id &&
-            row.divisionId === api.catalog.divisions[0]!.id
-          ),
-      );
-      await createForm();
-      await configure(type);
-      await clickChoice(page.container, `Locație: ${api.catalog.locations[1]!.name}`);
-      expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
-      await submit(page.container);
-      expect(mutations(api)).toHaveLength(0);
-      expect(page.container.textContent).toContain("asocierea nu mai există");
-    },
-  );
-  it("stages advanced work and managerial choices without requests; Cancel discards only draft", async () => {
-    await createForm();
-    await locations(1);
-    await dispatchClick(button(page.container, "Setări avansate de acces"));
-    await clickChoice(page.container, "Manager divizie");
-    const before = api.requests.length;
-    await clickChoice(
-      page.container,
-      "Taskuri: Locație nouă din catalog — Contabilitate / Financiar",
-    );
-    await clickChoice(
-      page.container,
-      "Autoritate: Locație nouă din catalog — Contabilitate / Financiar",
-    );
-    expect(api.requests).toHaveLength(before);
-    await dispatchClick(button(page.container, "Anulează"));
-    expect(window.confirm).toHaveBeenCalled();
-    expect(api.requests).toHaveLength(before);
-    expect(mutations(api)).toHaveLength(0);
-    expect(page.container.querySelector("form")).toBeNull();
-  });
-  it("retains draft when discard confirmation is declined", async () => {
-    await createForm();
-    vi.mocked(window.confirm).mockReturnValue(false);
-    await dispatchClick(button(page.container, "Anulează"));
-    expect(page.container.querySelector("form")).not.toBeNull();
-    expect(mutations(api)).toHaveLength(0);
-  });
-  it("preserves the complete draft after a definite final-save error", async () => {
-    api.overrides.set("POST /admin/users", () =>
-      json({ error: "validation_failed", message: "Username ocupat" }, 400),
-    );
-    await createForm();
-    await configure("DIVISION_MANAGER", 3, true);
-    await submit(page.container);
-    expect(page.container.textContent).toContain("Username ocupat");
-    expect(choice(page.container, "Poate primi taskuri în divizia administrată").checked).toBe(
-      true,
-    );
-    expect(
-      page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value,
-    ).toBe("Utilizator Nou");
-    expect(mutations(api)).toHaveLength(1);
-  });
-  it("reconciles lost create response and blocks blind resubmission when username exists", async () => {
-    api.overrides.set("POST /admin/users", (request) => {
-      api.users = [
-        { ...api.states.values().next().value!, employeeCode: String(request.body!.employeeCode) },
-      ];
-      throw new TypeError("Lost response");
-    });
-    await createForm();
-    await configure("STAFF");
-    await submit(page.container);
-    expect(page.container.textContent).toContain("Utilizatorul apare deja în sistem");
-    expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
-    expect(button(page.container, "Verifică utilizatorul existent")).toBeTruthy();
-    await submit(page.container);
-    expect(mutations(api)).toHaveLength(1);
-  });
-  it("blocks uncertain create while reconciliation list is unavailable", async () => {
-    await createForm();
-    await configure("STAFF");
-    api.overrides.set("POST /admin/users", () => {
-      throw new TypeError("Lost response");
-    });
-    api.overrides.set("GET /admin/users", () => json({ message: "Unavailable" }, 503));
-    await submit(page.container);
-    expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
-    expect(page.container.textContent).toContain("Nu retrimite formularul");
-    expect(mutations(api)).toHaveLength(1);
-  });
-  it("does not auto-retry an uncertain create even when reconciliation finds no user", async () => {
-    api.overrides.set("POST /admin/users", () => {
-      throw new TypeError("Lost response");
-    });
-    await createForm();
-    await configure("STAFF");
-    await submit(page.container);
-    expect(page.container.textContent).toContain("utilizatorul nu apare încă");
-    expect(mutations(api)).toHaveLength(1);
-  });
-  it("requires a PIN for create, masks it, and supports Show/Hide", async () => {
-    await createForm();
-    const input = page.container.querySelector<HTMLInputElement>('[name="admin-user-new-secret"]')!;
-    expect(input.required).toBe(true);
-    expect(input.type).toBe("password");
+
+  it("creates two distinct accounts and then edits the first without inheriting account, PIN or team selection", async () => {
+    const [a, b] = api.catalog.locations;
+    const finance = api.catalog.divisions[0]!;
+    page = await mountAdminUsers("/admin/users?user=new");
+    await inputAccount("Angajat Unu", "UNU.ADMIN");
+    const pin = page.container.querySelector<HTMLInputElement>('[name="admin-user-new-secret"]')!;
+    expect(pin.type).toBe("password");
     await dispatchClick(button(page.container, "Afișează"));
-    expect(input.type).toBe("text");
-    await dispatchClick(button(page.container, "Ascunde"));
-    expect(input.type).toBe("password");
-    await fill(page.container, "admin-user-new-secret", "");
-    await locations(1);
+    expect(pin.type).toBe("text");
+    await clickChoice(page.container, `Acces la ${a!.name}`);
+    await clickChoice(page.container, `Primește lucrări în ${finance.name} la ${a!.name}`);
+    await submit(page.container);
+    const first = page.router.state.location.search.slice(6);
+    expect(first).not.toBe("new");
+    expect(page.container.querySelector('[name="admin-user-new-secret"]')).toBeNull();
+
+    await go("/admin/users?user=new");
+    expect(page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value).toBe("");
+    expect(choice(page.container, `Acces la ${a!.name}`).checked).toBe(false);
+    await inputAccount("Angajat Doi", "doi.admin");
+    await clickChoice(page.container, `Acces la ${b!.name}`);
+    await submit(page.container);
+    const second = page.router.state.location.search.slice(6);
+    expect(second).not.toBe(first);
+    await go(`/admin/users?user=${first}`);
+    await fill(page.container, "admin-user-display-name", "Angajat Unu Editat");
+    await submit(page.container);
+    expect(api.states.get(first)).toMatchObject({ employeeCode: "unu.admin", displayName: "Angajat Unu Editat" });
+    expect(api.states.get(second)?.accessConfiguration.memberships).toEqual([]);
+    expect(mutations(api).map(row => row.method)).toEqual(["POST", "POST", "PATCH"]);
+    expect(mutations(api)[0]!.body?.accessConfiguration).toEqual({
+      memberships: [{ locationId: a!.id, divisionId: finance.id }], managementScopes: [],
+    });
+    expect(mutations(api)[2]!.body).not.toHaveProperty("secret");
+    expect(api.requests.filter(row => row.path === "/admin/location-divisions")).toHaveLength(1);
+  });
+
+  it("waits for the coherent snapshot and preserves inactive history, then reactivates one membership explicitly", async () => {
+    const state = snapshotFixture(api.catalog, ["STAFF"], {
+      memberships: [{ locationId: api.catalog.locations[0]!.id, divisionId: api.catalog.divisions[0]!.id }],
+      managementScopes: [],
+    });
+    state.accessConfiguration.memberships[0]!.active = false;
+    api.states.set(uid, { ...state, displayName: "Snapshot Curent" });
+    let deliver!: (value: Response) => void;
+    api.overrides.set(`GET /admin/users/${uid}/access-state`, () => new Promise(resolve => { deliver = resolve; }));
+    page = await mountAdminUsers(detail);
+    expect(button(page.container, "Salvează").disabled).toBe(true);
+    expect(page.container.querySelector("h1")!.textContent).not.toContain(api.users[0]!.displayName);
+    await runInAct(() => deliver(json(api.states.get(uid))));
+    await settle();
+    expect(page.container.querySelector("h1")?.textContent).toBe("Snapshot Curent");
+    expect(page.container.textContent).toContain("Relații inactive (1)");
+    await submit(page.container);
+    expect(mutations(api)[0]?.body).toMatchObject({
+      expectedAccessStateToken: tokenA, accessConfiguration: { memberships: [], managementScopes: [] },
+    });
+    await dispatchClick(page.container.querySelector(".admin-history summary")!);
+    await dispatchClick(button(page.container, "Reactivează"));
+    await submit(page.container);
+    expect(api.states.get(uid)?.accessConfiguration.memberships[0]?.active).toBe(true);
+    expect(mutations(api).every(row => row.path === `/admin/users/${uid}`)).toBe(true);
+  });
+
+  it("keeps a different account disabled after an incomplete snapshot", async () => {
+    api.overrides.set(`GET /admin/users/${uid}/access-state`, () => json({ ...api.states.get(uid), accessStateToken: undefined }));
+    page = await mountAdminUsers(detail);
+    expect(page.container.textContent).toContain("Starea completă a accesului nu a fost primită");
     await submit(page.container);
     expect(mutations(api)).toHaveLength(0);
   });
-  it.each(["/admin/locations", "/admin/divisions", "/admin/location-divisions"])(
-    "failed %s catalog blocks create instead of assuming empty",
-    async (path) => {
-      api.overrides.set(`GET ${path}`, () => json({ message: "Unavailable" }, 503));
-      await createForm();
-      expect(button(page.container, "Creează utilizatorul").disabled).toBe(true);
-      await submit(page.container);
-      expect(mutations(api)).toHaveLength(0);
-    },
-  );
-  it("guards double submission while the one aggregate POST is pending", async () => {
-    let release!: (value: Response) => void;
-    api.overrides.set(
-      "POST /admin/users",
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    );
-    await createForm();
-    await configure("STAFF");
-    await submit(page.container);
-    await submit(page.container);
-    expect(mutations(api)).toHaveLength(1);
-    release(json(api.states.values().next().value));
+
+  it("ignores an earlier detail response after switching accounts", async () => {
+    const other = "10000000-0000-4000-8000-000000000002";
+    api.states.set(other, { ...api.states.get(uid)!, id: other, displayName: "Alt Cont" });
+    let deliver!: (value: Response) => void;
+    api.overrides.set(`GET /admin/users/${uid}/access-state`, () => new Promise(resolve => { deliver = resolve; }));
+    page = await mountAdminUsers(detail);
+    await go(`/admin/users?user=${other}`);
+    await runInAct(() => deliver(json(api.states.get(uid))));
     await settle();
+    expect(page.container.querySelector("h1")?.textContent).toBe("Alt Cont");
   });
-  it("renders stacked operable fields and an accessible final save at phone width", async () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
-    await createForm();
-    await configure("DIVISION_MANAGER", 3);
-    expect(page.container.querySelectorAll("form table")).toHaveLength(0);
-    expect(
-      page.container.querySelectorAll(".admin-editor-fields > fieldset").length,
-    ).toBeGreaterThan(3);
-    expect(
-      button(page.container, "Creează utilizatorul").closest(".admin-save-bar"),
-    ).not.toBeNull();
-    expect(page.container.querySelectorAll('input[aria-label^="Locație:"]:checked')).toHaveLength(
-      3,
-    );
-    expect(button(page.container, "Creează utilizatorul").disabled).toBe(false);
-    await submit(page.container);
-    expect(mutations(api)).toHaveLength(1);
+
+  it("keeps the editor draft when the administrator cancels contextual navigation", async () => {
+    page = await mountAdminUsers(detail);
+    await fill(page.container, "admin-user-display-name", "Ciornă locală");
+    vi.mocked(window.confirm).mockReturnValue(false);
+    await dispatchClick(page.container.querySelector('nav[aria-label="Context"] a[href="/admin/users"]')!);
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(page.router.state.location.search).toContain(uid);
+    expect(page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')?.value).toBe("Ciornă locală");
   });
 });

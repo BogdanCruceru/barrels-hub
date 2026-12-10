@@ -273,16 +273,15 @@ Secțiuni:
 
 Editorul lucrează într-un draft. Înainte de publicare, administratorul vede erorile, avertismentele și un sumar al modificărilor.
 
-## 9A. Administrare utilizatori și acces
+## 9A. Administrare · Slice 3B local
 
-Este o zonă Core, comună tuturor modulelor, separată de editorul de configurare al unui modul. Este vizibilă numai pentru Executive Manager și oferă:
+Executive Manager poate trece direct între Utilizatori, Locații și Divizii. Rapoartele au propria rută. Listele au căutare, filtru de stare și acces direct la formular sau detaliu. Înapoi revine la contextul din care s-a deschis detaliul, iar navigarea protejează ciornele și operațiunile neconfirmate.
 
-- lista conturilor active și inactive;
-- creare de cont cu e-mail sau cod angajat/PIN;
-- unul sau mai multe roluri pentru fiecare utilizator;
-- una sau mai multe locații accesibile;
-- activare/dezactivare și resetare de parolă/PIN;
-- protecție împotriva dezactivării propriului cont Executive Manager.
+Editorul unic păstrează numele, username-ul, emailul opțional, starea, rolurile și resetarea PIN-ului. PIN-ul curent rămâne privat. Fiecare locație grupează accesul explicit, apartenențele de lucru și responsabilitățile manageriale independente. Alegerea unei divizii în mai multe locații adaugă numai perechile selectate sau confirmate prin acțiunea «Adaugă în toate». Relațiile inactive apar în istoric. Salvarea este agregată, iar un conflict păstrează ciorna și cere reîncărcarea explicită.
+
+Rezumatul rămâne lateral pe desktop și se poate extinde pe mobil. Separă locațiile accesibile, apartenențele eligibile, responsabilitățile configurate, ariile operaționale confirmate și relațiile inefective. Ciorna este marcată separat.
+
+Locațiile și Diviziile afișează aceeași asociere în ambele perspective, cu manageri și membri. La editarea unei entități, codul rămâne cel existent. Dezactivarea păstrează istoricul, iar asocierea unei locații și divizii lasă accesul utilizatorilor la configurația existentă.
 
 ## 10. Stări obligatorii ale interfeței
 
