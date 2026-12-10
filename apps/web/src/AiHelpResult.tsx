@@ -7,12 +7,29 @@ const headings = /^(#{1,6})\s+(.+)$/;
 const numbered = /^\d+[.)]\s+(.+)$/;
 const bulleted = /^[-+*]\s+(.+)$/;
 
-function emphasis(value: string) {
-  return value.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((part, index) =>
-    index % 2 ? <strong key={index}>{part.slice(2, -2)}</strong> : part);
+export function aiHelpTextPrefix(text: string, characters = Infinity): string {
+  if (characters >= text.length) return text;
+  if (characters <= 0) return "";
+  const prefix = text.slice(0, characters);
+  return /\s/u.test(text[characters]!) ? prefix : prefix.replace(/\S+$/u, "");
 }
 
-export function AiHelpMarkdown({ text }: { text: string }) {
+function textReveal(characters = Infinity) {
+  let remaining = characters;
+  return (text: string) => {
+    const visible = aiHelpTextPrefix(text, remaining);
+    remaining -= text.length;
+    return visible;
+  };
+}
+
+export function AiHelpMarkdown({ text, characters }: { text: string; characters?: number }) {
+  const reveal = textReveal(characters);
+  const emphasis = (value: string) => value.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__)/).flatMap((part, index) => {
+    const bold = index % 2 === 1;
+    const visible = reveal(bold ? part.slice(2, -2) : part);
+    return visible ? [bold ? <strong key={index}>{visible}</strong> : visible] : [];
+  });
   const lines = text.split(/\r?\n/).flatMap(line => {
     const marked = line.replace(/(^|[ \t])[•◦▪]\s+/gu, (_match, prefix: string) => prefix ? "\n- " : "- ");
     const separated = marked.replace(/:\s+([-*+])\s+((?:.+?)\s+\1\s+\S.*)$/u, (_match, marker: string, items: string) =>
@@ -27,7 +44,8 @@ export function AiHelpMarkdown({ text }: { text: string }) {
     if (!line) continue;
     const heading = headings.exec(line);
     if (heading) {
-      blocks.push(<h3 key={index}>{emphasis(heading[2]!)}</h3>);
+      const visible = emphasis(heading[2]!);
+      if (visible.length) blocks.push(<h3 key={index}>{visible}</h3>);
       continue;
     }
     const marker = numbered.test(line) ? numbered : bulleted.test(line) ? bulleted : null;
@@ -35,12 +53,17 @@ export function AiHelpMarkdown({ text }: { text: string }) {
       const items = [line.match(marker)![1]!];
       while (i < lines.length && marker.test(lines[i]!)) items.push(lines[i++]!.match(marker)![1]!);
       const List = marker === numbered ? "ol" : "ul";
-      blocks.push(<List key={index}>{items.map((item, position) => <li key={position}>{emphasis(item)}</li>)}</List>);
+      const visible = items.flatMap((item, position) => {
+        const rendered = emphasis(item);
+        return rendered.length ? [<li key={position}>{rendered}</li>] : [];
+      });
+      if (visible.length) blocks.push(<List key={index}>{visible}</List>);
       continue;
     }
     const paragraph = [line];
     while (i < lines.length && lines[i] && !headings.test(lines[i]!) && !numbered.test(lines[i]!) && !bulleted.test(lines[i]!)) paragraph.push(lines[i++]!);
-    blocks.push(<p key={index}>{emphasis(paragraph.join(" "))}</p>);
+    const visible = emphasis(paragraph.join(" "));
+    if (visible.length) blocks.push(<p key={index}>{visible}</p>);
   }
   return <div className="ai-help-markdown">{blocks}</div>;
 }
@@ -90,9 +113,20 @@ export function aiHelpResultDestination(route: AiOperationalResult["sources"][nu
   }
 }
 
-export function AiHelpResult({ result, location, onNavigate }: { result: AiOperationalResult; location: Location; onNavigate(): void }) {
-  const facts = new Map(result.facts.map(fact => [fact.id, fact]));
+export function AiHelpResult({ result, location, onNavigate, narrativeCharacters }: {
+  result: AiOperationalResult; location: Location; onNavigate(): void; narrativeCharacters?: number;
+}) {
   const presentation = result.presentation;
+  const reveal = textReveal(narrativeCharacters);
+  const conclusions = (presentation?.conclusions ?? []).map(reveal).filter(text => text.trim());
+  const recommendations = (presentation?.recommendations ?? []).flatMap(item => {
+    const text = reveal(item.text);
+    return text.trim() ? [{ text, reference: text === item.text ? item.reference : undefined }] : [];
+  });
+  const complete = narrativeCharacters === undefined;
+  if (!complete && !conclusions.length && !recommendations.length) return null;
+
+  const facts = new Map(result.facts.map(fact => [fact.id, fact]));
   const prioritized = new Set(presentation?.metrics ?? result.narrative?.observations ?? []);
   const primary = presentation ? presentation.metrics.flatMap(id => facts.get(id) ?? [])
     : [...result.facts.filter(fact => prioritized.has(fact.id)), ...result.facts.filter(fact => !prioritized.has(fact.id))].slice(0, 6);
@@ -114,43 +148,45 @@ export function AiHelpResult({ result, location, onNavigate }: { result: AiOpera
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onNavigate();
   };
   return <section className="ai-help-result" aria-label={result.title}>
-    {!!presentation?.conclusions.length && <>
+    {!!conclusions.length && <>
       <h4>Concluzii</h4>
-      <ul>{presentation.conclusions.map((text, index) => <li key={index}>{text}</li>)}</ul>
+      <ul>{conclusions.map((text, index) => <li key={index}>{text}</li>)}</ul>
     </>}
-    {!presentation && !!result.narrative?.interpretations.length && <>
+    {complete && !presentation && !!result.narrative?.interpretations.length && <>
       <h4>Interpretări</h4>
       <ul>{result.narrative.interpretations.map(item => <li key={item.fact}>{directions[item.direction]}. {cite(item.fact)}.</li>)}</ul>
     </>}
-    {!!presentation?.recommendations.length && <>
+    {!!recommendations.length && <>
       <h4>Recomandări</h4>
-      <ol>{presentation.recommendations.map((item, index) => <li key={index}>
+      <ol>{recommendations.map((item, index) => <li key={index}>
         {item.text} {item.reference && <Link to={aiHelpResultDestination(item.reference.destination.route, item.reference.destination.id)}
           state={appNavigationState(location)} onClick={closeOnNavigation}>{item.reference.label}</Link>}
       </li>)}</ol>
     </>}
-    {!presentation && !!result.narrative?.recommendations.length && <>
+    {complete && !presentation && !!result.narrative?.recommendations.length && <>
       <h4>Recomandări</h4>
       <ol>{result.narrative.recommendations.map((item, index) => <li key={item.action + index}>
         {actions[item.action]}. {item.facts.map((id, position) => <Fragment key={id}>{position > 0 && " · "}{cite(id)}</Fragment>)}.
       </li>)}</ol>
     </>}
-    {primary.length > 0 && <>
-      <h4>Indicatori</h4>
-      <dl className="ai-help-metrics">{primary.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
+    {complete && <>
+      {primary.length > 0 && <>
+        <h4>Indicatori</h4>
+        <dl className="ai-help-metrics">{primary.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
+      </>}
+      {other.length > 0 && presentation?.detail !== "point" && <details className="ai-help-result-details">
+        <summary>Toți indicatorii</summary>
+        <dl className="ai-help-metrics">{other.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
+      </details>}
+      {tables.map((table, index) => <ResultTable key={table.title + index} table={table} location={location} onLink={closeOnNavigation} />)}
+      <h4>Surse</h4>
+      <ul className="ai-help-result-sources">{result.sources.map(route => <li key={route}>
+        <Link to={aiHelpResultDestination(route)} state={appNavigationState(location)} onClick={closeOnNavigation}>{sourceTitles[route]}</Link>
+      </li>)}</ul>
+      <details className="ai-help-result-details"><summary>Perioadă, definiții și limite</summary>
+        <ResultScope result={result} labels={labels.filter((label): label is string => !!label)} />
+      </details>
     </>}
-    {other.length > 0 && presentation?.detail !== "point" && <details className="ai-help-result-details">
-      <summary>Toți indicatorii</summary>
-      <dl className="ai-help-metrics">{other.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
-    </details>}
-    {tables.map((table, index) => <ResultTable key={table.title + index} table={table} location={location} onLink={closeOnNavigation} />)}
-    <h4>Surse</h4>
-    <ul className="ai-help-result-sources">{result.sources.map(route => <li key={route}>
-      <Link to={aiHelpResultDestination(route)} state={appNavigationState(location)} onClick={closeOnNavigation}>{sourceTitles[route]}</Link>
-    </li>)}</ul>
-    <details className="ai-help-result-details"><summary>Perioadă, definiții și limite</summary>
-      <ResultScope result={result} labels={labels.filter((label): label is string => !!label)} />
-    </details>
   </section>;
 }
 

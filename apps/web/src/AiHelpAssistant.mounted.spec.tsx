@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHelpGeneralGuides, type AiOperationalFilters } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
 import { askAiHelp, getAiHelpCatalog } from "./api";
-import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
+import { advanceTimers, dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
 
 vi.mock("./api", async importOriginal => ({
   ...await importOriginal<typeof import("./api")>(),
@@ -48,6 +48,7 @@ describe("native help panel", () => {
     vi.mocked(getAiHelpCatalog).mockImplementation(async () => catalog(true));
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -135,7 +136,7 @@ describe("native help panel", () => {
       await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
       const panel = mounted.container.querySelector("dialog")!;
       const draft = mounted.container.querySelector<HTMLInputElement>("input")!;
-      expect(panel.textContent).toContain("Răspuns păstrat între secțiuni");
+      await vi.waitFor(() => expect(panel.textContent).toContain("Răspuns păstrat între secțiuni"));
       await runInAct(() => router.navigate("/tasks?view=mine"));
       expect(vi.mocked(getAiHelpCatalog).mock.lastCall?.[1]).toBe("tasks");
       expect(panel.textContent).toContain("Răspuns păstrat între secțiuni");
@@ -190,6 +191,114 @@ describe("native help panel", () => {
       expect(calls[2]?.[1].previousQuestions).toHaveLength(1);
     } finally { await mounted.unmount(); router.dispose(); }
   });
+
+  it("renders a short reply immediately and keeps an accessible composer name", async () => {
+    const router = fixture();
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Răspuns scurt.", sources: [],
+    }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      const input = mounted.container.querySelector("textarea")!;
+      expect(input.placeholder).toBe("Cu ce te pot ajuta?");
+      expect(input.labels?.[0]?.textContent).toBe("Întrebarea ta");
+      expect(input.labels?.[0]?.classList.contains("sr-only")).toBe(true);
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      expect(mounted.container.querySelector(".ai-help-answer")?.textContent).toBe("Răspuns scurt.");
+      expect(mounted.container.querySelector("[aria-busy=true]")).toBeNull();
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it("reveals the validated answer over time and lets keyboard focus skip to the full answer", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const router = fixture();
+    const text = "## Rezumat sintetic\n" + "Consultă **indicatorii verificați** și apoi citește concluziile. ".repeat(18) + "Final confirmat.";
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text, sources: [aiHelpGeneralGuides[0]!],
+    }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      const reply = mounted.container.querySelector(".ai-help-answer")!;
+      expect(reply.getAttribute("aria-busy")).toBe("true");
+      expect(reply.querySelector("h3")?.textContent).toBe("Rezumat sintetic");
+      expect(reply.textContent).not.toContain("Final confirmat.");
+      expect(reply.querySelector(".ai-help-sources")).toBeNull();
+      const shown = reply.textContent!.length;
+      await advanceTimers(320);
+      expect(reply.textContent!.length).toBeGreaterThan(shown);
+      expect(reply.querySelector("strong")?.textContent).toContain("indicatorii");
+      expect(reply.textContent).not.toMatch(/\*\*|##/);
+      const complete = mounted.container.querySelector<HTMLButtonElement>(".ai-help-show-complete")!;
+      complete.focus();
+      await dispatchClick(complete);
+      expect(reply.hasAttribute("aria-busy")).toBe(false);
+      expect(reply.textContent).toContain("Final confirmat.");
+      expect(reply.querySelector(".ai-help-sources")).not.toBeNull();
+      expect(document.activeElement).toBe(mounted.container.querySelector("textarea"));
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it("shows a verified answer at once for reduced motion", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {},
+    }));
+    const router = fixture();
+    const text = "Conținut autorizat pentru afișare imediată. ".repeat(12) + "Final complet.";
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text, sources: [],
+    }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      expect(mounted.container.querySelector(".ai-help-answer")?.textContent).toBe(text);
+      expect(mounted.container.querySelector(".ai-help-show-complete")).toBeNull();
+      expect(mounted.container.querySelector("[aria-busy=true]")).toBeNull();
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
+  it.each(["Închide asistentul", "Deconectare", "Schimbă contul"])(
+    "cleans up the active reveal after %s", async action => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+      const router = fixture();
+      const text = "Răspunsul primului cont este deja validat. ".repeat(24) + "Final al primului cont.";
+      vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+        requestId: sent.requestId, status: "answered", text, sources: [],
+      }));
+      const mounted = await mountReact(<RouterProvider router={router} />);
+      try {
+        await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+        await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+        await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+        expect(mounted.container.querySelector(".ai-help-answer")?.getAttribute("aria-busy")).toBe("true");
+        const button = [...mounted.container.querySelectorAll("button")].find(item =>
+          (item.getAttribute("aria-label") ?? item.textContent) === action)!;
+        await dispatchClick(button);
+        expect(mounted.container.querySelector(".ai-help-answer")).toBeNull();
+        if (action === "Deconectare") {
+          await dispatchClick([...mounted.container.querySelectorAll("button")].find(item => item.textContent === "Schimbă contul")!);
+        }
+        await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+        expect(mounted.container.querySelector(".ai-help-show-complete")).toBeNull();
+        await advanceTimers(2400);
+        if (action === "Închide asistentul") {
+          expect(mounted.container.querySelector(".ai-help-answer")?.textContent).toBe(text);
+        } else {
+          expect(mounted.container.querySelector(".ai-help-answer")).toBeNull();
+          expect(mounted.container.textContent).not.toContain("Final al primului cont.");
+        }
+        expect(askAiHelp).toHaveBeenCalledTimes(1);
+      } finally { await mounted.unmount(); router.dispose(); }
+    },
+  );
 
   it("cancels the browser wait and discards a late reply without resubmitting", async () => {
     const router = fixture();

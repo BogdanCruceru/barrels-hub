@@ -13,15 +13,17 @@ const targets = [
 ];
 
 async function assertDocked(panel, viewport) {
-  const withinViewport = await panel.evaluate((dialog, bounds) => {
+  const geometry = await panel.evaluate((dialog, bounds) => {
     const top = bounds?.top ?? window.visualViewport.offsetTop;
     const bottom = bounds?.bottom ?? (top + window.visualViewport.height);
-    return [".ai-help-heading", ".ai-help-close", ".ai-help-compose", "textarea", "button[type=submit]"].every(selector => {
-      const rect = dialog.querySelector(selector).getBoundingClientRect();
-      return rect.height > 0 && rect.top >= top - 1 && rect.bottom <= bottom + 1;
-    });
+    const outside = [".ai-help-heading", ".ai-help-close", ".ai-help-compose", "textarea", "button[type=submit]"]
+      .map(selector => {
+        const rect = dialog.querySelector(selector).getBoundingClientRect();
+        return { selector, top:rect.top, bottom:rect.bottom, height:rect.height };
+      }).filter(rect => rect.height <= 0 || rect.top < top - 1 || rect.bottom > bottom + 1);
+    return { top, bottom, panelTop:dialog.getBoundingClientRect().top, panelScroll:dialog.scrollTop, outside };
   }, viewport);
-  assert.equal(withinViewport, true, "Header and composer fit inside the visible viewport");
+  assert.equal(geometry.outside.length, 0, "Header and composer fit inside the visible viewport "+JSON.stringify(geometry));
 }
 
 async function waitForLatest(page) {
@@ -159,8 +161,170 @@ function sampleReport(findings = false) {
   };
 }
 
+function progressiveReply(question, number) {
+  const reply = { requestId: question.requestId, status: "answered", sources: [] };
+  if (number === 2) {
+    return { ...reply, text: "## Rezumat sintetic\nVerifică **indicatorii raportați** pentru selecția ta.\n\n" +
+      ("Confirmă datele și consultă explicația înainte să alegi o acțiune. ".repeat(14)) +
+      "\n- Revizuiește documentele locale.\n- Verifică rezultatele sintetice." };
+  }
+  if (number < 11) return { ...reply, text: "Răspuns simulat " + number + "." };
+  const report = sampleReport(true);
+  report.presentation.recommendations[0].reference = { label: "Deschide taskul sintetic",
+    destination: { route: "tasks", id: "00000000-0000-4000-8000-000000000033" } };
+  const detail = [
+    "Raportul compară volumele înregistrate în două intervale. Cohortele folosesc data creării. Diferența descrie doar selecția verificată.",
+    "În Nord apar trei taskuri în perioada selectată și două în perioada precedentă. În Sud apar două în perioada selectată.",
+    "Indicatorul de blocaj identifică o lucrare în așteptare. Verifică ultima actualizare și următoarea acțiune înainte de a decide prioritățile.",
+    "Volumul observat are un rol descriptiv. Pentru o decizie operațională, verifică termenele, starea lucrărilor și accesul în aplicație.",
+    "Tabelul permite consultarea distribuției pe locații. Poți afișa distribuția completă pentru rândurile cu zero în ambele perioade.",
+    "Verifică semnalele operaționale pe perioada selectată înainte de a începe o comparație pe alt interval sau pentru altă locație.",
+    "Exemplele din această conversație provin exclusiv din scenariul sintetic. Sursele, perioadele și definițiile sunt disponibile mai jos.",
+  ].join(" ");
+  return { ...reply, result: report, text: "Răspuns simulat " + number + ". Sunt 5 taskuri față de 2 anterior. " + detail +
+    " Sfârșitul raportului simulat." };
+}
+
+async function exerciseProgressive(page, panel, viewport, route, photo, pageScrollBefore) {
+  const content = panel.getByRole("region", { name: "Conversație și ghiduri" });
+  const conversation = panel.getByRole("log");
+  const box = panel.getByRole("textbox", { name: "Întrebarea ta" });
+  const skip = panel.getByRole("button", { name: "Afișează răspunsul complet" });
+  const answers = conversation.locator(".ai-help-answer");
+  const submit = async n => {
+    await box.fill("Întrebare sintetică " + n);
+    await panel.getByRole("button", { name: "Trimite", exact: true }).click();
+    const answer = answers.last();
+    await conversation.locator("article").last().locator(".ai-help-answer").waitFor();
+    return answer;
+  };
+  assert.equal(await box.getAttribute("placeholder"), "Cu ce te pot ajuta?");
+  assert.ok(await box.evaluate(element => {
+    const rect = element.labels[0].getBoundingClientRect();
+    return rect.width <= 1 && rect.height <= 1;
+  }),"The composer retains a visually hidden accessible label");
+  await assertDocked(panel);
+
+  const short = await submit(1);
+  assert.equal(await short.textContent(),"Răspuns simulat 1.");
+  assert.equal(await short.getAttribute("aria-busy"),null);
+  const markdown = await submit(2);
+  assert.equal(await markdown.getAttribute("aria-busy"),"true");
+  assert.equal(await markdown.locator("h3").textContent(),"Rezumat sintetic");
+  assert.doesNotMatch(await markdown.textContent(), /\*\*|##|Revizuiește documentele locale/);
+  await skip.click();
+  await skip.waitFor({state:"hidden"});
+  assert.equal(await markdown.locator("strong").textContent(),"indicatorii raportați");
+  assert.equal(await markdown.locator("ul li").count(),2);
+  for (let turn = 3; turn <= 10; turn++) {
+    await submit(turn);
+    await conversation.getByText("Răspuns simulat " + turn + ".",{exact:true}).waitFor();
+  }
+  assert.equal(await conversation.locator(".ai-help-question").count(),10);
+  assert.equal(await answers.count(),10);
+  assert.equal(await panel.locator(".ai-help-suggestions").evaluate(element => element.open),false);
+  await waitForLatest(page);
+
+  const report = await submit(11);
+  await report.getByText(/Răspuns simulat 11/).waitFor();
+  assert.equal(await report.getAttribute("aria-busy"),"true");
+  assert.equal(await report.locator("table, dl").count(),0);
+  assert.ok(await report.locator(".ai-help-answer-direct").evaluate(element => {
+    const box = element.closest(".ai-help-content").getBoundingClientRect();
+    const line = element.getBoundingClientRect();
+    return line.top >= box.top && line.top < box.bottom;
+  }), "The first line is available to read as the answer starts");
+  const reading = await scrollPosition(content,0.12);
+  await page.waitForFunction(length => {
+    const answer = document.querySelector(".ai-help-answer[aria-busy=true]");
+    return answer && answer.textContent.length > length + 48;
+  },(await report.textContent()).length);
+  assert.ok(Math.abs((await content.evaluate(view => view.scrollTop))-reading) <= 2,
+    "The response keeps growing while the earlier reading position is held");
+  assert.equal(await page.evaluate(() => window.scrollY),pageScrollBefore);
+
+  await scrollPosition(content,1);
+  assert.equal(await report.getAttribute("aria-busy"),"true");
+  const motion = await content.evaluate(async view => {
+    const started = performance.now();
+    const original = view.scrollTop;
+    let previous = original;
+    let largest = 0;
+    let previousGap = -1;
+    let narrativeFinished = null;
+    const tail = [];
+    while (performance.now()-started < 4500) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const next = view.scrollTop;
+      const gap = view.scrollHeight-view.clientHeight-next;
+      const busy = !!view.querySelector(".ai-help-answer[aria-busy=true]");
+      if (!busy && narrativeFinished === null) narrativeFinished = Math.round(performance.now()-started);
+      largest = Math.max(largest,next-previous);
+      if (next !== previous || gap !== previousGap) {
+        tail.push({at:Math.round(performance.now()-started),top:next,gap,busy});
+        if (tail.length>6) tail.shift();
+      }
+      previous = next;
+      previousGap = gap;
+      if (!busy && gap <= 2) break;
+    }
+    const result = { moved: view.scrollTop > original+5, largest, gap: previousGap, narrativeFinished,
+      duration: Math.round(performance.now()-started) };
+    if (previousGap > 2) {
+      view.scrollTop = view.scrollHeight;
+      result.reachableGap = view.scrollHeight-view.clientHeight-view.scrollTop;
+      result.tail = tail;
+    }
+    return result;
+  });
+  assert.equal(motion.moved,true,"Automatic following resumes at the end of the conversation "+JSON.stringify(motion));
+  assert.ok(motion.narrativeFinished !== null && motion.narrativeFinished <= 2600,"Progressive display stays bounded "+JSON.stringify(motion));
+  assert.ok(motion.largest <= 48 && motion.gap <= 2,"Following advances in small steps and settles at the end "+JSON.stringify(motion));
+  assert.match(await report.textContent(), /Sfârșitul raportului simulat/);
+  assert.equal(await report.locator("dd").first().textContent(),"5");
+  assert.deepEqual(await report.locator("h4").allTextContents(),["Concluzii","Recomandări","Indicatori","Surse"]);
+  assert.match(await report.getByRole("link",{name:"Deschide taskul sintetic"}).getAttribute("href"),/^\/tasks\?taskId=/);
+  assert.equal(await report.locator("details:has(table)").evaluate(element => element.open),false);
+
+  if (viewport.width >= 720) await verifyExpanded(page,panel);
+  else assert.equal(await panel.locator(".ai-help-expand").isVisible(),false);
+  await report.getByText("Taskuri pe locații",{exact:true}).first().click();
+  assert.equal(await report.locator("tbody tr").count(),2);
+  await report.getByRole("button",{name:/Arată distribuția completă/}).click();
+  assert.equal(await report.locator("tbody tr").count(),3);
+  await report.getByRole("button",{name:"Ascunde rândurile cu zero"}).click();
+  await report.getByText("Perioadă, definiții și limite",{exact:true}).click();
+  assert.ok(await report.getByText(/Cohortele sunt definite/).isVisible());
+  await report.getByText("Perioadă, definiții și limite",{exact:true}).click();
+  await assertDocked(panel);
+  if (viewport.width >= 720) await panel.getByRole("button",{name:"Extinde panoul"}).click();
+  await report.evaluate(element => {
+    const view = element.closest(".ai-help-content");
+    view.scrollTop += element.querySelector(".ai-help-result").getBoundingClientRect().top-view.getBoundingClientRect().top-9;
+  });
+  await page.screenshot({path:photo});
+
+  const interrupted = await submit(12);
+  assert.equal(await interrupted.getAttribute("aria-busy"),"true");
+  await box.fill("Ciornă păstrată după închidere");
+  await panel.getByRole("button",{name:"Închide asistentul"}).click();
+  assert.equal(page.url(),route);
+  await page.getByRole("button",{name:"Asistent AI",exact:true}).click();
+  await box.waitFor();
+  assert.equal(await box.inputValue(),"Ciornă păstrată după închidere");
+  assert.match(await answers.last().textContent(),/Sfârșitul raportului simulat/);
+  assert.equal(await skip.count(),0);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const reduced = await submit(13);
+  assert.equal(await reduced.getAttribute("aria-busy"),null);
+  assert.match(await reduced.textContent(),/Sfârșitul raportului simulat/);
+  assert.equal(await skip.count(),0);
+  await assertDocked(panel);
+}
+
 async function exercise(browser, options, target, label, executive, mode) {
-  const findings = mode === "findings";
+  const progressive = mode === "progressive";
+  const findings = mode === "findings" || progressive;
   const phaseThree = mode === "phase3" || findings;
   const scrollMode = mode === "scroll" || phaseThree;
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
@@ -172,6 +336,10 @@ async function exercise(browser, options, target, label, executive, mode) {
       const request = route.request();
       const url = new URL(request.url());
       if (!allowed.has(url.origin)) return route.abort();
+      if (progressive && url.origin !== target.origin && url.origin !== "http://127.0.0.1:4188") return route.abort();
+      if (progressive && request.method() === "POST" && !["/api/v1/auth/login", "/api/v1/help/questions"].includes(url.pathname)) {
+        return route.abort();
+      }
       if (mode !== "disabled" && url.pathname === "/api/v1/help/catalog" && request.method() === "GET") {
         const response = await route.fetch({ maxRedirects: 0 });
         if (!response.ok()) return route.fulfill({ response });
@@ -183,6 +351,14 @@ async function exercise(browser, options, target, label, executive, mode) {
       if (mode === "disabled") {
         await route.abort();
         throw new Error("Generation attempted with the feature disabled");
+      }
+      if (progressive) {
+        assert.equal(question.operational,true);
+        if (submissions > 11) {
+          assert.deepEqual(question.operationalContext,sampleReport(true).filters);
+          assert.equal(question.operationalPeriodAsOf,sampleReport(true).periodAsOf);
+        }
+        return route.fulfill({headers:{"Access-Control-Allow-Origin":target.origin},json:progressiveReply(question,submissions)});
       }
       const text = scrollMode
         ? "Răspuns simulat " + submissions + ".\n" + "Deschide ghidul și completează câmpurile necesare.\n".repeat(10)
@@ -237,7 +413,10 @@ async function exercise(browser, options, target, label, executive, mode) {
     }
     assert.equal(await panel.evaluate(element => element.matches(":modal")), options.viewport.width < 720);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    if (scrollMode) {
+    if (progressive) {
+      await exerciseProgressive(page,panel,options.viewport,path,join(output,target.brand+"-"+label+"-progressive.png"),scrollBefore);
+      assert.equal(submissions,13);
+    } else if (scrollMode) {
       await exerciseScroll(page, panel, options.viewport.width, releaseReply, scrollBefore);
 
       assert.equal(submissions, 11);
@@ -246,13 +425,15 @@ async function exercise(browser, options, target, label, executive, mode) {
       await panel.getByRole("button", { name: "Trimite", exact: true }).click();
       const answer = panel.getByRole("log").locator(".ai-help-answer .ai-help-markdown > p");
       await answer.waitFor();
+      await panel.locator(".ai-help-answer[aria-busy=true]").waitFor({state:"hidden"});
       assert.match(await answer.textContent(), /Completează formularul/);
       assert.equal(submissions, 1);
     } else {
       assert.equal(await panel.getByRole("textbox").count(), 0);
       assert.equal(submissions, 0);
     }
-    if (phaseThree) {
+    if (phaseThree && !progressive) {
+      await panel.locator(".ai-help-answer[aria-busy=true]").waitFor({state:"hidden"});
       await page.setViewportSize(options.viewport);
       await page.waitForFunction(width => innerWidth === width, options.viewport.width);
       await page.waitForFunction(mobile => document.querySelector(".ai-help-panel[open]")?.matches(":modal") === mobile,
@@ -284,7 +465,7 @@ async function exercise(browser, options, target, label, executive, mode) {
       },findings);
       await assertDocked(panel);
     }
-    if (mode !== "scroll") await page.screenshot({ path: join(output, `${target.brand}-${label}-${mode}.png`) });
+    if (mode !== "scroll" && !progressive) await page.screenshot({ path: join(output, `${target.brand}-${label}-${mode}.png`) });
     // Real viewport resizes may reflow the page. Verify closing at the current size.
     const expectedScroll = scrollMode ? await page.evaluate(() => window.scrollY) : scrollBefore;
     await panel.getByRole("button", { name: "Închide asistentul" }).click();
@@ -373,34 +554,45 @@ async function verifyFindingsEntry(browser,origin) {
 
 async function main() {
   const mode = process.argv[2] ?? "simulated";
-  if (!["simulated", "disabled", "scroll", "phase3", "findings"].includes(mode) || !/^\d{4}$/.test(process.env.AI_HELP_LAB_PIN ?? "") ||
+  if (!["simulated", "disabled", "scroll", "phase3", "findings", "progressive"].includes(mode) || !/^\d{4}$/.test(process.env.AI_HELP_LAB_PIN ?? "") ||
       (mode !== "scroll" && (!output || !isAbsolute(output) || !relative(join(__dirname, "../.."), output).startsWith("..")))) {
     throw new Error("LOCAL_UX_TARGET");
   }
-  const testTargets = (["scroll","phase3","findings"].includes(mode)) ? [{ ...targets[0], origin: process.env.AI_HELP_SCROLL_URL ?? targets[0].origin }] : targets;
-  if (testTargets.some(target => !allowed.has(target.origin) || target.origin === "http://127.0.0.1:4188")) {
+  const reportTrack = { ...targets[0], origin: process.env.AI_HELP_SCROLL_URL ?? targets[0].origin };
+  const progressiveTargets = [reportTrack,targets[1]].filter(target => !process.env.AI_HELP_TEST_BRAND ||
+    target.brand === process.env.AI_HELP_TEST_BRAND);
+  const testTargets = mode === "progressive" ? progressiveTargets
+    : (["scroll","phase3","findings"].includes(mode) ? [reportTrack] : targets);
+  if (!testTargets.length || testTargets.some(target => !allowed.has(target.origin) || target.origin === "http://127.0.0.1:4188")) {
     throw new Error("LOCAL_UX_TARGET");
   }
   if (mode !== "scroll") await mkdir(output, { recursive: true });
-  const browser = await chromium.launch({ executablePath: process.env.BH_LAB_CHROME || undefined });
-  try {
-    if (mode === "findings") await verifyFindingsEntry(browser,testTargets[0].origin);
-    for (const target of testTargets) {
-      for (const width of [320, 390, 1280]) {
-        const options = { viewport: { width, height: width < 720 ? 844 : 900 }, isMobile: width < 720, hasTouch: width < 720 };
-        await exercise(browser, options, target, width < 720 ? `android-${width}` : "desktop-1280", width === 320, mode);
+  if (process.env.AI_HELP_BROWSER_ONLY !== "webkit") {
+    const browser = await chromium.launch({ executablePath: process.env.BH_LAB_CHROME || undefined });
+    try {
+      if (mode === "findings") await verifyFindingsEntry(browser,testTargets[0].origin);
+      for (const target of testTargets) {
+        for (const width of [320, 390, 1280].filter(size => !process.env.AI_HELP_TEST_WIDTH || size === Number(process.env.AI_HELP_TEST_WIDTH))) {
+          const options = { viewport: { width, height: width < 720 ? 844 : 900 }, isMobile: width < 720, hasTouch: width < 720 };
+          await exercise(browser, options, target, width < 720 ? `android-${width}` : "desktop-1280", width === 320, mode);
+        }
+      }
+    } finally { await browser.close(); }
+  }
+  if (process.env.AI_HELP_WEBKIT === "true" && !process.env.AI_HELP_TEST_WIDTH) {
+    const iphone = await webkit.launch();
+    try {
+      for (const target of mode === "progressive" ? testTargets : [testTargets[0]]) {
+        await exercise(iphone,devices["iPhone 13"],target,"iphone",false,mode);
       }
     }
-  } finally { await browser.close(); }
-  if (process.env.AI_HELP_WEBKIT === "true") {
-    const iphone = await webkit.launch();
-    try { await exercise(iphone, devices["iPhone 13"], testTargets[0], "iphone", false, mode); }
     finally { await iphone.close(); }
   }
 }
 main().catch(error => {
   const detail = error instanceof assert.AssertionError ? error.message :
     error.name === "TimeoutError" ? error.message.split("\n").find(line => line.includes("Timeout")) : error.name;
-  console.error("AI_HELP_BROWSER_CHECK_FAILED", detail);
+  const source = String(error.stack).split("\n").filter(line => /tools[/\\]ai-help[/\\]browser\.cjs:\d+/.test(line)).slice(0,3);
+  console.error("AI_HELP_BROWSER_CHECK_FAILED", detail, source.map(line => line.trim()).join("\n"));
   process.exitCode = 1;
 });

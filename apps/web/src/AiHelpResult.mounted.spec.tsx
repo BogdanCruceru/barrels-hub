@@ -33,6 +33,41 @@ describe("AI help result presentation", () => {
     } finally { await ui.unmount(); }
   });
 
+  it("reveals Markdown in its semantic elements without a partial numeric value", async () => {
+    const text = "## Raport\nAu fost **1234 cazuri verificate**.\n- Continuă cu lista.";
+    const ui = await mountReact(<AiHelpMarkdown text={text} characters={16} />);
+    try {
+      expect(ui.container.querySelector("h3")?.textContent).toBe("Raport");
+      expect(ui.container.querySelector("p")?.textContent).toBe("Au fost ");
+      expect(ui.container.querySelector("strong")).toBeNull();
+      expect(ui.container.querySelector("ul")).toBeNull();
+      await ui.rerender(<AiHelpMarkdown text={text} characters={26} />);
+      expect(ui.container.querySelector("strong")?.textContent).toBe("1234 cazuri ");
+      expect(ui.container.textContent).not.toMatch(/\*\*|##/);
+      await ui.rerender(<AiHelpMarkdown text={text} />);
+      expect(ui.container.querySelector("ul li")?.textContent).toBe("Continuă cu lista.");
+    } finally { await ui.unmount(); }
+  });
+
+  it("offers a useful narrative prefix before adding authorized links and report blocks", async () => {
+    const presented = { ...result, presentation: { detail: "report" as const, conclusions: ["În Nord sunt 4 sesizări."],
+      recommendations: [{ text: "Verifică sesizările din Nord.", reference: {
+        label: "Deschide taskul", destination: { route: "tasks" as const, id },
+      } }], metrics: ["blocked"] } };
+    const render = (characters?: number) => <MemoryRouter><AiHelpResult result={presented} narrativeCharacters={characters}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>;
+    const ui = await mountReact(render(presented.presentation.conclusions[0]!.length + 10));
+    try {
+      expect(ui.container.textContent).toContain("În Nord sunt 4 sesizări.");
+      expect(ui.container.querySelector("ol li")?.textContent?.trim()).toBe("Verifică");
+      expect(ui.container.querySelector("a, table, dl")).toBeNull();
+      await ui.rerender(render());
+      expect(ui.container.querySelector("ol a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      expect(ui.container.querySelector("table")).not.toBeNull();
+      expect(ui.container.querySelector("dl")).not.toBeNull();
+    } finally { await ui.unmount(); }
+  });
+
   it("uses separate semantic list items for inline bullets", async () => {
     const ui = await mountReact(<AiHelpMarkdown text={"Priorități • Verifică blocajele • Confirmă termenele\n\nAcțiuni: - Deschide Inbox - Revizuiește cererile"} />);
     try {
