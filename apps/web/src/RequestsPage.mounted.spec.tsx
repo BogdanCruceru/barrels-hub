@@ -31,6 +31,7 @@ import {
 
 const apiMocks = vi.hoisted(() => ({
   assignRequest: vi.fn(),
+  commandProblemTriage: vi.fn(),
   decideAssignment: vi.fn(),
   decideRequestReview: vi.fn(),
   decideTaskApproval: vi.fn(),
@@ -38,6 +39,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(),
+  listProblemTriageAssignees: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listJustificationNotifications: vi.fn(),
@@ -48,12 +50,15 @@ const apiMocks = vi.hoisted(() => ({
   getAttentionOverview: vi.fn(),
   markManagerNotificationRead: vi.fn(),
   markRequestDecisionRead: vi.fn(),
+  problemTriageDetail: vi.fn(),
+  supportsProblemTriage: vi.fn(),
   takeRequestForReview: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   assignRequest: apiMocks.assignRequest,
+  commandProblemTriage: apiMocks.commandProblemTriage,
   decideAssignment: apiMocks.decideAssignment,
   decideRequestReview: apiMocks.decideRequestReview,
   decideTaskApproval: apiMocks.decideTaskApproval,
@@ -61,6 +66,7 @@ vi.mock("./api", async (importOriginal) => ({
   listAssignableUsers: apiMocks.listAssignableUsers,
   listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
   listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listProblemTriageAssignees: apiMocks.listProblemTriageAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listJustificationNotifications: apiMocks.listJustificationNotifications,
@@ -71,6 +77,8 @@ vi.mock("./api", async (importOriginal) => ({
   getAttentionOverview: apiMocks.getAttentionOverview,
   markManagerNotificationRead: apiMocks.markManagerNotificationRead,
   markRequestDecisionRead: apiMocks.markRequestDecisionRead,
+  problemTriageDetail: apiMocks.problemTriageDetail,
+  supportsProblemTriage: apiMocks.supportsProblemTriage,
   takeRequestForReview: apiMocks.takeRequestForReview,
 }));
 
@@ -253,6 +261,84 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted); await flushReact(); await flushReact();
     return mounted;
   }
+  const destinationId = "20000000-0000-4000-8000-000000000022";
+  function useTriage() {
+    const routed = { ...assignmentRequest, canManageIndependent: false, triageDivisionId: divisionId,
+      triageDivisionName: "Financiar Contabil", canAssignTriage: true, canRedirectTriage: true };
+    apiMocks.supportsProblemTriage.mockReturnValue(true);
+    apiMocks.listRequests.mockResolvedValue([routed]);
+    apiMocks.problemTriageDetail.mockResolvedValue({
+      canAssign: true,
+      assignmentDivisions: [{ divisionId, name: "Financiar Contabil", code: "FIN" }],
+      redirectionDivisions: [{ divisionId: destinationId, name: "Tehnic", code: "TECH" }],
+      history: [], canRejectRecommendation: false,
+    });
+    apiMocks.listProblemTriageAssignees.mockResolvedValue([{ userId: assignee.id, displayName: assignee.displayName }]);
+    return routed;
+  }
+  it("uses the Request-scoped assignment command from the existing detail panel", async () => {
+    const routed = useTriage();
+    apiMocks.commandProblemTriage.mockImplementation(async (_token, _id, command) =>
+      ({ operationId: command.operationId, outcome: "ASSIGNED" }));
+    const { container } = await mountRequestRead();
+    await changeValue(labelSelect(container, "Executant"), assignee.id);
+    await changeValue(container.querySelector<HTMLInputElement>('input[aria-label="Termen"]')!, "2030-10-10 18:00");
+    await dispatchClick(exactButton(container, "Atribuie Task"));
+    await flushReact();
+    expect(apiMocks.commandProblemTriage).toHaveBeenCalledWith(
+      "test-token", routed.id, expect.objectContaining({ action: "ASSIGN", responsibleDivisionId: divisionId, assigneeId: assignee.id }),
+    );
+    expect(apiMocks.assignRequest).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Taskul a fost atribuit.");
+  });
+  it("reconciles a redirection with the same command after the source card disappears", async () => {
+    const routed = useTriage();
+    apiMocks.commandProblemTriage.mockRejectedValueOnce(new TypeError("synthetic response lost"))
+      .mockImplementation(async (_token, _id, command) => ({ operationId: command.operationId, outcome: "REDIRECTED" }));
+    const { container } = await mountRequestRead();
+    await dispatchClick(exactButton(container, "Redirecționează"));
+    await changeValue(labelSelect(container, "Divizia destinatară"), destinationId);
+    await dispatchClick(exactButton(container, "Redirecționează"));
+    await flushReact();
+    expect(container.textContent).toContain("Rezultatul nu a putut fi confirmat.");
+    apiMocks.listRequests.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("focus"));
+    await flushReact();
+    expect(container.querySelector(`#request-${routed.id}`)).toBeNull();
+    await dispatchClick(exactButton(container, "Verifică rezultatul"));
+    await flushReact();
+    expect(apiMocks.commandProblemTriage).toHaveBeenCalledTimes(2);
+    expect(apiMocks.commandProblemTriage.mock.calls[0]).toEqual(apiMocks.commandProblemTriage.mock.calls[1]);
+    expect(container.textContent).toContain("Problema a fost redirecționată.");
+  });
+  it("shows a stale-command conflict without reporting a successful redirection", async () => {
+    useTriage();
+    apiMocks.commandProblemTriage.mockRejectedValueOnce(new ApiError(
+      "Problema a fost actualizată între timp. Reîncarcă detaliile.", 409, "problem_triage_changed",
+    ));
+    const { container } = await mountRequestRead();
+    await dispatchClick(exactButton(container, "Redirecționează"));
+    await changeValue(labelSelect(container, "Divizia destinatară"), destinationId);
+    await dispatchClick(exactButton(container, "Redirecționează"));
+    await flushReact();
+    expect(container.textContent).toContain("Problema a fost actualizată între timp.");
+    expect(container.textContent).not.toContain("Problema a fost redirecționată.");
+  });
+  it("renders a reporter-only redirection notice as information, with a Request link", async () => {
+    apiMocks.supportsProblemTriage.mockReturnValue(true);
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.getAttentionOverview.mockResolvedValue({
+      entries: [{ kind: "redirection", id: crypto.randomUUID(), requestId, title: "Probă redirecționată",
+        divisionName: "Tehnic", read: false, action: false }], tasks: [], taskActions: [], actionCount: 0, unreadInformationCount: 1,
+    });
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+    mountedRoots.push(mounted);
+    await flushReact();
+    expect(mounted.container.textContent).toContain("Problema a fost redirecționată către Tehnic.");
+    expect(mounted.container.querySelector(`a[href="/requests?requestId=${requestId}"]`)).not.toBeNull();
+    expect(mounted.container.textContent).not.toContain("Atribuie Task");
+  });
   it("authoritative revocation removes cached detail, attachment panel and deep link", async () => {
     apiMocks.listRequestAttachments.mockResolvedValue([]);
     markAttachmentFeatureAvailable();

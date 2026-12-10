@@ -22,8 +22,10 @@ import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import {
+  INDEPENDENT_PROBLEM_DIVISION_SQL,
   INDEPENDENT_REQUEST_MANAGER_SQL,
   INDEPENDENT_REQUEST_SCOPE_SQL,
+  type IndependentRequestAccess,
   independentRequestAccess,
   memoryRequestAccess,
   requestLocationAccess,
@@ -45,11 +47,14 @@ const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 
 interface AuthorizedRequestListEntry {
   request: WorkRequestDto;
   canManageIndependent: boolean;
+  hasTriageDivision: boolean;
   comment?: ApprovalDecisionComment;
 }
 
 interface AuthorizedRequestListRow extends PayloadRow<WorkRequestDto> {
   can_manage_independent: boolean;
+  has_triage_division: boolean;
+  triage_division_name: string | null;
   decision_actor_id: string | null;
   decision_comment: unknown;
   decision_at: unknown;
@@ -579,22 +584,32 @@ export class WorkRequestsRepository {
     });
   }
 
+  async withRequestForUpdate<T>(requestId: string,
+    work: (request: WorkRequestDto | undefined, transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
+    if (!this.database?.enabled) throw new ServiceUnavailableException({ error: "problem_triage_unavailable" });
+    return this.database.transaction(async transaction =>
+      work(await this.findById(requestId, transaction, true), transaction));
+  }
+
   async lockIndependentAssignmentContext(transaction: DatabaseTransaction, actorId: string,
-    locationId: string, assigneeId?: string, divisionId?: string): Promise<void> {
+    locationId: string, assigneeId?: string, divisionId?: string, sourceDivisionId?: string): Promise<void> {
     // Request first, then users in UUID order. Scope/membership admin mutations also
     // lock their target user before child rows; holding BOTH users avoids lock inversion
     // with reactivation. Catalog mutations never acquire a user/Request lock afterward.
     await transaction.query("SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
       [[...new Set([actorId, ...(assigneeId ? [assigneeId] : [])])].sort()]);
     await transaction.query("SELECT id FROM locations WHERE id=$1 FOR SHARE", [locationId]);
-    if (divisionId) {
-      await transaction.query("SELECT id FROM divisions WHERE id=$1 FOR SHARE", [divisionId]);
-      await transaction.query("SELECT id FROM location_divisions WHERE location_id=$1 AND division_id=$2 FOR SHARE", [locationId, divisionId]);
-      if (assigneeId) await transaction.query(`SELECT id FROM user_location_divisions
+    const divisionIds = [...new Set([divisionId, sourceDivisionId].filter((id): id is string => !!id))].sort();
+    if (divisionIds.length) {
+      await transaction.query("SELECT id FROM divisions WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE", [divisionIds]);
+      await transaction.query(`SELECT id FROM location_divisions
+        WHERE location_id=$1 AND division_id=ANY($2::uuid[]) ORDER BY division_id FOR SHARE`, [locationId, divisionIds]);
+      if (assigneeId && divisionId) await transaction.query(`SELECT id FROM user_location_divisions
         WHERE user_id=$1 AND location_id=$2 AND division_id=$3 ORDER BY id FOR SHARE`, [assigneeId, locationId, divisionId]);
     }
     await transaction.query(`SELECT id FROM user_management_scopes
-      WHERE user_id=$1 AND location_id=$2 AND division_id IS NULL ORDER BY id FOR SHARE`, [actorId, locationId]);
+      WHERE user_id=$1 AND location_id=$2 AND (division_id IS NULL OR division_id=ANY($3::uuid[]))
+      ORDER BY id FOR SHARE`, [actorId, locationId, divisionIds]);
     // Validation runs in subsequent statements after all locks. Under READ COMMITTED
     // it observes any revocation that committed while we waited, not a stale pre-check.
   }
@@ -612,7 +627,7 @@ export class WorkRequestsRepository {
   }
 
   async canAccessIndependentRequest(principal: AuthPrincipal, request: WorkRequestDto,
-    purpose: "read" | "manage" | "personal" = "read"): Promise<boolean> {
+    purpose: IndependentRequestAccess = "read"): Promise<boolean> {
     if (this.database?.enabled) return independentRequestAccess(this.database, principal.userId, request.id, purpose);
     const current = this.requests.get(request.id);
     return Boolean(current && memoryRequestAccess(await this.requestActor(principal), current, purpose));
@@ -657,7 +672,7 @@ export class WorkRequestsRepository {
     return id ? this.findById(id) : undefined;
   }
 
-  async listAuthorizedPostgres(userId: string): Promise<AuthorizedRequestListEntry[] | undefined> {
+  async listAuthorizedPostgres(userId: string, independentInbox = false): Promise<AuthorizedRequestListEntry[] | undefined> {
     if (!this.database?.enabled) return undefined;
     // Access and the latest audit event must describe the same statement snapshot.
     // Generic linked reads remain reporter-only and use the canonical approval location.
@@ -665,41 +680,47 @@ export class WorkRequestsRepository {
       WITH scoped AS MATERIALIZED (
         SELECT r.id, r.source_task_id, r.approval_location_id, r.reporter_id, r.payload, r.created_at,
           CASE WHEN r.source_task_id IS NULL THEN ${INDEPENDENT_REQUEST_MANAGER_SQL} IS TRUE
-            ELSE false END AS can_manage_independent
+            ELSE false END AS can_manage_independent,
+          (r.source_task_id IS NULL AND ${INDEPENDENT_PROBLEM_DIVISION_SQL}) IS TRUE AS has_triage_division
         FROM work_requests r JOIN users u ON u.id=$1 AND u.active=true
-        WHERE (${INDEPENDENT_REQUEST_SCOPE_SQL})
+        WHERE ((${INDEPENDENT_REQUEST_SCOPE_SQL})
           OR (r.source_task_id IS NOT NULL AND r.reporter_id=u.id
-            AND u.location_ids @> jsonb_build_array(r.approval_location_id::text))
+            AND u.location_ids @> jsonb_build_array(r.approval_location_id::text)))
+          AND (NOT $2::boolean OR (r.source_task_id IS NULL AND r.payload->>'status' IN (
+            'SUBMITTED','APPROVED','REJECTED','ACCEPTED','AWAITING_TRIAGE','AWAITING_ASSIGNMENT_APPROVAL')))
       ), visible AS (
-        SELECT id, source_task_id, created_at, can_manage_independent, ${requestReadProjection}
+        SELECT id, source_task_id, created_at, can_manage_independent, has_triage_division, ${requestReadProjection}
         FROM scoped
-        WHERE reporter_id=$1 OR can_manage_independent
+        WHERE reporter_id=$1 OR can_manage_independent OR has_triage_division
       )
-      SELECT v.payload, v.can_manage_independent, decision.actor_id AS decision_actor_id,
+      SELECT v.payload, v.can_manage_independent, v.has_triage_division, d.name AS triage_division_name, decision.actor_id AS decision_actor_id,
         decision.metadata->'decisionComment' AS decision_comment, decision.metadata->'decidedAt' AS decision_at
       FROM visible v
+      LEFT JOIN divisions d ON d.id::text=v.payload->>'triageDivisionId'
       LEFT JOIN LATERAL (
         SELECT a.actor_id, a.metadata FROM audit_events a
         WHERE v.payload->>'kind'='APPROVAL_REQUEST' AND v.payload->>'status' IN ('APPROVED','REJECTED')
           AND ${approvalDecisionAuditMatch("v.id", "v.source_task_id")}
         ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1
       ) decision ON true
-      ORDER BY v.created_at DESC`, [userId]);
+      ORDER BY v.created_at DESC`, [userId, independentInbox]);
     return result.rows.map(row => ({
-      request: row.payload,
+      request: row.triage_division_name ? { ...row.payload, triageDivisionName: row.triage_division_name } : row.payload,
       canManageIndependent: row.can_manage_independent,
+      hasTriageDivision: row.has_triage_division,
       comment: readApprovalDecisionComment(row.decision_actor_id, row.decision_comment, row.decision_at),
     }));
   }
 
-  async list(): Promise<WorkRequestDto[]> {
+  async list(linkedOnly = false): Promise<WorkRequestDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
-        `SELECT ${requestReadProjection} FROM work_requests ORDER BY created_at DESC`,
+        `SELECT ${requestReadProjection} FROM work_requests${linkedOnly ? " WHERE source_task_id IS NOT NULL" : ""} ORDER BY created_at DESC`,
       );
       return result.rows.map((row) => row.payload);
     }
-    return [...this.requests.values()].map((request) => structuredClone(request));
+    return [...this.requests.values()].filter(request => !linkedOnly || request.sourceTaskId)
+      .map((request) => structuredClone(request));
   }
 
   async save(request: WorkRequestDto, idempotencyKey: string): Promise<WorkRequestDto> {
@@ -1089,6 +1110,18 @@ export class WorkRequestsRepository {
     }
   }
 
+  async assertCurrentAssigneeLocationAccess(task: TaskDto, transaction: DatabaseTransaction): Promise<void> {
+    // Called after locking the Task and matching its assignee. Keep the identity
+    // row stable through the write; access updates conflict with FOR SHARE.
+    const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
+      "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
+      [task.assigneeId],
+    )).rows[0];
+    if (!actor?.active || !actor.location_ids.includes(task.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
+  }
+
   async setTaskResponsibleDivision(
     taskId: string,
     responsibleDivisionId: string,
@@ -1310,16 +1343,7 @@ export class WorkRequestsRepository {
         if (!current || current.assigneeId !== input.actorId) {
           throw new NotFoundException("Taskul nu a fost găsit.");
         }
-        // Lock the identity row on this same transaction connection. FOR SHARE
-        // conflicts with access/active updates (FOR KEY SHARE would not), so a
-        // revocation either commits before this check or waits until BLOCK commits.
-        const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
-          "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
-          [input.actorId],
-        )).rows[0];
-        if (!actor?.active || !actor.location_ids.includes(current.locationId)) {
-          throw new NotFoundException("Taskul nu a fost găsit.");
-        }
+        await this.assertCurrentAssigneeLocationAccess(current, transaction);
         if (
           (Boolean(current.fulfillmentApprovalId) && !current.acknowledgedAt) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||

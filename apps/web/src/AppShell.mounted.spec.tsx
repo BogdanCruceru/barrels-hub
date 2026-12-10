@@ -114,6 +114,18 @@ describe("AppShell renewable logout failure UX", () => {
     expect(mounted.container.querySelector(".notification-badge")).toBeNull();
   });
 
+  it("counts unread reporter redirections in the detailed Inbox view", async () => {
+    const entry = { id: crypto.randomUUID(), kind: "redirection", action: false, read: false };
+    mocks.getAttentionOverview.mockResolvedValue({ entries: [entry], actionCount: 0, unreadInformationCount: 1 });
+    mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] }, createElement(AppShell)));
+    await flushReact();
+    expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("1");
+    mocks.getAttentionOverview.mockResolvedValue({ entries: [{ ...entry, read: true }], actionCount: 0, unreadInformationCount: 0 });
+    await dispatchEventInAct(window, new Event("barrels:notifications-changed"));
+    await flushReact();
+    expect(mounted.container.querySelector(".notification-badge")).toBeNull();
+  });
+
   it("shows the admin destinations only to an Executive Manager", async () => {
     principal.roles = ["EXECUTIVE_MANAGER"];
     mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));

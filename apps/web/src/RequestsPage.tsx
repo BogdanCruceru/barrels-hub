@@ -4,6 +4,8 @@ import type {
   AuthPrincipal,
   ManagerNotificationDto,
   InboxAttentionEntryDto,
+  ProblemTriageCommand,
+  ProblemTriageDetailDto,
   TaskAssignmentNotificationDto,
   TaskJustificationNotificationDto,
   ReviewDecisionInput,
@@ -22,10 +24,12 @@ import { appNavigationState, BackButton } from "./app-navigation";
 import {
   ApiError,
   assignRequest,
+  commandProblemTriage,
   decideAssignment,
   decideRequestReview,
   listRequestAssignmentDivisionOptions as listAssignmentDivisionOptions,
   listRequestAssignmentEligibleAssignees as listAssignmentEligibleAssignees,
+  listProblemTriageAssignees,
   listInbox,
   listJustificationNotifications,
   listTaskAssignmentNotifications,
@@ -34,9 +38,11 @@ import {
   listRequests,
   markManagerNotificationRead,
   markRequestDecisionRead,
+  problemTriageDetail,
   takeRequestForReview,
   subscribeReleaseCompatibility,
   supportsCommunications,
+  supportsProblemTriage,
   supportsTaskTimeline,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -74,6 +80,7 @@ type InboxFeedItem = {
   | { kind: "assignment"; item: TaskAssignmentNotificationDto }
   | { kind: "justification"; item: TaskJustificationNotificationDto }
   | { kind: "conversation"; item: InboxAttentionEntryDto }
+  | { kind: "redirection"; item: InboxAttentionEntryDto }
 );
 
 const inboxReadFilterOptions: ReadonlyArray<{ label: string; value: InboxReadFilter }> = [
@@ -381,7 +388,12 @@ interface AssignmentActionsProps {
   ): Promise<TaskAssignmentDivisionOptionDto[]>;
   onUpdated(): void;
   token: string;
+  triage?: { submit(input: NewTriageCommand): void; locked: boolean; canReject: boolean };
 }
+
+type NewTriageCommand =
+  | Omit<Extract<ProblemTriageCommand, { action: "ASSIGN" }>, "operationId" | "expectedUpdatedAt">
+  | Omit<Extract<ProblemTriageCommand, { action: "REDIRECT" }>, "operationId" | "expectedUpdatedAt">;
 
 const divisionOptionsLoadError =
   "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.";
@@ -419,6 +431,7 @@ function AssignmentActions({
   loadDivisionOptions,
   onUpdated,
   token,
+  triage,
 }: AssignmentActionsProps): React.JSX.Element {
   const [assignees, setAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
   const [assigneesContext, setAssigneesContext] = useState("");
@@ -439,6 +452,8 @@ function AssignmentActions({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const mutationInFlight = useRef(false);
+  const scopedTriage = Boolean(triage);
+  const locked = pending || Boolean(triage?.locked);
   const proposal = item.assignmentProposal;
   const approvingProposal = proposal?.status === "PENDING" && !changingAssignee;
   const divisionIsValid = Boolean(
@@ -473,7 +488,8 @@ function AssignmentActions({
       .then((items) => {
         if (!active) return;
         setDivisionOptions(items);
-        setResponsibleDivisionId(items.find(option => option.preferred)?.divisionId ?? "");
+        setResponsibleDivisionId(items.find(option => option.preferred)?.divisionId ??
+          (scopedTriage && items.length === 1 ? items[0]!.divisionId : ""));
       })
       .catch(() => {
         if (active) setDivisionOptionsError(divisionOptionsLoadError);
@@ -484,7 +500,7 @@ function AssignmentActions({
     return () => {
       active = false;
     };
-  }, [divisionOptionsReloadKey, item.id, item.locationId, loadDivisionOptions]);
+  }, [divisionOptionsReloadKey, item.id, item.locationId, loadDivisionOptions, scopedTriage]);
 
   useEffect(() => {
     void assigneesReloadKey;
@@ -498,7 +514,9 @@ function AssignmentActions({
     }
     let active = true;
     setAssigneesLoading(true);
-    void listAssignmentEligibleAssignees(token, item.locationId, responsibleDivisionId)
+    const load = scopedTriage ? listProblemTriageAssignees(token, item.id, responsibleDivisionId)
+      : listAssignmentEligibleAssignees(token, item.locationId, responsibleDivisionId);
+    void load
       .then((users) => {
         if (!active) return;
         setAssignees(users);
@@ -513,7 +531,7 @@ function AssignmentActions({
     return () => {
       active = false;
     };
-  }, [assigneesReloadKey, eligibleContext, item.locationId, responsibleDivisionId, token]);
+  }, [assigneesReloadKey, eligibleContext, item.id, item.locationId, responsibleDivisionId, scopedTriage, token]);
 
   function clearAssignee(): void {
     setSelectedAssigneeId("");
@@ -523,7 +541,7 @@ function AssignmentActions({
   }
 
   async function act(action: () => Promise<unknown>): Promise<void> {
-    if (mutationInFlight.current) return;
+    if (mutationInFlight.current || triage?.locked) return;
     mutationInFlight.current = true;
     setError("");
     setPending(true);
@@ -562,7 +580,7 @@ function AssignmentActions({
   }
 
   function submitAssignment(): void {
-    if (mutationInFlight.current) return;
+    if (mutationInFlight.current || triage?.locked) return;
     setError("");
     if (!divisionIsValid) {
       setError("Selectează divizia responsabilă.");
@@ -583,6 +601,11 @@ function AssignmentActions({
     const iso = toDueAtIso(dueDate, dueHour, dueMinute);
     if (!iso) {
       setError("Data și ora termenului sunt obligatorii și trebuie să fie în viitor.");
+      return;
+    }
+    if (triage) {
+      triage.submit({ action: "ASSIGN", dueAt: iso, responsibleDivisionId,
+        assigneeId: approvingProposal ? proposal.proposedAssigneeId : selectedAssigneeId });
       return;
     }
     void act(() =>
@@ -611,7 +634,8 @@ function AssignmentActions({
   const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !deadlineIsValid);
   const deadlineErrorId = `request-assignment-deadline-error-${item.id}`;
   return (
-    <div className="assignment-panel">
+    <div className="assignment-panel" data-navigation-draft={scopedTriage && Boolean(dueDate || selectedAssigneeId || rejectionReason)}>
+      <fieldset disabled={locked} style={{ display: "contents" }}>
       <label>
         Divizie responsabilă
         <select
@@ -759,7 +783,7 @@ function AssignmentActions({
       </label>
 
       <button
-        className={approvingProposal ? "primary compact" : "secondary compact"}
+        className={scopedTriage || approvingProposal ? "primary compact" : "secondary compact"}
         disabled={
           pending ||
           !deadlineIsValid ||
@@ -769,14 +793,14 @@ function AssignmentActions({
         onClick={submitAssignment}
         type="button"
       >
-        {approvingProposal
+        {scopedTriage ? "Atribuie Task" : approvingProposal
           ? "Aprobă atribuirea"
           : proposal?.status === "PENDING"
             ? "Schimbă și atribuie"
             : "Atribuie direct"}
       </button>
 
-      {proposal?.status === "PENDING" ? (
+      {proposal?.status === "PENDING" && (!triage || triage.canReject) ? (
         <form className="reject-form" onSubmit={reject}>
           <label>
             Motivul respingerii recomandării
@@ -792,8 +816,98 @@ function AssignmentActions({
           </button>
         </form>
       ) : null}
+      </fieldset>
       {error ? <p className="error">{error}</p> : null}
     </div>
+  );
+}
+
+function ProblemTriagePanel({ item, token, locked, onCommand, onUpdated }: {
+  item: WorkRequestDto;
+  token: string;
+  locked: boolean;
+  onCommand(input: NewTriageCommand): void;
+  onUpdated(): void;
+}): React.JSX.Element {
+  const [detail, setDetail] = useState<ProblemTriageDetailDto>();
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [redirecting, setRedirecting] = useState(false);
+  const [destinationDivisionId, setDestination] = useState("");
+  const [reason, setReason] = useState("");
+  useEffect(() => {
+    let active = true;
+    void problemTriageDetail(token, item.id).then(result => { if (active) setDetail(result); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [token, item.id, reload]);
+  const loadDivisionOptions = useCallback(async () => detail?.assignmentDivisions ?? [], [detail]);
+  if (failed) return <p role="alert">Detaliile de triaj nu au putut fi verificate.{" "}
+    <button className="secondary compact" type="button" onClick={() => {
+      setFailed(false);
+      setDetail(undefined);
+      setReload(current => current + 1);
+    }}>Reîncearcă</button>
+  </p>;
+  if (!detail) return <p className="muted" role="status">Se verifică detaliile de triaj…</p>;
+
+  const canRedirect = item.canRedirectTriage && detail.redirectionDivisions.length > 0;
+  return (
+    <>
+      {detail.canAssign && detail.assignmentDivisions.length ? (
+        <div hidden={redirecting}>
+          <AssignmentActions item={item} token={token} loadDivisionOptions={loadDivisionOptions} onUpdated={onUpdated}
+            triage={{ submit: onCommand, locked, canReject: detail.canRejectRecommendation }} />
+        </div>
+      ) : null}
+      {detail.canAssign && !redirecting && !detail.assignmentDivisions.length ? (
+        <p className="muted">Nu sunt executanți eligibili pentru atribuire.</p>
+      ) : null}
+      {canRedirect && !redirecting ? (
+        <button type="button" className="secondary compact" disabled={locked}
+          onClick={() => setRedirecting(true)}>Redirecționează</button>
+      ) : null}
+      {canRedirect && redirecting ? (
+        <form className="assignment-panel" data-navigation-draft={Boolean(destinationDivisionId || reason)}
+          onSubmit={event => {
+            event.preventDefault();
+            if (locked || !destinationDivisionId) return;
+            onCommand({ action: "REDIRECT", destinationDivisionId, reason: reason.trim() || undefined });
+          }}>
+          <strong>Divizia actuală · {item.triageDivisionName}</strong>
+          <label>
+            Divizia destinatară
+            <select value={destinationDivisionId} disabled={locked} required onChange={event => setDestination(event.target.value)}>
+              <option value="">Alege divizia</option>
+              {detail.redirectionDivisions.map(division =>
+                <option key={division.divisionId} value={division.divisionId}>{division.name}</option>)}
+            </select>
+          </label>
+          <label>
+            Motiv (opțional)
+            <textarea value={reason} disabled={locked} maxLength={1000} rows={2} onChange={event => setReason(event.target.value)} />
+          </label>
+          <div className="inbox-item-actions">
+            <button type="submit" className="primary compact" disabled={locked || !destinationDivisionId}>Redirecționează</button>
+            <button type="button" className="secondary compact" disabled={locked} onClick={() => {
+              setRedirecting(false);
+              setDestination("");
+              setReason("");
+            }}>Renunță</button>
+          </div>
+        </form>
+      ) : null}
+      {detail.history.length ? (
+        <details className="secondary-details">
+          <summary>Istoric redirecționări</summary>
+          <ul>{detail.history.map(entry => <li key={entry.id}>
+            <strong>{entry.fromDivisionName} → {entry.toDivisionName}</strong>
+            <p>{entry.actorName} · {new Date(entry.occurredAt).toLocaleString("ro-RO")}</p>
+            {entry.reason ? <p>{entry.reason}</p> : null}
+          </li>)}</ul>
+        </details>
+      ) : null}
+    </>
   );
 }
 
@@ -901,7 +1015,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const permissionScope = JSON.stringify([auth.principal?.userId, auth.principal?.roles, auth.principal?.locationIds]);
+  const triageAvailable = useSyncExternalStore(subscribeReleaseCompatibility, supportsProblemTriage);
+  const permissionScope = JSON.stringify([auth.principal?.userId, auth.principal?.roles, auth.principal?.locationIds, triageAvailable]);
   const requestScope = useMemo(() => ({}), [auth.token, permissionScope, inbox]);
   const [itemScope, setItemScope] = useState(requestScope);
   const [loadedItems, setItems] = useState<WorkRequestDto[]>([]);
@@ -929,6 +1044,49 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
   const [refreshKey, setRefreshKey] = useState(0);
+  const triageWriting = useRef(false);
+  const triageActor = useRef(auth.principal?.userId);
+  triageActor.current = auth.principal?.userId;
+  const [triageResult, setTriageResult] = useState<{
+    actorId: string; kind: "pending" | "uncertain" | "confirmed" | "error";
+    message: string; retry?: { requestId: string; command: ProblemTriageCommand };
+  }>();
+  const triageFeedback = triageResult?.actorId === auth.principal?.userId ? triageResult : undefined;
+  const triageLocked = triageFeedback?.kind === "pending" || triageFeedback?.kind === "uncertain";
+
+  function refreshTriage(): void {
+    window.dispatchEvent(new Event("barrels:notifications-changed"));
+  }
+
+  async function sendTriage(requestId: string, command: ProblemTriageCommand): Promise<void> {
+    const actorId = auth.principal?.userId;
+    if (!auth.token || !actorId || triageWriting.current) return;
+    const retry = { requestId, command };
+    const previous = triageFeedback;
+    triageWriting.current = true;
+    setTriageResult({ actorId, kind: "pending", message: "Se verifică rezultatul operațiunii…" });
+    try {
+      const receipt = await commandProblemTriage(auth.token, requestId, command);
+      if (triageActor.current !== actorId) return;
+      setTriageResult({ actorId, kind: "confirmed",
+        message: receipt.outcome === "ASSIGNED" ? "Taskul a fost atribuit." : "Problema a fost redirecționată." });
+      refreshTriage();
+    } catch (caught) {
+      if (triageActor.current !== actorId) return;
+      if (caught instanceof PwaUpdateBlocked && previous?.kind === "uncertain") {
+        setTriageResult({ ...previous, message: caught.message });
+      } else if (caught instanceof PwaUpdateBlocked || (caught instanceof ApiError &&
+        [400, 403, 404, 409, 422].includes(caught.status) && caught.stableCode !== "idempotency_conflict")) {
+        const message = caught instanceof ApiError && caught.stableCode === "request_management_forbidden"
+          ? "Accesul la triaj s-a schimbat. Verifică lista actualizată." : caught.message;
+        setTriageResult({ actorId, kind: "error", message });
+        refreshTriage();
+      } else {
+        setTriageResult({ actorId, kind: "uncertain", retry,
+          message: "Rezultatul nu a putut fi confirmat. Verifică operațiunea înainte de a trimite alta." });
+      }
+    } finally { triageWriting.current = false; }
+  }
   const inboxReadFilter = inboxReadFilterOptions.find(option => option.value === searchParams.get("read"))?.value ?? "UNREAD";
   const inboxCategoryFilter = inboxCategoryFilterOptions.find(option => option.value === searchParams.get("category"))?.value ?? "ALL";
   function setInboxFilter(key: "read" | "category", value: InboxReadFilter | InboxCategoryFilter) {
@@ -938,6 +1096,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     setSearchParams(next, { replace: true, preventScrollReset: true });
   }
   const conversationNotices = attention.data?.entries.filter(entry => entry.kind === "conversation" && entry.taskId) ?? [];
+  const redirectionNotices = attention.data?.entries.filter(entry => entry.kind === "redirection" && entry.requestId) ?? [];
   const divisionOptionsCache = useRef(
     new Map<string, Promise<TaskAssignmentDivisionOptionDto[]>>(),
   );
@@ -1240,6 +1399,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           occurredAt: item.createdAt ?? "",
           unread: !item.read,
         })),
+        ...redirectionNotices.map((item) => ({
+          category: "TASK" as const, item, kind: "redirection" as const,
+          occurredAt: item.createdAt ?? "", unread: !item.read,
+        })),
         ...managerNotifications.map((item) => ({
           category: "TASK" as const,
           item,
@@ -1256,7 +1419,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const pageLoading = loading || (inbox && inboxFeedLoading);
   const needsAttention = (entry: InboxFeedItem): boolean => {
     if (entry.kind === "task") return true;
-    if (entry.kind === "assignment" || entry.kind === "conversation") return false;
+    if (entry.kind === "assignment" || entry.kind === "conversation" || entry.kind === "redirection") return false;
     const kind = entry.kind === "notification" ? "manager" : entry.kind === "request" ? "decision" : "justification";
     return noticeState(kind, entry.item.id)?.action === true;
   };
@@ -1318,6 +1481,21 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         </article>
       );
     }
+    if (feedItem.kind === "redirection") {
+      const notice = feedItem.item;
+      if (!notice.requestId) return null;
+      return (
+        <article className={`request-card inbox-item ${notice.read ? "read" : "unread"}`} key={`redirection:${notice.id}`}>
+          <h3>{notice.title}</h3>
+          <p>Problema a fost redirecționată către <strong>{notice.divisionName}</strong>.</p>
+          <div className="inbox-item-actions">
+            <Link className="secondary compact" state={appNavigationState(location)}
+              to={`/requests?requestId=${encodeURIComponent(notice.requestId)}`}>Deschide cererea</Link>
+            {noticeToken && !notice.read ? <InformationReadButton token={noticeToken} item={{ kind: "redirection", id: notice.id }} /> : null}
+          </div>
+        </article>
+      );
+    }
     if (feedItem.kind === "task") {
       const state = attention.data?.taskActions?.find(s => s.task.id === feedItem.item.id);
       return state ? <TaskActionInboxItem key={`task-${feedItem.item.id}`} state={state} /> : null;
@@ -1344,7 +1522,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
     const item = feedItem.item;
     const reporterDecision = inbox && isReporterDecision(item, auth.principal);
-    const canExpand = !inbox;
+    const triageProblem = triageAvailable && item.kind === "PROBLEM_REPORT" && !item.sourceTaskId;
+    const canExpand = !inbox || triageProblem;
     const expanded = canExpand && focusedRequestId === item.id;
     const showDetails = !canExpand || expanded;
     const detailsId = `request-details-${item.id}`;
@@ -1360,11 +1539,12 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       >
         <div className="request-meta">
           <span>
-            {inbox && item.kind === "PROBLEM_REPORT" ? "Task" : kindLabels[item.kind]}
+            {inbox && item.kind === "PROBLEM_REPORT" && !triageProblem ? "Task" : kindLabels[item.kind]}
           </span>
           <span>{item.code}</span>
         </div>
-        {expanded ? <div className="page-title"><BackButton /><h2>{item.title}</h2></div> : <h2>{item.title}</h2>}
+        {expanded && !inbox ? <div className="page-title"><BackButton /><h2>{item.title}</h2></div> : <h2>{item.title}</h2>}
+        {triageProblem && item.triageDivisionName ? <p className="muted">{item.triageDivisionName}</p> : null}
         {inbox && reporterDecision ? <p className="inbox-purpose">{feedItem.unread ? "Informare" : "Istoric · citită"}</p> : null}
         {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
         {item.linkedApproval && auth.token && !reporterDecision && (
@@ -1451,7 +1631,17 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           />
         ) : null}
         </div>
-        {inbox && auth.token && !reporterDecision && !item.sourceTaskId ? (
+        {triageProblem && showDetails && auth.token &&
+          (item.triageDivisionId || item.canManageIndependent &&
+            ["AWAITING_TRIAGE", "AWAITING_ASSIGNMENT_APPROVAL"].includes(item.status)) ? (
+          <ProblemTriagePanel item={item} token={auth.token} key={`${item.id}:${item.updatedAt}:${auth.token}`}
+            locked={triageLocked} onUpdated={refreshTriage} onCommand={input => {
+              if (!triageLocked) void sendTriage(item.id, {
+                ...input, operationId: crypto.randomUUID(), expectedUpdatedAt: item.updatedAt,
+              });
+            }} />
+        ) : null}
+        {inbox && auth.token && !reporterDecision && !item.sourceTaskId && !triageProblem ? (
           awaitsInitialReview(item) ? (
             <ReviewTakeoverAction item={item} token={auth.token} />
           ) : (
@@ -1566,6 +1756,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
+      {triageFeedback ? (
+        <div className={triageFeedback.kind === "confirmed" ? "success" : undefined}
+          data-navigation-pending={triageFeedback.kind === "pending"}
+          data-navigation-uncertain={triageFeedback.kind === "uncertain"}>
+          <p role={triageFeedback.kind === "error" || triageFeedback.kind === "uncertain" ? "alert" : "status"}>
+            {triageFeedback.message}
+          </p>
+          {triageFeedback.retry ? <button className="secondary compact" type="button" onClick={() => {
+            const retry = triageFeedback.retry!;
+            void sendTriage(retry.requestId, retry.command);
+          }}>Verifică rezultatul</button> : null}
+        </div>
+      ) : null}
       {!loading && !error && !inbox && items.length === 0 ? (
         <div className="empty">Nu există cereri vizibile.</div>
       ) : null}

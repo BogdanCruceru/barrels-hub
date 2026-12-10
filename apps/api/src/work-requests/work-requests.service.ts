@@ -7,11 +7,17 @@ import {
   type AuthPrincipal,
   assignmentDecisionSchema,
   type CreateWorkRequestInput,
+  type CreateWorkRequestResultDto,
   createWorkRequestSchema,
   type DirectoryUserDto,
   directAssignmentSchema,
   type ManagerNotificationDto,
   type ManagerNotificationSummaryDto,
+  type ProblemAssignmentOptionsDto,
+  type ProblemTriageCommand,
+  type ProblemTriageDetailDto,
+  type ProblemTriageReceiptDto,
+  problemTriageCommandSchema,
   type ReviewDecisionInput,
   reviewDecisionSchema,
   type TaskAdminClosureInput,
@@ -55,10 +61,12 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { AuditService, OutboxService, type ApprovalDecisionComment } from "../audit/audit.service";
+import { AuditService, OutboxService, type ApprovalDecisionComment, type ProblemCreationReceipt } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
-import { independentRequestAccess } from "../authorization/independent-request.policy";
+import {
+  awaitsProblemTriage, independentRequestAccess, problemTriageAuthority, problemTriageWritesEnabled,
+} from "../authorization/independent-request.policy";
 import { recordAcknowledgementNotification, recordTaskStartedNotifications } from "./task-assignment-notifications";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import type { DatabaseTransaction } from "../database/database.service";
@@ -132,6 +140,9 @@ function timestampAfter(previous: string): string {
   return new Date(Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString();
 }
 
+type InitialAssignmentCommand = AssignmentDecisionInput |
+  { action: "DIRECT"; assigneeId: string; dueAt: string; responsibleDivisionId?: string; reason?: string };
+
 function sameInstant(left: string | undefined, right: string | undefined): boolean {
   if (!left || !right) return false;
   const leftTime = Date.parse(left);
@@ -188,7 +199,7 @@ export class WorkRequestsService {
     rawInput: unknown,
     idempotencyKey: string | undefined,
     principal: AuthPrincipal,
-  ): Promise<WorkRequestDto> {
+  ): Promise<CreateWorkRequestResultDto> {
     if (!idempotencyKey?.trim()) {
       throw new BadRequestException("Headerul Idempotency-Key este obligatoriu.");
     }
@@ -215,9 +226,15 @@ export class WorkRequestsService {
       assigneeId: requestedAssigneeId,
       dueAt: requestedDueAt,
       responsibleDivisionId: requestedResponsibleDivisionId,
+      submissionMode,
       ...requestInput
     } = input;
-    const canAssignDirectly =
+    if (submissionMode && !this.repository.persistent) {
+      throw new ServiceUnavailableException({ error: "problem_assignment_unavailable" });
+    }
+    if (input.triageDivisionId) this.assertTriageWritesAllowed();
+    // Older PWAs omit the mode. They retain the existing location-wide rule.
+    const legacyDirectAssignment = !submissionMode &&
       input.kind === "PROBLEM_REPORT" &&
       await this.repository.canAccessRequestLocation(principal, input.locationId, true);
 
@@ -233,15 +250,10 @@ export class WorkRequestsService {
       );
     }
 
-    let directAssignment:
-      | {
-          assignee: DirectoryUserDto;
-          dueAt: string;
-          responsibleDivision?: ResponsibleDivisionRecord;
-        }
-      | undefined;
+    let directAssignment: { assigneeId: string; dueAt: string; responsibleDivisionId: string } | undefined;
     let recommendedAssignee: DirectoryUserDto | undefined;
-    if (canAssignDirectly) {
+    if (legacyDirectAssignment || submissionMode === "ASSIGN_DIRECTLY") {
+      if (input.triageDivisionId) throw new BadRequestException({ error: "triage_division_report_only" });
       if (input.recommendedAssigneeId || input.recommendationReason) {
         throw new BadRequestException(
           "Managerul atribuie direct problema și nu poate trimite o recomandare.",
@@ -251,12 +263,12 @@ export class WorkRequestsService {
         throw new BadRequestException("Responsabilul este obligatoriu.");
       }
       this.assertFutureDueAt(requestedDueAt);
-      const selection = await this.resolveAssignmentSelection(
-        requestedAssigneeId,
-        input.locationId,
-        requestedResponsibleDivisionId,
-      );
-      directAssignment = { ...selection, dueAt: requestedDueAt };
+      if (!requestedResponsibleDivisionId) throw new BadRequestException({ error: "responsible_division_required" });
+      directAssignment = {
+        assigneeId: requestedAssigneeId,
+        dueAt: requestedDueAt,
+        responsibleDivisionId: requestedResponsibleDivisionId,
+      };
     } else {
       if (requestedAssigneeId || requestedDueAt || requestedResponsibleDivisionId) {
         throw new ForbiddenException({ error: "request_management_forbidden" });
@@ -266,12 +278,16 @@ export class WorkRequestsService {
         : undefined;
     }
 
+    const legacySelection = legacyDirectAssignment && directAssignment
+      ? await this.resolveAssignmentSelection(directAssignment.assigneeId, input.locationId, directAssignment.responsibleDivisionId)
+      : undefined;
     const now = new Date().toISOString();
     const request: WorkRequestDto = {
       ...requestInput,
       code: await this.repository.nextRequestCode(),
       createdAt: now,
       id: randomUUID(),
+      ...(input.triageDivisionId ? { triageRevision: randomUUID() } : {}),
       reporterId: principal.userId,
       status: initialStatus(input.kind, Boolean(recommendedAssignee)),
       updatedAt: now,
@@ -290,57 +306,85 @@ export class WorkRequestsService {
     }
 
     if (directAssignment && this.repository.persistent) {
-      const saved = await this.assignProblemAtomically(request, {
-        action: "DIRECT", assigneeId: directAssignment.assignee.id, dueAt: directAssignment.dueAt,
-        responsibleDivisionId: directAssignment.responsibleDivision?.id,
-      }, principal, idempotencyKey);
+      const explicit = submissionMode === "ASSIGN_DIRECTLY";
+      const saved = await this.assignProblemAtomically(
+        request, { action: "DIRECT", ...directAssignment }, principal, idempotencyKey, explicit,
+      );
+      if (saved.id !== request.id) return this.authorizeRequestReplay(saved, input, principal);
+      return explicit ? { ...saved, initialAssignedTaskId: saved.assignedTaskId } : saved;
+    }
+
+    if (submissionMode === "REPORT" || input.triageDivisionId) {
+      const saved = await this.repository.withIndependentAssignment(request, async (current, transaction) => {
+        await this.repository.lockIndependentAssignmentContext(transaction, principal.userId,
+          current.locationId, undefined, current.triageDivisionId);
+        const context = await this.getAssignmentEligibilityRepository()
+          .problemAssignmentContext(principal.userId, current.locationId, transaction);
+        if (!context) throw new ForbiddenException({ error: "request_forbidden" });
+        if (context.mandatory && context.divisions.some(division => division.hasEligibleAssignees)) {
+          throw new ConflictException({
+            error: "request_direct_assignment_required",
+            message: "Există executanți eligibili. Alege divizia și atribuie problema.",
+          });
+        }
+        if (current.triageDivisionId) {
+          await this.validateResponsibleDivision(current.locationId, current.triageDivisionId, transaction);
+        }
+        await this.recordRequestCreation(current, principal.userId, transaction, {
+          mode: "REPORT", initialTriageDivisionId: current.triageDivisionId,
+        });
+        return current;
+      }, idempotencyKey);
       return saved.id === request.id ? saved : this.authorizeRequestReplay(saved, input, principal);
     }
 
     const saved = await this.repository.save(request, idempotencyKey);
     if (saved.id !== request.id) return this.authorizeRequestReplay(saved, input, principal);
-    await this.audit.record({
-      action: "request.created",
-      actorId: principal.userId,
-      metadata: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
-      resourceId: saved.id,
-      resourceType: "work_request",
-    });
-    await this.outbox.append({
-      aggregateId: saved.id,
-      payload: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
-      type: "request.created",
-    });
+    await this.recordRequestCreation(saved, principal.userId, undefined,
+      saved.kind === "PROBLEM_REPORT" && !directAssignment ? { mode: "REPORT" } : undefined);
 
-    if (directAssignment) {
+    if (directAssignment && legacySelection) {
       return this.createAssignedTask(
-        saved,
-        directAssignment.assignee,
-        principal.userId,
-        directAssignment.dueAt,
-        directAssignment.responsibleDivision,
+        saved, legacySelection.assignee, principal.userId, directAssignment.dueAt, legacySelection.responsibleDivision,
       );
     }
+    return saved;
+  }
 
-    if (recommendedAssignee) {
+  private async recordRequestCreation(
+    request: WorkRequestDto, actorId: string, transaction?: DatabaseTransaction,
+    problemSubmission?: ProblemCreationReceipt,
+  ): Promise<void> {
+    const metadata = { code: request.code, kind: request.kind, locationId: request.locationId,
+      ...(request.triageDivisionId ? { triageDivisionId: request.triageDivisionId, triageRevision: request.triageRevision } : {}) };
+    await this.audit.record({
+      action: "request.created",
+      actorId,
+      metadata: problemSubmission ? { ...metadata, problemSubmission } : metadata,
+      resourceId: request.id,
+      resourceType: "work_request",
+    }, transaction);
+    await this.outbox.append({
+      aggregateId: request.id,
+      payload: metadata,
+      type: request.triageRevision ? "request.triage_created" : "request.created",
+    }, transaction);
+
+    if (request.assignmentProposal?.status === "PENDING") {
+      const { proposedAssigneeId, proposedAssigneeName } = request.assignmentProposal;
       await this.audit.record({
         action: "assignment.proposed",
-        actorId: principal.userId,
-        metadata: {
-          proposedAssigneeId: recommendedAssignee.id,
-          proposedAssigneeName: recommendedAssignee.displayName,
-        },
-        resourceId: saved.id,
+        actorId,
+        metadata: { proposedAssigneeId, proposedAssigneeName },
+        resourceId: request.id,
         resourceType: "work_request",
-      });
+      }, transaction);
       await this.outbox.append({
-        aggregateId: saved.id,
-        payload: { proposedAssigneeId: recommendedAssignee.id },
+        aggregateId: request.id,
+        payload: { proposedAssigneeId },
         type: "assignment.approval_requested",
-      });
+      }, transaction);
     }
-
-    return saved;
   }
 
   async get(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
@@ -355,8 +399,8 @@ export class WorkRequestsService {
     const entries = await this.repository.listAuthorizedPostgres(principal.userId);
     let visible: WorkRequestDto[];
     if (entries) {
-      visible = entries.map(({ request, canManageIndependent, comment }) =>
-        this.projectRequestFields(request, principal.userId, canManageIndependent, comment));
+      visible = entries.map(({ request, canManageIndependent, hasTriageDivision, comment }) =>
+        this.projectRequestFields(request, principal.userId, canManageIndependent, comment, hasTriageDivision));
     } else {
       visible = [];
       for (const request of await this.repository.list()) {
@@ -367,20 +411,29 @@ export class WorkRequestsService {
   }
 
   private async projectRequest(request: WorkRequestDto, principal: AuthPrincipal): Promise<WorkRequestDto> {
-    const comment = request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
-      ? await this.audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined;
-    const canManageIndependent = !request.sourceTaskId &&
-      await this.repository.canAccessIndependentRequest(principal, request, "manage");
-    return this.projectRequestFields(request, principal.userId, canManageIndependent, comment);
+    const [comment, canManageIndependent, hasTriageDivision, division] = await Promise.all([
+      request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
+        ? this.audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined,
+      !request.sourceTaskId && this.repository.canAccessIndependentRequest(principal, request, "manage"),
+      !!request.triageDivisionId && this.repository.canAccessIndependentRequest(principal, request, "division"),
+      request.triageDivisionId ? this.getResponsibleDivisionRepository().findDivisionById(request.triageDivisionId) : undefined,
+    ]);
+    return this.projectRequestFields(division ? { ...request, triageDivisionName: division.name } : request,
+      principal.userId, canManageIndependent, comment, hasTriageDivision);
   }
 
   private projectRequestFields(
     request: WorkRequestDto, userId: string, canManageIndependent: boolean, comment?: ApprovalDecisionComment,
+    hasTriageDivision = false,
   ): WorkRequestDto {
     const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...visible } = request;
     const allowed = userId === request.reporterId || userId === comment?.actorId;
     return { ...visible, ...(allowed && comment ? { decisionComment: comment.text, decisionCommentAuthorId: comment.actorId, decisionCommentAt: comment.decidedAt } : {}),
-      canManageIndependent };
+      canManageIndependent,
+      ...(this.repository.persistent && request.triageDivisionId && awaitsProblemTriage(request) && problemTriageWritesEnabled() ? {
+        canAssignTriage: canManageIndependent || hasTriageDivision,
+        canRedirectTriage: hasTriageDivision,
+      } : {}) };
   }
 
   async managementLocations(principal: AuthPrincipal): Promise<string[]> {
@@ -393,6 +446,162 @@ export class WorkRequestsService {
     return allowed;
   }
 
+  async problemAssignmentOptions(locationId: string, principal: AuthPrincipal): Promise<ProblemAssignmentOptionsDto> {
+    if (!isUuid(locationId)) throw this.invalidResponsibleDivision("Locația trebuie să fie un UUID valid.");
+    const context = await this.getAssignmentEligibilityRepository().problemAssignmentContext(principal.userId, locationId);
+    if (!context) throw new ForbiddenException({ error: "request_forbidden" });
+    const divisions = context.divisions
+      .filter(division => division.hasEligibleAssignees)
+      .map(({ code, divisionId, name }) => ({ code, divisionId, name }))
+      .sort((left, right) => left.name.localeCompare(right.name, "ro") || left.divisionId.localeCompare(right.divisionId));
+    if (!context.mandatory && !context.divisions.length) return { mode: "REPORT_ONLY", divisions };
+    if (!divisions.length) return { mode: "NO_ELIGIBLE_ASSIGNEES", divisions };
+    return { mode: context.mandatory ? "DIRECT_REQUIRED" : "DIRECT_OPTIONAL", divisions };
+  }
+
+  async problemAssignmentAssignees(
+    locationId: string, divisionId: string, principal: AuthPrincipal,
+  ): Promise<TaskAssignmentAssigneeOptionDto[]> {
+    if (!isUuid(locationId) || !isUuid(divisionId)) {
+      throw this.invalidResponsibleDivision("Locația și divizia trebuie să fie identificatori valizi.");
+    }
+    const assignees = await this.getAssignmentEligibilityRepository()
+      .problemAssignmentAssignees(principal.userId, locationId, divisionId);
+    if (!assignees) throw new ForbiddenException({ error: "request_management_forbidden" });
+    return assignees.sort((left, right) =>
+      left.displayName.localeCompare(right.displayName, "ro") || left.userId.localeCompare(right.userId));
+  }
+
+  async listReportDivisions(locationId: string, principal: AuthPrincipal): Promise<TaskAssignmentDivisionOptionDto[]> {
+    if (!isUuid(locationId)) throw this.invalidResponsibleDivision("Locația trebuie să fie un UUID valid.");
+    if (!(await this.organization.locationExists(locationId)) ||
+        !(await this.repository.canAccessRequestLocation(principal, locationId))) {
+      throw new NotFoundException("Locația nu a fost găsită.");
+    }
+    return (await this.getResponsibleDivisionRepository().listSelectableDivisions(locationId))
+      .sort((left, right) => left.name.localeCompare(right.name, "ro") || left.divisionId.localeCompare(right.divisionId));
+  }
+
+  async problemTriageDetail(id: string, principal: AuthPrincipal): Promise<ProblemTriageDetailDto> {
+    const request = await this.getTriageRequest(id, principal);
+    const canAssign = this.canAssignFromTriage(request);
+    const [context, redirectionDivisions, history] = await Promise.all([
+      canAssign
+        ? this.getAssignmentEligibilityRepository().problemAssignmentContext(principal.userId, request.locationId) : undefined,
+      request.canRedirectTriage ? this.listReportDivisions(request.locationId, principal) : [],
+      this.audit.problemRedirectionHistory(id),
+    ]);
+    const assignmentDivisions = (context?.divisions ?? [])
+      .filter(option => option.hasEligibleAssignees && (context?.mandatory || option.divisionId === request.triageDivisionId))
+      .map(({ code, divisionId, name }) => ({ code, divisionId, name,
+        ...(divisionId === request.triageDivisionId ? { preferred: true as const } : {}) }))
+      .sort((left, right) => left.name.localeCompare(right.name, "ro") || left.divisionId.localeCompare(right.divisionId));
+    return {
+      canAssign,
+      assignmentDivisions,
+      redirectionDivisions: redirectionDivisions.filter(option => option.divisionId !== request.triageDivisionId),
+      history,
+      canRejectRecommendation: Boolean(request.canManageIndependent && request.assignmentProposal?.status === "PENDING" &&
+        awaitsProblemTriage(request)),
+    };
+  }
+
+  async problemTriageAssignees(id: string, divisionId: string, principal: AuthPrincipal): Promise<TaskAssignmentAssigneeOptionDto[]> {
+    const request = await this.getTriageRequest(id, principal);
+    if (!this.canAssignFromTriage(request) || (!request.canManageIndependent && request.triageDivisionId !== divisionId)) {
+      throw new ForbiddenException({ error: "request_management_forbidden" });
+    }
+    return this.problemAssignmentAssignees(request.locationId, divisionId, principal);
+  }
+
+  private canAssignFromTriage(request: WorkRequestDto): boolean {
+    return this.repository.persistent && problemTriageWritesEnabled() && awaitsProblemTriage(request) &&
+      Boolean(request.canManageIndependent || request.canAssignTriage);
+  }
+
+  private async getTriageRequest(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
+    if (!isUuid(id)) throw new NotFoundException("Cererea nu a fost găsită.");
+    const request = await this.get(id, principal);
+    if (request.kind !== "PROBLEM_REPORT" || request.sourceTaskId) throw new NotFoundException("Cererea nu a fost găsită.");
+    return request;
+  }
+
+  private assertTriageWritesAllowed(): void {
+    if (!this.repository.persistent) throw new ServiceUnavailableException({ error: "problem_triage_unavailable" });
+    if (!problemTriageWritesEnabled()) throw new ConflictException({ error: "problem_triage_read_only",
+      message: "Triajul este temporar disponibil doar pentru consultare." });
+  }
+
+  async commandProblemTriage(id: string, rawInput: unknown, principal: AuthPrincipal): Promise<ProblemTriageReceiptDto> {
+    if (!isUuid(id)) throw new NotFoundException("Cererea nu a fost găsită.");
+    const parsed = problemTriageCommandSchema.safeParse(rawInput);
+    if (!parsed.success) throw new BadRequestException({ error: "validation_failed", fields: parsed.error.flatten().fieldErrors });
+    const command: ProblemTriageCommand = parsed.data;
+    const { action, operationId, reason, expectedUpdatedAt } = command;
+    const target = action === "ASSIGN" ? command.responsibleDivisionId : command.destinationDivisionId;
+    const assignee = action === "ASSIGN" ? command.assigneeId : undefined;
+    const fingerprint = createHash("sha256").update(JSON.stringify([
+      action, new Date(expectedUpdatedAt).toISOString(), target, reason,
+      action === "ASSIGN" ? [assignee, new Date(command.dueAt).toISOString()] : null,
+    ])).digest("hex");
+    return this.repository.withRequestForUpdate(id, async (current, transaction) => {
+      if (!current || current.kind !== "PROBLEM_REPORT" || current.sourceTaskId) {
+        throw new NotFoundException("Cererea nu a fost găsită.");
+      }
+      // Replaying is scoped to the original actor, Request and exact command.
+      // A receipt confirms an outcome without yielding today's Request or Task.
+      const replay = await this.audit.problemTriageReceipt(id, principal.userId, operationId, transaction);
+      if (replay) {
+        if (replay.fingerprint !== fingerprint) throw new ConflictException({ error: "idempotency_conflict" });
+        return { operationId, outcome: replay.outcome };
+      }
+      this.assertTriageWritesAllowed();
+      await this.repository.lockIndependentAssignmentContext(transaction, principal.userId, current.locationId,
+        assignee, target, current.triageDivisionId);
+      const authority = await problemTriageAuthority(transaction, principal.userId, id);
+      if (action === "REDIRECT" ? !authority.division :
+        !authority.wide && (!authority.division || current.triageDivisionId !== target)) {
+        throw new ForbiddenException({ error: "request_management_forbidden" });
+      }
+      if (!awaitsProblemTriage(current) || !sameInstant(current.updatedAt, expectedUpdatedAt)) {
+        throw new ConflictException({ error: "problem_triage_changed",
+          message: "Problema a fost actualizată între timp. Reîncarcă detaliile." });
+      }
+      // Older records may predate the atomic Request update. Check the actual
+      // relation while holding the same Request lock used for assignment.
+      const existingTask = await transaction.query(
+        "SELECT id FROM tasks WHERE source_request_id=$1 LIMIT 1", [current.id]);
+      if (existingTask.rows.length) throw new ConflictException({ error: "problem_triage_changed",
+        message: "Problema are deja un Task asociat." });
+      if (action === "ASSIGN") {
+        const saved = await this.applyInitialAssignment(current, { action: "DIRECT", assigneeId: command.assigneeId,
+          responsibleDivisionId: target, dueAt: command.dueAt, reason }, principal, transaction);
+        await this.audit.record({ action: "request.triage_assigned", actorId: principal.userId,
+          resourceType: "work_request", resourceId: id,
+          metadata: { operationId, fingerprint, assignedTaskId: saved.assignedTaskId } }, transaction);
+        return { operationId, outcome: "ASSIGNED" };
+      }
+      if (!current.triageDivisionId || current.triageDivisionId === target) {
+        throw new BadRequestException({ error: "problem_triage_same_division",
+          message: "Alege o altă divizie pentru redirecționare." });
+      }
+      const origin = await this.validateResponsibleDivision(current.locationId, current.triageDivisionId, transaction);
+      const destination = await this.validateResponsibleDivision(current.locationId, target, transaction);
+      const triageRevision = randomUUID();
+      const redirectedAt = timestampAfter(current.updatedAt);
+      await this.repository.update({ ...current, triageDivisionId: destination.id,
+        triageRevision, updatedAt: redirectedAt }, transaction);
+      await this.audit.record({ action: "request.redirected", actorId: principal.userId,
+        resourceType: "work_request", resourceId: id, metadata: { operationId, fingerprint,
+          actorName: principal.displayName, redirectedAt, fromDivisionId: origin.id, fromDivisionName: origin.name,
+          toDivisionId: destination.id, toDivisionName: destination.name, reason } }, transaction);
+      await this.outbox.append({ type: "request.redirected", aggregateId: id, payload: {
+        locationId: current.locationId, triageDivisionId: destination.id, triageRevision,
+      } }, transaction);
+      return { operationId, outcome: "REDIRECTED" };
+    });
+  }
+
   private async assertManageIndependent(request: WorkRequestDto, principal: AuthPrincipal): Promise<void> {
     if (!(await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
       throw new ForbiddenException({ error: "request_management_forbidden" });
@@ -400,18 +609,37 @@ export class WorkRequestsService {
   }
 
   private async authorizeRequestReplay(request: WorkRequestDto, input: CreateWorkRequestInput,
-    principal: AuthPrincipal): Promise<WorkRequestDto> {
+    principal: AuthPrincipal): Promise<CreateWorkRequestResultDto> {
     if (request.sourceTaskId) throw new ConflictException({ error: "idempotency_conflict" });
     if (!(await this.repository.canReadRequestPersonally(principal, request))) {
       throw new ForbiddenException({ error: "request_forbidden" });
     }
-    const { assigneeId, dueAt, responsibleDivisionId, ...originalFields } = input;
+    const { assigneeId, dueAt, responsibleDivisionId, submissionMode, triageDivisionId, ...originalFields } = input;
     const keys: Array<keyof typeof originalFields> = ["kind", "locationId", "title", "description", "categoryCode",
       "reportedSeverity", "recommendedAssigneeId", "recommendationReason", "requestedDecision", "expectedBenefit"];
     if (keys.some(key => request[key] !== originalFields[key])) {
       throw new ConflictException({ error: "idempotency_conflict" });
     }
-    if (assigneeId || dueAt || responsibleDivisionId) {
+    const includesAssignment = Boolean(assigneeId || dueAt || responsibleDivisionId);
+    const requestsAssignment = submissionMode === "ASSIGN_DIRECTLY" || includesAssignment;
+    const receipt = input.kind === "PROBLEM_REPORT"
+      ? await this.audit.problemCreationReceipt(request.id, principal.userId) : undefined;
+    if (input.kind === "PROBLEM_REPORT" &&
+        triageDivisionId !== (receipt?.mode === "REPORT" ? receipt.initialTriageDivisionId : undefined)) {
+      throw new ConflictException({ error: "idempotency_conflict" });
+    }
+    if ((submissionMode === "REPORT" && includesAssignment) || (receipt?.mode === "REPORT" && requestsAssignment)) {
+      throw new ConflictException({ error: "idempotency_conflict" });
+    }
+    if (receipt?.mode === "ASSIGN_DIRECTLY") {
+      if (!assigneeId || !dueAt || !responsibleDivisionId ||
+          receipt.fingerprint !== this.initialAssignmentFingerprint(assigneeId, dueAt, responsibleDivisionId)) {
+        throw new ConflictException({ error: "idempotency_conflict" });
+      }
+      return submissionMode ? { ...request, initialAssignedTaskId: receipt.taskId } : request;
+    }
+    // Older persisted rows have no operation receipt. Retain the legacy replay check.
+    if (requestsAssignment) {
       const task = request.assignedTaskId ? await this.repository.findTaskById(request.assignedTaskId) : undefined;
       if (!task || task.assigneeId !== assigneeId || task.responsibleDivisionId !== responsibleDivisionId ||
         !sameInstant(task.dueAt, dueAt)) throw new ConflictException({ error: "idempotency_conflict" });
@@ -419,8 +647,11 @@ export class WorkRequestsService {
     return request;
   }
 
-  async listInbox(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    const requests = await this.repository.list();
+  async listInbox(principal: AuthPrincipal, includeTriage = true): Promise<WorkRequestDto[]> {
+    const [requests, entries] = await Promise.all([
+      this.repository.list(this.repository.persistent),
+      this.repository.listAuthorizedPostgres(principal.userId, true),
+    ]);
     const linked: WorkRequestDto[] = [];
     for (const request of requests) {
       if (!request.sourceTaskId) continue;
@@ -437,14 +668,23 @@ export class WorkRequestsService {
       }
     }
     const independent: WorkRequestDto[] = [];
-    for (const request of requests) {
-      if (request.sourceTaskId) continue;
-      const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);
-      const attention = awaitsInitialReview(request) || (request.kind === "PROBLEM_REPORT" &&
-        (request.status === "AWAITING_TRIAGE" || request.assignmentProposal?.status === "PENDING"));
-      if (personal || (attention && !(request.kind === "APPROVAL_REQUEST" && request.reporterId === principal.userId) &&
-        await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
-        independent.push(await this.projectRequest(request, principal));
+    const needsAttention = (request: WorkRequestDto): boolean =>
+      (awaitsInitialReview(request) && !(request.kind === "APPROVAL_REQUEST" && request.reporterId === principal.userId))
+      || awaitsProblemTriage(request);
+    if (entries) {
+      for (const { request, canManageIndependent, hasTriageDivision, comment } of entries) {
+        if (isReporterDecision(request, principal.userId) ||
+          ((canManageIndependent || (includeTriage && hasTriageDivision)) && needsAttention(request))) {
+          independent.push(this.projectRequestFields(request, principal.userId, canManageIndependent, comment, hasTriageDivision));
+        }
+      }
+    } else {
+      for (const request of requests) {
+        if (request.sourceTaskId) continue;
+        const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);
+        if (personal || (needsAttention(request) && await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
+          independent.push(await this.projectRequest(request, principal));
+        }
       }
     }
     return [...linked, ...independent]
@@ -2176,6 +2416,7 @@ export class WorkRequestsService {
         ) {
           throw new TaskStateConflictError();
         }
+        await this.repository.assertCurrentAssigneeLocationAccess(current, transaction);
         if (isTaskOverdue(current)) {
           throw new ConflictException(
             "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
@@ -2525,9 +2766,10 @@ export class WorkRequestsService {
 
   private async assignProblemAtomically(
     expected: WorkRequestDto,
-    input: AssignmentDecisionInput | { action: "DIRECT"; assigneeId: string; dueAt: string; responsibleDivisionId?: string },
+    input: InitialAssignmentCommand,
     principal: AuthPrincipal,
     creationKey?: string,
+    scopedCreation = false,
   ): Promise<WorkRequestDto> {
     return this.repository.withIndependentAssignment(expected, async (current, transaction) => {
       const proposal = current.assignmentProposal;
@@ -2538,7 +2780,12 @@ export class WorkRequestsService {
       const divisionId = input.action === "REJECT" ? undefined : input.responsibleDivisionId;
       await this.repository.lockIndependentAssignmentContext(transaction, principal.userId,
         current.locationId, assigneeId, divisionId);
-      if (!(await independentRequestAccess(transaction, principal.userId, current.id, "manage")))
+      const allowed = scopedCreation
+        ? (await this.getAssignmentEligibilityRepository()
+            .problemAssignmentContext(principal.userId, current.locationId, transaction))
+            ?.divisions.some(division => division.divisionId === divisionId)
+        : await independentRequestAccess(transaction, principal.userId, current.id, "manage");
+      if (!allowed)
         throw new ForbiddenException({ error: "request_management_forbidden" });
 
       if (input.action === "REJECT") {
@@ -2550,29 +2797,41 @@ export class WorkRequestsService {
         await this.outbox.append({ aggregateId: current.id, payload: { reason: input.reason }, type: "assignment.rejected" }, transaction);
         return updated;
       }
-      if (!divisionId) throw new BadRequestException({ error: "responsible_division_required" });
-      this.assertFutureDueAt(input.dueAt);
-      const division = await this.validateResponsibleDivision(current.locationId, divisionId, transaction);
-      if (!assigneeId || !(await this.getAssignmentEligibilityRepository()
-        .hasActiveMembership(assigneeId, current.locationId, divisionId, transaction))) throw this.assigneeNotEligibleForDivision();
-      const row = (await transaction.query<{ id: string; display_name: string }>(
-        "SELECT id,display_name FROM users WHERE id=$1 AND active=true", [assigneeId])).rows[0];
-      if (!row) throw this.assigneeNotEligibleForDivision();
-      if (proposal?.status === "PENDING") current.assignmentProposal = { ...proposal,
-        decidedAt: new Date().toISOString(), decidedById: principal.userId,
-        decisionReason: input.action === "DIRECT" ? undefined : input.reason,
-        finalAssigneeId: row.id, finalAssigneeName: row.display_name,
-        status: input.action === "CHANGE" || (input.action === "DIRECT" && proposal.proposedAssigneeId !== row.id)
-          ? "APPROVED_WITH_CHANGE" : "APPROVED" };
-      if (creationKey !== undefined) {
-        const metadata = { code: current.code, kind: current.kind, locationId: current.locationId };
-        await this.audit.record({ action: "request.created", actorId: principal.userId, metadata,
-          resourceId: current.id, resourceType: "work_request" }, transaction);
-        await this.outbox.append({ aggregateId: current.id, payload: metadata, type: "request.created" }, transaction);
-      }
-      return this.createAssignedTask(current, { id: row.id, displayName: row.display_name },
-        principal.userId, input.dueAt, division, transaction);
+      return this.applyInitialAssignment(current, input, principal, transaction, creationKey !== undefined);
     }, creationKey);
+  }
+
+  private async applyInitialAssignment(current: WorkRequestDto, input: Exclude<InitialAssignmentCommand, { action: "REJECT" }>,
+    principal: AuthPrincipal, transaction: DatabaseTransaction, creatingRequest = false): Promise<WorkRequestDto> {
+    const divisionId = input.responsibleDivisionId;
+    if (!divisionId) throw new BadRequestException({ error: "responsible_division_required" });
+    this.assertFutureDueAt(input.dueAt);
+    const division = await this.validateResponsibleDivision(current.locationId, divisionId, transaction);
+    const proposal = current.assignmentProposal;
+    const assigneeId = input.action === "APPROVE" ? proposal?.proposedAssigneeId : input.assigneeId;
+    if (!assigneeId || !(await this.getAssignmentEligibilityRepository()
+      .hasActiveMembership(assigneeId, current.locationId, divisionId, transaction))) throw this.assigneeNotEligibleForDivision();
+    const row = (await transaction.query<{ id: string; display_name: string }>(
+      "SELECT id,display_name FROM users WHERE id=$1 AND active=true", [assigneeId])).rows[0];
+    if (!row) throw this.assigneeNotEligibleForDivision();
+    if (proposal?.status === "PENDING") current.assignmentProposal = { ...proposal,
+      decidedAt: new Date().toISOString(), decidedById: principal.userId, decisionReason: input.reason,
+      finalAssigneeId: row.id, finalAssigneeName: row.display_name,
+      status: input.action === "CHANGE" || (input.action === "DIRECT" && proposal.proposedAssigneeId !== row.id)
+        ? "APPROVED_WITH_CHANGE" : "APPROVED" };
+    const taskId = randomUUID();
+    if (creatingRequest) await this.recordRequestCreation(current, principal.userId, transaction, {
+      mode: "ASSIGN_DIRECTLY", taskId,
+      fingerprint: this.initialAssignmentFingerprint(row.id, input.dueAt, division.id),
+    });
+    return this.createAssignedTask(current, { id: row.id, displayName: row.display_name },
+      principal.userId, input.dueAt, division, transaction, taskId);
+  }
+
+  private initialAssignmentFingerprint(assigneeId: string, dueAt: string, divisionId: string): string {
+    return createHash("sha256")
+      .update(JSON.stringify([assigneeId, new Date(dueAt).toISOString(), divisionId]))
+      .digest("hex");
   }
 
   private async createAssignedTask(
@@ -2582,6 +2841,7 @@ export class WorkRequestsService {
     dueAt: string,
     responsibleDivision?: ResponsibleDivisionRecord,
     transaction?: DatabaseTransaction,
+    taskId = randomUUID(),
   ): Promise<WorkRequestDto> {
     this.assertProblemCanBeAssigned(request);
     const now = new Date().toISOString();
@@ -2593,7 +2853,7 @@ export class WorkRequestsService {
       createdAt: now,
       description: request.description,
       dueAt: new Date(dueAt).toISOString(),
-      id: randomUUID(),
+      id: taskId,
       locationId: request.locationId,
       responsibleDivisionId: responsibleDivision?.id ?? null,
       sourceRequestCode: request.code,

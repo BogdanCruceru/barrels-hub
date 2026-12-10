@@ -1,8 +1,12 @@
 import type {
   AuthPrincipal,
+  CreateWorkRequestResultDto,
   DirectoryUserDto,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  ProblemAssignmentOptionsDto,
+  ProblemTriageDetailDto,
+  ProblemTriageReceiptDto,
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
@@ -40,7 +44,7 @@ export class WorkRequestsController {
     @Body() input: unknown,
     @Headers("idempotency-key") idempotencyKey: string | undefined,
     @CurrentPrincipal() principal: AuthPrincipal,
-  ): Promise<WorkRequestDto> {
+  ): Promise<CreateWorkRequestResultDto> {
     return this.requests.create(input, idempotencyKey, principal);
   }
 
@@ -50,8 +54,8 @@ export class WorkRequestsController {
   }
 
   @Get("inbox")
-  inbox(@CurrentPrincipal() principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    return this.requests.listInbox(principal);
+  inbox(@CurrentPrincipal() principal: AuthPrincipal, @Query("problemTriage") problemTriage?: string): Promise<WorkRequestDto[]> {
+    return this.requests.listInbox(principal, problemTriage === "1");
   }
 
   @Get("assignees")
@@ -65,6 +69,29 @@ export class WorkRequestsController {
   @Get("management-locations")
   managementLocations(@CurrentPrincipal() principal: AuthPrincipal): Promise<string[]> {
     return this.requests.managementLocations(principal);
+  }
+
+  @Get("problem-assignment/options")
+  problemAssignmentOptions(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<ProblemAssignmentOptionsDto> {
+    return this.requests.problemAssignmentOptions(locationId, principal);
+  }
+
+  @Get("problem-assignment/assignees")
+  problemAssignmentAssignees(
+    @Query("locationId") locationId: string,
+    @Query("responsibleDivisionId") divisionId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskAssignmentAssigneeOptionDto[]> {
+    return this.requests.problemAssignmentAssignees(locationId, divisionId, principal);
+  }
+
+  @Get("report-divisions")
+  @Header("Cache-Control", "no-store")
+  reportDivisions(@Query("locationId") locationId: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.requests.listReportDivisions(locationId, principal);
   }
 
   @Get("assignment-options/divisions")
@@ -342,6 +369,25 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<WorkRequestDto> {
     return this.requests.markDecisionRead(id, principal);
+  }
+
+  @Get(":id/problem-triage")
+  @Header("Cache-Control", "no-store")
+  problemTriage(@Param("id") id: string, @CurrentPrincipal() principal: AuthPrincipal): Promise<ProblemTriageDetailDto> {
+    return this.requests.problemTriageDetail(id, principal);
+  }
+
+  @Get(":id/problem-triage/assignees")
+  @Header("Cache-Control", "no-store")
+  problemTriageAssignees(@Param("id") id: string, @Query("divisionId") divisionId: string,
+    @CurrentPrincipal() principal: AuthPrincipal): Promise<TaskAssignmentAssigneeOptionDto[]> {
+    return this.requests.problemTriageAssignees(id, divisionId, principal);
+  }
+
+  @Post(":id/problem-triage")
+  commandProblemTriage(@Param("id") id: string, @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal): Promise<ProblemTriageReceiptDto> {
+    return this.requests.commandProblemTriage(id, input, principal);
   }
 
   @Get(":id")

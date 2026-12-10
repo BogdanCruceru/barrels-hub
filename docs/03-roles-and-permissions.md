@@ -18,6 +18,20 @@ Exemple:
 
 Rolurile nu sunt folosite ca simple etichete globale.
 
+### Manager Authority · Slice 1, candidat local
+
+Pentru `PROBLEM_REPORT`, API-ul consideră separat rolul, accesul explicit la locație, apartenența și responsabilitatea managerială. Executive Manager poate atribui în locațiile sale active. Location Manager are nevoie și de un scope activ pentru întreaga locație, cu divizie nulă. Division Manager are nevoie de un scope activ pentru perechea exactă locație–divizie. Atribuirea cere o asociere activă cu divizia și un executant activ cu acces la locație și membership activ pentru perechea aleasă. Autoatribuirea urmează aceeași eligibilitate.
+
+Un cont poate primi granturi complete pentru mai multe perechi. Un grant Location Manager în B permite diviziile eligibile din B. Un grant Division Manager pentru Financiar Contabil în A permite acea divizie în A. Împreună, granturile permit ambele operațiuni în aria fiecăruia. Trimiterea se revalidează în tranzacție, inclusiv în sesiunile deschise în timpul revocării accesului.
+
+Triajul și vizibilitatea cererilor în afara raportului propriu, administrarea, rapoartele și tranzițiile Taskurilor folosesc politicile actuale ale fiecărui endpoint.
+
+### Manager Authority · Slice 2, candidat local
+
+Raportorul își citește propriile probleme în locațiile la care are acces. Executive Manager și Location Manager păstrează autoritatea aplicabilă și primesc în triaj inclusiv problemele fără divizie. O problemă rutată este disponibilă și contului cu rol Division Manager și grant activ pentru perechea exactă locație–divizie. Sunt necesare accesul explicit la locație și asocierea activă a diviziei. Granturile complete se cumulează pe fiecare pereche.
+
+Pentru o problemă neatribuită, Division Manager poate atribui numai în divizia curentă de triaj sau poate redirecționa către altă divizie activă a aceleiași locații. Redirecționarea schimbă aria managerială a cererii. Raportorul și ceilalți manageri își păstrează accesul aferent granturilor aplicabile. Istoricul și atașamentele `REPORT` urmează dreptul curent de citire a cererii. Aprobările, sugestiile, Informările, drepturile Task și administrarea păstrează politicile proprii.
+
 ## 2. Scopuri de acces
 
 | Scop | Descriere |

@@ -2,7 +2,7 @@
 
 import type { AuthPrincipal, WorkRequestDto } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { AuthProvider } from "./auth";
@@ -18,24 +18,38 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  canWriteProblemTriage: vi.fn(),
   createRequest: vi.fn(),
   getMe: vi.fn(),
+  getReleaseCompatibility: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(),
   listRequestManagementLocations: vi.fn(),
   listLocations: vi.fn(),
+  supportsProblemAssignment: vi.fn(),
+  listProblemAssignmentOptions: vi.fn(),
+  listProblemAssignmentAssignees: vi.fn(),
+  listReportDivisions: vi.fn(),
+  checkReleaseCompatibility: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  canWriteProblemTriage: apiMocks.canWriteProblemTriage,
   createRequest: apiMocks.createRequest,
   getMe: apiMocks.getMe,
+  getReleaseCompatibility: apiMocks.getReleaseCompatibility,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
   listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listRequestManagementLocations: apiMocks.listRequestManagementLocations,
   listLocations: apiMocks.listLocations,
+  supportsProblemAssignment: apiMocks.supportsProblemAssignment,
+  listProblemAssignmentOptions: apiMocks.listProblemAssignmentOptions,
+  listProblemAssignmentAssignees: apiMocks.listProblemAssignmentAssignees,
+  listReportDivisions: apiMocks.listReportDivisions,
+  checkReleaseCompatibility: apiMocks.checkReleaseCompatibility,
 }));
 
 vi.mock("./attachments/InitialRequestPhotoUploader", () => ({
@@ -116,6 +130,20 @@ function exactButton(container: ParentNode, text: string): HTMLButtonElement {
   );
   if (!(button instanceof HTMLButtonElement)) throw new Error(`${text} button is missing.`);
   return button;
+}
+
+function primarySubmit(container: ParentNode): HTMLButtonElement {
+  const submit = container.querySelector("form > button.primary[type=submit]");
+  if (!(submit instanceof HTMLButtonElement)) throw new Error("Missing primary submit");
+  return submit;
+}
+
+function directCheckbox(container: ParentNode): HTMLInputElement {
+  const label = Array.from(container.querySelectorAll("label"))
+    .find(item => item.textContent?.includes("Atribuie direct ca Task"));
+  const checkbox = label?.querySelector("input[type=checkbox]");
+  if (!(checkbox instanceof HTMLInputElement)) throw new Error("Missing direct assignment checkbox");
+  return checkbox;
 }
 
 async function changeValue(
@@ -207,6 +235,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(manager);
+    apiMocks.getReleaseCompatibility.mockReturnValue("ready");
     apiMocks.listRequestManagementLocations.mockImplementation(async () => {
       const actor = await apiMocks.getMe();
       return actor.roles.includes("EXECUTIVE_MANAGER") ? actor.locationIds : [];
@@ -222,6 +251,9 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
       { code: "TECHNICAL", divisionId: divisionA, name: "Întreținere / Tehnic" },
     ]);
+    apiMocks.supportsProblemAssignment.mockReturnValue(false);
+    apiMocks.canWriteProblemTriage.mockReturnValue(false);
+    apiMocks.checkReleaseCompatibility.mockResolvedValue(true);
     apiMocks.createRequest.mockResolvedValue(createdRequest());
   });
 
@@ -247,7 +279,9 @@ describe("CreateRequestPage Responsible Division assignment", () => {
             null,
             createElement(Route, { element: createElement(CreateRequestPage), path: "/new" }),
             createElement(Route, {
-              element: createElement("div", null, "Cereri"),
+              element: createElement("div", null, "Cereri", createElement(Link, {
+                to: "/new?kind=PROBLEM_REPORT",
+              }, "Raportează din nou")),
               path: "/requests",
             }),
           ),
@@ -278,6 +312,160 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       { code: "TECHNICAL", divisionId: divisionB, name: "Întreținere / Tehnic" },
     ]);
   }
+
+  function useScopedApi(roles: AuthPrincipal["roles"] = ["DIVISION_MANAGER"]): void {
+    const principal = { ...manager, roles };
+    saveStoredAuthSession(localStorage, { principal, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.supportsProblemAssignment.mockReturnValue(true);
+    apiMocks.listProblemAssignmentOptions.mockResolvedValue({
+      mode: "DIRECT_OPTIONAL",
+      divisions: [{ code: "FINANCE", divisionId: divisionA, name: "Financiar Contabil" }],
+    });
+    apiMocks.listProblemAssignmentAssignees.mockResolvedValue([{ displayName: "Operator sintetic", userId: assigneeId }]);
+  }
+
+  function useTriageCatalog(): void {
+    apiMocks.canWriteProblemTriage.mockReturnValue(true);
+    apiMocks.listReportDivisions.mockResolvedValue([
+      { code: "FIN", name: "Financiar Contabil", divisionId: divisionA },
+      { code: "TECH", name: "Tehnic", divisionId: divisionB },
+    ]);
+  }
+
+  it.each([[divisionA, divisionB], [divisionA, ""], ["", divisionB]] as const)(
+    "starts each ordinary report with an empty triage selection and distinct identity", async (one, two) => {
+      useScopedApi(["STAFF"]);
+      useTriageCatalog();
+      apiMocks.listProblemAssignmentOptions.mockResolvedValue({ mode: "REPORT_ONLY", divisions: [] });
+      const { container } = await mountPage();
+      for (const [index, division] of [one, two].entries()) {
+        const catalog = labelSelect(container, "Divizia responsabilă (opțional)");
+        expect(catalog.value).toBe("");
+        expect(container.textContent).not.toContain("Data termenului");
+        if (division) await changeValue(catalog, division);
+        await changeValue(labelControl(container, "Titlu"), `Raport consecutiv ${index}`);
+        await changeValue(labelControl(container, "Descriere"), `Descriere ${index}`);
+        apiMocks.createRequest.mockResolvedValueOnce({ ...createdRequest(), id: crypto.randomUUID(), code: `BH-${index}` });
+        await dispatchClick(primarySubmit(container));
+        await flushReact();
+        const sent = apiMocks.createRequest.mock.calls[index]?.[1];
+        expect(sent.submissionMode).toBe("REPORT");
+        expect(sent.triageDivisionId).toBe(division || undefined);
+        expect(sent.assigneeId).toBeUndefined();
+        if (index === 0) {
+          const link = container.querySelector("a[href='/new?kind=PROBLEM_REPORT']");
+          if (!(link instanceof HTMLElement)) throw new Error("Missing link to a new report");
+          await dispatchClick(link);
+          await flushReact();
+        }
+      }
+      expect(apiMocks.createRequest.mock.calls[0]?.[2]).not.toBe(apiMocks.createRequest.mock.calls[1]?.[2]);
+    },
+  );
+
+  it.each([
+    ["ASSIGN_DIRECTLY", "ASSIGN_DIRECTLY"],
+    ["REPORT", "REPORT"],
+    ["ASSIGN_DIRECTLY", "REPORT"],
+    ["REPORT", "ASSIGN_DIRECTLY"],
+  ] as const)("resets independent form and submission IDs for consecutive %s and %s", async (first, second) => {
+    useScopedApi();
+    useTriageCatalog();
+    const mounted = await mountPage();
+    for (const [index, mode] of [first, second].entries()) {
+      expect(directCheckbox(mounted.container).checked).toBe(true);
+      expect(mounted.container.querySelector("output")?.textContent).toBe("Financiar Contabil");
+      expect(labelSelect(mounted.container, "Executant").value).toBe("");
+      expect(labelControl(mounted.container, "Data termenului").value).toBe("");
+      expect(labelControl(mounted.container, "Titlu").value).toBe("");
+      expect(labelControl(mounted.container, "Descriere").value).toBe("");
+      const title = `Problemă consecutivă ${index + 1}`;
+      await changeValue(labelControl(mounted.container, "Titlu"), title);
+      await changeValue(labelControl(mounted.container, "Descriere"), `Descriere ${index + 1}`);
+      if (mode === "REPORT") {
+        await dispatchClick(directCheckbox(mounted.container));
+        await changeValue(labelSelect(mounted.container, "Divizia responsabilă (opțional)"), divisionB);
+        expect(mounted.container.textContent).not.toContain("Data termenului");
+        expect(labelControl(mounted.container, "Descriere").value).toBe(`Descriere ${index + 1}`);
+        expect(primarySubmit(mounted.container).textContent).toBe("Raportează problema");
+      } else {
+        await changeValue(labelSelect(mounted.container, "Executant"), assigneeId);
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        const date = [tomorrow.getFullYear(), String(tomorrow.getMonth() + 1).padStart(2, "0"), String(tomorrow.getDate()).padStart(2, "0")].join("-");
+        await chooseDeadline(mounted.container, date, "18", "00");
+        expect(primarySubmit(mounted.container).textContent).toBe("Creează și atribuie Task");
+      }
+      apiMocks.createRequest.mockResolvedValueOnce({
+        ...createdRequest(), id: crypto.randomUUID(), code: `BH-${index + 1}`, title,
+      });
+      await dispatchClick(primarySubmit(mounted.container));
+      await flushReact();
+      expect(mounted.container.textContent).toContain("Cereri");
+      const sent = apiMocks.createRequest.mock.calls[index]?.[1];
+      expect(sent).toMatchObject({ submissionMode: mode, title, description: `Descriere ${index + 1}` });
+      expect(sent.assigneeId).toBe(mode === "ASSIGN_DIRECTLY" ? assigneeId : undefined);
+      expect(sent.responsibleDivisionId).toBe(mode === "ASSIGN_DIRECTLY" ? divisionA : undefined);
+      expect(sent.triageDivisionId).toBe(mode === "REPORT" ? divisionB : undefined);
+      if (index === 0) {
+        const link = mounted.container.querySelector("a[href='/new?kind=PROBLEM_REPORT']");
+        if (!(link instanceof HTMLElement)) throw new Error("Missing link to a new report");
+        await dispatchClick(link);
+        await flushReact();
+      }
+    }
+    expect(apiMocks.createRequest).toHaveBeenCalledTimes(2);
+    expect(apiMocks.createRequest.mock.calls[0]?.[2]).not.toBe(apiMocks.createRequest.mock.calls[1]?.[2]);
+  }, 15_000);
+
+  it("uses the applicable grant at the selected location and clears a previous assignee", async () => {
+    useScopedApi(["DIVISION_MANAGER", "LOCATION_MANAGER"]);
+    apiMocks.listProblemAssignmentOptions.mockImplementation(async (_token: string, location: string) => ({
+      mode: location === locationA ? "DIRECT_OPTIONAL" : "DIRECT_REQUIRED",
+      divisions: [{ code: "FINANCE", divisionId: divisionA, name: "Financiar Contabil" }],
+    }));
+    const { container } = await mountPage();
+    expect(directCheckbox(container).checked).toBe(true);
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await changeValue(labelSelect(container, "Locația"), locationB);
+    expect(container.textContent).not.toContain("Atribuie direct ca Task");
+    expect(primarySubmit(container).textContent).toBe("Creează și atribuie Task");
+    expect(labelSelect(container, "Executant").value).toBe("");
+    expect(apiMocks.listProblemAssignmentAssignees).toHaveBeenLastCalledWith("test-token", locationB, divisionA);
+  });
+
+  it("blocks ordinary submission on an incomplete check and permits confirmed no-assignee fallback", async () => {
+    useScopedApi(["LOCATION_MANAGER"]);
+    apiMocks.listProblemAssignmentOptions.mockRejectedValueOnce(new TypeError("network"))
+      .mockResolvedValueOnce({ mode: "NO_ELIGIBLE_ASSIGNEES", divisions: [] });
+    const { container } = await mountPage();
+    expect(primarySubmit(container).disabled).toBe(true);
+    expect(container.textContent).not.toContain("nu sunt executanți eligibili");
+    await dispatchClick(exactButton(container, "Reîncarcă opțiunile"));
+    await flushReact();
+    expect(container.textContent).toContain("În aria ta nu sunt executanți eligibili. Poți raporta problema.");
+    expect(container.textContent).not.toContain("Atribuie direct ca Task");
+    expect(primarySubmit(container).disabled).toBe(false);
+    await changeValue(labelControl(container, "Titlu"), "Problemă fără executant");
+    await changeValue(labelControl(container, "Descriere"), "Păstrează raportarea disponibilă");
+    await dispatchClick(primarySubmit(container));
+    await flushReact();
+    expect(apiMocks.createRequest).toHaveBeenCalledWith(
+      "test-token", expect.objectContaining({ submissionMode: "REPORT" }), expect.any(String),
+    );
+  });
+
+  it("does not interpret unavailable release readiness as permission to use the old contract", async () => {
+    apiMocks.getReleaseCompatibility.mockReturnValue("unavailable");
+    const { container } = await mountPage();
+    expect(container.textContent).toContain("Opțiunile de atribuire nu au putut fi verificate.");
+    expect(container.textContent).not.toContain("nu sunt executanți eligibili");
+    expect(primarySubmit(container).disabled).toBe(true);
+    expect(apiMocks.listRequestManagementLocations).not.toHaveBeenCalled();
+    await submitForm(container);
+    expect(apiMocks.createRequest).not.toHaveBeenCalled();
+  });
 
   it("renders Location → Division → Assignee → Due and never loads generic manager options", async () => {
     const mounted = await mountPage();
@@ -346,7 +534,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     const deadline = labelControl(container, "Data termenului");
     expect(deadline.value).toBe("");
     expect(container.querySelector("#request-deadline-error")).toBeNull();
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
 
     await chooseDeadline(container, "2026-10-03", hour!, minute!);
     expect(deadline.value).toBe(`03.10.2026 ${hour}:${minute}`);
@@ -356,7 +544,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(deadline.getAttribute("aria-invalid")).toBe("true");
     expect(deadline.getAttribute("aria-describedby")).toBe("request-deadline-error");
     expect(container.querySelector(".ant-picker-status-error")).not.toBeNull();
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
     await submitForm(container);
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
 
@@ -365,7 +553,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(deadline.getAttribute("aria-invalid")).not.toBe("true");
     expect(deadline.hasAttribute("aria-describedby")).toBe(false);
     expect(container.querySelector(".ant-picker-status-error")).toBeNull();
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(false);
+    expect(primarySubmit(container).disabled).toBe(false);
     await submitForm(container);
     expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
       dueAt: new Date("2026-10-03T09:50:00").toISOString(),
@@ -388,13 +576,13 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(labelControl(container, "Data termenului").value).toBe("");
     expect(container.querySelector("#request-deadline-error")).toBeNull();
     expect(container.querySelector(".ant-picker-status-error")).toBeNull();
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
     await submitForm(container);
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
 
     await chooseDeadline(container, "2026-10-03", "10", "00");
     await changeValue(labelSelect(container, "Executant"), "");
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
     expect(container.querySelector("#request-deadline-error")).toBeNull();
     await submitForm(container);
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
@@ -427,7 +615,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(deadline.value).toBe("03.10.2026 00:00");
     expect(container.querySelector("#request-deadline-error")?.textContent)
       .toBe("Termenul trebuie să fie în viitor.");
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
   });
 
   it("preserves the selected local calendar date and UTC payload across midnight", async () => {
@@ -441,7 +629,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     await chooseDeadline(container, "2026-10-04", "00", "10");
     expect(labelControl(container, "Data termenului").value).toBe("04.10.2026 00:10");
     expect(container.querySelector("#request-deadline-error")).toBeNull();
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(false);
+    expect(primarySubmit(container).disabled).toBe(false);
     await submitForm(container);
     expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
       dueAt: new Date("2026-10-04T00:10:00").toISOString(),
@@ -454,7 +642,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     await changeValue(labelSelect(container, "Divizie responsabilă"), divisionA);
     await changeValue(labelSelect(container, "Executant"), assigneeId);
     await fillDetails(container);
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(false);
+    expect(primarySubmit(container).disabled).toBe(false);
     apiMocks.listAssignmentEligibleAssignees.mockClear();
     await changeValue(labelSelect(container, "Locația"), locationB);
     expect(labelSelect(container, "Divizie responsabilă").value).toBe("");
@@ -565,7 +753,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       "Nu există utilizatori eligibili configurați pentru această divizie.",
     );
     expect(labelSelect(container, "Executant").value).toBe("");
-    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(container).disabled).toBe(true);
     await submitForm(container);
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
     expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
@@ -623,7 +811,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       await submitForm(container);
       expect(container.textContent).not.toContain("raw conflict");
       expect(labelSelect(container, "Executant").value).toBe("");
-      expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+      expect(primarySubmit(container).disabled).toBe(true);
       if (code === "assignee_not_eligible_for_division") {
         expect(container.textContent).toContain(
           "Executantul selectat nu mai este eligibil pentru această divizie. Reîncarcă lista și alege din nou.",
@@ -679,7 +867,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       await chooseDeadline(mounted.container, nextYearDeadlineDate(), "18", "00");
       await changeValue(labelControl(mounted.container, "Titlu"), "Synthetic problem");
       await changeValue(labelControl(mounted.container, "Descriere"), "Synthetic request");
-      await dispatchClick(exactButton(mounted.container, "Trimite cererea"));
+      await dispatchClick(primarySubmit(mounted.container));
       await flushReact();
 
       expect(apiMocks.createRequest).toHaveBeenCalledWith(
@@ -709,7 +897,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       await changeValue(labelSelect(mounted.container, "Recomandă un responsabil"), assigneeId);
       await changeValue(labelControl(mounted.container, "Titlu"), "Synthetic report");
       await changeValue(labelControl(mounted.container, "Descriere"), "Synthetic request");
-      await dispatchClick(exactButton(mounted.container, "Trimite cererea"));
+      await dispatchClick(primarySubmit(mounted.container));
       await flushReact();
 
       const input = apiMocks.createRequest.mock.calls[0]?.[1];
@@ -752,7 +940,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.",
     );
     expect(mounted.container.textContent).not.toContain("raw synthetic failure");
-    expect(exactButton(mounted.container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(mounted.container).disabled).toBe(true);
     await dispatchClick(exactButton(mounted.container, "Reîncearcă"));
     await flushReact();
     await flushReact();
@@ -760,6 +948,6 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(mounted.container.textContent).toContain(
       "Nu există o divizie activă configurată pentru această locație.",
     );
-    expect(exactButton(mounted.container, "Trimite cererea").disabled).toBe(true);
+    expect(primarySubmit(mounted.container).disabled).toBe(true);
   });
 });

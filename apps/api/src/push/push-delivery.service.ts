@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { awaitsProblemTriage } from "../authorization/independent-request.policy";
 import { canReceiveApprovalReviewAlert } from "./approval-push-policy";
 import type { ReleaseState } from "../release/release-state";
 import { drainBounded } from "../attachments/attachment-worker.utils";
@@ -208,6 +209,15 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
         ? { kind: "REQUEST_REVIEW", locationId, requestKind }
         : null;
     }
+    case "request.triage_created":
+    case "request.redirected": {
+      const { locationId, triageDivisionId, triageRevision } = source.payload;
+      if (![locationId, triageDivisionId, triageRevision].every(value =>
+        typeof value === "string" && uuidPattern.test(value))) return null;
+      return { kind: "ROUTED_PROBLEM_ATTENTION", requestKind: "PROBLEM_REPORT", locationId: locationId as string,
+        triageDivisionId: triageDivisionId as string, triageRevision: triageRevision as string,
+        redirected: source.type === "request.redirected" };
+    }
     case "request.review_decided": {
       if (source.payload.reporterNotificationVersion !== 1) return null;
       const requestKind = source.payload.kind;
@@ -234,6 +244,7 @@ function requestMatchesExpectedState(
   if (
     expected.kind !== "REQUEST_REVIEW" &&
     expected.kind !== "PROBLEM_ATTENTION" &&
+    expected.kind !== "ROUTED_PROBLEM_ATTENTION" &&
     expected.kind !== "REQUEST_DECISION"
   ) {
     return false;
@@ -245,12 +256,11 @@ function requestMatchesExpectedState(
     return request.kind === expected.requestKind && request.status === "SUBMITTED";
   }
   if (expected.kind === "PROBLEM_ATTENTION") {
-    return (
-      request.kind === expected.requestKind &&
-      (request.status === "AWAITING_TRIAGE" ||
-        (request.status === "AWAITING_ASSIGNMENT_APPROVAL" &&
-          request.assignmentProposal?.status === "PENDING"))
-    );
+    return awaitsProblemTriage(request) && !request.triageRevision && !request.triageDivisionId;
+  }
+  if (expected.kind === "ROUTED_PROBLEM_ATTENTION") {
+    return awaitsProblemTriage(request) && request.triageRevision === expected.triageRevision &&
+      request.triageDivisionId === expected.triageDivisionId;
   }
   if (expected.kind === "REQUEST_DECISION") {
     if (expected.decision === "FULFILLED") return Boolean(request.sourceTaskId && request.kind === "APPROVAL_REQUEST" &&
@@ -286,6 +296,7 @@ export function derivePushPayload(
   if (
     expected.kind === "REQUEST_REVIEW" ||
     expected.kind === "PROBLEM_ATTENTION" ||
+    expected.kind === "ROUTED_PROBLEM_ATTENTION" ||
     expected.kind === "REQUEST_DECISION"
   ) {
     if (expected.kind === "REQUEST_DECISION") {
@@ -322,15 +333,17 @@ export function derivePushPayload(
       };
     }
     const notificationType: RequestPushNotificationType =
-      expected.kind === "PROBLEM_ATTENTION"
-        ? "PROBLEM_REPORT_SUBMITTED"
+      expected.kind === "ROUTED_PROBLEM_ATTENTION" && expected.redirected
+        ? "PROBLEM_REPORT_REDIRECTED"
+        : expected.requestKind === "PROBLEM_REPORT" ? "PROBLEM_REPORT_SUBMITTED"
         : expected.requestKind === "APPROVAL_REQUEST"
           ? "APPROVAL_REQUEST_SUBMITTED"
           : "SUGGESTION_SUBMITTED";
     return {
       eventType:
-        expected.kind === "PROBLEM_ATTENTION"
-          ? "push.request.problem_submitted"
+        expected.kind === "ROUTED_PROBLEM_ATTENTION"
+          ? expected.redirected ? "push.request.problem_redirected" : "push.request.problem_triage_submitted"
+          : expected.kind === "PROBLEM_ATTENTION" ? "push.request.problem_submitted"
           : expected.requestKind === "APPROVAL_REQUEST"
             ? "push.request.approval_submitted"
             : "push.request.suggestion_submitted",
@@ -426,6 +439,13 @@ function validExpected(value: unknown): value is PushExpectedState {
         uuidPattern.test(requiredString(value.locationId) ?? "") &&
           value.requestKind === "PROBLEM_REPORT",
       );
+    case "ROUTED_PROBLEM_ATTENTION":
+      return Boolean(
+        uuidPattern.test(requiredString(value.locationId) ?? "") && value.requestKind === "PROBLEM_REPORT" &&
+            uuidPattern.test(requiredString(value.triageRevision) ?? "") &&
+            uuidPattern.test(requiredString(value.triageDivisionId) ?? "") &&
+            typeof value.redirected === "boolean",
+      );
     case "REQUEST_DECISION":
       return Boolean(
         value.requestKind === "APPROVAL_REQUEST"
@@ -461,6 +481,7 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
       !uuidPattern.test(requiredString(value.requestId) ?? "") ||
       (value.expected.kind !== "REQUEST_REVIEW" &&
         value.expected.kind !== "PROBLEM_ATTENTION" &&
+        value.expected.kind !== "ROUTED_PROBLEM_ATTENTION" &&
         value.expected.kind !== "REQUEST_DECISION")
     ) {
       return null;
@@ -474,8 +495,9 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
           : value.expected.decision === "ACCEPTED"
             ? "SUGGESTION_ACCEPTED"
             : "SUGGESTION_REJECTED"
-        : value.expected.kind === "PROBLEM_ATTENTION"
-          ? "PROBLEM_REPORT_SUBMITTED"
+        : value.expected.kind === "ROUTED_PROBLEM_ATTENTION" && value.expected.redirected
+          ? "PROBLEM_REPORT_REDIRECTED"
+          : value.expected.requestKind === "PROBLEM_REPORT" ? "PROBLEM_REPORT_SUBMITTED"
           : value.expected.requestKind === "APPROVAL_REQUEST"
             ? "APPROVAL_REQUEST_SUBMITTED"
             : "SUGGESTION_SUBMITTED";
@@ -490,6 +512,7 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
     !uuidPattern.test(requiredString(value.taskId) ?? "") ||
     value.expected.kind === "REQUEST_REVIEW" ||
     value.expected.kind === "PROBLEM_ATTENTION" ||
+    value.expected.kind === "ROUTED_PROBLEM_ATTENTION" ||
     value.expected.kind === "REQUEST_DECISION"
   ) {
     return null;
@@ -606,6 +629,10 @@ export function revalidationFailure(
     if (expected.kind === "REQUEST_REVIEW" && request.kind === "APPROVAL_REQUEST" &&
       !canReceiveApprovalReviewAlert(request.reporterId, parsed.recipientUserId)) {
       return "REQUEST_REVIEW_STATE_CHANGED";
+    }
+    if (expected.kind === "ROUTED_PROBLEM_ATTENTION") {
+      return context.independentAuthorityAllowed === true && principal.locationIds.includes(request.locationId) &&
+        (!expected.redirected || request.reporterId !== parsed.recipientUserId) ? null : "PROBLEM_TRIAGE_STATE_CHANGED";
     }
     const authorized = !request.sourceTaskId
       ? context.independentAuthorityAllowed === true && principal.locationIds.includes(request.locationId) &&
@@ -891,7 +918,8 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
         await this.repository.markLifecycleEventProcessed(source.id, cutover);
         continue;
       }
-      if (source.type === "request.created" || source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
+      if (source.type === "request.created" || source.type === "request.review_decided" ||
+          source.type === "request.fulfillment_completed" || source.type === "request.triage_created" || source.type === "request.redirected") {
         const request = await this.repository.findRequest(source.aggregateId);
         const expected = expectedState(source);
         if (request && expected && requestMatchesExpectedState(request.request, expected)) {
@@ -948,11 +976,13 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
-    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING", "TASK_NOTICE","COMMUNICATION"].includes(claim.event.expected.kind) && !guardLocked) {
+    const routedProblem = claim.event.expected.kind === "ROUTED_PROBLEM_ATTENTION";
+    if ((routedProblem || ["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING", "TASK_NOTICE","COMMUNICATION"].includes(claim.event.expected.kind)) && !guardLocked) {
       const allowed = await repository.withGuardedTaskDelivery(claim, locked => this.processClaim(claim, true, locked));
       if (!allowed) {
         await repository.cancelDelivery(claim.deliveryId, this.workerId,
-          claim.event.expected.kind === "TASK_NOTICE" ? "TASK_NOTICE_CHANGED" : "ASSIGNMENT_CHANGED");
+          routedProblem ? "PROBLEM_TRIAGE_STATE_CHANGED" :
+            claim.event.expected.kind === "TASK_NOTICE" ? "TASK_NOTICE_CHANGED" : "ASSIGNMENT_CHANGED");
         await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       }
       return;

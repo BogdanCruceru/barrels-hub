@@ -1,5 +1,13 @@
 # Controlled release and rollback
 
+## Manager Authority Slice 2 — compatibilitate locală
+
+Checkpointul Slice 1 este `68629ca94f573d1aaf0e4204137573bc1674ec68`. Ambele slice-uri folosesc LEGACY v24, ledger 1–24. Înainte de utilizarea funcțiilor noi, revenirea la checkpoint este o revenire de cod pe aceeași schemă.
+
+După raportări rutate, redirecționări ori atribuiri prin triajul de divizie, păstrați API-ul Slice 2 pentru citirea și autorizarea completă a datelor persistente. Varianta compatibilă folosește `PROBLEM_TRIAGE_READ_ONLY=true`. Aceasta oprește noile rutări și comenzi, păstrând istoricul, atașamentele, granturile de citire și confirmarea operațiunilor deja înregistrate. API-ul Slice 1 nu recunoaște aceste drepturi sau confirmări după revenire. Schema comună nu este suficientă pentru un rollback API complet după folosirea funcției.
+
+Web anterior pe API nou păstrează fluxurile cunoscute. Triajul de divizie și informările sale în Inbox sunt negociate prin capabilitate. Web nou pe API anterior folosește funcțiile Slice 1 confirmate de readiness. Pentru alertele în așteptare, păstrați outboxul și starea livrărilor, cu workerul Slice 2. Tipurile de sursă rutate sunt proprii Slice 2, iar workerul Slice 1 poate anula livrări deja materializate în coada comună deoarece nu recunoaște starea așteptată pentru o problemă rutată. Reconciliați rezultatele incerte înainte de orice schimbare autorizată și păstrați istoricul Request–Task. Candidatul local nu acordă autoritate pentru modificări găzduite.
+
 ## Client Production consolidated v21 — preparation only, 2026-11-19
 
 The [Client release preparation and step-gated manual Railway plan](CLIENT-CONSOLIDATED-V21-RELEASE-PREPARATION-20261119.md) binds the actual Client v20 target, merged candidate, separate Client-pinned migration command, fresh protected checkpoint and recovery gates, controlled drain, maintenance-only migration and Web-before-normal-API activation. Update Manager is not eligible for this combined release; the old code-only exceptions do not transfer. Local migration and cross-version fallback tests passed. The previous Client API 56494d3 and Web 2bdd698 are rollback-capable only as a compatible v20 combination before migration commit. After v21, preserve data and use the verified v21 candidate with conversation disabled or the independently rehearsed exact v21.3 API `971121565b1d546c59e9eea0352837c4ce8284d7`, normal/verify, with prior Web. Never restore the migration-bearing snapshot, run v20 code on v21, rerun uncertain DDL or modify ledger/history. Fresh checkpoint/isolated provider-compatible restore and separate authorization still required. No executed release.

@@ -12,6 +12,22 @@ Bara comună mobil și desktop afișează **Acasă**, **Cereri**, **Taskuri** ș
 
 În candidatul local UX v25, selectorul oferă camera, fotografii și documente PDF în suprafețele care acceptă atașamente. PDF-urile apar cu nume și dimensiune și se preiau la cerere. În conversațiile Task și în răspunsurile din Informări, atașamentele confirmate se publică separat de textul rămas în editor. Formularele, deciziile și tranzițiile Taskului păstrează confirmarea explicită. [Suprafețe, permisiuni, recuperare și compatibilitate](UX-V25-ATTACHMENTS.md).
 
+### Raportează o problemă · Manager Authority Slice 1, candidat local
+
+Acasă folosește aceleași patru acțiuni. Formularul **Raportează o problemă** afișează atribuirea în funcție de locație și de opțiunile confirmate de API.
+
+- Staff și managerii fără autoritate aplicabilă folosesc **Raportează problema**. Raportarea obișnuită poate fi trimisă fără divizie pentru triaj.
+- Division Manager cu autoritate aplicabilă vede **Atribuie direct ca Task** bifat la intrarea într-un formular nou. Poate debifa pentru a raporta obișnuit.
+- Executive Manager și Location Manager cu autoritate aplicabilă intră direct în atribuire dacă există executanți eligibili. La un cont cu roluri multiple se aplică modul confirmat pentru locația selectată. Când API-ul confirmă că aria nu are executanți eligibili, formularul explică situația și oferă raportarea obișnuită.
+- Atribuirea cere o divizie, un executant ales explicit și termenul din pickerul comun. Divizia este preselectată când există una singură. La schimbarea locației sau diviziei se elimină executantul devenit neeligibil. Butonul este **Creează și atribuie Task**.
+- Schimbarea modului păstrează descrierea și atașamentele. Un formular nou primește o identitate nouă. Un rezultat incert se verifică prin aceeași operațiune, iar uploadurile rămase se reîncearcă pentru Requestul confirmat.
+
+### Triaj și redirecționare · Manager Authority Slice 2, candidat local
+
+**Raportează o problemă** afișează **Divizia responsabilă (opțional)** pentru raportarea obișnuită, cu selecția goală la intrare. Selectorul oferă numai diviziile active ale locației. Atribuirea directă păstrează controalele Slice 1.
+
+În Cereri și Inbox, cardul arată divizia dacă a fost aleasă. Detaliul existent afișează **Atribuie Task** și **Redirecționează** după confirmarea API-ului. Redirecționarea folosește o zonă contextuală cu divizia actuală, destinația și motivul opțional. Istoricul se deschide din detaliu. Raportorul primește o informare cu legătură către cerere, iar managerul destinației primește acțiunea de triaj. Dacă rezultatul rămâne incert, **Verifică rezultatul** folosește aceeași comandă.
+
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
 ## Solicită corectare — Development/Test Web, 2026-11-19
