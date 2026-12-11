@@ -333,6 +333,39 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.transport.operational.mock.calls[0]![0]).toMatchObject({ tools: [{ name: "read_report" }] });
   });
 
+  it.each([true, false])("validates comparative synthesis after a verified conversational scope change (%s)", async valid => {
+    const test = setup(true);
+    const previous = { ...filters, view: "report", period: "last_30_days", location: "Nord", compare: true,
+      reportDomain: "tasks", assignee: null } as const;
+    const routed = { ...previous, period: "previous_month", clear: ["location", "period", "compare"], reset: true };
+    const selected = { ...previous, location: "Sud", reset: false } as const;
+    const anchor = "2026-01-05T15:00:00.000Z";
+    const periods = operationalPeriods(selected, new Date(anchor))!;
+    const read = finishOperationalRead({ ...result.result, filters: selected, periods, locations: ["Sud"],
+      facts: [metric("current_tasks", "Taskuri", 6), metric("previous_tasks", "Taskuri", 3), metric("delta_tasks", "Diferență", 3)],
+    }, "synthetic-comparative-scope", { delta_tasks: "increase" });
+    Object.assign(test.input, { question: "Dar în Sud?", operationalContext: previous, operationalPeriodAsOf: anchor });
+    test.reader.selectLocal.mockResolvedValue({ ...await test.reader.selectLocal(test.principal, ""), location: "Sud" });
+    test.reporting.read.mockResolvedValue(read);
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify(routed) })])).mockResolvedValueOnce(observation({
+      observations: [1, 2], interpretations: valid ? [{ fact: 3, direction: "increase" }] : [], recommendations: [],
+    }));
+
+    const reply = await test.ask();
+    expect(reply.status).toBe(valid ? "answered" : "incomplete");
+    expect(reply.result?.narrative?.interpretations).toEqual(valid ? [{ fact: "delta_tasks", direction: "increase" }] : undefined);
+    expect(reply.result?.periods).toEqual(periods);
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal, selected, expect.any(Date), new Date(anchor));
+    expect(test.budget.reserve).toHaveBeenCalledOnce();
+    expect(test.budget.claimOperationalStep).toHaveBeenCalledTimes(4);
+    const count = test.transport.countOperational.mock.calls[1]![0];
+    const projected = JSON.stringify([test.transport.countOperational.mock.calls, test.transport.operational.mock.calls]);
+    expect(Buffer.byteLength(JSON.stringify(count))).toBeLessThanOrEqual(3744);
+    expect(JSON.parse(String(count.input)).evidence.directions).toEqual([[3, "increase"]]);
+    for (const local of [test.input.question, "Nord", "Sud", test.principal.userId]) expect(projected).not.toContain(local);
+  });
+
   it("discloses low samples and refuses to rank an incomplete set", () => {
     const read = { ...result, result: { ...result.result, filters: { ...filters, view: "report" as const },
       facts: [metric("current_tasks", "Taskuri", 1), metric("previous_tasks", "Taskuri", 0)] },

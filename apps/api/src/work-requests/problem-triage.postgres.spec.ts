@@ -20,6 +20,7 @@ import { HelpQuestions } from "../ai-help/help-questions";
 import { AiHelpService } from "../ai-help/help.service";
 import { OperationalData } from "../ai-help/operational-data";
 import { OperationalQuestions } from "../ai-help/operational-questions";
+import { operationalPeriods } from "../ai-help/operational-periods";
 import { OperationalReporting } from "../ai-help/operational-reporting";
 import { synthesisPayload } from "../ai-help/operational-provider";
 import { finalCount, finalMessage, finalResponse, providerSimulation, type WindowsLaunch } from "../../test/ai-help-final-provider-fixture";
@@ -1081,6 +1082,120 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     expect(await data.selectLocal(f.technicalExecutor, "Care este starea sesizării " + request.code + "?"))
       .toMatchObject({ needsClarification: true });
   });
+
+
+  it("resolves conversational selectors before spending any reservation", async () => {
+    const nord = await entry("locations", "Nord");
+    const sud = await entry("locations", "Sud");
+    const vest = await entry("locations", "Vest");
+    const operatiuni = await entry("divisions", "Operațiuni");
+    const extern = await entry("divisions", "Extern");
+    await db.query("INSERT INTO location_divisions(id,location_id,division_id) VALUES ($1,$2,$3),($4,$5,$6)",
+      [randomUUID(), sud, operatiuni, randomUUID(), vest, extern]);
+    const staff = await person("Cont sintetic selectori", ["STAFF"], [nord, sud]);
+    await membership(staff, sud, operatiuni);
+    const previous = aiFilters({ location: nord, period: "this_month" });
+    const planned = { ...aiFilters(), clear: [] as string[] };
+    const { help, budget, wire } = assistant(planned);
+    const token = await openRenewableSession(staff.userId);
+    const catalog = await help.catalog(staff, "tasks", true);
+    const cases: { id: string; question: string; filters?: Partial<AiOperationalFilters> }[] = [
+      { id: "A01", question: "Dar pentru Sud?", filters: { location: sud } },
+      { id: "A02", question: "Dar în Sud?", filters: { location: sud } },
+      { id: "A03", question: "Dar in Sud?", filters: { location: sud } },
+      { id: "A04", question: "Și la Sud?", filters: { location: sud } },
+      { id: "A05", question: "Doar Sud?", filters: { location: sud } },
+      { id: "A06", question: "DAR — PENTRU «sud»?!", filters: { location: sud } },
+      { id: "A07", question: "Dar în Sud, în divizia Operațiuni?", filters: { location: sud, division: operatiuni } },
+      { id: "A08", question: "Dar în divizia OPERATIUNI pentru sud?", filters: { location: sud, division: operatiuni } },
+      { id: "A09", question: "De la zero. Ce taskuri am în Sud?", filters: { location: sud, period: null } },
+      { id: "A10", question: "Schimbă subiectul. Ce taskuri am din Sud în ultimele 7 zile?", filters: { location: sud, period: "last_7_days" } },
+      { id: "A11", question: "Dar între 2026-03-01 și 2026-03-07?", filters: { period: "custom", from: "2026-03-01", to: "2026-03-07" } },
+      { id: "N01", question: "Dar în Vest?" },
+      { id: "N02", question: "Dar pentru Vest?" },
+      { id: "N03", question: "Dar in Vest?" },
+      { id: "N04", question: "Și la Vest?" },
+      { id: "N05", question: "Dar pentru locația Vest?" },
+      { id: "N06", question: "Dar într-o locație necunoscută?" },
+      { id: "N07", question: "DOAR vest?!" },
+      { id: "N08", question: "Dar pentru răsărit?" },
+      { id: "N09", question: "Schimbă subiectul. Ce taskuri am în Vest?" },
+      { id: "N10", question: "Dar în divizia Extern?" },
+      { id: "N11", question: "Dar pentru Extern?" },
+      { id: "N12", question: "Dar în Sud și Vest?" },
+      { id: "N13", question: "Dar în Nord și Sud?" },
+      { id: "N14", question: "Dar în Sud, pentru divizia Necunoscută?" },
+      { id: "N15", question: "Dar în altă locație?" },
+      { id: "N16", question: "Poți detalia în Vest?" },
+      { id: "N17", question: "Dar Sud și Vest?" },
+      { id: "N18", question: "Dar fără Sud?" },
+      { id: "N19", question: "Dar cu excepția Vestului?" },
+      { id: "T01", question: "Dar luna viitoare?" },
+      { id: "T02", question: "Dar luna trecută?", filters: { period: "previous_month" } },
+      { id: "T03", question: "Dar SĂPTĂMÂNA VIITOARE!", filters: { period: "next_week" } },
+      { id: "T04", question: "Dar anul trecut?" },
+      { id: "T05", question: "Dar mâine?" },
+      { id: "T06", question: "Dar între 2026-02-31 și 2026-03-05?" },
+      { id: "T07", question: "Dar între 2026-01-01 și 2026-12-01?" },
+      { id: "T08", question: "Dar luna trecută sau săptămâna viitoare?" },
+      { id: "T09", question: "Dar în ultimele 10 zile?" },
+      { id: "T10", question: "Dar saptamana viitoare?", filters: { period: "next_week" } },
+      { id: "T11", question: "Dar luna următoare?" },
+      { id: "T12", question: "Dar pentru intervalul precedent?" },
+      { id: "T13", question: "Dar pentru săptămâna asta?", filters: { period: "this_week" } },
+      { id: "T14", question: "Dar pentru o lună?" },
+      { id: "T15", question: "Și din ultima săptămână?" },
+      { id: "T16", question: "Dar în primele zece zile ale lunii?" },
+      { id: "T17", question: "Și câte taskuri au termenul pe 12 decembrie?" },
+      { id: "C01", question: "Dar pentru aceeași selecție?", filters: {} },
+      { id: "C02", question: "Care sunt prioritățile?", filters: {} },
+      { id: "C03", question: "Și câte sunt blocate?", filters: {} },
+      { id: "C04", question: "Poți detalia?", filters: {} },
+      { id: "C05", question: "Și în aceeași locație?", filters: {} },
+      { id: "C06", question: "Dar pentru mine?", filters: {} },
+      { id: "C07", question: "Poți da mai multe detalii?", filters: {} },
+      { id: "C08", question: "Dar numai cele blocate?", filters: {} },
+      { id: "C09", question: "Și câte taskuri sunt blocate?", filters: {} },
+    ];
+    const checks: boolean[] = [];
+    const replies = new Set<string>();
+    const evidence = [];
+    for (const { id, question, filters } of cases) {
+      // A suggestion from the routing model cannot replace the context of a neutral continuation.
+      Object.assign(planned, aiFilters(["C07", "C09"].includes(id) ? { view: "workload", period: "last_week", reset: true } : {}),
+        { clear: ["C07", "C09"].includes(id) ? ["location", "division", "period"] : [] });
+      budget.reserve.mockClear();
+      wire.countOperational.mockClear();
+      wire.operational.mockClear();
+      const reply = aiHelpReplySchema.parse(await help.ask({
+        requestId: randomUUID(), contextVersion: catalog.contextVersion, screen: "tasks",
+        operational: true, operationalContext: previous, question,
+      }, staff, token));
+      const projected = JSON.stringify([wire.countOperational.mock.calls, wire.operational.mock.calls]);
+      const providerCalls = wire.countOperational.mock.calls.length + wire.operational.mock.calls.length;
+      const reservations = budget.reserve.mock.calls.length;
+      const filter = reply.result?.filters;
+      const safeProjection = !projected.includes(question) &&
+        !/\b(?:nord|sud|vest|operatiuni|operațiuni|extern)\b/iu.test(projected) &&
+        ![staff.userId, nord, sud, vest, operatiuni, extern].some(value => projected.includes(value));
+      const wanted = { ...previous, ...filters };
+      const expectedLocation = wanted.location === nord ? "Nord" : "Sud";
+      const expectedPeriods = operationalPeriods(wanted, new Date(reply.result?.periodAsOf ?? Date.now()));
+      const preservesSelection = !!filter && filter.location === wanted.location && filter.period === wanted.period &&
+        filter.division === wanted.division && filter.from === wanted.from && filter.to === wanted.to &&
+        reply.result?.locations.length === 1 && reply.result.locations[0] === expectedLocation && filter.view === wanted.view &&
+        JSON.stringify(reply.result.periods) === JSON.stringify(expectedPeriods);
+      if (!filters && reply.status === "clarify") replies.add(reply.text);
+      checks.push(safeProjection && (filters
+        ? reply.status === "answered" && preservesSelection && reservations === 1 && providerCalls === 4
+        : reply.status === "clarify" && !reply.result && reservations === 0 && providerCalls === 0));
+      evidence.push({ id, status: reply.status, location: filter?.location === nord ? "Nord" : filter?.location === sud ? "Sud" : null,
+        period: filter?.period, providerCalls, reservations, safeProjection, passed: checks.at(-1) });
+    }
+    console.info("BLOCK1-SELECTOR-MATRIX", JSON.stringify(evidence));
+    expect(evidence.filter(row => !row.passed)).toEqual([]);
+    expect(replies.size).toBe(1);
+  }, 20_000);
 
   it.skipIf(process.env.BH_BLOCK1_FINAL_PROVIDER !== "1")(
     "qualifies the complete provider flow with real authorization, reporting, and hosted ledger privileges", async () => {

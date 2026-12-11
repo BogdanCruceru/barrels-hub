@@ -32,7 +32,9 @@ function makePeriod(label: string, start: string, end: string, cutoff?: number):
   return { label, from, until, ...(last < Date.parse(until) ? { observedUntil: new Date(last).toISOString() } : {}) };
 }
 
-export function operationalPeriods(filters: AiOperationalFilters, asOf: Date): OperationalPeriod[] | null {
+export function operationalPeriods(
+  filters: Pick<AiOperationalFilters, "period" | "from" | "to" | "view" | "compare">, asOf: Date,
+): OperationalPeriod[] | null {
   const today = civilDay(asOf);
   const weekday = (midnight(today).getUTCDay() + 6) % 7;
   const monday = shift(today, -weekday);

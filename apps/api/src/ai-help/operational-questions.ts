@@ -15,6 +15,7 @@ import { operationalUsage, readNarrativeOutcome, readRoute, routingPayload, synt
 import { operationalHints, operationalIntent } from "./operational-intent";
 import { operationalNarrativeReason, presentOperational } from "./operational-presentation";
 import { OperationalReporting } from "./operational-reporting";
+import { operationalPeriods } from "./operational-periods";
 
 interface OperationalContext {
   version: string;
@@ -105,10 +106,18 @@ export class OperationalQuestions {
     if (!actor) return response("access_changed");
     const hints = operationalHints(input);
     if (!hints.topic && !hints.continuation) return response("clarify");
-    const local = await this.data.selectLocal(actor, input.question).catch(() => null);
+    if (intent.unresolvedPeriod) return response("clarify");
+    const local = await this.data.selectLocal(actor, input.question, intent.continuation).catch(() => null);
     if (!local) return response("unavailable");
-    if (local.needsClarification || intent.newPeriod && !local.from && !hints.period ||
-        intent.attention && (local.location || local.division || local.subject || local.from || hints.period && hints.period !== "today")) {
+    const periodSelection = local.from ? { period: "custom" as const, from: local.from, to: local.to }
+      : hints.period ? { period: hints.period, from: null, to: null } : undefined;
+    const attention = intent.attention || previous?.view === "attention" && !hints.topic;
+    const report = reports && (hints.topic === "report" || !local.subject && previous?.view === "report");
+    if (local.needsClarification || intent.newPeriod && !periodSelection || local.subject && report ||
+        (local.secondLocation || local.secondDivision) && !(reports && (report || hints.comparison)) ||
+        periodSelection && !operationalPeriods({ ...periodSelection, view: report ? "report" : "tasks",
+          compare: report && (hints.comparison || previous?.compare === true) }, new Date()) ||
+        attention && (local.location || local.division || local.subject || local.from || hints.period && hints.period !== "today")) {
       return response("clarify");
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
@@ -195,7 +204,12 @@ export class OperationalQuestions {
 
       const principal = await context.current();
       if (!principal) return await finish(response("access_changed"));
-      const intersect = previous && previous.view === turn.filters.view && previous.state && previous.state !== "all" && intent.intersects;
+      const scopeFollowUp = hints.topic === "scopes" && !!(local.location || local.division);
+      const sameTopic = hints.topic === previous?.view || hints.topic === "tasks" && previous?.view === "workload";
+      const followsSelection = intent.contextualPrompt || !hints.topic || scopeFollowUp || sameTopic;
+      const view = local.subject ? "request" : previous && followsSelection ? previous.view : turn.filters.view;
+      const retained = previous?.view === view ? previous : undefined;
+      const intersect = retained && retained.state && retained.state !== "all" && intent.intersects;
       const comparison = previous?.view === "report" && intent.comparePrior;
       if (comparison && turn.filters.view !== "report") return await finish(response("clarify"));
       const otherState = previous?.state === "blocked" ? previous.withinState :
@@ -203,22 +217,33 @@ export class OperationalQuestions {
       const refineDeadline = previous && (previous.view === "tasks" || previous.view === "workload") &&
         intent.intersects && intent.pastDeadline && otherState !== undefined &&
         (otherState === null || ["all", "outstanding", "unresolved", "overdue"].includes(otherState));
-      if (local.subject && turn.filters.view !== "request") return await finish(response("clarify"));
       const group = local.secondDivision ? "division" : local.secondLocation ? "location" : turn.filters.group;
+      const clearLocation = /\b(?:toate locatiile|(?:fara filtrul de|indiferent de) locati[ae])\b/.test(intent.text);
+      const clearDivision = /\b(?:toate diviziile|(?:fara filtrul de|indiferent de) divizi[ae])\b/.test(intent.text);
+      const clearPeriod = /\b(?:toate perioadele|(?:fara filtrul de|indiferent de) perioada)\b/.test(intent.text);
+      const narrowedGroup = retained?.group === "location" && local.location || retained?.group === "division" && local.division;
+      const keepContext = retained && followsSelection && !refineDeadline && !intersect && !comparison &&
+        !/\b(?:fara filtrul de|extinde selectia|toate)\b/.test(intent.text);
       const explicit: Partial<AiOperationalFilters> = intent.attention ? {} : {
-        ...(local.location ? { location: local.location } : {}),
-        ...(local.division ? { division: local.division } : {}),
+        ...(keepContext ? { state: hints.state ?? retained.state,
+          withinState: hints.state && hints.state !== retained.state ? null : retained.withinState,
+          subject: retained.subject, assignee: retained.assignee, requestKind: retained.requestKind,
+          reportDomain: retained.reportDomain, group: retained.group, compareWith: retained.compareWith,
+          compare: report && hints.comparison ? true : retained.compare } : {}),
+        ...(local.location || previous ? { location: local.location ?? (clearLocation ? null : previous!.location) } : {}),
+        ...(local.division || previous ? { division: local.division ?? (clearDivision ? null : previous!.division) } : {}),
         ...(local.subject ? { subject: local.subject } : {}),
-        ...(local.from ? { period: "custom", from: local.from, to: local.to } :
-          hints.period ? { period: hints.period, from: null, to: null } : {}),
+        ...(periodSelection ?? (previous ? { period: clearPeriod ? null : previous.period,
+          from: clearPeriod ? null : previous.from, to: clearPeriod ? null : previous.to } : {})),
         ...(hints.personal ? { assignee: "me" } : {}),
         ...(local.secondDivision || local.secondLocation ? { group,
-          compareWith: group === "division" ? local.secondDivision : local.secondLocation } : {}),
+          compareWith: group === "division" ? local.secondDivision : local.secondLocation } :
+          narrowedGroup || retained?.group === "location" && clearLocation || retained?.group === "division" && clearDivision ? { compareWith: null } : {}),
       };
-      if ((local.secondDivision || local.secondLocation) && turn.filters.view !== "report") return await finish(response("clarify"));
-      const planned = { ...turn.filters,
-        compare: turn.filters.view === "report" && hints.comparison ? true : turn.filters.compare };
-      let proposed = intersect ? { ...planned, withinState: previous.state, reset: false } : planned;
+      if ((local.secondDivision || local.secondLocation) && view !== "report") return await finish(response("clarify"));
+      const planned = { ...turn.filters, view, reset: retained ? false : turn.filters.reset,
+        compare: view === "report" && hints.comparison ? true : turn.filters.compare };
+      let proposed = intersect ? { ...planned, withinState: retained.state, reset: false } : planned;
       if (refineDeadline) {
         proposed = previous.state === "overdue" && previous.withinState === "blocked" ? previous :
           { ...previous, state: "blocked", withinState: "overdue", reset: false };

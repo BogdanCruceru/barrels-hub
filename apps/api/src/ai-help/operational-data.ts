@@ -9,6 +9,7 @@ import { TaskAttentionService } from "../work-requests/task-attention.service";
 import { WorkRequestsRepository, type OperationalReadWindow } from "../work-requests/work-requests.repository";
 import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { normalizeHelpText } from "./help-guides";
+import { selectorWords } from "./operational-intent";
 import { inOperationalPeriod, operationalPeriods, operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
 const readLimit = 1_000;
@@ -183,6 +184,58 @@ function recommendTasks(tasks: readonly TaskDto[], asOf: number, locationName: (
   return refs;
 }
 
+type NamedScope = { start: number; end: number };
+const areaIntroducers = new Set(["in", "intr", "din", "dintr", "la", "pentru", "intre"]);
+const scopeBoundary = /^(?:si|sau|cu|versus|vs|fata|in|intr|din|dintr|la|pe|pentru|intre|dupa|pana|ultim\w*|astazi|azi|luna|saptamana|care|unde|cate|cati|ce|sunt|este|raportul|rezultatele)$/;
+const neutralTargets = new Set([
+  "aceeasi", "aceleasi", "acelasi", "acel", "acele", "aceste", "acestea", "cele", "cei", "cel", "toate", "tuturor",
+  "fiecare", "mine", "mie", "mea", "noi", "noastra", "ce", "care", "cate", "cati", "cum", "unde", "cine", "cand",
+  "ele", "general", "total", "prezent", "lucru", "asteptare", "derulare", "curs", "timp", "termen", "nivel", "scopul",
+  "favoarea", "mai", "a", "vedea",
+]);
+const nonScopeTopic = /^(?:sarcin\w*|task\w*|cerer\w*|sesizar\w*|aprobar?\w*|problem\w*|decizi\w*|sugesti\w*|raport\w*|stadi\w*|rezultat\w*|detali\w*|prioritat\w*|bloc\w*|inchis\w*|restant\w*|rezolvat\w*|filtr\w*|selecti\w*|activitat\w*)$/;
+const calendarTarget = /^(?:\d+|luna|saptamana|anul|intervalul|perioada|trimestrul|semestrul|ultim\w*|urmator\w*|astazi|azi|ieri|maine)$/;
+
+function unresolvedArea(text: string, names: readonly NamedScope[], continuation: boolean) {
+  const tokens = [...text.matchAll(/[a-z0-9]+/g)];
+  const word = (index: number) => tokens[index]?.[0] ?? "";
+  const asksComparison = /\b(?:compar\w*|versus|vs|fata de)\b/.test(text);
+  const scopeAt = (index: number) => names.find(name => name.start === tokens[index]?.index);
+  const after = (name: NamedScope) => tokens.findIndex(token => token.index >= name.end);
+  const unknown = (index: number) => {
+    if (["un", "o", "alt", "alta", "alte"].includes(word(index)) && !scopeAt(index)) index++;
+    const target = word(index);
+    if (!target) return true;
+    if (areaIntroducers.has(target)) return false;
+    const named = scopeAt(index);
+    if (named) return after(named) !== -1 && !scopeBoundary.test(word(after(named)));
+    if (/^(?:locati\w*|zon\w*|divizi\w*)$/.test(target)) {
+      return !scopeAt(index + 1) && !/^(?:mea|mele|noastra|noastre|curenta|responsabila|taskului|cererii|proprii)$/.test(word(index + 1));
+    }
+    return !neutralTargets.has(target) && !nonScopeTopic.test(target) && !calendarTarget.test(target);
+  };
+
+  if (tokens.some((_, index) => areaIntroducers.has(word(index)) &&
+    !(word(index - 1) === "de" && word(index) === "la" && word(index + 1) === "zero") &&
+    (word(index - 1) === "nu" || unknown(index + 1)))) return true;
+  if (tokens.some((_, index) => word(index) === "exceptia" || word(index - 1) !== "cel" && word(index) === "mai" && word(index + 1) === "putin" ||
+    word(index) === "fara" && (scopeAt(index + 1) || unknown(index + 1) && word(index + 1) !== "data"))) return true;
+  if (names.some(name => {
+    const separator = after(name);
+    if (separator < 0) return false;
+    if (["si", "sau", "versus", "vs"].includes(word(separator)) || asksComparison && word(separator) === "cu") {
+      return unknown(separator + 1);
+    }
+    return word(separator) === "fata" && word(separator + 1) === "de" && unknown(separator + 2);
+  })) return true;
+
+  // With a continuation in hand, a bare narrowing prompt still needs a resolvable target.
+  let start = 0;
+  while (["dar", "si", "iar", "doar", "numai", "exclusiv", "exact", "tocmai"].includes(word(start))) start++;
+  return continuation && start > 0 && !/^(?:fara|pastreaza|restrange|extinde|poti|detaliaza)$/.test(word(start)) && unknown(start);
+}
+
+
 @Injectable()
 export class OperationalData {
   constructor(
@@ -192,8 +245,8 @@ export class OperationalData {
     private readonly inbox: AttentionOverviewService,
   ) {}
 
-  async selectLocal(principal: AuthPrincipal, question: string) {
-    const words = (value: string) => normalizeHelpText(value).replace(/[^a-z0-9]+/g, " ").trim();
+  async selectLocal(principal: AuthPrincipal, question: string, continuation = false) {
+    const words = (value: string) => selectorWords(value).join(" ");
     const text = " " + words(question) + " ";
     const catalog = await this.repository.listTaskFilterCatalog(principal.userId);
     const named = (choices: Choices, marker: RegExp) => {
@@ -210,11 +263,11 @@ export class OperationalData {
         if (!previous || candidate.start >= previous.end) matches.push(candidate);
         else if (candidate.start === previous.start && candidate.end === previous.end && candidate.id !== previous.id) ambiguous = true;
       }
-      const continuation = /^(?:si|sau|cu|versus|vs|fata|in|din|pe|pentru|intre|dupa|pana|ultimele|astazi|azi|luna|saptamana|care|unde|cate|raportul|rezultatele)\b/;
+
       const unresolved = [...text.matchAll(marker)].some(match => {
         const end = match.index + match[0].length;
         const choice = matches.find(item => item.start === end || item.start >= match.index && item.start < end && item.end > end);
-        return !choice || text.slice(choice.end).trim().length > 0 && !continuation.test(text.slice(choice.end).trimStart());
+        return !choice || text.slice(choice.end).trim().length > 0 && !scopeBoundary.test(text.slice(choice.end).trimStart().split(" ", 1)[0]!);
       });
       const unresolvedComparison = matches.some(choice => {
         const after = text.slice(choice.end).trimStart();
@@ -225,20 +278,23 @@ export class OperationalData {
         return !matches.some(item => item.start === start) && ![...target.matchAll(marker)].some(match => match.index === 0) &&
           !/^(?:perioada|intervalul|luna|saptamana|ultim\w*|azi|astazi|20\d{2})\b/.test(target);
       });
-      return { values: [...new Map(matches.map(item => [item.id, item])).values()], unresolved: ambiguous || unresolved || unresolvedComparison };
+      return { values: [...new Map(matches.map(item => [item.id, item])).values()], spans: matches, unresolved: ambiguous || unresolved || unresolvedComparison };
     };
     const locations = named(catalog.locations.filter(item => principal.locationIds.includes(item.id)),
       /\b(?:(?:in|din|la|pentru) locati(?:a|e|ile)|locatia|(?:in|din|la) zona) (?!(?:mea|noastra|curenta|taskului|cererii)\b)/g);
     const divisions = named(catalog.divisions,
       /\b(?:(?:in|din|la|pentru) divizi(?:a|e|ile)|divizia) (?!(?:mea|noastra|curenta|responsabila|taskului)\b)/g);
-    const bareArea = [...question.matchAll(/(?:\bdin|\bla|\bîn)\s+([A-ZĂÂÎȘȚ][\p{L}\p{M}\d-]*)/gu)]
-      .some(([, token]) => !/^(?:locati(?:a|e|ile)|zona|divizi(?:a|e|ile))$/.test(words(token!)) &&
-        ![...locations.values, ...divisions.values].some(choice => words(choice.name).split(" ").includes(words(token!))));
+    const conflictingName = locations.spans.some(location => divisions.spans.some(division =>
+      location.start === division.start && location.end === division.end));
     const references = [...new Set((question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/gi) ?? [])
       .map(value => value.toUpperCase()))];
     const subject = references[0] ?? null;
     const namedReference = /\b(?:sesizar\w*|cerer\w*)\s+(?:(?:nr|numaru\w*|cod(?:ul)?|id(?:ul)?)\b|\d+\b)/.test(text);
     const referenceVisible = !subject || (await this.requests.list(principal, 2, { locations: principal.locationIds, subject })).length === 1;
+    const referenceSpans = subject && referenceVisible
+      ? [...text.matchAll(new RegExp("(?<= )" + words(subject) + "(?= )", "g"))]
+        .map(match => ({ start: match.index, end: match.index + match[0].length })) : [];
+    const unresolvedScope = unresolvedArea(text, [...locations.spans, ...divisions.spans, ...referenceSpans], continuation);
     const namesPerson = /\b(?:atribuit\w*|repartizat\w*)\s+(?:lui|catre)\s+|\btaskur\w*\s+(?:(?:ale|de)\s+)?lui\s+|\bexecutantul\s+(?:este\s+|numit\s+)/.test(text);
     const dates = question.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
     const validDates = dates.length === 2 && dates.every(value => {
@@ -250,7 +306,7 @@ export class OperationalData {
         values.length === 2 && !/\b(?:compar\w*|vs|versus|fata de)\b/.test(text));
     return { location: locations.values[0]?.id ?? null, division: divisions.values[0]?.id ?? null,
       secondLocation: locations.values[1]?.id ?? null, secondDivision: divisions.values[1]?.id ?? null,
-      needsClarification: namesPerson || locations.unresolved || divisions.unresolved || bareArea || tooMany ||
+      needsClarification: namesPerson || locations.unresolved || divisions.unresolved || conflictingName || unresolvedScope || tooMany ||
         references.length > 1 || namedReference && !subject || !referenceVisible || dates.length !== 0 && !validDates,
       subject, from: validDates ? dates[0]! : null, to: validDates ? dates[1]! : null };
   }

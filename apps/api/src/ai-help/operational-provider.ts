@@ -71,7 +71,7 @@ function providerSignals(input: AiHelpQuestion, local?: LocalSelectors) {
 
 export function routingPayload(input: AiHelpQuestion, reports: boolean, local?: LocalSelectors) {
   const hints = operationalHints(input);
-  const reportOnly = reports && (hints.topic === "report" || hints.continuation && input.operationalContext?.view === "report");
+  const reportOnly = reports && (hints.topic === "report" || !local?.subject && hints.continuation && input.operationalContext?.view === "report");
   return { ...base, max_output_tokens: routingOutputLimit, tools: tools(reportOnly, hints.topic === "attention", reportOnly), tool_choice: "auto",
     instructions: "Alege o citire din semnale. Null păstrează filtrul, clear îl elimină. Folosește numai filtre susținute. Selectoarele se aplică local.",
     input: JSON.stringify(providerSignals(input, local)) };

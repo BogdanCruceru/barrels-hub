@@ -1,6 +1,6 @@
 # AI Assistant și UX v26 · Blocul 1
 
-Domeniul este calificarea locală, cu date sintetice și transport simulat. Candidatul de pornire al remedierilor finale și fallbackul sunt `1c96c495fa6eeeacf344ddd50787ae4901222c1d`, arbore `cccd697f435186cdd820adf0edf848eda6a61e82`. Raportul independent al acestui candidat furnizează dovezile constatărilor rămase. Candidatul remediat se identifică prin commitul și arborele din manifestul incremental. Verdictul independent și calificarea găzduită au propriile dovezi. FINAL-05 rămâne `UNKNOWN`.
+Domeniul este calificarea locală, cu date sintetice și transport simulat. Candidatul de pornire al remedierilor finale și fallbackul sunt `1c96c495fa6eeeacf344ddd50787ae4901222c1d`, arbore `cccd697f435186cdd820adf0edf848eda6a61e82`. Raportul independent al acestui candidat furnizează dovezile constatărilor rămase. Candidatul remediat se identifică prin commitul și arborele din manifestul incremental. Verdictul independent și calificarea găzduită au propriile dovezi. Product Owner a închis administrativ FINAL-05 cu statutul **UNKNOWN — INVESTIGATION CLOSED — RESIDUAL RISK ACCEPTED — NON-BLOCKING**.
 
 ## Matricea constatărilor
 
@@ -14,7 +14,7 @@ Domeniul este calificarea locală, cu date sintetice și transport simulat. Cand
 | M3 | Inbox/Priorități limitează istoricul redirecționărilor la `maxVisible+1` în SQL, cu timeout de 4 s și autorizarea reporterului. [Citirea istoricului](../apps/api/src/audit/audit.service.ts) | Din 1.050 eligibile au fost citite 26 la o limită de 25. Zero rezultate în afara ariei. A fost afișată cererea de restrângere. Dovezile anterioare pentru taskuri, cereri și aprobări rămân aplicabile. | La timeout sau peste limita AI, selecția cere restrângere. |
 | M4 | O rezervare întreruptă avea nevoie de evidență durabilă a etapelor. Registrul salvează revendicarea, expedierea posibilă, rezultatul și reconcilierea auditată. [Registru](../apps/api/src/ai-help/help-budget.ts) · [DDL](../apps/api/src/ai-help/hosted-schema-v1.sql) | Pool-uri distincte, duplicat, plafon, oprire, întrerupere, reconciliere și restaurare izolată. | Confirmarea rezultatului furnizorului necesită referință suficientă. Rezervarea incertă rămâne integral angajată până la reconciliere. |
 | L1 | Evaluatorul putea persista răspunsuri complete. Proiecția artefactelor permite doar metadatele tehnice și verdictul. [Evaluator](../tools/ai-help/phase3-evaluate.cjs) | Testul introduce valori arbitrare în câmpuri de răspuns și de jurnal și verifică excluderea lor. | Dovezile descriu testele executate și nu substituie readbackul independent. |
-| FINAL-05 | Incidentul istoric de încărcare rămâne fără cauză demonstrată. | Comportamentul static și PWA este calificat sintetic. | `UNKNOWN` până la obținerea dovezii legăturii cauzale. |
+| FINAL-05 | Incidentul istoric de încărcare rămâne fără cauză demonstrată. | Comportamentul static și PWA este calificat sintetic. | **UNKNOWN — INVESTIGATION CLOSED — RESIDUAL RISK ACCEPTED — NON-BLOCKING.** Corecția Caddy și verificările standard PWA rămân aplicabile. |
 
 ## Expediere și comutator
 
@@ -52,6 +52,22 @@ Parafrazele intră prin categorii de intenție, iar selectorii de locație, divi
 | Istoric Inbox | 1.050 de rânduri materializate, limită 25 | SQL returnează maximum 26, zero rânduri din afara ariei. Peste limită cere restrângere. |
 
 Limita înaintea numărării sintezei este 3.744 de octeți pentru JSON-ul cererii de numărare. Este o verificare conservatoare separată de plafonul de 4.000 de tokeni de intrare și de rezerva de 116.200.000 nano-USD pentru toată tura operațională. Pe fixture-urile integrate au fost simulați 300 de tokeni de intrare la apel, cu reconciliere de 6.760.000 nano-USD per raport. Costul OpenAI al verificării a fost 0 USD. Rapoartele canonice păstrează faptele și tabelele locale. Furnizorul primește referințe numerice temporare, tupluri compacte pentru valorile și grupurile domeniului, direcțiile comparabile și perechile de recomandare verificate local. Un caz comparativ cu direcții disponibile fără interpretare acceptată rămâne `incomplete`, inclusiv în evaluator.
+
+### Continuări conversaționale H2
+
+Baseline-ul re-review-ului a fost `03a4c77c70866fb6bf1c0b1f42e8f571f9267b9d`, arbore `fc1dc91b952bd974aa73edbd5eda217b4f151363`. Reproducerea integrată pe baseline a folosit autorizarea și catalogul PostgreSQL cu Nord și Sud permise, Vest în afara ariei, și context anterior Nord/luna curentă. Din 41 de probe, 15 au eșuat. Treisprezece cereri care necesitau clarificare au inițiat 13 rezervări și 50 de apeluri simulate. În patru exemple ale defectului, alegerea Vest sau luna viitoare a fost pierdută și s-a citit contextul anterior.
+
+Candidatul rezolvă local selecția înainte de semnalele furnizorului și de rezervare. O continuare neutră reutilizează filtrele autorizate. O selecție recunoscută suprascrie câmpurile relevante ale contextului. Selecția explicită ambiguă, necunoscută, fără acces sau nesuportată primește aceeași clarificare neutră. Interpretarea numelor folosește tokeni, limite de cuvânt și catalogul autorizat. Intervalele folosesc validatorul calendaristic canonic. Doar semnale tipizate ies din aplicație.
+
+| Matrice integrată | Cazuri | Dovadă |
+| --- | ---: | --- |
+| Selecții autorizate și coordonate, resetare și subiect, interval ISO | 11 | Selecția exactă și aria verificată. |
+| Selecții neautorizate, necunoscute, multiple, ambigue sau excluderi | 19 | Clarificare, fără rezultat operațional. |
+| Perioade relative, invalide, prea lungi ori ambigue | 17 | Patru intervale exacte și 13 clarificări. |
+| Continuări neutre, prioritate, detaliu și restrângere de stare | 9 | Contextul autorizat păstrat, inclusiv la o rutare simulată divergentă. |
+| **Total** | **56** | **56 PASS. 32 de clarificări cu zero apeluri și zero rezervări.** |
+
+Două regresii focalizate ale raportului comparativ schimbă selecția din Nord în Sud printr-o continuare, cu două perioade. Interpretarea validată duce la `answered`, iar lipsa interpretării la `incomplete`. Proiecția rămâne sub 3.744 de octeți în etapa de numărare și exclude textul liber, numele locațiilor și ID-urile locale. Testele incluse folosesc exclusiv transporturi simulate.
 
 ## Jurnal, retenție și acces
 
