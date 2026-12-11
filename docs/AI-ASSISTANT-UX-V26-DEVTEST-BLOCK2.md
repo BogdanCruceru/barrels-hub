@@ -4,12 +4,12 @@ Execuția începe după verdictul independent al commitului și arborelui din ma
 
 ## Starea release-ului · 11 decembrie 2026
 
-**Development/Test instalat pe revizia aprobată.** Verificările de instalare, autentificarea sintetică și catalogul găzduit au trecut. Starea și operațiunile pentru utilizarea normală sunt descrise mai jos.
+**Development/Test este disponibil cu AI ON pentru cele două conturi sintetice aprobate.** Autentificarea, catalogul și o generare reală au trecut. Acceptarea manuală rămâne la Product Owner.
 
 | Dovadă | Rezultat |
 | --- | --- |
 | Sursă | `4e590b19ad04457490a37c18c81f98afe52af850`, arbore `ba53de91e062e52edd601111053112245ac03718`. Promovare fast-forward către `codex/task-ux-chat`. Declanșatoarele automate API și Web au fost verificate OFF înainte de promovare. |
-| API | Railway `bbae1c42-95a4-4751-a441-5388a581dd49`, imagine `sha256:0097e9bdd7047af0fd3ca17046d9616d377776f6862d2c83c633dfd4112fc004`. Readiness direct și prin proxy HTTP 200. Catalog anonim HTTP 401. Staff și Manager au primit HTTP 200 prin Web și direct, cu 17 și 19 ghiduri, respectiv, în preflightul cu AI OFF. |
+| API înaintea activării pentru utilizare normală | Railway `bbae1c42-95a4-4751-a441-5388a581dd49`, imagine `sha256:0097e9bdd7047af0fd3ca17046d9616d377776f6862d2c83c633dfd4112fc004`. Readiness direct și prin proxy HTTP 200. Catalog anonim HTTP 401. Staff și Manager au primit HTTP 200 prin Web și direct, cu 17 și 19 ghiduri, respectiv, în preflightul cu AI OFF. |
 | Web | Railway `9dbf928d-65b8-4b1b-88c9-6e01bb502985`, imagine `sha256:6fd349603a084e6b3bed8841a3ad3850c620571097195734a6d94cdbef74ff26`. Build PWA `6105a6ec-08cc-4869-8ae8-987a6fd46e78`, scope `/`. Ruta principală și login HTTP 200, MIME și cache verificate pentru JavaScript/CSS, resurse statice inexistente HTTP 404. |
 | Checkpoint | `Development-Test-LEGACY-v24-pre-AI-Block2-20261211T101028Z.7z`, 7.928.849 octeți, SHA-256 `3b56525533cf67f301618a7187e12f200cf37f770be4641a5b1a5a053721a123`. Snapshot la 12:17:42 EET. Copia descărcată independent din stocarea privată are același SHA-256. Restore izolat verificat cu 68 de seturi de date, 45 de obiecte, RLS și readiness pentru candidat și fallback. |
 | Schema | LEGACY v24, ledger 1–24, plus `ai_help` revizia 1. Controlul este OFF. Citirea post-instalare a găsit zero rânduri în ambele tabele de tentative găzduite. |
@@ -21,13 +21,19 @@ Revenirile DevTest documentate în Railway sunt API `39b4cdbe-c09d-4db0-841c-968
 
 ### Utilizarea normală în Development/Test
 
+API `769c346c-dec1-4ace-bae7-3bc7e54fea5d` rulează `50591bc44f5bd98e3afcf58132d303553214aac0`, cu imaginea `sha256:c0c77b1c8fff1c71a3fdb36fc560e8077abc081092c6c8fdf74ac3f18e8939e0`. Replica precedentă a fost retrasă. Readiness direct și prin Web au răspuns HTTP 200. Web a rămas la `9dbf928d-65b8-4b1b-88c9-6e01bb502985`. Migrarea aditivă a fost aplicată cu AI OFF și a păstrat LEGACY v24 și registrul `ai_help`.
+
+Proba reală a întors un ghid valid al produsului, HTTP 200, în 9,363 s. Numărarea și generarea au întors HTTP 200. GPT-6.2 Sol High, Standard, `store=false`. Registrul are 474 tokeni de intrare și 301 de ieșire, inclusiv 104 de reasoning. Estimarea răspunsului este 0,00395800 USD. Expunerea contabilizată, inclusiv numărarea, este 0,00632800 USD.
+
+UUID `d4a6d5ab-21be-4e1e-b462-1453e4462776`. Referințe OpenAI `req_cdf1da56224a41bfb471133429e1e8cf` și `req_d4cb2693b0fc471fac813561d15e5be9`. Registrul confirmă o tură `normal`, zero ture `qualification` și zero rezervări nereconciliate. Asistentul a rămas cu AI ON după recitirea ambelor cataloage. Pentru calificarea Blocului 2, rapoartele Executive găzduite și acceptarea fizică au rămas netestate.
+
 Product Owner a autorizat utilizarea normală pentru `ux26qa1210.worker` și `ux26qa1210.manager` din setul verificat QA UX26 1210. Rapoartele formale rămân Executive-only. Preflightul cu AI OFF a verificat sesiuni regenerabile, aria sintetică, catalogul și conectarea replicii API la registru.
 
 La reconciliere, OpenAI Usage a confirmat 89 de generări GPT-6.2 Sol în proiectul dedicat, față de 85 de referințe distincte în jurnalul local. Diferența acoperă 2.054 tokeni de intrare și 866 de ieșire. Costul exportat de furnizor, 0,30002680 USD, a fost adăugat integral la expunerea conservatoare locală. Soldul Phase 3 astfel verificat este de cel puțin 4,04472590 USD. Pentru luna UTC deschisă, calculul reține 1,05375810 USD drept expunere istorică între cheile proiectului, inclusiv suprapunerea posibilă.
 
 Utilizarea normală are plafoane comune de 5 USD pe zi UTC și 20 USD pe lună UTC, cu același registru PostgreSQL și fără plafon separat pe sesiune. Registrul adună istoricul găzduit și rezervele deschise, inclusiv cele rămase dintr-o perioadă anterioară. La schimbarea perioadei UTC include conservator și turele închise în noua perioadă. Cota de 0,99556 USD a calificării Blocului 2 își păstrează cele două subplafoane aprobate. Migrarea marchează încercările existente drept calificare și rezervările noi găzduite drept utilizare normală.
 
-Registrul privat păstrează UUID-urile și versiunile canonice de catalog ale celor două conturi. O schimbare a rolurilor, locațiilor, apartenențelor sau ariilor manageriale invalidează admiterea până la verificarea setului sintetic și reaprobarea versiunilor cu AI OFF. Backendul verifică admiterea și bugetul înainte de rezervare și din nou înainte de fiecare expediere, inclusiv numărarea tokenilor. Politica PostgreSQL limitează inserarea runtime-ului la UUID-urile aprobate. Un apel care trece în altă zi UTC pierde admiterea din acea tură. Un rezultat incert păstrează rezerva și se reconciliază cu dovezile furnizorului.
+Registrul privat păstrează UUID-urile și versiunile canonice de catalog ale celor două conturi. O schimbare a rolurilor, locațiilor, apartenențelor sau ariilor manageriale invalidează versiunea curentă de catalog. Restabilirea exactă a accesului aprobat restabilește eligibilitatea când AI este ON. O versiune nouă cere verificarea setului sintetic și aprobare cu AI OFF. Backendul verifică admiterea și bugetul înainte de rezervare și din nou înainte de fiecare expediere, inclusiv numărarea tokenilor. Politica PostgreSQL limitează inserarea runtime-ului la UUID-urile aprobate. Un apel care trece în altă zi UTC pierde admiterea din acea tură. Un rezultat incert păstrează rezerva și se reconciliază cu dovezile furnizorului.
 
 Operatorul comută `ai_help.control.enabled` sub rolul `ai_help_operator`, limitat la instanța `devtest-ogjorcenpvkrknjvarve`. La oprire verifică OFF în registru și `generationEnabled=false` în catalog. Pentru revenirea la API-ul anterior, oprește întâi generarea și păstrează schema aditivă, scope-ul și istoricul. Verifică readiness și catalogul după revenire. [Migrarea utilizării normale](../apps/api/src/ai-help/hosted-normal-use-v1.sql)
 

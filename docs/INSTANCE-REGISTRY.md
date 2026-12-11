@@ -1,5 +1,11 @@
 # Instance registry
 
+## Development/Test AI Assistant și UX v26 · 2026-12-11
+
+API `769c346c-dec1-4ace-bae7-3bc7e54fea5d` rulează commitul `50591bc44f5bd98e3afcf58132d303553214aac0` în `talented-wisdom`. Web `9dbf928d-65b8-4b1b-88c9-6e01bb502985` rămâne la `4e590b19`. Readiness direct și prin proxy au trecut. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și registrul AI persistent cu migrarea aditivă pentru utilizare normală.
+
+**AI ON** pentru cele două conturi sintetice verificate. Plafoanele comune sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Proba OpenAI este reconciliată în registrul de utilizare normală. Acceptarea Product Owner și rapoartele Executive găzduite rămân separate. [Dovezi, buget, control și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#utilizarea-normală-în-developmenttest)
+
 ## Development/Test UX v24 Web · 2026-12-06
 
 Serviciul Web din `talented-wisdom` servește NAV‑07 `9b098cd`, deployment `7ccbba99-85d1-48b0-8d6a-baa898b40c3a` SUCCESS. API `66f6f45` rămâne activ la `7aef6566-0375-4653-9d29-4bf2aba20307`, cu schema LEGACY v23. Rollbackul Web disponibil este instalarea inițială UX v24 la `52dab727`, deployment `81a503b9-9065-4ab7-8067-624b8f381101`. [Identități complete și controale observate](DEVTEST-UX-V24-RELEASE.md).
