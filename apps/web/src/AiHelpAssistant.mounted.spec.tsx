@@ -238,6 +238,70 @@ describe("native help panel", () => {
     } finally { await mounted.unmount(); router.dispose(); }
   });
 
+  it("preserves verified replies through 90 seconds, focus, expansion, and reopening", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const router = fixture();
+    const filters: AiOperationalFilters = { view: "attention", state: null, withinState: null, period: "today",
+      from: null, to: null, location: null, division: null, assignee: null, requestKind: null, subject: null,
+      group: null, compare: null, reportDomain: null, compareWith: null, reset: false };
+    const asOf = "2026-12-11T12:15:00.000Z";
+    const proof = "a".repeat(64) + "." + "b".repeat(64);
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false }, revalidation: true }));
+    vi.mocked(revalidateAiHelp).mockImplementation(async (_token, { results }) => ({ visible: results.map(item => item.id) }));
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Răspuns validat pentru tură. " + "Explicație verificată. ".repeat(45),
+      sources: [], operationalProof: proof, result: { title: "Priorități", asOf, timezone: "Europe/Bucharest", filters,
+        periods: [], locations: [], facts: [], tables: [], sources: ["tasks"], limits: [] },
+    }));
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      const trigger = mounted.container.querySelector(".ai-help-trigger")!;
+      const submit = async () => {
+        await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+        await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      };
+      await dispatchClick(trigger);
+      await submit();
+      const panel = mounted.container.querySelector("dialog")!;
+      const answer = () => panel.querySelector(".ai-help-answer");
+      expect(answer()?.textContent).toContain("Răspuns validat pentru tură.");
+      expect(answer()?.getAttribute("aria-busy")).toBe("true");
+      await advanceTimers(1_280);
+      expect(answer()?.getAttribute("aria-busy")).toBeNull();
+      for (const ms of [28_720, 30_000, 30_000]) {
+        await advanceTimers(ms);
+        expect(answer()?.textContent).toContain("Răspuns validat pentru tură.");
+      }
+      expect(revalidateAiHelp).toHaveBeenCalledTimes(3);
+      await dispatchEventInAct(window, new Event("focus"));
+      await dispatchClick(panel.querySelector(".ai-help-expand")!);
+      await dispatchClick(panel.querySelector(".ai-help-expand")!);
+      expect(answer()).not.toBeNull();
+
+      // A hanging check hides results at the deadline, even when the network promise never settles.
+      vi.mocked(revalidateAiHelp).mockImplementationOnce(async () => new Promise(() => {}));
+      await dispatchEventInAct(window, new Event("focus"));
+      await advanceTimers(8_000);
+      expect(answer()).toBeNull();
+      expect(panel.textContent).toContain("ascunsă până când accesul poate fi verificat");
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(answer()?.textContent).toContain("Răspuns validat pentru tură.");
+
+      vi.mocked(revalidateAiHelp).mockRejectedValueOnce(new Error("synthetic interruption"));
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(answer()).toBeNull();
+      await dispatchClick(panel.querySelector(".ai-help-close")!);
+      await dispatchClick(trigger);
+      expect(answer()?.textContent).toContain("Răspuns validat pentru tură.");
+      await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
+      await submit();
+      expect(vi.mocked(askAiHelp).mock.calls[1]?.[1].operationalContext).toEqual(filters);
+      expect(panel.querySelectorAll(".ai-help-answer")).toHaveLength(2);
+      await dispatchClick([...mounted.container.querySelectorAll("button")].find(button => button.textContent === "Schimbă contul")!);
+      expect(mounted.container.querySelector(".ai-help-answer")).toBeNull();
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
   it("renders a short reply immediately and keeps an accessible composer name", async () => {
     const router = fixture();
     vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({

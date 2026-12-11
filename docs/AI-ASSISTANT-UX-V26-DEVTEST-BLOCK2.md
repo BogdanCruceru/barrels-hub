@@ -53,6 +53,35 @@ Review-ul independent focalizat a dat PASS pe commitul instalat. Au trecut 12 te
 
 Operatorul folosește `Switch-DevTestAI-ActiveAccounts.ps1 -Action Stop` pentru oprire și `-Action Status` pentru citire. Pentru rollback, oprește generarea și revino la API `769c346c-dec1-4ace-bae7-3bc7e54fea5d` din `50591bc4`, cu migrarea și registrul păstrate. API-ul anterior refuză generarea cu configurația nouă de admitere. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
+### Stabilitatea conversației și timpul de răspuns în Development/Test
+
+La `d0d8afb1`, întrebarea sintetică „Ce necesită atenția mea astăzi?” a primit HTTP 200 în 4,467 s. Revalidarea a răspuns HTTP 200 în 0,333 s și a exclus rezultatul. HMAC-ul a trecut în reproducerea locală. Amprenta includea ordinea cheilor filtrelor din construcția răspunsului, iar contractul JSON reordona aceleași filtre la revalidare. API-ul folosește acum forma validată a filtrelor în calculul amprentei. Recipisa păstrează legarea de utilizator, `contextVersion`, momentele de referință, filtre și dovezi.
+
+Revalidarea M1 citește datele canonice și recitește identitatea și contextul înainte de verdict. O retragere confirmată elimină rezultatul. O întrerupere sau epuizarea timpului lotului ascunde conversația până la o verificare reușită. Browserul păstrează conversația suspendată în memoria componentei, blochează continuarea și nu afișează rezultate neverificate la redeschidere. Intervalul de 30 s, termenul clientului de 8 s, lotul de cel mult 12 rezultate și valabilitatea de o oră a recipisei rămân cele aprobate pentru M1. Un lot care depășește 4 s între citiri primește un răspuns de indisponibilitate, iar următorul focus sau poll îl poate reverifica. Reîncărcarea completă a paginii începe o conversație nouă.
+
+Backendul stabilea deja integral selecția pentru întrebările cu intenția explicită de priorități de astăzi. Fluxul găzduit păstrează rezervarea, calculele și verificarea finală, iar numărarea și rutarea la furnizor sunt omise pentru această selecție. Consultările găzduite folosesc două citiri ale rezultatului în loc de trei și verifică în continuare dovada și accesul după decontare. Fluxurile care apelează modelul păstrează numărarea, admiterea H1 și GPT-6.2 Sol High, Standard, Responses API și `store=false`. Afișarea progresivă pornește cu până la 40 de caractere, respectă cuvintele și ajunge la maximum 1,280 s pentru afișarea completă după validare, față de 2,240 s.
+
+Benchmarkul comparativ a folosit HTTP pe loopback, PostgreSQL sintetic prin PGlite și transport OpenAI simulat. Timpii sunt exemplare după încălzire, iar unitatea de măsură este milisecunda. Semnăturile textului, indicatorilor și prezentării au coincis pentru toate cazurile.
+
+| Caz | HTTP înainte | HTTP după | Interogări în fixture înainte → după |
+| --- | ---: | ---: | ---: |
+| Ghid | 100,02 | 104,89 | 17 → 17 |
+| Taskuri | 112,34 | 117,83 | 36 → 30 |
+| Cereri | 110,87 | 113,86 | 36 → 30 |
+| Priorități de astăzi | 109,13 | 14,93 | 45 → 28 |
+| Raport comparativ | 112,99 | 111,31 | 33 → 28 |
+| Continuare de raport | 123,89 | 113,28 | 33 → 28 |
+
+Pentru priorități, numărarea și rutarea măsurate în DevTest înaintea remedierii au durat 0,466 s și 2,147 s, inclusiv admiterea și transportul. În fixture, rezervarea a fost 0,44 → 0,41 ms, selecția locală 0,53 → 0,43 ms, iar citirile locale cu agregare și dovadă 7,24 → 4,30 ms. Timpii etapelor cuprind operațiuni care se suprapun. Diferențele de câteva milisecunde pentru celelalte întrebări nu stabilesc o accelerare în DevTest.
+
+În comparație cu laboratorul Phase 3, DevTest folosește modelul pentru intenție și ghiduri. Backendul găzduit realizează sinteza operațională, inclusiv prioritizarea recomandărilor bazate pe fapte. Laboratorul sintetic păstrează selecția și interpretările suplimentare ale modelului în etapa de sinteză. Compromisul găzduit protejează datele și agregările reale. Remedierea curentă păstrează funcțiile, rezultatele și datele permise arhitecturii găzduite. Nivelul de reasoning rămâne High până la o comparație separată de latență și calitate care justifică o schimbare.
+
+### Deciziile Product Owner pentru release-urile următoare
+
+Actualizarea AI pentru Commercial este amânată. Pentru Client Production, direcția aprobată este o singură livrare a asistentului funcțional, după verificarea securității, confidențialității și condițiilor de promovare ale instanței. Admiterea va folosi autorizarea canonică și limitele persistente aprobate pentru client.
+
+Product Owner a comunicat proiectul OpenAI `Barrels Hub AI - Production` din organizația Cursuri Suport Vital și contul de serviciu `barrels-hub-ai-production`. Configurația declarată are rezidență Global, limită lunară de 50 USD, expirare Never și permisiuni Restricted, Responses Write, List models Read. Custodia rămâne la Product Owner până la configurarea autorizată prin formularul securizat. Aceste informații sunt decizii și configurație declarată pentru un release viitor.
+
 ### Planul anterior al calificării Blocului 2
 
 ## Preflight și configurație

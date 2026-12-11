@@ -9,9 +9,10 @@ import "./ai-help.css";
 type Turn = { id: string; question: string; reply?: AiHelpReply };
 const mobileWidth = "(max-width: 719px)";
 const reducedMotion = "(prefers-reduced-motion: reduce)";
-const firstReveal = 24;
+const firstReveal = 40;
 const revealInterval = 32;
-const maxRevealDuration = 2_240;
+const maxRevealDuration = 1_280;
+const revalidationUnavailable = "Conversația este ascunsă până când accesul poate fi verificat din nou.";
 
 function narrativeLength(reply: AiHelpReply) {
   const narrative = reply.result?.presentation;
@@ -98,14 +99,13 @@ export function AiHelpAssistant({ token }: { token: string }) {
     if (!open) return;
     let active: AbortController | null = null;
     const load = (initial: boolean) => {
-      active?.abort();
+      if (active) return;
       const request = new AbortController();
       active = request;
       if (initial) {
         setRevealing(null);
         setCatalogLoading(true);
       }
-      const timer = window.setTimeout(() => request.abort(), 8_000);
       const candidates = turnsRef.current.flatMap(turn => {
         const data = turn.reply?.result;
         const proof = turn.reply?.operationalProof;
@@ -119,31 +119,42 @@ export function AiHelpAssistant({ token }: { token: string }) {
         setTurns(items => items.filter(turn => !revoked.has(turn.id)));
         setNotice("Rezultatele anterioare care nu mai pot fi verificate au fost retrase.");
       };
+      const suspend = () => {
+        setRevealing(null);
+        setCatalog(null);
+        if (candidates.length) setNotice(revalidationUnavailable);
+      };
+      const timer = window.setTimeout(() => {
+        if (active !== request) return;
+        active = null;
+        request.abort();
+        suspend();
+        setCatalogLoading(false);
+      }, 8_000);
       void getAiHelpCatalog(token, screen, request.signal).then(async result => {
         if (request.signal.aborted) return;
         if (lastVersion.current && lastVersion.current !== result.contextVersion) {
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
         } else if (candidates.length) {
-          const checked = result.revalidation ? await revalidateAiHelp(token, {
+          if (!result.revalidation) { suspend(); return; }
+          const checked = await revalidateAiHelp(token, {
             contextVersion: result.contextVersion, results: candidates,
-          }, request.signal) : { visible: [] };
+          }, request.signal);
           if (request.signal.aborted) return;
           removeWithdrawn(checked.visible);
         }
         lastVersion.current = result.contextVersion;
+        setNotice(current => current === revalidationUnavailable ? "" : current);
         setCatalog(result);
       }).catch((error: unknown) => {
         if (request.signal.aborted) return;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           clearContext("Sesiunea sau accesul s-a schimbat.");
-        } else {
-          removeWithdrawn([]);
-          setCatalog(null);
-        }
+        } else suspend();
       }).finally(() => {
         window.clearTimeout(timer);
         if (active === request) {
-          if (request.signal.aborted) removeWithdrawn([]);
+          active = null;
           setCatalogLoading(false);
         }
       });
@@ -413,7 +424,7 @@ function AiHelpAnswer({ reply, revealing, location, onNavigate, onComplete }: {
       return;
     }
     const remaining = total - firstReveal;
-    const duration = Math.min(maxRevealDuration, Math.ceil(remaining / 7) * revealInterval);
+    const duration = Math.min(maxRevealDuration, Math.ceil(remaining / 10) * revealInterval);
     const started = performance.now();
     const timer = window.setInterval(() => {
       const elapsed = Math.min(duration, performance.now() - started);

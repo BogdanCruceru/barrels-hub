@@ -26,6 +26,11 @@ interface OperationalContext {
 }
 
 type Status = AiHelpReply["status"];
+const attentionFilters: AiOperationalFilters = {
+  view: "attention", period: "today", reset: true, state: null, withinState: null, from: null, to: null,
+  location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
+  reportDomain: null, compareWith: null,
+};
 const messages: Record<Status, string> = {
   answered: "Am consultat datele disponibile pentru selecția ta.",
   clarify: "Poți preciza ce vrei să consulți și, dacă este util, perioada sau locația?",
@@ -122,9 +127,10 @@ export class OperationalQuestions {
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
     const routingOnly = this.transport.routingOnly === true;
-    const routePayload = routingPayload(input, reports, routingOnly ? undefined : local);
-    if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
-        Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256) return response("clarify");
+    // This intent already fixes every selector on the hosted path. The provider cannot refine the selection.
+    const routePayload = routingOnly && intent.attention ? null : routingPayload(input, reports, routingOnly ? undefined : local);
+    if (routePayload && (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
+        Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256)) return response("clarify");
     let reserved = false;
     let inFlight = false;
     let narrative: AiOperationalNarrative | undefined;
@@ -195,14 +201,17 @@ export class OperationalQuestions {
       reserved = true;
       if (!await context.current()) return await finish(response("access_changed"));
 
-      const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
-      if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
-      if (!await context.current()) return await finish(response("access_changed"));
+      let turn: ReturnType<typeof readRoute> = { filters: attentionFilters, clear: [] };
+      if (routePayload) {
+        const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
+        if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
+        if (!await context.current()) return await finish(response("access_changed"));
 
-      const routed = await call("route", guard => this.transport.operational(routePayload, false, profile.timeoutMs, guard), routingInputLimit, priorReadable);
-      if (routed.failure) return await finish(routed.failure, routed.uncertain);
-      const turn = readRoute(routed.wire.body, routePayload.tools.some(tool => tool.name === "read_report"));
-      if (!turn) return await finish(response("clarify"));
+        const routed = await call("route", guard => this.transport.operational(routePayload, false, profile.timeoutMs, guard), routingInputLimit, priorReadable);
+        if (routed.failure) return await finish(routed.failure, routed.uncertain);
+        turn = readRoute(routed.wire.body, routePayload.tools.some(tool => tool.name === "read_report"));
+        if (!turn) return await finish(response("clarify"));
+      }
 
       const principal = await context.current();
       if (!principal) return await finish(response("access_changed"));
@@ -251,11 +260,7 @@ export class OperationalQuestions {
           { ...previous, state: "blocked", withinState: "overdue", reset: false };
       }
       if (comparison) proposed = { ...previous, compare: true, reset: false };
-      if (intent.attention) {
-        proposed = { view: "attention", period: "today", reset: true, state: null, withinState: null, from: null, to: null,
-          location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
-          reportDomain: null, compareWith: null };
-      }
+      if (intent.attention) proposed = attentionFilters;
       const clear = intent.attention || comparison || refineDeadline ? [] : turn.clear;
       const filters = effectiveOperationalFilters(proposed, previous, clear, explicit);
       const asOf = new Date();
@@ -274,8 +279,6 @@ export class OperationalQuestions {
         try { return (await readForActor(current)).proof === read.proof && !!await context.current(); }
         catch { return false; }
       };
-      if (!await stillReadable()) return await finish(response("access_changed"));
-
       const present = (resultNarrative?: AiOperationalNarrative) => {
         const { text, presentation } = presentOperational(read, intent, resultNarrative);
         const data = { ...read.result, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
@@ -286,6 +289,7 @@ export class OperationalQuestions {
         const settled = await finish(present());
         return await stillReadable() ? settled : response("access_changed");
       }
+      if (!await stillReadable()) return await finish(response("access_changed"));
       const synthesis = synthesisPayload(input, local, read);
       if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit ||
           Buffer.byteLength(JSON.stringify(operationalCountBody(synthesis))) > synthesisInputLimit - 256) {

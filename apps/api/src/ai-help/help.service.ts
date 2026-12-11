@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
-import { Injectable, Optional, UnauthorizedException } from "@nestjs/common";
+import { Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { AuthService } from "../auth/auth.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -13,6 +13,7 @@ import {
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
+import { OperationalReadError } from "./operational-data";
 import { OperationalQuestions } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
 
@@ -155,17 +156,25 @@ export class AiHelpService {
       if (issued > now || now - issued > 3_600_000) return false;
       return timingSafeEqual(Buffer.from(signature,"hex"), Buffer.from(this.sign(principal.userId, context.version, result, proof),"hex"));
     });
+    const unavailable = () => new ServiceUnavailableException({ error: "ai_help_revalidation_unavailable" });
     const visible: string[] = [];
-    // Sequential reads limit pool pressure. An elapsed refresh budget fails closed for the remainder.
+    // A failed batch has no visibility verdict. Keep the existing sequential pool bound.
     for (const result of candidates) {
-      if (Date.now() - now > 4_000) break;
+      if (Date.now() - now > 4_000) throw unavailable();
       try {
         const proof = await this.operationalQuestions.currentProof(principal, result, context.reports);
         if (proof && proof === result.proof.split(".")[0]) visible.push(result.id);
-      } catch { /* Missing, changed or unavailable results are withdrawn. */ }
+      } catch (error) {
+        if (!(error instanceof OperationalReadError)) throw unavailable();
+      }
     }
-    const current = await this.auth.verify(token).catch(() => null);
-    if (!current || (await this.context(current, true).catch(() => null))?.version !== context.version) return { visible: [] };
-    return { visible };
+    try {
+      const current = await this.auth.verify(token);
+      if (!current || (await this.context(current, true)).version !== context.version) return { visible: [] };
+      return { visible };
+    } catch (error) {
+      if (error instanceof UnauthorizedException) return { visible: [] };
+      throw unavailable();
+    }
   }
 }

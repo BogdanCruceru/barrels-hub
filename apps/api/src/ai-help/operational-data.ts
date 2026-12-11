@@ -55,8 +55,11 @@ export const metric = (id: string, label: string, value: number | null,
 
 export function finishOperationalRead(result: AiOperationalResult, evidence: unknown, directions: OperationalDirections = {},
   breakdowns?: readonly OperationalBreakdown[], references?: OperationalReferences): OperationalRead {
-  return { result: aiOperationalResultSchema.parse(result), directions, breakdowns, references,
-    proof: createHash("sha256").update(JSON.stringify([result, evidence, directions, breakdowns, references])).digest("hex") };
+  const parsed = aiOperationalResultSchema.parse(result);
+  // Revalidation receives filters in the contract's order, regardless of how the original query assembled them.
+  const snapshot = { ...result, filters: parsed.filters };
+  return { result: parsed, directions, breakdowns, references,
+    proof: createHash("sha256").update(JSON.stringify([snapshot, evidence, directions, breakdowns, references])).digest("hex") };
 }
 
 export function operationalLabel(value: string) { return value.trim().slice(0, 100); }
