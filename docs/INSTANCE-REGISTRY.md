@@ -2,9 +2,9 @@
 
 ## Development/Test AI Assistant și UX v26 · 2026-12-11
 
-API `97f252e3-15ea-4c09-a9bf-6e5eed9a1a4c` și Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` rulează commitul `fdd4c4cf74b3d5e28b02421392e493db77df61b4` în `talented-wisdom`. Readiness direct și prin proxy au răspuns HTTP 200. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și registrul AI persistent.
+API `d3d152dd-372c-4aba-8f57-685ffc28fc62` rulează commitul `6c6347d6e7770c50bb86ab582b3f84578f7f2dc5` în `talented-wisdom`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` servește commitul `fdd4c4cf`. Readiness direct și prin proxy au răspuns HTTP 200. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și registrul AI persistent.
 
-**AI ON** pentru toate conturile active și autentificate. Răspunsurile sintetice au trecut revalidarea reală la peste 90 s. Plafoanele instanței sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Datele și agregările operaționale rămân în backend, iar rapoartele formale sunt rezervate rolului Executive. [Dovezi, buget, control și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#dovada-rolloutului-și-a-retestării-în-developmenttest)
+**AI ON** pentru toate conturile active și autentificate. Prioritățile și detalierea sintetică au trecut revalidarea M1. Plafoanele instanței sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Datele și agregările operaționale rămân în backend, iar rapoartele formale sunt rezervate rolului Executive. [Dovezi, buget, control și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#dovada-activării-în-developmenttest)
 
 ## Development/Test UX v24 Web · 2026-12-06
 

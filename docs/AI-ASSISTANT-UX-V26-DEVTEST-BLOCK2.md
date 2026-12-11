@@ -4,7 +4,7 @@ Documentul consemnează release-ul Development/Test, activarea utilizării norma
 
 ## Starea release-ului · 11 decembrie 2026
 
-**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** Secțiunea despre stabilitatea conversației include versiunea curentă și rezultatele rolloutului. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
+**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** Secțiunea despre calitatea conversației include versiunea curentă și rezultatele rolloutului. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
 
 | Dovadă | Rezultat |
 | --- | --- |
@@ -106,6 +106,14 @@ Comparația locațiilor grupează activitatea în intervalul solicitat. Diferen�
 Față de Phase 3 locală, DevTest folosește GPT-6.2 Sol High pentru interpretarea intențiilor și ghiduri, iar backendul formulează concluziile operaționale din dovezile canonice. Pentru selecțiile deja determinate de context, detalierea și prioritățile folosesc direct aceleași citiri autorizate. Datele necesare pentru sinteza liberă a modelului rămân locale. Îmbunătățirea folosește clasamente, ponderi, comparații și recomandări legate de dovezi, păstrând semnalele controlate de rutare și configurația High, Standard și `store=false`. Dacă este necesară ulterior sinteza modelului pe dovezi suplimentare, o extindere minimă ar fi o proiecție semantică explicit aprobată și revizuită a intențiilor și motivelor de analiză, limitată la câmpuri fără valori operaționale sau identificatori.
 
 Verificarea focalizată a acoperit răspunsurile și continuitatea, ambele axe, intervalele echivalente, etichete lungi, recomandările și revalidarea după schimbarea datelor. Contractul Web existent interpretează același format de tabele și surse. [Rutare](../apps/api/src/ai-help/operational-questions.ts) · [Citire canonică](../apps/api/src/ai-help/operational-data.ts) · [Prezentare](../apps/api/src/ai-help/operational-presentation.ts)
+
+#### Dovada activării în Development/Test
+
+API Railway `d3d152dd-372c-4aba-8f57-685ffc28fc62` rulează commitul `6c6347d6e7770c50bb86ab582b3f84578f7f2dc5`, imagine `sha256:b30c1a2ef52971df0b875536242fd04ea78a629a09370c9f03d7fb38af12dac9`. Promovarea a fost fast-forward pe `codex/task-ux-chat`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` și buildul PWA `97a5953d-cf89-4918-87e4-1725f1934cda` sunt cele din `fdd4c4cf`. Readiness direct și prin Web au întors HTTP 200, iar catalogul anonim HTTP 401. Rolloutul a vizat API-ul și a reutilizat schema LEGACY v24, registrul și secretele existente.
+
+Review-ul independent a confirmat commitul instalat și frontiera datelor. Au trecut 64 de teste focalizate, TypeScript și buildul API. Comparațiile și cazurile de acces Executive au fost verificate pe fixture-uri sintetice. În Development/Test, contul sintetic a primit prioritățile în 1,480 s și o detaliere cu text diferit și o selecție identică în 1,163 s. Tabelul a conținut un task eligibil și câmpurile de detaliu. M1 a confirmat ambele răspunsuri în 0,778 s. Registrul a decontat ambele ture cu 0 USD, zero expediere OpenAI și zero rezervări nereconciliate la recitire. AI este ON pentru toate conturile active, cu plafoanele comune existente.
+
+Revenirea reinstalează numai API-ul `97f252e3-15ea-4c09-a9bf-6e5eed9a1a4c` din `fdd4c4cf`, imagine `sha256:a360741eff16064ef33065c13e0c4c58ded1d2da0ca792a16a9d68a1b9fd604e`. Verifică readiness și catalogul după revenire. Pentru retestare, începe o conversație nouă cu „Ce necesită atenția mea astăzi?”, urmată de „Poți detalia?”. Un cont Executive poate verifica „Compară activitatea locațiilor” și „Compară activitatea din ultima lună cu luna precedentă”. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
 ### Deciziile Product Owner pentru release-urile următoare
 
