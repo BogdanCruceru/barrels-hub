@@ -1,4 +1,4 @@
-import type { AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
+import type { AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiOperationalFilters, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
 import { Inject, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { AI_HELP_TRANSPORT, HelpDispatchRefused, HelpTransportError,
   operationalCountBody, type BeforeHelpDispatch, type HelpWireResult, type OperationalTransport } from "./help-bridge";
@@ -21,6 +21,7 @@ interface OperationalContext {
   userId: string;
   reports: boolean;
   current(): Promise<AuthPrincipal | null>;
+  activeUntil?: () => Promise<number | null>;
 }
 
 type Status = AiHelpReply["status"];
@@ -106,7 +107,10 @@ export class OperationalQuestions {
     if (!hints.topic && !hints.continuation) return response("clarify");
     const local = await this.data.selectLocal(actor, input.question).catch(() => null);
     if (!local) return response("unavailable");
-    if (local.needsClarification || intent.newPeriod && !local.from && !hints.period) return response("clarify");
+    if (local.needsClarification || intent.newPeriod && !local.from && !hints.period ||
+        intent.attention && (local.location || local.division || local.subject || local.from || hints.period && hints.period !== "today")) {
+      return response("clarify");
+    }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
     const routePayload = routingPayload(input, reports, local);
     if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
@@ -130,10 +134,8 @@ export class OperationalQuestions {
       const started = Date.now();
       try {
         wire = await perform(async () => {
-          if (!await this.budget.beginDispatch(input.requestId, profile, step)) throw new HelpDispatchRefused("disabled");
-          const [enabled, readable] = await Promise.all([this.budget.enabled(profile), allowed()]);
-          if (!enabled) throw new HelpDispatchRefused("disabled");
-          if (!readable) throw new HelpDispatchRefused("access_changed");
+          const admission = await this.budget.admitDispatch(input.requestId, context.userId, profile, step, allowed, context.activeUntil);
+          if (admission !== "admitted") throw new HelpDispatchRefused(admission);
           inFlight = true;
         });
         if (!inFlight) throw new HelpTransportError("unavailable");
@@ -166,7 +168,7 @@ export class OperationalQuestions {
           return { failure: response("invalid"), uncertain: true };
         }
         const providerModel = (wire.body as { model: string }).model;
-        const decoded = read ? readNarrativeOutcome(wire.body) : undefined;
+        const decoded = read ? readNarrativeOutcome(wire.body, read, input) : undefined;
         const narrativeValidation = decoded?.narrative && read
           ? operationalNarrativeReason(decoded.narrative, read) : decoded?.validation;
         if (narrativeValidation === "accepted") narrative = decoded?.narrative;
@@ -202,12 +204,20 @@ export class OperationalQuestions {
         intent.intersects && intent.pastDeadline && otherState !== undefined &&
         (otherState === null || ["all", "outstanding", "unresolved", "overdue"].includes(otherState));
       if (local.subject && turn.filters.view !== "request") return await finish(response("clarify"));
-      const planned = { ...turn.filters, location: local.location, division: local.division,
-        compare: turn.filters.view === "report" && hints.comparison ? true : turn.filters.compare,
-        compareWith: turn.filters.group === "division" ? local.secondDivision : local.secondLocation,
-        subject: turn.filters.view === "request" ? local.subject : null,
-        period: local.from ? "custom" as const : hints.period ?? turn.filters.period, from: local.from, to: local.to,
-        assignee: hints.personal ? "me" : null };
+      const group = local.secondDivision ? "division" : local.secondLocation ? "location" : turn.filters.group;
+      const explicit: Partial<AiOperationalFilters> = intent.attention ? {} : {
+        ...(local.location ? { location: local.location } : {}),
+        ...(local.division ? { division: local.division } : {}),
+        ...(local.subject ? { subject: local.subject } : {}),
+        ...(local.from ? { period: "custom", from: local.from, to: local.to } :
+          hints.period ? { period: hints.period, from: null, to: null } : {}),
+        ...(hints.personal ? { assignee: "me" } : {}),
+        ...(local.secondDivision || local.secondLocation ? { group,
+          compareWith: group === "division" ? local.secondDivision : local.secondLocation } : {}),
+      };
+      if ((local.secondDivision || local.secondLocation) && turn.filters.view !== "report") return await finish(response("clarify"));
+      const planned = { ...turn.filters,
+        compare: turn.filters.view === "report" && hints.comparison ? true : turn.filters.compare };
       let proposed = intersect ? { ...planned, withinState: previous.state, reset: false } : planned;
       if (refineDeadline) {
         proposed = previous.state === "overdue" && previous.withinState === "blocked" ? previous :
@@ -220,7 +230,7 @@ export class OperationalQuestions {
           reportDomain: null, compareWith: null };
       }
       const clear = intent.attention || comparison || refineDeadline ? [] : turn.clear;
-      const filters = effectiveOperationalFilters(proposed, previous, clear);
+      const filters = effectiveOperationalFilters(proposed, previous, clear, explicit);
       const asOf = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
       const samePeriod = previous && filters.view === previous.view && filters.period === previous.period &&

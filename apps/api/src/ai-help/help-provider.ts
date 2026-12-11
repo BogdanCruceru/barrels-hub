@@ -176,6 +176,26 @@ export function decodeHelpCount(value: unknown): number | undefined {
   return tokens(record(value)?.input_tokens);
 }
 
+export function finalProviderItem(output: unknown, type: "function_call" | "message") {
+  if (!Array.isArray(output) || output.length < 1 || output.length > 6) return undefined;
+  if (!output.slice(0, -1).every(item => {
+    const reasoning = record(item);
+    // Ignore reasoning content. Only a recognized leading item can be skipped.
+    return reasoning?.type === "reasoning" && typeof reasoning.id === "string" && /^rs_[A-Za-z0-9_-]{1,120}$/.test(reasoning.id) &&
+      Array.isArray(reasoning.summary) &&
+      (reasoning.status === undefined || reasoning.status === "completed");
+  })) return undefined;
+  const item = record(output.at(-1));
+  return item?.type === type && (item.status === undefined || item.status === "completed") ? item : undefined;
+}
+
+export function finalProviderText(output: unknown, limit: number): string | undefined {
+  const item = finalProviderItem(output, "message");
+  const content = Array.isArray(item?.content) && item.content.length === 1 ? record(item.content[0]) : undefined;
+  return item?.role === "assistant" && content?.type === "output_text" && typeof content.text === "string" &&
+    content.text.length > 0 && content.text.length <= limit ? content.text : undefined;
+}
+
 export function decodeHelpGeneration(value: unknown, model: string, sources: readonly string[]) {
   const response = record(value);
   const received = response?.model;
@@ -189,15 +209,10 @@ export function decodeHelpGeneration(value: unknown, model: string, sources: rea
     const reason = record(response?.incomplete_details)?.reason;
     return { kind: reason === "max_output_tokens" ? "incomplete" as const : "invalid" as const, usage, providerModel };
   }
-  if (status !== "completed" || !usage || !Array.isArray(response?.output) || response.output.length !== 1) {
-    return { kind: "invalid" as const, usage, providerModel };
-  }
-  const message = record(response.output[0]);
-  const content = Array.isArray(message?.content) && message.content.length === 1 ? record(message.content[0]) : undefined;
-  if (message?.type !== "message" || message.role !== "assistant" || content?.type !== "output_text" ||
-      typeof content.text !== "string" || content.text.length > 4_000) return { kind: "invalid" as const, usage, providerModel };
+  const text = status === "completed" && usage ? finalProviderText(response?.output, 4_000) : undefined;
+  if (text === undefined) return { kind: "invalid" as const, usage, providerModel };
   try {
-    const answer = decodeHelpAnswer(JSON.parse(content.text), sources);
+    const answer = decodeHelpAnswer(JSON.parse(text), sources);
     if (answer) return { kind: "answer" as const, usage, answer, providerModel };
   } catch { /* Invalid provider content is handled below. */ }
   return { kind: "invalid" as const, usage, providerModel };

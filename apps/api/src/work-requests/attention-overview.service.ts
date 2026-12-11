@@ -53,7 +53,7 @@ export class AttentionOverviewService {
       this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted, maxVisible),
       this.requests.listInbox(actor, includeTriage, maxVisible),
       includeConversation ? this.conversation?.inbox(actor) : undefined,
-      includeTriage ? this.audit?.reporterRedirectionNotices(actor.userId) : undefined,
+      includeTriage ? this.audit?.reporterRedirectionNotices(actor.userId, maxVisible) : undefined,
     ]);
     enforceAttentionLimit(maxVisible, tasks.length, justifications.length, assignments.length, requests.length,
       redirections?.length ?? 0);

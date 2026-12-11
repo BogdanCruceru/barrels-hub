@@ -74,7 +74,7 @@ const recentFirst = <T extends { createdAt: string; id: string }>(rows: readonly
   [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
 
 export function effectiveOperationalFilters(next: AiOperationalFilters, prior: AiOperationalFilters | undefined,
-  clear: readonly AiOperationalClearField[] = []): AiOperationalFilters {
+  clear: readonly AiOperationalClearField[] = [], explicit: Partial<AiOperationalFilters> = {}): AiOperationalFilters {
   const resolved = { ...next, reset: false };
   if (!next.reset && next.view === prior?.view) {
     const inheritDates = !next.period || next.period === prior.period;
@@ -94,7 +94,7 @@ export function effectiveOperationalFilters(next: AiOperationalFilters, prior: A
   if (clear.includes("state") && !next.withinState) resolved.withinState = null;
   if (clear.includes("group") || clear.includes("location") && resolved.group === "location" ||
       clear.includes("division") && resolved.group === "division") resolved.compareWith = null;
-  return resolved;
+  return { ...resolved, ...explicit };
 }
 
 export function filtersBlockedPastDeadline({ view, state, withinState }: AiOperationalFilters) {
@@ -196,22 +196,63 @@ export class OperationalData {
     const words = (value: string) => normalizeHelpText(value).replace(/[^a-z0-9]+/g, " ").trim();
     const text = " " + words(question) + " ";
     const catalog = await this.repository.listTaskFilterCatalog(principal.userId);
-    const named = (choices: Choices) => choices.filter(choice => {
-      const name = words(choice.name);
-      return name.length >= 2 && text.includes(" " + name + " ");
-    }).sort((a, b) => text.indexOf(words(a.name)) - text.indexOf(words(b.name)));
-    const locations = named(catalog.locations.filter(item => principal.locationIds.includes(item.id)));
-    const divisions = named(catalog.divisions);
-    const subject = question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/i)?.[0]?.toUpperCase() ?? null;
+    const named = (choices: Choices, marker: RegExp) => {
+      const candidates = choices.flatMap(choice => {
+        const name = words(choice.name);
+        if (name.length < 2) return [];
+        const offsets = [...text.matchAll(new RegExp("(?<= )" + name + "(?= )", "g"))];
+        return offsets.map(match => ({ ...choice, start: match.index, end: match.index + name.length }));
+      }).sort((a, b) => a.start - b.start || b.end - a.end);
+      const matches: typeof candidates = [];
+      let ambiguous = false;
+      for (const candidate of candidates) {
+        const previous = matches.at(-1);
+        if (!previous || candidate.start >= previous.end) matches.push(candidate);
+        else if (candidate.start === previous.start && candidate.end === previous.end && candidate.id !== previous.id) ambiguous = true;
+      }
+      const continuation = /^(?:si|sau|cu|versus|vs|fata|in|din|pe|pentru|intre|dupa|pana|ultimele|astazi|azi|luna|saptamana|care|unde|cate|raportul|rezultatele)\b/;
+      const unresolved = [...text.matchAll(marker)].some(match => {
+        const end = match.index + match[0].length;
+        const choice = matches.find(item => item.start === end || item.start >= match.index && item.start < end && item.end > end);
+        return !choice || text.slice(choice.end).trim().length > 0 && !continuation.test(text.slice(choice.end).trimStart());
+      });
+      const unresolvedComparison = matches.some(choice => {
+        const after = text.slice(choice.end).trimStart();
+        const connector = /^(?:versus|vs|fata de) +/.exec(after);
+        if (!connector) return false;
+        const target = after.slice(connector[0].length);
+        const start = text.length - target.length;
+        return !matches.some(item => item.start === start) && ![...target.matchAll(marker)].some(match => match.index === 0) &&
+          !/^(?:perioada|intervalul|luna|saptamana|ultim\w*|azi|astazi|20\d{2})\b/.test(target);
+      });
+      return { values: [...new Map(matches.map(item => [item.id, item])).values()], unresolved: ambiguous || unresolved || unresolvedComparison };
+    };
+    const locations = named(catalog.locations.filter(item => principal.locationIds.includes(item.id)),
+      /\b(?:(?:in|din|la|pentru) locati(?:a|e|ile)|locatia|(?:in|din|la) zona) (?!(?:mea|noastra|curenta|taskului|cererii)\b)/g);
+    const divisions = named(catalog.divisions,
+      /\b(?:(?:in|din|la|pentru) divizi(?:a|e|ile)|divizia) (?!(?:mea|noastra|curenta|responsabila|taskului)\b)/g);
+    const bareArea = [...question.matchAll(/(?:\bdin|\bla|\bîn)\s+([A-ZĂÂÎȘȚ][\p{L}\p{M}\d-]*)/gu)]
+      .some(([, token]) => !/^(?:locati(?:a|e|ile)|zona|divizi(?:a|e|ile))$/.test(words(token!)) &&
+        ![...locations.values, ...divisions.values].some(choice => words(choice.name).split(" ").includes(words(token!))));
+    const references = [...new Set((question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/gi) ?? [])
+      .map(value => value.toUpperCase()))];
+    const subject = references[0] ?? null;
+    const namedReference = /\b(?:sesizar\w*|cerer\w*)\s+(?:(?:nr|numaru\w*|cod(?:ul)?|id(?:ul)?)\b|\d+\b)/.test(text);
+    const referenceVisible = !subject || (await this.requests.list(principal, 2, { locations: principal.locationIds, subject })).length === 1;
     const namesPerson = /\b(?:atribuit\w*|repartizat\w*)\s+(?:lui|catre)\s+|\btaskur\w*\s+(?:(?:ale|de)\s+)?lui\s+|\bexecutantul\s+(?:este\s+|numit\s+)/.test(text);
-    const namedLocation = /\bloca[tț]i[ae]\s*[:„"«]|\b(?:din|la) loca[tț]ia\s+\p{L}/iu.test(question);
-    const namedDivision = /\bdivizi[ae]\s*[:„"«]|\b(?:din|la) divizia\s+\p{L}/iu.test(question);
     const dates = question.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
-    return { location: locations[0]?.id ?? null, division: divisions[0]?.id ?? null,
-      secondLocation: locations[1]?.id ?? null, secondDivision: divisions[1]?.id ?? null,
-      needsClarification: namesPerson || namedLocation && !locations.length || namedDivision && !divisions.length ||
-        locations.length > 2 || divisions.length > 2 || dates.length !== 0 && dates.length !== 2,
-      subject, from: dates.length === 2 ? dates[0]! : null, to: dates.length === 2 ? dates[1]! : null };
+    const validDates = dates.length === 2 && dates.every(value => {
+      const time = Date.parse(value);
+      return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+    }) && dates[0]! <= dates[1]!;
+    const tooMany = locations.values.length === 2 && divisions.values.length === 2 ||
+      [locations.values, divisions.values].some(values => values.length > 2 ||
+        values.length === 2 && !/\b(?:compar\w*|vs|versus|fata de)\b/.test(text));
+    return { location: locations.values[0]?.id ?? null, division: divisions.values[0]?.id ?? null,
+      secondLocation: locations.values[1]?.id ?? null, secondDivision: divisions.values[1]?.id ?? null,
+      needsClarification: namesPerson || locations.unresolved || divisions.unresolved || bareArea || tooMany ||
+        references.length > 1 || namedReference && !subject || !referenceVisible || dates.length !== 0 && !validDates,
+      subject, from: validDates ? dates[0]! : null, to: validDates ? dates[1]! : null };
   }
   async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf): Promise<OperationalRead> {
     if (filters.compare || filters.compareWith || filters.reportDomain || filters.view === "report") throw new OperationalReadError("unsupported");

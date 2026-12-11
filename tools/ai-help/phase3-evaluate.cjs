@@ -103,6 +103,11 @@ function redactedEvidence(row) {
   };
 }
 
+function evaluatedAnswer(http, reply, check, comparative) {
+  return http === 200 && reply.status === "answered" && check(reply) &&
+    (!comparative || reply.result?.periods?.length === 2 && reply.result.narrative?.interpretations?.length > 0);
+}
+
 async function evaluate(db, file, verifiedModel, selected, expectedAttempts) {
   const { operationalReservation } = api("./dist/ai-help/operational-limits.js");
 
@@ -156,7 +161,7 @@ async function evaluate(db, file, verifiedModel, selected, expectedAttempts) {
       }
       const elapsed=Math.round(performance.now()-started);
       const evidence=(await db.query("SELECT state,charged_nanos,response_nanos,counted_input,input_tokens,output_tokens,reasoning_tokens,duration_ms,steps,outcome FROM ai_help.phase3_attempts WHERE request_id=$1",[requestId])).rows[0];
-      const accepted=http===200 && reply.status==="answered" && check(reply);
+      const accepted = evaluatedAnswer(http, reply, check, label === "comparație lunară");
       const metrics=redactedEvidence(evidence);
       record({event:"turn_finish",label,actor,requestId,http,elapsed,accepted,status:reply.status,evidence:metrics});
       results.push({label,actor,status:reply.status,accepted,elapsed,evidence:metrics});
@@ -225,4 +230,4 @@ if (require.main === module) main().catch(error=>{
   process.exitCode=1;
 });
 
-module.exports = { redactedEvidence };
+module.exports = { evaluatedAnswer, redactedEvidence };

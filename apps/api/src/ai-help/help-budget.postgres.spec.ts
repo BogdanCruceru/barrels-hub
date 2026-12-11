@@ -1,11 +1,13 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseTransaction } from "../database/database.service";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
-import { HelpBudget } from "./help-budget";
+import { HelpBudget, type JournalStep } from "./help-budget";
 import { configuredHelpProfile, helpReservation, nanoUsd } from "./help-provider";
 
 const sourceConnectionString = process.env.BH103_AI_HELP_POSTGRES_URL;
@@ -16,8 +18,11 @@ let fixture: CreatedPostgresTestDatabase;
 let first: Pool;
 let second: Pool;
 
-function ledger(pool: Pool): HelpBudget {
-  const query: DatabaseTransaction["query"] = (text, values) => pool.query(text, values ? [...values] : undefined);
+function ledger(pool: Pool, phase: 2 | 3 = 2, beforeQuery?: (sql: string) => Promise<void>): HelpBudget {
+  const query: DatabaseTransaction["query"] = async (text, values) => {
+    await beforeQuery?.(text);
+    return pool.query(text, values ? [...values] : undefined);
+  };
   return new HelpBudget({
     query,
     async transaction(work) {
@@ -32,7 +37,7 @@ function ledger(pool: Pool): HelpBudget {
         throw error;
       } finally { client.release(); }
     },
-  });
+  }, phase);
 }
 
 describe.skipIf(!sourceConnectionString)("AI help reservations on disposable PostgreSQL", () => {
@@ -105,6 +110,19 @@ describe.skipIf(!sourceConnectionString)("AI help reservations on disposable Pos
     expect(await ledger(first).reserve(randomUUID(), randomUUID(), profile)).toBe("disabled");
   });
 
+
+  it("binds the legacy guide dispatch to the claimed actor and phase reservation", async () => {
+    const journal = ledger(first);
+    const actor = randomUUID(), id = randomUUID();
+    expect(await journal.reserve(actor, id, profile)).toBe("reserved");
+    expect(await journal.claimLegacyGuideCount(id, profile)).toBe(true);
+    expect(await journal.admitDispatch(id, actor, profile, "guide_count", async () => true)).toBe("admitted");
+    expect(await ledger(second).admitDispatch(id, actor, profile, "guide_count", async () => true)).toBe("disabled");
+    expect(await journal.claimGeneration(id, profile, 300)).toBe(true);
+    expect(await journal.admitDispatch(id, randomUUID(), profile, "guide", async () => true)).toBe("disabled");
+    await journal.settle(id, { outcome: "disabled", count: 300, durationMs: 1 });
+  });
+
   it("enforces twenty attempts per user per UTC day and preserves the Phase 2 cap across periods", async () => {
     const user = randomUUID(), journal = ledger(first);
     for (let attempt = 0; attempt < 20; attempt++) {
@@ -117,5 +135,118 @@ describe.skipIf(!sourceConnectionString)("AI help reservations on disposable Pos
     expect(await ledger(second).reserve(user, randomUUID(), profile)).toBe("reserved");
     await first.query("UPDATE ai_help.attempts SET started_at = started_at - interval '2 months', charged_nanos = reserved_nanos WHERE state = 'settled'");
     expect(await ledger(second).reserve(randomUUID(), randomUUID(), profile)).toBe("budget");
+  });
+});
+
+const finalLaboratory = process.env.BH_BLOCK1_FINAL_POSTGRES_URL;
+const steps: readonly JournalStep[][] = [["guide_count", "guide"], ["route_count", "route", "synthesis_count", "synthesis"]];
+
+function barrier() {
+  let entered!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return { waiting, release, pause: () => { entered(); return held; } };
+}
+
+describe.skipIf(!finalLaboratory)("final admission on the isolated Phase 3 PostgreSQL primary", () => {
+  let journal: Pool;
+  let authority: Pool;
+
+  beforeAll(async () => {
+    const target = new URL(finalLaboratory!);
+    if (!["postgresql:", "postgres:"].includes(target.protocol) || target.hostname !== "127.0.0.1" ||
+        target.port !== "55324" || target.pathname !== "/barrels_ai_help_devtest" || target.search || target.hash) {
+      throw new Error("Dedicated Phase 3 qualification database required");
+    }
+    vi.stubEnv("AI_HELP_EXPECTED_PHASE3_CAP_NANOS", "5000000000");
+    journal = new Pool({ connectionString: finalLaboratory });
+    authority = new Pool({ connectionString: finalLaboratory });
+    expect((await journal.query(`SELECT current_setting('bh103.disposable_cluster', true) AS disposable,
+      current_setting('bh103.block1_final_fixture', true) AS fixture, pg_is_in_recovery() AS replica`)).rows)
+      .toEqual([{ disposable: "on", fixture: "on", replica: false }]);
+    await journal.query(readFileSync(join(__dirname, "local-schema.sql"), "utf8"));
+    await journal.query(readFileSync(join(__dirname, "local-phase3-schema.sql"), "utf8"));
+    await journal.query("CREATE TABLE block1_final_scope (actor uuid PRIMARY KEY, active boolean NOT NULL, route text NOT NULL)");
+  }, 15_000);
+
+  afterAll(async () => {
+    await Promise.all([journal?.end(), authority?.end()]);
+    vi.unstubAllEnvs();
+  });
+
+  async function prepare(list: readonly JournalStep[], affected: JournalStep, beforeQuery?: (sql: string) => Promise<void>) {
+    const actor = randomUUID(), id = randomUUID();
+    await authority.query("INSERT INTO block1_final_scope VALUES ($1, true, 'initial')", [actor]);
+    await authority.query("UPDATE ai_help.control SET enabled=true");
+    const budget = ledger(journal, 3);
+    const allowed = async () => (await authority.query("SELECT active, route FROM block1_final_scope WHERE actor=$1", [actor])).rows
+      .some(row => row.active && row.route === "initial");
+    expect(await budget.reserve(actor, id, profile, list.length === 4)).toBe("reserved");
+    for (const step of list) {
+      expect(await budget.claimOperationalStep(id, profile, step)).toBe(true);
+      if (step === affected) break;
+      expect(await budget.admitDispatch(id, actor, profile, step, allowed)).toBe("admitted");
+      await budget.recordOperationalStep(id, step, { http: 200, elapsedMs: 1, countedInput: 300 });
+    }
+    return { actor, id, budget: ledger(journal, 3, beforeQuery), allowed };
+  }
+
+  for (const list of steps) for (const step of list) {
+    it.each(["revoked", "off"] as const)("%s before final admission of " + step, async change => {
+      const hold = barrier();
+      const f = await prepare(list, step, sql => change === "revoked" && sql.includes("AS dispatch_match") ? hold.pause() : Promise.resolve());
+      const authorize = async () => {
+        if (change === "off") await hold.pause();
+        return f.allowed();
+      };
+      const writes: JournalStep[] = [];
+      const pending = f.budget.admitDispatch(f.id, f.actor, profile, step, authorize).then(status => {
+        if (status === "admitted") writes.push(step);
+        return status;
+      });
+      try {
+        await Promise.race([hold.waiting, pending.then(() => { throw new Error("Admission completed before its barrier"); })]);
+        if (change === "revoked") await authority.query("UPDATE block1_final_scope SET active=false WHERE actor=$1", [f.actor]);
+        else await authority.query("UPDATE ai_help.control SET enabled=false");
+      } finally { hold.release(); }
+      const reason = await pending;
+      expect(reason).toBe(change === "revoked" ? "access_changed" : "disabled");
+      expect(writes).toEqual([]);
+      await f.budget.cancelUndispatched(f.id, step, reason);
+      const next = list[list.indexOf(step) + 1];
+      if (next) expect(await f.budget.claimOperationalStep(f.id, profile, next)).toBe(false);
+      await f.budget.settleOperational(f.id, reason, 1, false);
+      const [row] = (await authority.query("SELECT state,charged_nanos,steps FROM ai_help.phase3_attempts WHERE request_id=$1", [f.id])).rows;
+      expect(row).toMatchObject({ state: "settled" });
+      expect(row.steps.at(-1)).toMatchObject({ step, dispatch: "not_sent", nanos: 0 });
+      expect(Number(row.charged_nanos)).toBe(row.steps.slice(0, -1).reduce((sum: number, entry: { nanos: number }) => sum + entry.nanos, 0));
+    }, 10_000);
+  }
+
+  it("observes a committed redirection from a separate Node process before synthesis", async () => {
+    const hold = barrier();
+    const f = await prepare(steps[1]!, "synthesis", sql => sql.includes("AS dispatch_match") ? hold.pause() : Promise.resolve());
+    const pending = f.budget.admitDispatch(f.id, f.actor, profile, "synthesis", f.allowed);
+    try {
+      await Promise.race([hold.waiting, pending.then(() => { throw new Error("Admission completed before its barrier"); })]);
+      const program = `const {Pool}=require("pg");
+      const db=new Pool({connectionString:process.env.BH_BLOCK1_FINAL_POSTGRES_URL});
+      db.query("UPDATE block1_final_scope SET route='redirected' WHERE actor=$1",[process.argv[1]])
+        .then(result=>{if(result.rowCount!==1)process.exitCode=1;},()=>{process.exitCode=1;})
+        .finally(()=>db.end());`;
+      await promisify(execFile)(process.execPath, ["-e", program, f.actor], { timeout: 5000, windowsHide: true });
+    } finally { hold.release(); }
+    expect(await pending).toBe("access_changed");
+    await f.budget.cancelUndispatched(f.id, "synthesis", "access_changed");
+    await f.budget.settleOperational(f.id, "access_changed", 1, false);
+  }, 10_000);
+
+  it("rejects an active session that expires before the transport write", async () => {
+    const f = await prepare(steps[0]!, "guide_count");
+    expect(await f.budget.admitDispatch(f.id, f.actor, profile, "guide_count", f.allowed, async () => Date.now() - 1))
+      .toBe("access_changed");
+    await f.budget.cancelUndispatched(f.id, "guide_count", "access_changed");
+    await f.budget.settleOperational(f.id, "access_changed", 1, false);
   });
 });

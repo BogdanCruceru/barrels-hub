@@ -19,6 +19,7 @@ const { PushDeliveryRepository } = api("./dist/push/push-delivery.repository.js"
 const { configuredHelpProfile } = api("./dist/ai-help/help-provider.js");
 const { operationalReservation } = api("./dist/ai-help/operational-limits.js");
 
+const finalPair = process.argv[2] === "--verify-final-pair";
 const baselineRecovery = "03ec6955771d2a341ddc5b6f105bff07f15c7fc1";
 const container = process.env.BH103_BLOCK1_PG_CONTAINER;
 const sourceName = "barrels_ai_block1_source";
@@ -127,7 +128,8 @@ function verifyLinuxStartup(database, scenario, change = {}, image = "candidate"
     "AI_HELP_HOSTED_INSTANCE","AI_HELP_LEDGER_DATABASE_URL","AI_HELP_OPENAI_API_KEY","AI_HELP_OPENAI_PROJECT","AI_HELP_OPENAI_ORGANIZATION"];
   const app = spawnSync("docker", ["run", "--rm", "--detach", "--pull=never", "--network", "container:" + container,
     "--name", "report-track-ai-block1-linux-probe", "--label", "barrels.report-track-ai.integration=block1-linux-startup",
-    ...names.filter(name => env[name] !== undefined).flatMap(name => ["--env", name]), "barrels-ai-block1-api:" + image],
+    ...names.filter(name => env[name] !== undefined).flatMap(name => ["--env", name]),
+    (finalPair ? "barrels-ai-final-api:" : "barrels-ai-block1-api:") + image],
     { env, encoding: "utf8", timeout: 10000, windowsHide: true });
   assert.ifError(app.error);
   assert.equal(app.status, 0, "Start local API " + scenario);
@@ -161,7 +163,7 @@ function verifyLinuxStartup(database, scenario, change = {}, image = "candidate"
     assert.deepEqual({ ...result, proof: undefined }, {
       ready: 200, v24: true, catalog: 200, generationEnabled: expectedGeneration, guides: true, proof: undefined,
     }, scenario);
-    if (expectedGeneration) assert.equal(result.proof, true);
+    if (expectedGeneration || finalPair) assert.equal(result.proof, true);
     console.log(JSON.stringify({ linuxStartup: scenario, image, ...result, providerCalls: 0 }));
   } finally { assert.equal(command(["stop", "--time", "2", id]).status, 0); }
 }
@@ -345,6 +347,52 @@ async function verifyRuntime(source, operator, runtime, recovery, destination) {
   } finally { await Promise.all([first.end(), second.end()]); }
 }
 
+
+async function verifyFinalPair(source, runtime, operator) {
+  const local = new Pool({ connectionString: connection(sourceName, runtimeRole, runtimePassword) });
+  const historical = randomUUID(), known = randomUUID(), uncertain = randomUUID();
+  await source.query(`INSERT INTO ai_help.attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos)
+    VALUES($1,$2,'settled','gpt-6.2-sol','high',65960000,1500000)`, [historical, randomUUID()]);
+  await operator.query("UPDATE ai_help.control SET enabled=true");
+  try {
+    const ledger = budget(local, binding(sourceName));
+    const knownUser = randomUUID(), uncertainUser = randomUUID();
+    for (const [id, user] of [[known, knownUser], [uncertain, uncertainUser]]) {
+      assert.equal(await ledger.reserve(user, id, profile, true), "reserved");
+      assert.equal(await ledger.claimOperationalStep(id, profile, "route_count"), true);
+      assert.equal(await ledger.admitDispatch(id, user, profile, "route_count", async () => true), "admitted");
+    }
+    await ledger.recordOperationalStep(known, "route_count", { http:200, elapsedMs:1, countedInput:300 });
+    await ledger.settleOperational(known, "disabled", 2);
+    await ledger.settleOperational(uncertain, "timeout", 2, true);
+  } finally {
+    await operator.query("UPDATE ai_help.control SET enabled=false");
+    await local.end();
+  }
+  const state = async () => ({
+    application: (await source.query("SELECT version FROM public.schema_migrations ORDER BY version")).rows,
+    origin: await scalar(source, "SELECT origin FROM public.schema_initialization"),
+    revision: await scalar(runtime, "SELECT version FROM ai_help.schema_revision"),
+    history: (await runtime.query("SELECT * FROM ai_help.attempts ORDER BY request_id")).rows,
+    current: (await runtime.query("SELECT * FROM ai_help.phase3_attempts ORDER BY request_id")).rows,
+    enabled: await scalar(operator, "SELECT enabled FROM ai_help.control"),
+  });
+  const before = await state();
+  assert.equal(before.origin, "LEGACY");
+  assert.deepEqual(before.application.map(item => item.version), Array.from({length:24}, (_, index) => index+1));
+  assert.equal(before.revision, 1);
+  assert.equal(before.history.length, 1);
+  assert.deepEqual(before.current.map(row => row.state).sort(), ["settled", "unknown"]);
+  assert.equal(before.enabled, false);
+  verifyLinuxStartup(sourceName, "final-candidate-off");
+  verifyLinuxStartup(sourceName, "qualified-fallback-off", {}, "fallback");
+  verifyLinuxStartup(sourceName, "final-candidate-reopen-off");
+  assert.deepEqual(await state(), before);
+  console.log(JSON.stringify({ pairHistory: "unchanged", legacyVersion: 24, aiRevision: 1, historicalRows: 1,
+    phase3Rows: 2, unknownReservedNanos: Number(before.current.find(row => row.state === "unknown").reserved_nanos),
+    generationEnabled: false, providerCalls: 0 }));
+}
+
 async function main() {
   verifyLocalContainer();
   const scratch = mkdtempSync(join(root, "node_modules/.cache", "block1-recovery-"));
@@ -365,13 +413,12 @@ async function main() {
       CREATE ROLE ${operatorRole} LOGIN PASSWORD '${operatorPassword}' NOSUPERUSER NOBYPASSRLS NOINHERIT;
     `);
     await admin.query("CREATE DATABASE " + sourceName);
-    await admin.query("CREATE DATABASE " + restoreName);
+    if (!finalPair) await admin.query("CREATE DATABASE " + restoreName);
     await source.connect();
     clients.push(source);
-    await destination.connect();
-    clients.push(destination);
+    if (!finalPair) { await destination.connect(); clients.push(destination); }
     await source.query("GRANT CREATE ON DATABASE " + sourceName + " TO " + migrationRole);
-    await destination.query("GRANT CREATE ON DATABASE " + restoreName + " TO " + migrationRole);
+    if (!finalPair) await destination.query("GRANT CREATE ON DATABASE " + restoreName + " TO " + migrationRole);
     step = "v23";
     const seeded = await application(sourceName, "apply");
     try {
@@ -388,7 +435,7 @@ async function main() {
         [linuxActor.userId, linuxActor.displayName, JSON.stringify(linuxActor.roles)]);
     } finally { await original.onApplicationShutdown(); }
     const checkLinux = process.env.BH103_BLOCK1_RUN_IMAGES === "true";
-    if (checkLinux) { step = "linux-no-ledger"; verifyLinuxStartup(sourceName, "schema-absent"); }
+    if (checkLinux && !finalPair) { step = "linux-no-ledger"; verifyLinuxStartup(sourceName, "schema-absent"); }
     step = "migration";
     await source.query("ALTER DEFAULT PRIVILEGES FOR ROLE " + migrationRole + " GRANT SELECT ON TABLES TO anon");
     assert.notEqual(migrate(sourceName).status, 0, "Migration refused unexpected default grants");
@@ -397,11 +444,12 @@ async function main() {
     const installed = migrate(sourceName);
     if (installed.status !== 0) throw Object.assign(new Error("Local psql migration"), { diagnostic: installed.stderr.trim() });
     assert.equal(await scalar(source, "SELECT count(*)::int FROM public.schema_migrations"), 24);
-    await provideEmptyStorageFixture(source);
+    if (!finalPair) await provideEmptyStorageFixture(source);
     step = "acl-and-ledger";
     const runtime = pg(sourceName,runtimeRole,runtimePassword), operator = pg(sourceName,operatorRole,operatorPassword);
     await runtime.connect(); clients.push(runtime);
     await operator.connect(); clients.push(operator);
+    if (finalPair) { await verifyFinalPair(source, runtime, operator); return; }
     await verifyRuntime(source,operator,runtime,approvedRecovery(scratch),destination);
     if (checkLinux) {
       step = "linux-rollback";

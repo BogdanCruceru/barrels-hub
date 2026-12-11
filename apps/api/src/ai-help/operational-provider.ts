@@ -1,11 +1,11 @@
 import {
   aiOperationalClearFields, aiOperationalDirections, aiOperationalGroups, aiOperationalKinds, aiOperationalRouteFiltersSchema,
-  aiOperationalNarrativeMessageSchema, aiOperationalRoutingItemsSchema,
+  aiOperationalActions, aiOperationalRoutingItemsSchema,
   aiOperationalModes, aiOperationalNarrativeSchema, aiOperationalPeriods, aiOperationalReportDomains, aiOperationalViews,
   type AiHelpQuestion, type AiOperationalNarrative,
 } from "@barrels/contracts";
 
-import { decodeHelpUsage, solModel, type HelpModelProfile } from "./help-provider";
+import { decodeHelpUsage, finalProviderItem, finalProviderText, solModel } from "./help-provider";
 import { operationalHints, operationalIntent } from "./operational-intent";
 import { narrativeEvidence, type NarrativeValidation } from "./operational-presentation";
 import type { OperationalRead } from "./operational-data";
@@ -44,7 +44,7 @@ const base = { model: solModel, store: false, service_tier: "default", truncatio
 
 export function isOperationalQuestion(input: AiHelpQuestion): boolean {
   const intent = operationalIntent(input);
-  const text = intent.text;
+  const text = intent.text.trim().replace(/^(?:schimba subiectul|alta intrebare|de la zero)\s*[,.:!?—-]+\s*/, "");
   if (/\b(?:cum|unde)\b.*\b(?:folosesc|trimit|atasez|raportez|preiau|accesez|navighez|filtrez|organizez|gestionez)\b/.test(text)) return false;
   return intent.continuation || intent.attention ||
     /\b(?:compara|rezuma|cate|cati|situatii necesita|activitatea|ce se intampla cu|blocaj\w*|intarzier\w*)\b/.test(text) ||
@@ -61,12 +61,12 @@ function providerSignals(input: AiHelpQuestion, local?: LocalSelectors) {
   const hints = operationalHints(input);
   const previous = hints.continuation ? input.operationalContext : undefined;
   const compact = (fields: object) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== false));
-  return JSON.stringify({ signals: compact(hints), selectors: local && compact({
+  return { signals: compact(hints), selectors: local && compact({
     location: !!local.location, division: !!local.division, request: !!local.subject, customPeriod: !!local.from,
   }), previous: previous && compact({
     view: previous.view, state: previous.state, withinState: previous.withinState, period: previous.period,
     requestKind: previous.requestKind, group: previous.group, compare: previous.compare, reportDomain: previous.reportDomain,
-  }) });
+  }) };
 }
 
 export function routingPayload(input: AiHelpQuestion, reports: boolean, local?: LocalSelectors) {
@@ -74,7 +74,7 @@ export function routingPayload(input: AiHelpQuestion, reports: boolean, local?: 
   const reportOnly = reports && (hints.topic === "report" || hints.continuation && input.operationalContext?.view === "report");
   return { ...base, max_output_tokens: routingOutputLimit, tools: tools(reportOnly, hints.topic === "attention", reportOnly), tool_choice: "auto",
     instructions: "Alege o citire din semnale. Null păstrează filtrul, clear îl elimină. Folosește numai filtre susținute. Selectoarele se aplică local.",
-    input: providerSignals(input, local) };
+    input: JSON.stringify(providerSignals(input, local)) };
 }
 function envelope(body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
@@ -95,13 +95,11 @@ export function operationalUsage(body: unknown, synthesis: boolean) {
 export function readRoute(body: unknown, reports: boolean) {
   const reply = envelope(body);
   if (!reply || reply.status !== "completed") return null;
-  // Reasoning and all provider-origin text stay out of subsequent requests.
-  const items = aiOperationalRoutingItemsSchema.safeParse(reply.output.filter(item => (item as {type?: string})?.type !== "reasoning"));
-  if (!items.success) return null;
-  const calls = items.data.filter(item => item.type === "function_call");
-  if (calls.length !== 1) return null;
-  const call = calls[0]!;
-  if (call.status && call.status !== "completed" || call.name === "read_report" && !reports) return null;
+  // Accept one completed tool call. No provider-origin arguments or reasoning are relayed.
+  const item = finalProviderItem(reply.output, "function_call");
+  const parsedItems = aiOperationalRoutingItemsSchema.safeParse([item]);
+  const call = parsedItems.success ? parsedItems.data[0] : undefined;
+  if (call?.type !== "function_call" || call.name === "read_report" && !reports) return null;
   try {
     const raw = JSON.parse(call.arguments);
     const parsed = aiOperationalRouteFiltersSchema.safeParse({ ...raw,
@@ -116,57 +114,82 @@ export function readRoute(body: unknown, reports: boolean) {
 function object(properties: Record<string, unknown>) {
   return { type: "object", properties, additionalProperties: false, required: Object.keys(properties) };
 }
-const references = (ids: readonly string[]) => ids.length ? { type: "string", enum: ids } : { type: "string" };
+const enumProperty = (values: readonly string[]) => ({ type: "string", enum: values });
+const reference = { type: "integer", minimum: 1 };
+const narrativeFormat = {
+  type: "json_schema", name: "operational_observations", strict: true,
+  schema: object({
+    observations: { type: "array", items: reference, maxItems: 8 },
+    interpretations: { type: "array", items: object({ fact: reference, direction: enumProperty(aiOperationalDirections) }), maxItems: 4 },
+    recommendations: { type: "array", items: object({ action: enumProperty(aiOperationalActions),
+      facts: { type: "array", items: reference, minItems: 1, maxItems: 3 } }), maxItems: 4 },
+  }),
+};
 
-function narrativeFormat(evidence: ReturnType<typeof narrativeEvidence>) {
-  const directions = evidence.directions.map(([id, direction]) => object({
-    fact: references([id]), direction: references([direction]),
-  }));
-  const recommendations = evidence.actions.map(option => object({
-    action: references([option.action]),
-    facts: { type: "array", items: references(option.facts), minItems: 1, maxItems: 3 },
-  }));
-  return {
-    type: "json_schema", name: "operational_observations", strict: true,
-    schema: object({
-      observations: { type: "array", items: references([...evidence.observations]), maxItems: evidence.observations.size ? 8 : 0 },
-      interpretations: { type: "array", items: directions.length ? { anyOf: directions } : object({
-        fact: references([]), direction: references(aiOperationalDirections),
-      }), maxItems: directions.length ? 4 : 0 },
-      recommendations: { type: "array", items: recommendations.length ? { anyOf: recommendations } : object({
-        action: references([]), facts: { type: "array", items: references([]) },
-      }), maxItems: recommendations.length ? 4 : 0 },
-    }),
-  };
+function projectedEvidence(read: OperationalRead, input: AiHelpQuestion) {
+  const evidence = narrativeEvidence(read);
+  const comparative = read.result.filters.view === "report" && read.result.periods.length === 2;
+  const asksForDiagnostics = /\b(?:calitat\w*|lips\w*|recurent\w*|fara (?:termen|rezolvare|categorie))\b/.test(operationalIntent(input).text);
+  const facts = comparative && !asksForDiagnostics
+    ? evidence.facts.filter(fact => !/^(?:current|previous)_(?:missing_due|missing_resolution|missing_category|recurring)$/.test(fact.id))
+    : evidence.facts;
+  return { ...evidence, facts, references: [...facts.map(fact => fact.id), ...evidence.groups.map(group => group.id)] };
 }
 
 export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, read: OperationalRead) {
-  const evidence = narrativeEvidence(read);
-  // Only transient identifiers and numbers leave the application. Labels and links stay local.
-  const projected = { facts: evidence.facts.map(({ id, value, unit, sample }) => [id, value, unit, ...(sample === undefined ? [] : [sample])]),
-    groups: evidence.groups, directions: Object.fromEntries(evidence.directions), actions: evidence.actions,
+  const evidence = projectedEvidence(read, input);
+  const references = new Map(evidence.references.map((id, index) => [id, index + 1]));
+  const groups: [string, string, number[][]][] = [];
+  for (const { subject, dimension, count, prior } of evidence.groups) {
+    const last = groups.at(-1);
+    const totals = prior === undefined ? [count] : [count, prior];
+    if (last?.[0] === subject && last[1] === dimension) last[2].push(totals);
+    else groups.push([subject, dimension, [totals]]);
+  }
+  // References are 1-based positions. Groups follow facts in their own section.
+  // Rendered labels, actual IDs, and links stay local. Units and samples appear only where needed.
+  const projected = {
+    facts: evidence.facts.map(({ id, value, unit, sample }) => [id, value,
+      ...(unit === "count" && sample === undefined ? [] : [unit]), ...(sample === undefined ? [] : [sample])]),
+    groups,
+    directions: evidence.directions.map(([id, direction]) => [references.get(id), direction]),
+    actions: evidence.actions.map(({ action, facts }) => [action, facts.map(id => references.get(id))]),
     periods: read.result.periods.map(({ from, until, observedUntil }) => [from, observedUntil ?? until]),
-    sourceKind: read.result.filters.view };
-  return { ...base, max_output_tokens: synthesisOutputLimit,
-    tool_choice: "none",
-    instructions: "Alege faptele care răspund întrebării și ordonează recomandările utile. Faptele au ID, valoare, unitate și eventual eșantion. Grupurile au ID, dimensiune și totaluri verificate. Alege interpretări doar din direcțiile oferite. Recomandările folosesc exclusiv perechile acțiune–fapte permise. Poți lăsa listele goale când nu există susținere. Nu returna text, numere sau referințe inventate.",
-    text: { format: narrativeFormat(evidence) },
-    input: JSON.stringify({ signals: JSON.parse(providerSignals(input, local)), evidence: projected }),
+    source: read.result.filters.view,
+  };
+  return { ...base, max_output_tokens: synthesisOutputLimit, tool_choice: "none",
+    instructions: "Alege fapte relevante. Referințele numerice pornesc de la 1: întâi facts, apoi groups. Faptele indică indicatorul, valoarea, unitatea opțională și eșantionul. În groups, numără fiecare pereche de totaluri în ordinea domeniilor și dimensiunilor. Pentru comparații interpretează direcțiile oferite. Recomandă doar perechile acțiune–fapte permise.",
+    text: { format: narrativeFormat },
+    input: JSON.stringify({ signals: providerSignals(input, local), evidence: projected }),
   };
 }
 
-export function readNarrativeOutcome(body: unknown): { validation: NarrativeValidation; narrative?: AiOperationalNarrative } {
+export function readNarrativeOutcome(body: unknown, read: OperationalRead, input: AiHelpQuestion): { validation: NarrativeValidation; narrative?: AiOperationalNarrative } {
   const response = envelope(body);
   if (!response) return { validation: "envelope" };
   if (response.status !== "completed") return { validation: "incomplete" };
-  const message = response.output.length === 1 && aiOperationalNarrativeMessageSchema.safeParse(response.output[0]);
-  if (!message || !message.success) return { validation: "message" };
+  const text = finalProviderText(response.output, 2_000);
+  if (!text) return { validation: "message" };
   try {
-    const decoded = aiOperationalNarrativeSchema.safeParse(JSON.parse(message.data.content[0].text));
-    return decoded.success ? { validation: "accepted", narrative: decoded.data } : { validation: "schema" };
+    const wire: unknown = JSON.parse(text);
+    if (!wire || typeof wire !== "object" || Array.isArray(wire)) return { validation: "schema" };
+    const content = wire as Record<string, unknown>;
+    const { references: refs, directions } = projectedEvidence(read, input);
+    const resolve = (ref: unknown) => typeof ref === "number" && Number.isSafeInteger(ref) ? refs[ref - 1] : undefined;
+    const mapArray = (value: unknown, map: (entry: unknown) => unknown) => Array.isArray(value) ? value.map(map) : value;
+    const resolveItems = (values: unknown, field: "fact" | "facts") => mapArray(values, entry => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+      const item = entry as Record<string, unknown>;
+      return { ...item, [field]: field === "fact" ? resolve(item.fact) : mapArray(item.facts, resolve) };
+    });
+    const decoded = aiOperationalNarrativeSchema.safeParse({ ...content,
+      observations: mapArray(content.observations, resolve),
+      interpretations: resolveItems(content.interpretations, "fact"),
+      recommendations: resolveItems(content.recommendations, "facts"),
+    });
+    if (!decoded.success || read.result.periods.length === 2 && directions.length > 0 && !decoded.data.interpretations.length) {
+      return { validation: "schema" };
+    }
+    return { validation: "accepted", narrative: decoded.data };
   } catch { return { validation: "schema" }; }
-}
-
-export function readNarrative(body: unknown): AiOperationalNarrative | null {
-  return readNarrativeOutcome(body).narrative ?? null;
 }

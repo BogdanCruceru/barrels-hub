@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { redactedEvidence } = require("./phase3-evaluate.cjs");
+const { evaluatedAnswer, redactedEvidence } = require("./phase3-evaluate.cjs");
 
 test("evaluation exports technical metrics without arbitrary ledger fields or raw responses", () => {
   const hidden = "PRIVATE_SYNTHETIC_EVALUATION_TEXT";
@@ -18,4 +18,14 @@ test("evaluation exports technical metrics without arbitrary ledger fields or ra
   assert.equal(result.steps[1].dispatch, "not_sent");
   assert.equal(result.steps[1].requestReference, undefined);
   assert.ok(!JSON.stringify(result).includes(hidden));
+});
+
+test("comparison requires answered status, both periods and a validated interpretation", () => {
+  const criteria = () => true;
+  const local = { status: "incomplete", result: { periods: [{}, {}] } };
+  assert.equal(evaluatedAnswer(200, local, criteria, true), false);
+  assert.equal(evaluatedAnswer(200, { ...local, status: "answered" }, criteria, true), false);
+  const explained = { status: "answered", result: { ...local.result, narrative: { interpretations: [{ fact: "delta_tasks" }] } } };
+  assert.equal(evaluatedAnswer(200, explained, criteria, true), true);
+  assert.equal(evaluatedAnswer(200, explained, () => false, true), false);
 });

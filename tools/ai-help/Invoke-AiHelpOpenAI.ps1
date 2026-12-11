@@ -87,30 +87,32 @@ try {
         if ($env:AI_HELP_PHASE3_LOCAL -cne 'true' -or $env:AI_HELP_EXPECTED_PHASE3_CAP_NANOS -cne '5000000000' -or
             $name -cne 'gpt-6.2-sol' -or $argsBody.reasoning.effort -cne 'high' -or
             $argsBody.instructions -isnot [string] -or $argsBody.parallel_tool_calls -cne $false) { throw 'PHASE3_PROFILE' }
-        $approvedTools = @($argsBody.tools)
-        if ($approvedTools.Count -lt 1 -or $approvedTools.Count -gt 2 -or
-            @($approvedTools | Where-Object { $_.type -cne 'function' -or $_.name -cnotin 'read_operational','read_report' -or
-                $_.strict -cne $true -or $_.parameters -isnot [System.Collections.IDictionary] -or
-                @($_.Keys | Where-Object { $_ -cnotin 'type','name','strict','parameters','description' }).Count }).Count) {
-            throw 'PHASE3_TOOLS'
-        }
-        $fields = @('model','input','instructions','reasoning','tools','tool_choice','parallel_tool_calls')
+        $fields = @('model','input','instructions','reasoning','tool_choice','parallel_tool_calls')
         if ($synthesis) {
             $fields += 'text'
-            if ($argsBody.tool_choice -cne 'none' -or $argsBody.input -isnot [array] -or @($argsBody.input).Count -gt 6 -or
-                $argsBody.text.format.name -cne 'operational_observations' -or $argsBody.text.format.strict -cne $true) {
+            if ($argsBody.tool_choice -cne 'none' -or $argsBody.input -isnot [string] -or
+                $argsBody.text.format.type -cne 'json_schema' -or $argsBody.text.format.name -cne 'operational_observations' -or
+                $argsBody.text.format.strict -cne $true -or $argsBody.text.format.schema -isnot [Collections.IDictionary]) {
                 throw 'PHASE3_SYNTHESIS'
             }
-            $items = @($argsBody.input)
-            $calls = @($items | Where-Object { $_['type'] -ceq 'function_call' })
-            $results = @($items | Where-Object { $_['type'] -ceq 'function_call_output' })
-            if ($calls.Count -ne 1 -or $results.Count -ne 1 -or $calls[0].call_id -cne $results[0].call_id -or
-                $items[0].role -cne 'user' -or $results[0].output -isnot [string] -or
-                @($items | Where-Object { $_['type'] -cnotin $null,'reasoning','function_call','function_call_output' }).Count) {
-                throw 'PHASE3_INPUT_ITEMS'
+            $projection = ConvertFrom-Json -InputObject $argsBody.input -AsHashtable
+            if ($projection -isnot [Collections.IDictionary] -or
+                $projection['signals'] -isnot [Collections.IDictionary] -or $projection['evidence'] -isnot [Collections.IDictionary] -or
+                @($projection.Keys | Where-Object { $_ -cnotin 'signals','evidence' }).Count -or
+                @($projection['signals'].Keys | Where-Object { $_ -cnotin 'signals','selectors','previous' }).Count -or
+                @($projection['evidence'].Keys | Where-Object { $_ -cnotin 'facts','groups','directions','actions','periods','source' }).Count) {
+                throw 'PHASE3_PROJECTION'
             }
-        } elseif ($argsBody.tool_choice -cne 'auto' -or $argsBody.input -isnot [string]) {
-            throw 'PHASE3_ROUTE'
+        } else {
+            $fields += 'tools'
+            $approvedTools = @($argsBody.tools)
+            if ($argsBody.tool_choice -cne 'auto' -or $argsBody.input -isnot [string] -or
+                $approvedTools.Count -lt 1 -or $approvedTools.Count -gt 2 -or
+                @($approvedTools | Where-Object { $_.type -cne 'function' -or $_.name -cnotin 'read_operational','read_report' -or
+                    $_.strict -cne $true -or $_.parameters -isnot [Collections.IDictionary] -or
+                    @($_.Keys | Where-Object { $_ -cnotin 'type','name','strict','parameters','description' }).Count }).Count) {
+                throw 'PHASE3_ROUTE'
+            }
         }
         if (!$isCount) {
             $fields += @('store','service_tier','max_output_tokens','truncation')
@@ -165,44 +167,38 @@ try {
         $json = ConvertFrom-Json -InputObject $response.Content -AsHashtable
         if ($Operation -eq 'Models') { $result.body = @{ visible = $name -cin @($json.data | ForEach-Object { $_.id }) } }
         elseif ($isCount) { $result.body = @{ input_tokens = $json.input_tokens } }
-        elseif ($Operation -ceq 'Route') {
-            $result.body = @{
-                model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage
-                output = @($json.output | ForEach-Object {
-                    if ($_.type -ceq 'reasoning') {
-                        $item = @{ type = 'reasoning'; id = $_.id; encrypted_content = $_.encrypted_content; summary = @($_.summary) }
-                        if ($_['status']) { $item.status = $_['status'] }
-                        $item
-                    } elseif ($_.type -ceq 'function_call') {
-                        $item = @{ type = 'function_call'; name = $_.name; call_id = $_.call_id; arguments = $_.arguments }
-                        if ($_['id']) { $item.id = $_['id'] }
-                        if ($_['status']) { $item.status = $_['status'] }
-                        $item
-                    } else { @{ type = 'unusable' } }
-                })
-            }
-        }
-        elseif ($Operation -ceq 'Synthesize') {
-            $result.body = @{
-                model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage
-                output = @($json.output | Where-Object { $_['type'] -cne 'reasoning' } | ForEach-Object {
-                    if ($_['type'] -ceq 'message' -and $_['role'] -ceq 'assistant') {
-                        @{ type = 'message'; role = 'assistant'; content = @($_.content | ForEach-Object {
-                            if ($_['type'] -ceq 'output_text') { @{ type = 'output_text'; text = $_.text } }
-                            else { @{ type = 'unusable' } }
-                        }) }
-                    } else { @{ type = 'unusable' } }
-                })
-            }
-        }
         else {
+            $items = $json['output']
+            $last = if ($items -is [array] -and $items.Count -in 1..6) { $items[-1] } else { $null }
+            if ($last -and $items.Count -gt 1) {
+                foreach ($leading in $items[0..($items.Count - 2)]) {
+                    if ($leading -isnot [Collections.IDictionary] -or $leading['type'] -cne 'reasoning' -or
+                        $leading['id'] -cnotmatch '\Ars_[A-Za-z0-9_-]{1,120}\z' -or $leading['summary'] -isnot [array] -or
+                        ($leading.Contains('status') -and $leading['status'] -cne 'completed')) {
+                        $last = $null
+                        break
+                    }
+                }
+            }
             $result.body = @{
-                model = $json.model; status = $json.status; service_tier = $json.service_tier
-                incomplete_details = $json['incomplete_details']; usage = $json.usage
-                output = @($json.output | Where-Object { $_.type -ceq 'message' -and $_.role -ceq 'assistant' } | ForEach-Object {
-                    @{ type = 'message'; role = 'assistant'; content = @($_.content | Where-Object { $_.type -ceq 'output_text' } | ForEach-Object {
-                        @{ type = 'output_text'; text = $_.text }
-                    }) }
+                model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage
+                incomplete_details = $json['incomplete_details']
+                output = @($last | ForEach-Object {
+                    if ($_ -isnot [Collections.IDictionary]) { @{ type = 'unusable' } }
+                    elseif ($Operation -ceq 'Route' -and $_['type'] -ceq 'function_call') {
+                        $item = @{ type = 'function_call'; name = $_['name']; call_id = $_['call_id']; arguments = $_['arguments'] }
+                        if ($_['id']) { $item.id = $_['id'] }
+                        if ($_.Contains('status')) { $item.status = $_['status'] }
+                        $item
+                    } elseif ($Operation -cne 'Route' -and $_['type'] -ceq 'message' -and $_['role'] -ceq 'assistant') {
+                        $item = @{ type = 'message'; role = 'assistant'; content = @($_['content'] | ForEach-Object {
+                            if ($_ -is [Collections.IDictionary] -and $_['type'] -ceq 'output_text') {
+                                @{ type = 'output_text'; text = $_['text'] }
+                            } else { @{ type = 'unusable' } }
+                        }) }
+                        if ($_.Contains('status')) { $item.status = $_['status'] }
+                        $item
+                    } else { @{ type = 'unusable' } }
                 })
             }
         }

@@ -7,6 +7,7 @@ import {
   configuredHelpProfile, countAllowance, decodeHelpGeneration, decodeHelpUsage, helpReservation, localAiHelpEligible,
   makeHelpPayload, maxHelpInputTokens, payloadGuideIds,
 } from "./help-provider";
+import type { HelpBudget } from "./help-budget";
 import { HelpQuestions } from "./help-questions";
 
 const profile = configuredHelpProfile({})!;
@@ -25,7 +26,8 @@ function fixture() {
     phase: 2 as const,
     enabled: vi.fn(async () => true),
     claimLegacyGuideCount: vi.fn(async () => true),
-    beginDispatch: vi.fn(async () => true),
+    admitDispatch: vi.fn<HelpBudget["admitDispatch"]>(async (_id, _user, _profile, _step, allowed) =>
+      await allowed() ? "admitted" : "access_changed"),
     claimOperationalStep: vi.fn(async () => true),
     cancelUndispatched: vi.fn(async () => undefined),
     recordOperationalStep: vi.fn(async () => undefined),

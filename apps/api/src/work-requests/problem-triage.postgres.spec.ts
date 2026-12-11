@@ -1,8 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import type { QueryResultRow } from "pg";
 import type { AddressInfo } from "node:net";
-import type { AiOperationalFilters, AuthPrincipal, CreateWorkRequestInput, ProblemTriageCommand, RoleCode, WorkRequestDto } from "@barrels/contracts";
+import { aiHelpReplySchema } from "@barrels/contracts";
+import type { AiHelpQuestion, AiOperationalFilters, AuthPrincipal, CreateWorkRequestInput, ProblemTriageCommand, RoleCode, WorkRequestDto } from "@barrels/contracts";
 import { Module, type INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
@@ -11,13 +14,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import type { AttachmentsConfig } from "../attachments/attachments.config";
 import type { WindowsHelpTransport } from "../ai-help/help-bridge";
-import type { HelpBudget } from "../ai-help/help-budget";
+import { HelpBudget } from "../ai-help/help-budget";
 import { configuredHelpProfile, type HelpModelProfile } from "../ai-help/help-provider";
 import { HelpQuestions } from "../ai-help/help-questions";
 import { AiHelpService } from "../ai-help/help.service";
 import { OperationalData } from "../ai-help/operational-data";
 import { OperationalQuestions } from "../ai-help/operational-questions";
 import { OperationalReporting } from "../ai-help/operational-reporting";
+import { synthesisPayload } from "../ai-help/operational-provider";
+import { finalCount, finalMessage, finalResponse, providerSimulation, type WindowsLaunch } from "../../test/ai-help-final-provider-fixture";
 import { ReportingRepository } from "../reporting/reporting.repository";
 import { ReportingService } from "../reporting/reporting.service";
 import { ReportingXlsxService } from "../reporting/reporting-xlsx.service";
@@ -36,7 +41,7 @@ import { SessionRepository } from "../auth/session.repository";
 import { SessionService } from "../auth/session.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { CommunicationService } from "../communications/communication.service";
 import { applySchemaMigrationV24 } from "../database/schema-v24";
 import { HealthController } from "../health.controller";
@@ -55,6 +60,16 @@ import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
+
+const windowsFixture = vi.hoisted(() => ({ launch: undefined as WindowsLaunch | undefined }));
+vi.mock("node:child_process", async importOriginal => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return { ...real,
+    spawn: (command: string, flags: readonly string[], options: import("node:child_process").SpawnOptions) =>
+      command === "pwsh.exe" && windowsFixture.launch
+        ? windowsFixture.launch(real.spawn, flags, options) : real.spawn(command, flags, options),
+  };
+});
 
 const harness = new PostgresTestHarness({
   allowRemote: false,
@@ -278,7 +293,8 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     const profile = configuredHelpProfile({})!;
     const budget = {
       phase: 3, enabled: vi.fn(async () => true), reserve: vi.fn(async () => "reserved"),
-      claimOperationalStep: vi.fn(async () => true), beginDispatch: vi.fn(async () => true),
+      claimOperationalStep: vi.fn(async () => true), admitDispatch: vi.fn<HelpBudget["admitDispatch"]>(async (_id, _user, _profile, _step, allowed) =>
+      await allowed() ? "admitted" : "access_changed"),
       cancelUndispatched: vi.fn(async () => undefined), recordOperationalStep: vi.fn(async () => undefined),
       settleOperational: vi.fn(async () => undefined),
     };
@@ -289,9 +305,9 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
     const wire = {
       countOperational: vi.fn(async (_payload: Record<string, unknown>, _synthesis: boolean) =>
         ({ http: 200, body: { input_tokens: 300 } })),
-      operational: vi.fn(async (_payload: Record<string, unknown>, synthesis: boolean) => envelope(synthesis ?
+      operational: vi.fn(async (payload: Record<string, unknown>, synthesis: boolean) => envelope(synthesis ?
         [{ type: "message", role: "assistant", content: [{ type: "output_text",
-          text: JSON.stringify({ observations: ["total"], interpretations: [], recommendations: [] }) }] }] :
+          text: JSON.stringify({ observations: [JSON.parse(String(payload.input)).evidence.facts.findIndex(([id]: [string]) => id === "total") + 1], interpretations: [], recommendations: [] }) }] }] :
         [{ type: "function_call", name: filters.view === "report" ? "read_report" : "read_operational",
           call_id: "call_uxv26", arguments: JSON.stringify(filters) }])),
     };
@@ -984,4 +1000,250 @@ describe.skipIf(!harness.target.allowed)("routed problem triage on isolated Post
         narrowTasks: 1, narrowRequests: 1, linkedVisible: 1, linkedForbidden: 0, linkedSetQueries: 2, truncated: false }));
     } finally { observed.mockRestore(); }
   });
+
+  it("bounds reporter redirection history before materialization in Inbox and Priorities", async () => {
+    const f = await fixture();
+    const included = await create(f.reporter, report(f.a, f.finance));
+    const excluded = await create(f.reporter, report(f.b, f.finance));
+    await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [f.reporter.userId, JSON.stringify([f.a])]);
+    await db.query(`INSERT INTO audit_events(id, actor_id, action, resource_type, resource_id, occurred_at, metadata)
+      SELECT gen_random_uuid(), $1, 'request.redirected', 'work_request', $2, now()-n*interval '1 second',
+        '{"toDivisionName":"Sintetic"}' FROM generate_series(1,1050) n
+      UNION ALL SELECT gen_random_uuid(), $1::uuid, 'request.redirected', 'work_request', $3::uuid, now(),
+        '{"toDivisionName":"Exclus"}'::jsonb`, [f.source.userId, included.id, excluded.id]);
+    const reporter = { ...f.reporter, locationIds: [f.a] };
+    const queries: { rows: number; limit: unknown }[] = [];
+    let timeouts = 0;
+    const transaction = db.transaction.bind(db);
+    const observed = vi.spyOn(db, "transaction").mockImplementation(work => transaction(tx => work({
+      query: async <Row extends QueryResultRow>(sql: string, args?: readonly unknown[]) => {
+        if (sql === "SET LOCAL statement_timeout = '4s'") timeouts++;
+        const result = await tx.query<Row>(sql, args);
+        if (sql.includes("reporter_id=u.id") && sql.includes("LIMIT $2::int")) queries.push({ rows: result.rows.length, limit: args?.[1] });
+        return result;
+      },
+    })));
+    try {
+      const first = await audit.reporterRedirectionNotices(reporter.userId, 25);
+      expect(first).toHaveLength(26);
+      expect(first.every(item => item.kind === "redirection" && item.requestId === included.id)).toBe(true);
+      expect(new Set(first.map(item => item.id)).size).toBe(26);
+      expect(await audit.markRedirectionNoticeRead(first[0]!.id, reporter.userId)).toBe(true);
+      expect(await audit.markRedirectionNoticeRead(first[0]!.id, reporter.userId)).toBe(true);
+      const full = await audit.reporterRedirectionNotices(reporter.userId);
+      expect(full).toHaveLength(1050);
+      expect(full.filter(item => item.read).map(item => item.id)).toEqual([first[0]!.id]);
+      await expect(attention.overview(reporter, false, false, false, false, true, 25))
+        .rejects.toMatchObject({ response: { error: "attention_read_limit" } });
+      const { help, wire } = assistant(aiFilters({ view: "attention", reset: true }));
+      const token = await openRenewableSession(reporter.userId);
+      const context = await help.catalog(reporter, "inbox", true);
+      expect(await help.ask({ requestId: randomUUID(), contextVersion: context.contextVersion, screen: "inbox",
+        operational: true, question: "Ce priorități îmi recomanzi astăzi?" }, reporter, token))
+        .toMatchObject({ status: "clarify", text: expect.stringMatching(/restrânge/i) });
+      expect(wire.countOperational).toHaveBeenCalledOnce();
+      await db.query("UPDATE users SET active=false WHERE id=$1", [reporter.userId]);
+      expect(await audit.reporterRedirectionNotices(reporter.userId, 25)).toEqual([]);
+      expect(queries.map(query => query.rows)).toEqual([26, 26, 1001, 0]);
+      expect(queries.map(query => query.limit)).toEqual([26, 26, 1001, 26]);
+      expect(timeouts).toBeGreaterThanOrEqual(4);
+      console.info("BLOCK1-FINAL INBOX", JSON.stringify({ eligible: 1050, materialized: 26, rejectedScope: 0, narrow: true }));
+    } finally { observed.mockRestore(); }
+  });
+
+  it("uses validated current selectors after clear and fails closed on unresolved selectors", async () => {
+    const f = await fixture();
+    const previous = aiFilters({ location: f.b, division: f.technical, period: "previous_month" });
+    const planned = { ...aiFilters(), clear: ["location", "division", "period"] };
+    const { data, help, wire } = assistant(planned);
+    const token = await openRenewableSession(f.wide.userId);
+    const catalog = await help.catalog(f.wide, "tasks", true);
+    const ask = (question: string) => help.ask({ requestId: randomUUID(), contextVersion: catalog.contextVersion, screen: "tasks",
+      operational: true, operationalContext: previous, question }, f.wide, token);
+    expect(await ask("Schimbă subiectul. Ce taskuri am din locația A în ultimele 7 zile?"))
+      .toMatchObject({ status: "answered", result: { filters: { location: f.a, division: null, period: "last_7_days" } } });
+    expect(await ask("Dar ce taskuri am din locația A în divizia Financiar Contabil între 2026-12-01 și 2026-12-07?"))
+      .toMatchObject({ status: "answered", result: { filters: { location: f.a, division: f.finance, period: "custom",
+        from: "2026-12-01", to: "2026-12-07" } } });
+    const missing = ["Ce taskuri am din locația Necunoscută?", "Ce taskuri am din divizia Inexistentă?",
+      "Ce taskuri am în februarie 2026?", "Ce taskuri am între 2026-02-31 și 2026-03-05?", "Care este starea cererii nr. 7?"];
+    for (const question of missing) expect((await ask(question)).status).toBe("clarify");
+    expect(wire.countOperational).toHaveBeenCalledTimes(4);
+    expect(await data.selectLocal(f.wide, "Compară locația A versus zona necunoscută."))
+      .toMatchObject({ needsClarification: true });
+    const duplicate = await entry("locations", "Locația A");
+    await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [f.wide.userId, JSON.stringify([f.a, f.b, duplicate])]);
+    expect(await data.selectLocal({ ...f.wide, locationIds: [f.a, f.b, duplicate] }, "Ce taskuri am din locația A?"))
+      .toMatchObject({ needsClarification: true });
+    const request = await create(f.reporter, report(f.a, f.finance));
+    expect(await data.selectLocal(f.reporter, "Care este starea sesizării " + request.code + "?"))
+      .toMatchObject({ subject: request.code, needsClarification: false });
+    expect(await data.selectLocal(f.technicalExecutor, "Care este starea sesizării " + request.code + "?"))
+      .toMatchObject({ needsClarification: true });
+  });
+
+  it.skipIf(process.env.BH_BLOCK1_FINAL_PROVIDER !== "1")(
+    "qualifies the complete provider flow with real authorization, reporting, and hosted ledger privileges", async () => {
+      const fixtureMarker = (await db.query("SELECT current_setting('bh103.block1_final_fixture', true) AS value")).rows[0]?.value;
+      expect(fixtureMarker).toBe("on");
+      const f = await fixture();
+      const names = Object.fromEntries(["migration_role", "runtime_role", "operator_role"]
+        .map(role => [role, "block1_" + randomBytes(6).toString("hex")])) as Record<string, string>;
+      const binding = { database: target.databaseName, instance: "block1-final-synthetic-only" };
+      for (const role of Object.values(names)) await db.query(`CREATE ROLE "${role}" NOLOGIN`);
+      await db.query(`GRANT CREATE ON DATABASE "${binding.database}" TO "${names.migration_role}"`);
+      const substitutions = { ...names, target_db: binding.database, instance_binding: binding.instance };
+      const schema = readFileSync(join(__dirname, "../ai-help/hosted-schema-v1.sql"), "utf8")
+        .replace(/^\\set[^\r\n]*\r?\n/m, "")
+        .replace(/:(['"])([a-z_]+)\1/g, (_match, quote: string, key: keyof typeof substitutions) => {
+          const value = substitutions[key];
+          if (!value || !/^[a-z0-9_-]+$/.test(value)) throw new Error("Unbound synthetic schema variable");
+          return quote + value + quote;
+        });
+      await db.query(schema);
+      const as = <T>(role: string, work: (tx: DatabaseTransaction) => Promise<T>) => db.transaction(async tx => {
+        await tx.query(`SET LOCAL ROLE "${role}"`);
+        return work(tx);
+      });
+      let boundary: { step: string; commit: () => Promise<unknown> } | undefined;
+      const budget = new HelpBudget({
+        query: async (sql, args) => {
+          if (boundary && sql.includes("AS dispatch_match") && args?.includes(boundary.step)) {
+            const change = boundary;
+            boundary = undefined;
+            await change.commit();
+          }
+          return as(names.runtime_role!, tx => tx.query(sql, args));
+        },
+        transaction: work => as(names.runtime_role!, work),
+      }, 3, binding);
+      const profile = configuredHelpProfile({})!;
+      expect(await budget.enabled(profile)).toBe(false);
+      for (const [location, division, executor, age] of [
+        [f.a, f.finance, f.financeExecutor, 4], [f.b, f.technical, f.technicalExecutor, 6],
+        [f.a, f.finance, f.financeExecutor, 7], [f.b, f.technical, f.technicalExecutor, 9],
+        [f.a, f.finance, f.financeExecutor, 39], [f.b, f.technical, f.technicalExecutor, 41], [f.a, f.finance, f.financeExecutor, 44],
+      ] as const) {
+        const created = await create(f.executive, { ...report(location), submissionMode: "ASSIGN_DIRECTLY", responsibleDivisionId: division,
+          assigneeId: executor.userId, title: "BLOCK1_PRIVATE_SYNTHETIC", dueAt: new Date(Date.now() + 60_000).toISOString() });
+        const stamp = new Date(Date.now() - age * 86_400_000).toISOString();
+        await db.query("UPDATE work_requests SET created_at=$2::text::timestamptz,payload=payload||jsonb_build_object('createdAt',$2::text) WHERE id=$1",
+          [created.id, stamp]);
+        await db.query("UPDATE tasks SET created_at=$2::text::timestamptz,payload=payload||jsonb_build_object('createdAt',$2::text) WHERE id=$1",
+          [created.assignedTaskId, stamp]);
+      }
+      const { data, reports } = assistant(aiFilters());
+      const actor = f.executive;
+      const token = await openRenewableSession(actor.userId);
+      const run = async (request: Omit<AiHelpQuestion, "contextVersion">, sequence: Parameters<typeof providerSimulation>[1],
+        steps: string[], status = "answered", refused = false) => {
+        const simulation = providerSimulation(binding, sequence);
+        windowsFixture.launch = simulation.windows;
+        const help = new AiHelpService(realAuth, authorization, db, { enabled: false } as AttachmentsConfig,
+          budget, new HelpQuestions(budget, simulation.transport), new OperationalQuestions(budget, simulation.transport, data, reports));
+        vi.spyOn(help as unknown as { profile(): HelpModelProfile | null }, "profile").mockReturnValue(profile);
+        const context = await help.catalog(actor, request.screen, request.operational);
+        expect(context.generationEnabled).toBe(true);
+        const reply = aiHelpReplySchema.parse(await help.ask({ ...request, contextVersion: context.contextVersion }, actor, token));
+        expect(reply.status).toBe(status);
+        const admitted = refused ? sequence.slice(0, -1) : sequence;
+        const prepared = !refused || process.platform === "win32" ? sequence : admitted;
+        expect(simulation.calls.map(call => call.operation)).toEqual(prepared.map(call => call.operation));
+        expect(simulation.writes).toEqual(admitted.map(call => call.operation));
+        expect(simulation.calls.every(call => call.ready)).toBe(true);
+        const row = (await as(names.operator_role!, tx => tx.query(`SELECT state,outcome,steps,charged_nanos,reserved_nanos
+          FROM ai_help.phase3_attempts WHERE request_id=$1`, [request.requestId]))).rows[0]!;
+        expect(row).toMatchObject({ state: "settled", outcome: refused ? status + "_not_dispatched" : status });
+        expect(row.steps.map((step: { step: string }) => step.step)).toEqual(steps);
+        if (refused) expect(row.steps.at(-1)).toMatchObject({ dispatch: "not_sent", nanos: 0 });
+        const sent = refused ? row.steps.slice(0, -1) : row.steps;
+        expect(sent.every((step: { http: number; dispatch: string; requestReference: string }) =>
+          step.http === 200 && step.dispatch === "sent" && step.requestReference === "req_Block1Synthetic")).toBe(true);
+        expect(Number(row.charged_nanos)).toBe(row.steps.reduce((sum: number, step: { nanos: number }) => sum + step.nanos, 0));
+        expect(Number(row.charged_nanos)).toBeGreaterThan(0);
+        expect(Number(row.charged_nanos)).toBeLessThan(Number(row.reserved_nanos));
+        return { reply, calls: simulation.calls, row };
+      };
+      const guide = (question: string) => ({ requestId: randomUUID(), screen: "home" as const, question });
+      const text = "O aplicație pentru urmărirea lucrărilor și a solicitărilor.";
+      const message = finalMessage({ kind: "answered", text, sources: ["product-overview"] });
+      await as(names.operator_role!, tx => tx.query("UPDATE ai_help.control SET enabled=true WHERE singleton"));
+      try {
+        const valid = await run(guide("Explică-mi cum funcționează această aplicație."), [
+          { operation: "Count", respond: finalCount }, { operation: "Generate", respond: () => finalResponse(message) },
+        ], ["guide_count", "guide"]);
+        expect(valid.reply).toMatchObject({ text, sources: [{ id: "product-overview" }] });
+        for (const variant of ["unknown", "incomplete"] as const) {
+          await run(guide("Explică-mi cum funcționează această aplicație."), [
+            { operation: "Count", respond: finalCount }, { operation: "Generate", respond: () => finalResponse(message, variant) },
+          ], ["guide_count", "guide"], variant === "unknown" ? "invalid" : "incomplete");
+        }
+        const scenarios = [
+          { name: "no_distribution", group: null, question: "Compară raportul de taskuri și cereri din ultimele 30 de zile." },
+          { name: "two_locations", group: "location" as const, question: "Compară raportul cu taskuri și cereri din locația A versus locația B în ultimele 30 de zile." },
+          { name: "authorized_divisions", group: "division" as const, question: "Compară raportul de taskuri și cereri din ultimele 30 de zile grupat pe divizii." },
+        ];
+        for (const scenario of scenarios) {
+          const filters = aiFilters({ view: "report", compare: true, period: "last_30_days", group: scenario.group, reportDomain: "both" });
+          const qualified = scenario.group === "location" ? { ...filters, location: f.a, compareWith: f.b } : filters;
+          const request = { requestId: randomUUID(), screen: "reports" as const, operational: true as const, question: scenario.question };
+          const read = await reports.read(actor, qualified, new Date());
+          const local = await data.selectLocal(actor, request.question);
+          const body = synthesisPayload({ ...request, contextVersion: "synthetic" }, local, read);
+          const { facts } = JSON.parse(body.input).evidence as { facts: [string, number][] };
+          const index = facts.findIndex(([id]) => id === "current_tasks") + 1;
+          const reference = facts.findIndex(([id]) => id === "delta_tasks") + 1;
+          const direction = read.directions.delta_tasks;
+          expect([index > 0, reference > 0, direction]).toEqual([true, true, "increase"]);
+          const answer = { observations: [index], interpretations: [{ fact: reference, direction }], recommendations: [] };
+          const sequence: Parameters<typeof providerSimulation>[1] = [
+            { operation: "CountRoute", respond: finalCount },
+            { operation: "Route", respond: () => finalResponse({ type: "function_call", status: "completed", name: "read_report",
+              call_id: "call_final_fixture", arguments: JSON.stringify({ ...filters, clear: ["location", "period"] }) }) },
+            { operation: "CountSynthesis", respond: finalCount },
+            { operation: "Synthesize", respond: () => finalResponse(finalMessage(answer)) },
+          ];
+          const steps = ["route_count", "route", "synthesis_count", "synthesis"];
+          const { reply, calls, row } = await run(request, sequence, steps);
+          expect(calls[2]!.bytes).toBeLessThanOrEqual(3744);
+          expect(reply.result).toMatchObject({ locations: ["Locația A", "Locația B"],
+            narrative: { observations: ["current_tasks"], interpretations: [{ fact: "delta_tasks", direction: "increase" }] },
+            presentation: { detail: "report", conclusions: expect.arrayContaining([expect.stringMatching(/crescut|diferenț|față/i)]) } });
+          expect(reply.result?.periods).toHaveLength(2);
+          expect(reply.result?.facts.find(fact => fact.id === "current_tasks")?.value).toBe(4);
+          expect(reply.result?.facts.find(fact => fact.id === "previous_tasks")?.value).toBe(3);
+          expect(row.steps[3]).toMatchObject({ narrativeValidation: "accepted" });
+          console.info("BLOCK1-FINAL PROVIDER", JSON.stringify({ platform: process.platform, scenario: scenario.name, status: reply.status,
+            synthesisCountJsonBytes: calls[2]!.bytes, synthesisJsonBytes: calls[3]!.bytes, http: 200, knownNanos: Number(row.charged_nanos) }));
+          const renderer = process.env.BH_BLOCK1_FINAL_UI_DIR;
+          if (renderer && scenario.group === "location") writeFileSync(join(renderer, process.platform + "-comparative.json"),
+            JSON.stringify({ guide: valid.reply, report: reply }), { flag: "wx" });
+          if (scenario.group === null) {
+            const incomplete = await run({ ...request, requestId: randomUUID() }, [...sequence.slice(0, 3), {
+              operation: "Synthesize", respond: () => finalResponse(finalMessage({ ...answer, interpretations: [] })),
+            }], steps, "incomplete");
+            expect(incomplete.reply.result?.narrative).toBeUndefined();
+          }
+        }
+
+        boundary = { step: "guide", commit: () => as(names.operator_role!, tx => tx.query("UPDATE ai_help.control SET enabled=false WHERE singleton")) };
+        const blockedGuide = await run(guide("Explică-mi cum funcționează această aplicație."), [
+          { operation: "Count", respond: finalCount }, { operation: "Generate", respond: () => finalResponse(message) },
+        ], ["guide_count", "guide"], "disabled", true);
+        expect(blockedGuide.row.steps[1]).toMatchObject({ dispatch: "not_sent", reason: "disabled" });
+        await as(names.operator_role!, tx => tx.query("UPDATE ai_help.control SET enabled=true WHERE singleton"));
+
+        boundary = { step: "guide", commit: () => db.query("UPDATE users SET active=false WHERE id=$1", [actor.userId]) };
+        const revokedGuide = await run(guide("Explică-mi cum funcționează această aplicație."), [
+          { operation: "Count", respond: finalCount }, { operation: "Generate", respond: () => finalResponse(message) },
+        ], ["guide_count", "guide"], "access_changed", true);
+        expect(revokedGuide.row.steps[1]).toMatchObject({ dispatch: "not_sent", reason: "access_changed" });
+        console.info("BLOCK1-FINAL BOUNDARY", JSON.stringify({ platform: process.platform, offWrites: 0, revokedWrites: 0,
+          priorCountsSettled: 2 }));
+      } finally {
+        windowsFixture.launch = undefined;
+        await as(names.operator_role!, tx => tx.query("UPDATE ai_help.control SET enabled=false WHERE singleton"));
+      }
+      expect(await budget.enabled(profile)).toBe(false);
+    }, 60_000);
 });

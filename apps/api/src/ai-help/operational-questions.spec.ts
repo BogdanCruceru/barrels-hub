@@ -31,16 +31,18 @@ const result = finishOperationalRead({
     rows: [{ cells: ["LOCAL_ONLY_SYNTHETIC_TEXT", "LOCAL_ONLY_SYNTHETIC_ASSIGNEE"] }] }],
   sources: ["tasks"], limits: [],
 }, "nonce");
-const observation = (message: object = { observations: ["blocked"], interpretations: [], recommendations: [{ action: "review_blocks", facts: ["blocked"] }] }) =>
+const observation = (message: object = { observations: [1], interpretations: [], recommendations: [{ action: "review_blocks", facts: [1] }] }) =>
   envelope([{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(message) }] }]);
 
 function setup(reports = false) {
   const principal: AuthPrincipal = { userId: randomUUID(), displayName: "A", roles: ["STAFF"], locationIds: [randomUUID()] };
   const ctx = { version: "a".repeat(64), userId: principal.userId, reports,
     current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
+  const enabled = vi.fn<HelpBudget["enabled"]>().mockResolvedValue(true);
   const budget = {
-    enabled: vi.fn<HelpBudget["enabled"]>().mockResolvedValue(true),
-    beginDispatch: vi.fn<HelpBudget["beginDispatch"]>().mockResolvedValue(true),
+    enabled,
+    admitDispatch: vi.fn<HelpBudget["admitDispatch"]>(async (_id, _user, _profile, _step, allowed) =>
+      !await enabled(profile) ? "disabled" : await allowed() ? "admitted" : "access_changed"),
     cancelUndispatched: vi.fn<HelpBudget["cancelUndispatched"]>().mockResolvedValue(undefined),
     reserve: vi.fn<HelpBudget["reserve"]>().mockResolvedValue("reserved"),
     claimOperationalStep: vi.fn<HelpBudget["claimOperationalStep"]>().mockResolvedValue(true),
@@ -251,8 +253,8 @@ describe("Phase 3A stateless operational turn", () => {
   it("rejects unsupported narratives without changing verified numbers", async () => {
     const test = setup();
     test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason, call()]))
-      .mockResolvedValueOnce(observation({ observations: ["overdue"], interpretations: [],
-        recommendations: [{ action: "prioritize_deadlines", facts: ["overdue"] }] }));
+      .mockResolvedValueOnce(observation({ observations: [2], interpretations: [],
+        recommendations: [{ action: "prioritize_deadlines", facts: [2] }] }));
     const reply = await test.ask();
     expect(reply.status).toBe("incomplete");
     expect(reply.result?.narrative).toBeUndefined();
@@ -261,7 +263,7 @@ describe("Phase 3A stateless operational turn", () => {
       expect.objectContaining({ http: 200, narrativeValidation: "recommendation" }));
   });
 
-  it.each([["group_0_0", "answered", "accepted"], ["group_nord", "incomplete", "unknown_fact"]] as const)(
+  it.each([[2, "answered", "accepted"], [99, "incomplete", "schema"]] as const)(
     "answers the location ranking when the model selects %s", async (fact, status, validation) => {
       const test = setup();
       test.input.question = "Care dintre locațiile mele are cele mai multe probleme nerezolvate?";
@@ -280,12 +282,12 @@ describe("Phase 3A stateless operational turn", () => {
         expect.objectContaining({ http: 200, narrativeValidation: validation }));
       const synthesis = test.transport.operational.mock.calls[1]![0];
       expect(synthesis).toMatchObject({ text: { format: { strict: true, schema: { properties: {
-        observations: { items: { enum: ["total", "group_0_0", "group_0_1"] } },
+        observations: { items: { type: "integer", minimum: 1 } },
       } } } } });
       const wire = JSON.stringify(synthesis);
       expect(wire).not.toContain("Nord");
       expect(wire).not.toContain("Sud");
-      expect(wire).toContain(String.raw`\"count\":4`);
+      expect(JSON.parse(String(synthesis.input)).evidence.groups[0]).toEqual(["requests", "location", [[4], [1]]]);
     });
 
   it("uses a fresh, authorized attention overview after a filtered report", async () => {
@@ -299,7 +301,7 @@ describe("Phase 3A stateless operational turn", () => {
     ] }, [], {}, undefined, { overdue: link });
     test.reader.read.mockResolvedValue(read);
     test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason, call({ arguments: JSON.stringify(attention) })]))
-      .mockResolvedValueOnce(observation({ observations: ["blocked"], interpretations: [], recommendations: [{ action: "wrong", facts: ["blocked"] }] }));
+      .mockResolvedValueOnce(observation({ observations: [2], interpretations: [], recommendations: [{ action: "wrong", facts: [2] }] }));
 
     const reply = await test.ask();
     expect(reply).toMatchObject({ status: "incomplete", text: expect.stringContaining("2 lucrări cu termen depășit"),

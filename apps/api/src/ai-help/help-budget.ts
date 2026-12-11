@@ -48,19 +48,6 @@ const matchingControl = `SELECT current_setting('bh103.ai_help_phase2_cap_nanos'
   FROM ai_help.control WHERE singleton AND enabled AND model = $1 AND reasoning = $2
   AND current_setting('bh103.disposable_cluster', true) = 'on'`;
 
-async function phaseTwoCap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
-  const { rows } = await database.query<{ cap_nanos: string | null }>(
-    lock ? matchingControl + " FOR UPDATE" : matchingControl, [profile.model, profile.effort],
-  );
-  const setting = rows[0]?.cap_nanos;
-  if (setting === undefined) return null;
-  const expected = process.env.AI_HELP_EXPECTED_PHASE2_CAP_NANOS;
-  if (expected !== undefined && setting !== expected) return null;
-  if (setting === null) return localPhaseTwoBudget;
-  const cap = Number(setting);
-  return /^[0-9]{1,10}$/.test(setting) && cap <= localPhaseTwoBudget ? cap : null;
-}
-
 const historyLedger = "ai_help.attempts";
 const phaseThreeLedger = "ai_help.phase3_attempts";
 const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nanos", "bh103.ai_help_phase3_cap_nanos");
@@ -71,25 +58,36 @@ export class HelpBudget {
 
   private get ledger() { return this.phase === 3 ? phaseThreeLedger : historyLedger; }
 
-  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
+  private control(profile: HelpModelProfile, lock = false): { sql: string; args: string[] } {
+    const args = [profile.model, profile.effort];
     if (this.hosted) {
       const relation = lock ? "ai_help.lock_control()" : "ai_help.control";
-      const { rows } = await database.query<{ cap_nanos: string }>(
-        "SELECT cap_nanos FROM " + relation + " WHERE singleton AND enabled AND model = $1 AND reasoning = $2 " +
+      return { sql: "SELECT cap_nanos FROM " + relation + " WHERE singleton AND enabled AND model = $1 AND reasoning = $2 " +
         "AND current_database() = $3 AND instance_binding = $4 AND runtime_role = current_user " +
         "AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)",
-        [profile.model, profile.effort, this.hosted.database, this.hosted.instance],
-      );
-      return rows[0]?.cap_nanos === String(phaseThreeBudget) ? phaseThreeBudget : null;
+        args: [...args, this.hosted.database, this.hosted.instance] };
     }
-    if (this.phase === 2) return phaseTwoCap(database, profile, lock);
-    const control = phaseThreeControl + " AND current_database() = 'barrels_ai_help_devtest'";
-    const { rows } = await database.query<{ cap_nanos: string | null }>(
-      lock ? control + " FOR UPDATE" : control, [profile.model, profile.effort],
-    );
-    const expected = String(phaseThreeBudget);
-    return rows[0]?.cap_nanos === expected && process.env.AI_HELP_EXPECTED_PHASE3_CAP_NANOS === expected
-      ? phaseThreeBudget : null;
+    const sql = this.phase === 2 ? matchingControl : phaseThreeControl + " AND current_database() = 'barrels_ai_help_devtest'";
+    return { sql: lock ? sql + " FOR UPDATE" : sql, args };
+  }
+
+  private resolveCap(setting: string | null | undefined): number | null {
+    if (this.hosted || this.phase === 3) {
+      const expected = String(phaseThreeBudget);
+      return setting === expected && (this.hosted || process.env.AI_HELP_EXPECTED_PHASE3_CAP_NANOS === expected)
+        ? phaseThreeBudget : null;
+    }
+    const expected = process.env.AI_HELP_EXPECTED_PHASE2_CAP_NANOS;
+    if (setting === undefined || expected !== undefined && setting !== expected) return null;
+    if (setting === null) return localPhaseTwoBudget;
+    const cap = Number(setting);
+    return /^[0-9]{1,10}$/.test(setting) && cap <= localPhaseTwoBudget ? cap : null;
+  }
+
+  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
+    const {sql, args} = this.control(profile, lock);
+    const { rows } = await database.query<{ cap_nanos: string | null }>(sql, args);
+    return this.resolveCap(rows[0]?.cap_nanos);
   }
 
   private async withinCap(database: DatabaseTransaction, cap: number): Promise<boolean> {
@@ -202,6 +200,46 @@ export class HelpBudget {
           AND NOT ((steps -> $2::int) ?| ARRAY['started', 'finished', 'observed'])`, [requestId, index, step]);
       return result.rowCount === 1;
     });
+  }
+
+  async admitDispatch(requestId: string, userId: string, profile: HelpModelProfile, step: JournalStep,
+    authorized: () => Promise<boolean>, activeUntil?: () => Promise<number | null>,
+  ): Promise<"admitted" | "access_changed" | "disabled"> {
+    if (!await this.beginDispatch(requestId, profile, step)) return "disabled";
+    const { rows: [before] } = await this.database.query<{ snapshot: string }>(
+      "SELECT pg_current_snapshot()::text AS snapshot WHERE NOT pg_is_in_recovery()");
+    if (!before || !await authorized()) return "access_changed";
+    const expires = activeUntil ? await activeUntil() : Number.POSITIVE_INFINITY;
+    if (expires === null || expires <= Date.now()) return "access_changed";
+
+    const { sql, args } = this.control(profile);
+    args.push(requestId, userId);
+    const request = "$" + (args.length - 1), user = "$" + args.length;
+    const { index, reservation } = stepInfo(step);
+    args.push(String(reservation));
+    const reserved = "$" + args.length, stage = "$" + (args.length + 1);
+    const position = "$" + (args.length + 2);
+    const claimed = this.phase === 2
+      ? "state IN ('counting','running') AND outcome = " + stage
+      : "state = 'running' AND steps -> " + position + "::int ->> 'step' = " + stage +
+        " AND (steps -> " + position + "::int) ? 'started' AND NOT ((steps -> " + position + "::int) ?| ARRAY['finished','observed'])";
+    args.push(this.phase === 2 ? step + "_dispatching" : step);
+    if (this.phase === 3) args.push(String(index));
+    const { rows: [at] } = await this.database.query<{
+      snapshot: string; control_on: boolean; cap_nanos: string | null; spent: string; dispatch_match: boolean;
+    }>(`WITH eligible AS (${sql})
+      SELECT pg_current_snapshot()::text AS snapshot,
+        EXISTS (SELECT 1 FROM eligible) AS control_on, (SELECT cap_nanos FROM eligible) AS cap_nanos,
+        (SELECT coalesce(sum(coalesce(charged_nanos,reserved_nanos)),0)::text FROM ${this.ledger}) AS spent,
+        EXISTS (SELECT 1 FROM ${this.ledger} WHERE request_id=${request} AND user_id=${user} AND model=$1 AND reasoning=$2
+          AND reserved_nanos=${reserved} AND ${claimed}) AS dispatch_match
+      WHERE NOT pg_is_in_recovery()`, args);
+    if (!at?.control_on || !at.dispatch_match) return "disabled";
+    const cap = this.resolveCap(at.cap_nanos);
+    if (cap === null || BigInt(at.spent) > BigInt(cap)) return "disabled";
+    // The final statement is the admission point. Both snapshots must expose the same commits,
+    // including across the app and ledger pools. A concurrent write requires a fresh turn.
+    return at.snapshot === before.snapshot && expires > Date.now() ? "admitted" : "access_changed";
   }
 
   async cancelUndispatched(requestId: string, step: JournalStep, reason: string): Promise<void> {

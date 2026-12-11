@@ -6,7 +6,10 @@ export function operationalIntent(input: AiHelpQuestion) {
   const advise = /\b(?:recoman(?:d|z)\w*|prioriti\w*|atenti\w*|intervent\w*|ce sa fac|ce pot face)\b/.test(text);
   const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|aprobar\w*|locati\w*|divizi\w*|inbox|workload|raport\w*)\b/.test(text);
   const attention = advise && (!specific || /\b(?:sinteza|situatia generala|activitatea operationala)\b/.test(text));
-  const newPeriod = /\b(?:ultim\w*\s+\d+|luna aceasta|luna curenta|saptamana aceasta|luna trecuta|luna precedenta|saptamana trecuta|saptamana viitoare|intre\s+\d+|pe data de)\b/.test(text);
+  const newPeriod = /\b(?:ultim\w*\s+\d+|luna aceasta|luna curenta|saptamana aceasta|saptamana curenta|luna trecuta|luna precedenta|saptamana trecuta|saptamana precedenta|saptamana viitoare|saptamana urmatoare|intre\s+\d+|pe data de)\b/.test(text) ||
+    /\b(?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie)\s+20\d{2}\b/.test(text) ||
+    /\b(?:in|din|pentru|pe) (?:luna |perioada )?(?:ianuarie|februarie|martie|aprilie|mai(?!\s+(?:multe|multi|mare|mari|mic|mici|putine|putini|mult|bine|de)\b)|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|20\d{2})\b/.test(text) ||
+    /\b(?:trimestrul|semestrul|anul) (?:acesta|curent|trecut|precedent|viitor|20\d{2}|[1-4]|i{1,3}|iv)\b/.test(text);
   const comparePrior = !newPeriod && /\b(?:compara|comparati\w*|comparatie)\b.*\b(?:perioada precedenta|perioada anterioara|intervalul precedent|intervalul anterior)\b/.test(text);
   const intersects = /\b(?:dintre (?:ele|acestea|(?:taskurile|cele) blocate)|din cele de mai sus)\b/.test(text);
   const pastDeadline = /\btermen(?:ul|e|ele)? (?:este |sunt )?depasit\w*\b/.test(text);

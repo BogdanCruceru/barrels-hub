@@ -42,12 +42,13 @@ interface HelpQuestionContext {
   userId: string;
   operational?: boolean;
   stillAllowed(): Promise<boolean>;
+  activeUntil?: () => Promise<number | null>;
 }
 
 export class HelpQuestions {
   constructor(
-    private readonly budget: Pick<HelpBudget, "phase" | "enabled" | "reserve" | "claimGeneration" | "settle" |
-      "claimLegacyGuideCount" | "claimOperationalStep" | "beginDispatch" | "cancelUndispatched" | "recordOperationalStep" | "settleOperational">,
+    private readonly budget: Pick<HelpBudget, "phase" | "reserve" | "claimGeneration" | "settle" |
+      "claimLegacyGuideCount" | "claimOperationalStep" | "admitDispatch" | "cancelUndispatched" | "recordOperationalStep" | "settleOperational">,
     private readonly transport: HelpTransport,
   ) {}
 
@@ -119,10 +120,9 @@ export class HelpQuestions {
       dispatched = false;
       try {
         const wire = await perform(async () => {
-          if (!await this.budget.beginDispatch(input.requestId, profile, step)) throw new HelpDispatchRefused("disabled");
-          const [enabled, allowed] = await Promise.all([this.budget.enabled(profile), context.stillAllowed()]);
-          if (!enabled) throw new HelpDispatchRefused("disabled");
-          if (!allowed) throw new HelpDispatchRefused("access_changed");
+          const admission = await this.budget.admitDispatch(input.requestId, context.userId, profile, step,
+            () => context.stillAllowed(), context.activeUntil);
+          if (admission !== "admitted") throw new HelpDispatchRefused(admission);
           dispatched = true;
         });
         if (!dispatched) throw new HelpTransportError("unavailable");

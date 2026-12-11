@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import type { AiOperationalResult } from "@barrels/contracts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { aiHelpReplySchema, type AiOperationalResult } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AiHelpMarkdown, AiHelpResult, aiHelpResultDestination } from "./AiHelpResult";
@@ -129,6 +131,26 @@ describe("AI help result presentation", () => {
       expect(ui.container.querySelector(".ai-help-result-sources a")?.getAttribute("href")).toBe("/admin/reports");
       expect(aiHelpResultDestination("inbox","//example.test")).toBe("/inbox");
       expect(aiHelpResultDestination("reports",id)).toBe("/admin/reports");
+    } finally { await ui.unmount(); }
+  });
+});
+
+describe.skipIf(!process.env.BH_BLOCK1_FINAL_UI_DIR)("exact validated Windows and Linux fixture responses in the Web UI", () => {
+  it.each(["win32", "linux"])("renders the report and guide returned through %s", async platform => {
+    const json = JSON.parse(readFileSync(join(process.env.BH_BLOCK1_FINAL_UI_DIR!, platform + "-comparative.json"), "utf8"));
+    const report = aiHelpReplySchema.parse(json.report);
+    const guide = aiHelpReplySchema.parse(json.guide);
+    expect([report.status, guide.status]).toEqual(["answered", "answered"]);
+    expect(report.result?.narrative?.interpretations).toContainEqual({ fact: "delta_tasks", direction: "increase" });
+    const ui = await mountReact(<MemoryRouter><AiHelpMarkdown text={guide.text} /><AiHelpResult result={report.result!}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      expect(ui.container.textContent).toContain(guide.text);
+      expect(ui.container.textContent).toMatch(/crescut|diferenț|față/i);
+      expect(ui.container.querySelector("table")).not.toBeNull();
+      expect(ui.container.textContent).toContain("Locația A");
+      expect(ui.container.textContent).not.toContain("BLOCK1_PRIVATE_SYNTHETIC");
+      expect(ui.container.textContent).not.toContain("rs_block1_fixture");
     } finally { await ui.unmount(); }
   });
 });

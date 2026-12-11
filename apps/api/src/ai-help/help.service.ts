@@ -100,6 +100,20 @@ export class AiHelpService {
     };
   }
 
+  private async dispatchDeadline(token: string, userId: string): Promise<number | null> {
+    const session = await this.auth.authenticateToken(token);
+    if (!session || session.principal.userId !== userId) return null;
+    // The token has passed canonical verification. Its claim only shortens the admission window.
+    const { exp } = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { exp?: number };
+    const tokenExpires = typeof exp === "number" ? exp * 1_000 : Number.POSITIVE_INFINITY;
+    if (session.kind === "legacy") return tokenExpires;
+    const { rows: [family] } = await this.database.query<{ until: number }>(`
+      SELECT (extract(epoch FROM LEAST(idle_expires_at, absolute_expires_at)) * 1000)::float8 AS until
+      FROM auth_session_families WHERE id=$1 AND user_id=$2 AND version=$3`,
+      [session.session.familyId, userId, session.session.familyVersion]);
+    return family ? Math.min(family.until, tokenExpires) : null;
+  }
+
   async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string): Promise<AiHelpReply> {
     const operational = this.operational(input.operational === true);
     const context = await this.context(principal, operational);
@@ -109,8 +123,9 @@ export class AiHelpService {
         return authenticated && (await this.context(authenticated, operational)).version === context.version ? authenticated : null;
       } catch { return null; }
     };
+    const activeUntil = () => this.dispatchDeadline(token, principal.userId);
     if (operational && isOperationalQuestion(input)) {
-      const reply = await this.operationalQuestions!.ask(input, { ...context, current }, this.profile());
+      const reply = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil }, this.profile());
       if (reply.result && reply.operationalProof) {
         const proof = reply.operationalProof;
         const signature = this.sign(principal.userId, context.version, { ...reply.result, id: reply.requestId }, proof);
@@ -118,7 +133,7 @@ export class AiHelpService {
       }
       return reply;
     }
-    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current() }, this.profile());
+    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, this.profile());
   }
 
   private sign(userId: string, contextVersion: string,
