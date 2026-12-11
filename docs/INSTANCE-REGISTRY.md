@@ -2,9 +2,9 @@
 
 ## Development/Test AI Assistant și UX v26 · 2026-12-11
 
-API `769c346c-dec1-4ace-bae7-3bc7e54fea5d` rulează commitul `50591bc44f5bd98e3afcf58132d303553214aac0` în `talented-wisdom`. Web `9dbf928d-65b8-4b1b-88c9-6e01bb502985` rămâne la `4e590b19`. Readiness direct și prin proxy au trecut. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și registrul AI persistent cu migrarea aditivă pentru utilizare normală.
+API `b1c43996-3d5f-4054-aab7-db0b9455ba40` rulează commitul `d0d8afb1a2b780787c51204b5ab647baa9cb459d` în `talented-wisdom`. Web `9dbf928d-65b8-4b1b-88c9-6e01bb502985` servește commitul `4e590b19`. Readiness direct și prin proxy au răspuns HTTP 200. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și registrul AI persistent.
 
-**AI ON** pentru cele două conturi sintetice verificate. Plafoanele comune sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Proba OpenAI este reconciliată în registrul de utilizare normală. Acceptarea Product Owner și rapoartele Executive găzduite rămân separate. [Dovezi, buget, control și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#utilizarea-normală-în-developmenttest)
+**AI ON** pentru toate conturile active și autentificate. Plafoanele instanței sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Datele și agregările operaționale rămân în backend, iar rapoartele formale sunt rezervate rolului Executive. [Dovezi, buget, control și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#accesul-conturilor-active--developmenttest)
 
 ## Development/Test UX v24 Web · 2026-12-06
 
