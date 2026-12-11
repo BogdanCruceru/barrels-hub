@@ -50,6 +50,24 @@ const matchingControl = `SELECT current_setting('bh103.ai_help_phase2_cap_nanos'
 
 const historyLedger = "ai_help.attempts";
 const phaseThreeLedger = "ai_help.phase3_attempts";
+const utcDay = "(date_trunc('day', statement_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
+const utcMonth = "(date_trunc('month', statement_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')";
+const commitment = "coalesce(charged_nanos, reserved_nanos)";
+
+// A possible dispatch remains committed across UTC boundaries until reconciled.
+const hostedUsage = `SELECT
+  coalesce(sum(${commitment}) FILTER (WHERE started_at >= ${utcDay} OR state <> 'settled'), 0) AS day,
+  coalesce(sum(${commitment}), 0) + coalesce((SELECT normal_baseline_nanos FROM ai_help.control
+    WHERE singleton AND normal_baseline_month = (${utcMonth} AT TIME ZONE 'UTC')::date), 0) AS month
+  FROM (SELECT started_at, state, charged_nanos, reserved_nanos FROM ${historyLedger}
+    UNION ALL SELECT started_at, state, charged_nanos, reserved_nanos FROM ${phaseThreeLedger}) AS hosted
+  WHERE started_at >= ${utcMonth} OR state <> 'settled'`;
+
+function hostedFunds(additional: string) {
+  return `SELECT day + ${additional}::bigint <= ${phaseThreeDayBudget} AND
+    month + ${additional}::bigint <= ${phaseThreeMonthBudget} FROM (${hostedUsage}) AS usage`;
+}
+
 const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nanos", "bh103.ai_help_phase3_cap_nanos");
 
 export class HelpBudget {
@@ -58,14 +76,15 @@ export class HelpBudget {
 
   private get ledger() { return this.phase === 3 ? phaseThreeLedger : historyLedger; }
 
-  private control(profile: HelpModelProfile, lock = false): { sql: string; args: string[] } {
+  private control(profile: HelpModelProfile, lock = false, userId?: string): { sql: string; args: string[] } {
     const args = [profile.model, profile.effort];
     if (this.hosted) {
       const relation = lock ? "ai_help.lock_control()" : "ai_help.control";
       return { sql: "SELECT cap_nanos FROM " + relation + " WHERE singleton AND enabled AND model = $1 AND reasoning = $2 " +
         "AND current_database() = $3 AND instance_binding = $4 AND runtime_role = current_user " +
-        "AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)",
-        args: [...args, this.hosted.database, this.hosted.instance] };
+        "AND cardinality(normal_user_ids) = 2 AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)" +
+        (userId === undefined ? "" : " AND $5::uuid = ANY(normal_user_ids)"),
+        args: [...args, this.hosted.database, this.hosted.instance, ...(userId === undefined ? [] : [userId])] };
     }
     const sql = this.phase === 2 ? matchingControl : phaseThreeControl + " AND current_database() = 'barrels_ai_help_devtest'";
     return { sql: lock ? sql + " FOR UPDATE" : sql, args };
@@ -84,22 +103,27 @@ export class HelpBudget {
     return /^[0-9]{1,10}$/.test(setting) && cap <= localPhaseTwoBudget ? cap : null;
   }
 
-  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
-    const {sql, args} = this.control(profile, lock);
+  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false, userId?: string): Promise<number | null> {
+    const { sql, args } = this.control(profile, lock, userId);
     const { rows } = await database.query<{ cap_nanos: string | null }>(sql, args);
     return this.resolveCap(rows[0]?.cap_nanos);
   }
 
-  private async withinCap(database: DatabaseTransaction, cap: number): Promise<boolean> {
+  private async withinCap(database: DatabaseTransaction, cap: number, additional = 0): Promise<boolean> {
+    if (this.hosted) {
+      const { rows } = await database.query<{ available: boolean }>(`SELECT (${hostedFunds("$1")}) AS available`, [additional]);
+      return rows[0]?.available === true;
+    }
     const { rows } = await database.query<{ within_cap: boolean }>(
       `SELECT coalesce(sum(coalesce(charged_nanos, reserved_nanos)), 0) <= $1::bigint AS within_cap FROM ${this.ledger}`, [cap],
     );
     return rows[0]?.within_cap === true;
   }
 
-  async enabled(profile: HelpModelProfile): Promise<boolean> {
-    const cap = await this.cap(this.database, profile);
-    return cap !== null && await this.withinCap(this.database, cap);
+  async enabled(profile: HelpModelProfile, userId?: string): Promise<boolean> {
+    if (this.hosted && userId === undefined) return false;
+    const cap = await this.cap(this.database, profile, false, userId);
+    return cap !== null && await this.withinCap(this.database, cap, this.hosted ? helpReservation : 0);
   }
 
   reserve(userId: string, requestId: string, profile: HelpModelProfile, operational = false): Promise<ReserveResult> {
@@ -107,7 +131,7 @@ export class HelpBudget {
     const reservation = operational ? operationalReservation : helpReservation;
     return this.database.transaction(async tx => {
       // A shared control lock serializes quota reservations and the independent dispatch stop.
-      const cap = await this.cap(tx, profile, true);
+      const cap = await this.cap(tx, profile, true, userId);
       if (cap === null) return "disabled";
       const columns = 'request_id, user_id, started_at, state, charged_nanos, reserved_nanos';
       const all = this.phase === 3
@@ -130,19 +154,22 @@ export class HelpBudget {
       const tally = rows[0];
       if (!tally) throw new Error("AI help budget query returned no totals");
       if (Number(tally.active) > 0) return "busy";
-      if (Number(tally.total_nanos) + reservation > cap) {
+      if (!this.hosted && Number(tally.total_nanos) + reservation > cap) {
         // Leave another user's funded request in place.
-        if (!this.hosted) await tx.query(`UPDATE ai_help.control SET enabled = false WHERE singleton AND NOT EXISTS (
+        await tx.query(`UPDATE ai_help.control SET enabled = false WHERE singleton AND NOT EXISTS (
           SELECT 1 FROM ${all} WHERE state IN ('counting', 'running')
         )`);
         return "budget";
       }
       const dayCap = this.phase === 3 ? phaseThreeDayBudget : helpDayBudget;
       const monthCap = this.phase === 3 ? phaseThreeMonthBudget : helpMonthBudget;
-      if (Number(tally.user_today) >= helpUserDayLimit || Number(tally.day_nanos) + reservation > dayCap ||
-          Number(tally.month_nanos) + reservation > monthCap) return "budget";
-      await tx.query(`INSERT INTO ${this.ledger} (request_id, user_id, model, reasoning, state, reserved_nanos)
-        VALUES ($1, $2, $3, $4, 'counting', $5)`, [requestId, userId, profile.model, profile.effort, reservation]);
+      if (Number(tally.user_today) >= helpUserDayLimit) return "budget";
+      if (this.hosted ? !await this.withinCap(tx, cap, reservation) :
+        Number(tally.day_nanos) + reservation > dayCap || Number(tally.month_nanos) + reservation > monthCap) return "budget";
+      const scopeColumn = this.hosted ? ", budget_scope" : "";
+      const scopeValue = this.hosted ? ", 'normal'" : "";
+      await tx.query(`INSERT INTO ${this.ledger} (request_id, user_id, model, reasoning, state, reserved_nanos${scopeColumn})
+        VALUES ($1, $2, $3, $4, 'counting', $5${scopeValue})`, [requestId, userId, profile.model, profile.effort, reservation]);
       return "reserved";
     });
   }
@@ -212,7 +239,7 @@ export class HelpBudget {
     const expires = activeUntil ? await activeUntil() : Number.POSITIVE_INFINITY;
     if (expires === null || expires <= Date.now()) return "access_changed";
 
-    const { sql, args } = this.control(profile);
+    const { sql, args } = this.control(profile, false, userId);
     args.push(requestId, userId);
     const request = "$" + (args.length - 1), user = "$" + args.length;
     const { index, reservation } = stepInfo(step);
@@ -225,18 +252,21 @@ export class HelpBudget {
         " AND (steps -> " + position + "::int) ? 'started' AND NOT ((steps -> " + position + "::int) ?| ARRAY['finished','observed'])";
     args.push(this.phase === 2 ? step + "_dispatching" : step);
     if (this.phase === 3) args.push(String(index));
+    const normalAttempt = this.hosted ? ` AND budget_scope = 'normal' AND started_at >= ${utcDay}` : "";
+    const funds = this.hosted ? `(${hostedFunds("0")})` : "true";
+    const spent = this.hosted ? "'0'" : `(SELECT coalesce(sum(${commitment}),0)::text FROM ${this.ledger})`;
     const { rows: [at] } = await this.database.query<{
-      snapshot: string; control_on: boolean; cap_nanos: string | null; spent: string; dispatch_match: boolean;
+      snapshot: string; control_on: boolean; cap_nanos: string | null; spent: string; funded: boolean; dispatch_match: boolean;
     }>(`WITH eligible AS (${sql})
       SELECT pg_current_snapshot()::text AS snapshot,
         EXISTS (SELECT 1 FROM eligible) AS control_on, (SELECT cap_nanos FROM eligible) AS cap_nanos,
-        (SELECT coalesce(sum(coalesce(charged_nanos,reserved_nanos)),0)::text FROM ${this.ledger}) AS spent,
+        ${spent} AS spent, ${funds} AS funded,
         EXISTS (SELECT 1 FROM ${this.ledger} WHERE request_id=${request} AND user_id=${user} AND model=$1 AND reasoning=$2
-          AND reserved_nanos=${reserved} AND ${claimed}) AS dispatch_match
+          AND reserved_nanos=${reserved} AND ${claimed}${normalAttempt}) AS dispatch_match
       WHERE NOT pg_is_in_recovery()`, args);
     if (!at?.control_on || !at.dispatch_match) return "disabled";
     const cap = this.resolveCap(at.cap_nanos);
-    if (cap === null || BigInt(at.spent) > BigInt(cap)) return "disabled";
+    if (cap === null || at.funded !== true || BigInt(at.spent) > BigInt(cap)) return "disabled";
     // The final statement is the admission point. Both snapshots must expose the same commits,
     // including across the app and ledger pools. A concurrent write requires a fresh turn.
     return at.snapshot === before.snapshot && expires > Date.now() ? "admitted" : "access_changed";

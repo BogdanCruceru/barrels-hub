@@ -4,29 +4,36 @@ Execuția începe după verdictul independent al commitului și arborelui din ma
 
 ## Starea release-ului · 11 decembrie 2026
 
-**Development/Test instalat, cu generarea OFF.** Verificările de instalare au trecut. Lotul real găzduit și acceptarea fizică rămân de executat.
+**Development/Test instalat pe revizia aprobată.** Verificările de instalare, autentificarea sintetică și catalogul găzduit au trecut. Starea și operațiunile pentru utilizarea normală sunt descrise mai jos.
 
 | Dovadă | Rezultat |
 | --- | --- |
 | Sursă | `4e590b19ad04457490a37c18c81f98afe52af850`, arbore `ba53de91e062e52edd601111053112245ac03718`. Promovare fast-forward către `codex/task-ux-chat`. Declanșatoarele automate API și Web au fost verificate OFF înainte de promovare. |
-| API | Railway `c394b916-9208-46de-ab50-9116060b32e4`, imagine `sha256:0097e9bdd7047af0fd3ca17046d9616d377776f6862d2c83c633dfd4112fc004`. Readiness direct și prin proxy HTTP 200. Catalog anonim HTTP 401 și catalog autentificat Staff HTTP 200 cu 17 ghiduri, `generationEnabled=false`. |
+| API | Railway `bbae1c42-95a4-4751-a441-5388a581dd49`, imagine `sha256:0097e9bdd7047af0fd3ca17046d9616d377776f6862d2c83c633dfd4112fc004`. Readiness direct și prin proxy HTTP 200. Catalog anonim HTTP 401. Staff și Manager au primit HTTP 200 prin Web și direct, cu 17 și 19 ghiduri, respectiv, în preflightul cu AI OFF. |
 | Web | Railway `9dbf928d-65b8-4b1b-88c9-6e01bb502985`, imagine `sha256:6fd349603a084e6b3bed8841a3ad3850c620571097195734a6d94cdbef74ff26`. Build PWA `6105a6ec-08cc-4869-8ae8-987a6fd46e78`, scope `/`. Ruta principală și login HTTP 200, MIME și cache verificate pentru JavaScript/CSS, resurse statice inexistente HTTP 404. |
 | Checkpoint | `Development-Test-LEGACY-v24-pre-AI-Block2-20261211T101028Z.7z`, 7.928.849 octeți, SHA-256 `3b56525533cf67f301618a7187e12f200cf37f770be4641a5b1a5a053721a123`. Snapshot la 12:17:42 EET. Copia descărcată independent din stocarea privată are același SHA-256. Restore izolat verificat cu 68 de seturi de date, 45 de obiecte, RLS și readiness pentru candidat și fallback. |
 | Schema | LEGACY v24, ledger 1–24, plus `ai_help` revizia 1. Controlul este OFF. Citirea post-instalare a găsit zero rânduri în ambele tabele de tentative găzduite. |
-| Registru | Rolul `ai_help_runtime` a fost autentificat la același PostgreSQL primar cu TLS verificat. Rolul operator poate comuta generarea. Secretul de conexiune al runtime-ului a fost salvat în API DevTest cu `--skip-deploys`. Conexiunea registrului trebuie să primească la pornirea backendului certificatul CA verificat al poolerului. |
+| Registru | Rolul `ai_help_runtime` a fost autentificat la același PostgreSQL primar cu TLS verificat. Rolul operator poate comuta generarea. Conexiunea folosește certificatul CA verificat al poolerului și `sslmode=verify-full`. URL-ul dedicat și cheia OpenAI au fost sigilate în API DevTest, iar Railway CLI a returnat valori nule la verificare. |
 
 În prima fereastră de checkpoint, replica API a fost oprită, iar Railway a păstrat statusul `SUCCESS` al deploymentului. Executorul a revenit la imaginea inițială după citirea dovezii de drenare. Captura a reușit în a doua fereastră, după verificarea distinctă a replicii și a deploymentului. Limita inferioară măsurată a indisponibilității API în cele două ferestre este 4 minute și 11 secunde.
 
 Revenirile DevTest documentate în Railway sunt API `39b4cdbe-c09d-4db0-841c-9687f3014e1f` și Web `ae0bf5d5-3504-4417-a126-f10c8a6c2ff1`, din revizia `bf0b346a54305fd3e0c5c183a7e4082c7f683040`. Fallbackul AI calificat `1c96c495fa6eeeacf344ddd50787ae4901222c1d` se folosește cu generarea OFF și cu schema aditivă și registrul păstrate.
 
-### Condițiile încă deschise pentru ON
+### Utilizarea normală în Development/Test
 
-- Configurația API găzduit are nevoie de o cheie dedicată cu permisiuni minime în proiectul OpenAI existent și de verificarea TLS a ambelor conexiuni PostgreSQL la pornire. Custodia locală Windows DPAPI rămâne separată.
-- `EXECUTIVE_MANAGER` acordă administrarea utilizatorilor și a catalogului la nivel de organizație. Aria de locații limitează raportul AI. Contul Executive sintetic a rămas necreat până când drepturile sale pot fi limitate la setul autorizat. Pentru cele două rapoarte Executive, setul de verificare are o locație sintetică admisă și o locație sintetică exclusă.
-- Accesul direct Railway API are regula generală de blocare activă după excepția operatorului. Regula generală de blocare Web este dezactivată, iar Web transmite `/api/*` către API. Demonstrează exclusivitatea admiterii și limitele persistente înainte de ON. Utilitarul pentru cele patru sloturi fizice necesită integrarea cu ingressul care validează sesiunile reale.
-- Usage/Spend al proiectului OpenAI pentru 5–11 decembrie UTC a afișat 90 de cereri și 104.114 tokeni, dintre care 89 de cereri și 104.091 tokeni pentru `gpt-6.2-sol`. Costul de proiect afișat este 0,30 USD. Cifrele agregate nu închid reconcilierea cu referințele registrului local. Consumul nou al release-ului a fost zero cereri API OpenAI și 0 USD. Păstrează integral plafoanele și istoricul înainte de armare.
+Product Owner a autorizat utilizarea normală pentru `ux26qa1210.worker` și `ux26qa1210.manager` din setul verificat QA UX26 1210. Rapoartele formale rămân Executive-only. Preflightul cu AI OFF a verificat sesiuni regenerabile, aria sintetică, catalogul și conectarea replicii API la registru.
 
-Cu backendul găzduit configurat și admis în siguranță, operatorul poate comuta `ai_help.control.enabled` pentru fiecare fereastră, cu verificare prin catalog, fără redeploy per fereastră. La închidere confirmă OFF, oprește admiterea, drenează și reconciliază registrul. Aplicația este disponibilă pentru verificarea interfeței și a catalogului cu conturile sintetice existente și PIN-ul din custodia locală. [Barrels Hub Development/Test](https://barrelsweb-production.up.railway.app/)
+La reconciliere, OpenAI Usage a confirmat 89 de generări GPT-6.2 Sol în proiectul dedicat, față de 85 de referințe distincte în jurnalul local. Diferența acoperă 2.054 tokeni de intrare și 866 de ieșire. Costul exportat de furnizor, 0,30002680 USD, a fost adăugat integral la expunerea conservatoare locală. Soldul Phase 3 astfel verificat este de cel puțin 4,04472590 USD. Pentru luna UTC deschisă, calculul reține 1,05375810 USD drept expunere istorică între cheile proiectului, inclusiv suprapunerea posibilă.
+
+Utilizarea normală are plafoane comune de 5 USD pe zi UTC și 20 USD pe lună UTC, cu același registru PostgreSQL și fără plafon separat pe sesiune. Registrul adună istoricul găzduit și rezervele deschise, inclusiv cele rămase dintr-o perioadă anterioară. Cota de 0,99556 USD a calificării Blocului 2 își păstrează cele două subplafoane aprobate. Migrarea marchează încercările existente drept calificare și rezervările noi găzduite drept utilizare normală.
+
+Lista celor două UUID-uri se păstrează în controlul privat al registrului. Backendul verifică admiterea și bugetul la rezervare și din nou înainte de fiecare expediere, inclusiv înaintea numărării tokenilor. Politica PostgreSQL limitează inserarea runtime-ului la UUID-urile aprobate. Un apel care trece în altă zi UTC pierde admiterea din acea tură. Un rezultat incert păstrează rezerva și se reconciliază cu dovezile furnizorului.
+
+Operatorul comută `ai_help.control.enabled` sub rolul `ai_help_operator`, limitat la instanța `devtest-ogjorcenpvkrknjvarve`. La oprire verifică OFF în registru și `generationEnabled=false` în catalog. Pentru revenirea la API-ul anterior, oprește întâi generarea și păstrează schema aditivă, scope-ul și istoricul. Verifică readiness și catalogul după revenire. [Migrarea utilizării normale](../apps/api/src/ai-help/hosted-normal-use-v1.sql)
+
+Acest flux păstrează intrarea obișnuită a aplicației și autentificarea canonică. Configurația se aplică întâi cu AI OFF și se verifică împreună cu revizia API care o folosește. Rolloutul folosește exclusiv API-ul Development/Test. [Barrels Hub Development/Test](https://barrelsweb-production.up.railway.app/)
+
+### Planul anterior al calificării Blocului 2
 
 ## Preflight și configurație
 

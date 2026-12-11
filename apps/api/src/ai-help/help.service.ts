@@ -90,7 +90,7 @@ export class AiHelpService {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const profile = this.profile();
-    const generationEnabled = profile ? await this.budget.enabled(profile).catch(() => false) : false;
+    const generationEnabled = profile ? await this.budget.enabled(profile, principal.userId).catch(() => false) : false;
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
