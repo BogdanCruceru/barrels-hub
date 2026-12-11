@@ -4,7 +4,7 @@ Documentul consemnează release-ul Development/Test, activarea utilizării norma
 
 ## Starea release-ului · 11 decembrie 2026
 
-**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** Detaliile versiunii curente și ale protecției datelor sunt în secțiunea despre accesul conturilor active. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
+**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** Secțiunea despre stabilitatea conversației include versiunea curentă și rezultatele rolloutului. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
 
 | Dovadă | Rezultat |
 | --- | --- |
@@ -41,7 +41,7 @@ Acest flux păstrează intrarea obișnuită a aplicației și autentificarea can
 
 ### Accesul conturilor active · Development/Test
 
-Development/Test rulează commitul `d0d8afb1a2b780787c51204b5ab647baa9cb459d` în API Railway `b1c43996-3d5f-4054-aab7-db0b9455ba40`, imagine `sha256:0f823bcb90b0436ba0041881450f1dfd26acac562263750e969d4111566dcbcb`. Sursa a fost promovată fast-forward pe `codex/task-ux-chat`. Replica API anterioară a fost retrasă. Web servește deploymentul `9dbf928d-65b8-4b1b-88c9-6e01bb502985` din `4e590b19`.
+La extinderea la toate conturile active, Development/Test a rulat commitul `d0d8afb1a2b780787c51204b5ab647baa9cb459d` în API Railway `b1c43996-3d5f-4054-aab7-db0b9455ba40`, imagine `sha256:0f823bcb90b0436ba0041881450f1dfd26acac562263750e969d4111566dcbcb`. Sursa a fost promovată fast-forward pe `codex/task-ux-chat`. Web a servit deploymentul `9dbf928d-65b8-4b1b-88c9-6e01bb502985` din `4e590b19`.
 
 Chatul este disponibil oricărui cont activ cu sesiune validă, inclusiv conturilor create ulterior. API-ul recitește identitatea și aria canonică la fiecare tură și înainte de expediere. Rapoartele formale rămân rezervate rolului Executive. Locațiile, permisiunile individuale și Management Scope continuă să delimiteze datele folosite pentru fiecare răspuns.
 
@@ -75,6 +75,25 @@ Benchmarkul comparativ a folosit HTTP pe loopback, PostgreSQL sintetic prin PGli
 Pentru priorități, numărarea și rutarea măsurate în DevTest înaintea remedierii au durat 0,466 s și 2,147 s, inclusiv admiterea și transportul. În fixture, rezervarea a fost 0,44 → 0,41 ms, selecția locală 0,53 → 0,43 ms, iar citirile locale cu agregare și dovadă 7,24 → 4,30 ms. Timpii etapelor cuprind operațiuni care se suprapun. Diferențele de câteva milisecunde pentru celelalte întrebări nu stabilesc o accelerare în DevTest.
 
 În comparație cu laboratorul Phase 3, DevTest folosește modelul pentru intenție și ghiduri. Backendul găzduit realizează sinteza operațională, inclusiv prioritizarea recomandărilor bazate pe fapte. Laboratorul sintetic păstrează selecția și interpretările suplimentare ale modelului în etapa de sinteză. Compromisul găzduit protejează datele și agregările reale. Remedierea curentă păstrează funcțiile, rezultatele și datele permise arhitecturii găzduite. Nivelul de reasoning rămâne High până la o comparație separată de latență și calitate care justifică o schimbare.
+
+#### Dovada rolloutului și a retestării în Development/Test
+
+Commitul `fdd4c4cf74b3d5e28b02421392e493db77df61b4` a fost promovat fast-forward pe `codex/task-ux-chat` și instalat exclusiv în Development/Test. API `97f252e3-15ea-4c09-a9bf-6e5eed9a1a4c`, imagine `sha256:a360741eff16064ef33065c13e0c4c58ded1d2da0ca792a16a9d68a1b9fd604e`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be`, imagine `sha256:8c19fbe5b18b62904a4e07e70e1aeda66487dd6ba429c632e5676f7f6eb7d750`. Replicile anterioare au fost retrase. Readiness direct și prin proxy a răspuns HTTP 200, catalogul anonim HTTP 401 și un asset inexistent HTTP 404. Site-ul a servit buildul PWA `97a5953d-cf89-4918-87e4-1725f1934cda` și tipurile MIME așteptate pentru bundle, CSS, worker și manifest.
+
+| Măsurătoare | Înainte | După |
+| --- | ---: | ---: |
+| Priorități de astăzi, HTTP real DevTest | 4,467 s | 1,362 s |
+| Primul text în proba DOM cu HTTP fix de 240 ms | 240 ms | 240 ms |
+| Prima frază completă, aceeași probă DOM | 272 ms | 240 ms |
+| Afișare completă, aceeași probă DOM | 2,480 s | 1,520 s |
+
+Contul sintetic a primit și o continuare în 5,907 s. M1 a confirmat ambele răspunsuri imediat și la 30,784 s, 60,798 s și 93,956 s de la verificarea inițială a perechii. Revalidarea a răspuns HTTP 200 la fiecare verificare. Situația a fost reprodusă și verificată prin sesiune sintetică, cu timpi DOM măsurați separat. Ghidul real anterior rămâne reper la 9,363 s HTTP, cu 2,323 s pentru numărare, 6,366 s pentru generare și 104 tokeni de reasoning. Stadiile de furnizor includ admiterea și transportul.
+
+Au trecut 14 teste API focalizate, 22 teste Web, două probe DOM pereche, TypeScript și buildurile. Review-ul independent a confirmat commitul instalat și menținerea controalelor M1 și H1. Codul este în [serviciul de revalidare](../apps/api/src/ai-help/help.service.ts), [amprenta operațională](../apps/api/src/ai-help/operational-data.ts), [fluxul operațional](../apps/api/src/ai-help/operational-questions.ts) și [panoul Web](../apps/web/src/AiHelpAssistant.tsx). Testele relevante sunt [API](../apps/api/src/ai-help/help-revalidation.spec.ts) și [Web](../apps/web/src/AiHelpAssistant.mounted.spec.tsx).
+
+Cele trei ture sintetice au fost reconciliate. Cele patru apeluri OpenAI au însumat 0,010037 USD în registru, dintre care 0,004378 USD pentru reproducerea inițială, 0 USD pentru prioritățile după remediere și 0,005659 USD pentru continuare. Controlul a rămas AI ON pentru toate conturile active. Registrul a raportat zero rezervări nereconciliate și plafoane comune de 5 USD pe zi UTC și 20 USD pe lună UTC. Serviciile rulează cu schema LEGACY v24, aceleași secrete sigilate și același registru persistent.
+
+Revenirea folosește perechea API `b1c43996-3d5f-4054-aab7-db0b9455ba40` și Web `9dbf928d-65b8-4b1b-88c9-6e01bb502985`. Oprește generarea pentru revenire, verifică readiness și catalogul, apoi aplică decizia operatorului privind generarea. Pentru retestare, închide filele Development/Test, redeschide aplicația și începe cu „Ce necesită atenția mea astăzi?” urmată de „Poți detalia?”. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
 ### Deciziile Product Owner pentru release-urile următoare
 
