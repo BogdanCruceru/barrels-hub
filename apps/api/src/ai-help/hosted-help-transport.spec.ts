@@ -70,6 +70,22 @@ describe("Linux hosted AI transport boundary", () => {
     await expect(pending).resolves.toEqual({ http: 200, requestReference: "req_synthetic123", body: { input_tokens: 304 } });
   });
 
+  it("refuses to write when the final admission completes after UTC midnight", async () => {
+    const instant = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-31T23:59:59.999Z"));
+    try {
+      const test = simulation();
+      let release!: () => void;
+      const pending = test.transport.countOperational({ model: "gpt-6.2-sol", input: "synthetic" }, false,
+        () => new Promise<void>(resolve => { release = resolve; }));
+      const blocked = expect(pending).rejects.toMatchObject({ code: "disabled" });
+      test.establish();
+      instant.mockReturnValue(Date.parse("2027-01-01T00:00:00.001Z"));
+      release();
+      await blocked;
+      expect(test.outgoing.end).not.toHaveBeenCalled();
+    } finally { instant.mockRestore(); }
+  });
+
   it("refuses a stopped turn or an unverified TLS connection without writing headers or body", async () => {
     const revoked = simulation();
     const error = new HelpDispatchRefused("disabled");

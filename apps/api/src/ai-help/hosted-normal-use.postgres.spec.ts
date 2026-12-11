@@ -56,7 +56,8 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
       "CREATE TABLE public.schema_initialization(origin text); INSERT INTO public.schema_initialization VALUES ('LEGACY')");
     const inputs = {
       target_db: db.databaseName, instance_binding: binding, migration_role: owner, runtime_role: runtime, operator_role: operator,
-      staff_user: staff, manager_user: manager, baseline_month: "2026-01-01", baseline_nanos: "100",
+      staff_user: staff, manager_user: manager, staff_guide: "a".repeat(64), staff_operational: "b".repeat(64),
+      manager_guide: "c".repeat(64), manager_operational: "d".repeat(64), baseline_month: "2026-01-01", baseline_nanos: "100",
     };
     await admin.query(migration("hosted-schema-v1.sql", inputs));
     // A prior qualification receipt must survive the additive migration.
@@ -110,6 +111,10 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
   it("admits only the two configured UUIDs and guards direct reservations", async () => {
     const budget = ledger(first);
     expect(await budget.enabled(profile, outsider)).toBe(false);
+    expect(await budget.allowsHostedContext(staff, "a".repeat(64))).toBe(true);
+    expect(await budget.allowsHostedContext(manager, "d".repeat(64))).toBe(true);
+    expect(await budget.allowsHostedContext(staff, "c".repeat(64))).toBe(false);
+    expect(await budget.allowsHostedContext(outsider, "a".repeat(64))).toBe(false);
     expect(await budget.reserve(outsider, randomUUID(), profile)).toBe("disabled");
     const insert = "INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,budget_scope) " +
       "VALUES($1,$2,'counting','gpt-6.2-sol','high',100,$3)";
@@ -130,8 +135,8 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
   });
 
   it("counts reservations across users before either can exceed the shared UTC day", async () => {
-    const settled = "INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos) " +
-      "VALUES($1,$2,'settled','gpt-6.2-sol','high',4900000000,4900000000)";
+    const settled = "INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos,started_at,finished_at) " +
+      "VALUES($1,$2,'settled','gpt-6.2-sol','high',4900000000,4900000000,statement_timestamp()-interval '1 day',statement_timestamp())";
     await admin.query(settled, [randomUUID(), outsider]);
     const results = await Promise.all([
       ledger(first).reserve(staff, randomUUID(), profile),

@@ -128,6 +128,7 @@ export class HelpQuestions {
         if (!dispatched) throw new HelpTransportError("unavailable");
         return wire;
       } catch (error) {
+        if (error instanceof HelpDispatchRefused) dispatched = false;
         if (!dispatched && phased) {
           const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
           await this.budget.cancelUndispatched(input.requestId, step, reason);

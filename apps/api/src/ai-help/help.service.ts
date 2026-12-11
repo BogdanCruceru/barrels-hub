@@ -86,11 +86,16 @@ export class AiHelpService {
     return requested && this.budget.phase === 3 && !!this.operationalQuestions && !!this.profile();
   }
 
+  private async allowsHostedContext(userId: string, version: string) {
+    return !hostedHelpConfig(process.env) || await this.budget.allowsHostedContext(userId, version).catch(() => false);
+  }
+
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const profile = this.profile();
-    const generationEnabled = profile ? await this.budget.enabled(profile, principal.userId).catch(() => false) : false;
+    const generationEnabled = !!profile && await this.allowsHostedContext(principal.userId, version) &&
+      await this.budget.enabled(profile, principal.userId).catch(() => false);
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
@@ -117,15 +122,17 @@ export class AiHelpService {
   async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string): Promise<AiHelpReply> {
     const operational = this.operational(input.operational === true);
     const context = await this.context(principal, operational);
+    const profile = await this.allowsHostedContext(principal.userId, context.version) ? this.profile() : null;
     const current = async () => {
       try {
         const authenticated = await this.auth.verify(token);
-        return authenticated && (await this.context(authenticated, operational)).version === context.version ? authenticated : null;
+        return authenticated && (await this.context(authenticated, operational)).version === context.version &&
+          await this.allowsHostedContext(authenticated.userId, context.version) ? authenticated : null;
       } catch { return null; }
     };
     const activeUntil = () => this.dispatchDeadline(token, principal.userId);
     if (operational && isOperationalQuestion(input)) {
-      const reply = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil }, this.profile());
+      const reply = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil }, profile);
       if (reply.result && reply.operationalProof) {
         const proof = reply.operationalProof;
         const signature = this.sign(principal.userId, context.version, { ...reply.result, id: reply.requestId }, proof);
@@ -133,7 +140,7 @@ export class AiHelpService {
       }
       return reply;
     }
-    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, this.profile());
+    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile);
   }
 
   private sign(userId: string, contextVersion: string,

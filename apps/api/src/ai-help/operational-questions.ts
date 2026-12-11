@@ -149,6 +149,7 @@ export class OperationalQuestions {
         });
         if (!inFlight) throw new HelpTransportError("unavailable");
       } catch (error) {
+        if (error instanceof HelpDispatchRefused) inFlight = false;
         if (!inFlight) {
           const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
           await this.budget.cancelUndispatched(input.requestId, step, reason);

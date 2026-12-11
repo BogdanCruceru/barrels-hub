@@ -56,12 +56,12 @@ const commitment = "coalesce(charged_nanos, reserved_nanos)";
 
 // A possible dispatch remains committed across UTC boundaries until reconciled.
 const hostedUsage = `SELECT
-  coalesce(sum(${commitment}) FILTER (WHERE started_at >= ${utcDay} OR state <> 'settled'), 0) AS day,
+  coalesce(sum(${commitment}) FILTER (WHERE started_at >= ${utcDay} OR finished_at >= ${utcDay} OR state <> 'settled'), 0) AS day,
   coalesce(sum(${commitment}), 0) + coalesce((SELECT normal_baseline_nanos FROM ai_help.control
     WHERE singleton AND normal_baseline_month = (${utcMonth} AT TIME ZONE 'UTC')::date), 0) AS month
-  FROM (SELECT started_at, state, charged_nanos, reserved_nanos FROM ${historyLedger}
-    UNION ALL SELECT started_at, state, charged_nanos, reserved_nanos FROM ${phaseThreeLedger}) AS hosted
-  WHERE started_at >= ${utcMonth} OR state <> 'settled'`;
+  FROM (SELECT started_at, finished_at, state, charged_nanos, reserved_nanos FROM ${historyLedger}
+    UNION ALL SELECT started_at, finished_at, state, charged_nanos, reserved_nanos FROM ${phaseThreeLedger}) AS hosted
+  WHERE started_at >= ${utcMonth} OR finished_at >= ${utcMonth} OR state <> 'settled'`;
 
 function hostedFunds(additional: string) {
   return `SELECT day + ${additional}::bigint <= ${phaseThreeDayBudget} AND
@@ -118,6 +118,16 @@ export class HelpBudget {
       `SELECT coalesce(sum(coalesce(charged_nanos, reserved_nanos)), 0) <= $1::bigint AS within_cap FROM ${this.ledger}`, [cap],
     );
     return rows[0]?.within_cap === true;
+  }
+
+  async allowsHostedContext(userId: string, version: string): Promise<boolean> {
+    if (!this.hosted) return true;
+    const { rows } = await this.database.query<{ allowed: boolean }>(`SELECT EXISTS (
+      SELECT 1 FROM ai_help.control WHERE singleton AND instance_binding = $3 AND current_database() = $4
+        AND runtime_role = current_user AND $1::uuid = ANY(normal_user_ids)
+        AND (normal_context_versions -> ($1::uuid)::text) ? $2::text
+    ) AS allowed`, [userId, version, this.hosted.instance, this.hosted.database]);
+    return rows[0]?.allowed === true;
   }
 
   async enabled(profile: HelpModelProfile, userId?: string): Promise<boolean> {

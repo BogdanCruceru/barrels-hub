@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { request } from "node:https";
 import type { TLSSocket } from "node:tls";
 import {
-  HelpTransportError, helpCountBody, helpRequestReference, operationalCountBody,
+  HelpDispatchRefused, HelpTransportError, helpCountBody, helpRequestReference, operationalCountBody,
   type AiHelpTransport, type BeforeHelpDispatch, type HelpWireResult,
 } from "./help-bridge";
 import { maxHelpPayloadBytes, type HelpProviderPayload } from "./help-provider";
@@ -34,6 +34,8 @@ export class HostedHelpTransport implements AiHelpTransport {
       return Promise.reject(new HelpTransportError("unavailable"));
     }
 
+    const dayMs = 24 * 60 * 60 * 1000;
+    const utcDayEnd = (Math.floor(Date.now() / dayMs) + 1) * dayMs;
     return new Promise<HelpWireResult>((resolve, reject) => {
       let closed = false;
       const fail = (error: unknown) => {
@@ -97,6 +99,10 @@ export class HostedHelpTransport implements AiHelpTransport {
           // No application bytes are written until TLS and the final dispatch guard have passed.
           void beforeDispatch().then(() => {
             if (closed) return;
+            if (Date.now() >= utcDayEnd) {
+              fail(new HelpDispatchRefused("disabled"));
+              return;
+            }
             try { outgoing.end(bytes); }
             catch { fail(new HelpTransportError("unavailable")); }
           }, fail);

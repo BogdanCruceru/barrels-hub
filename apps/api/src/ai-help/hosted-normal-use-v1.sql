@@ -1,6 +1,7 @@
 -- Development/Test only. Apply with psql against the verified primary, with AI OFF.
 -- Required variables: target_db, instance_binding, migration_role, runtime_role,
--- staff_user, manager_user, baseline_month (first UTC day), baseline_nanos.
+-- staff_user, manager_user, staff_guide, staff_operational, manager_guide,
+-- manager_operational (approved catalog versions), baseline_month, baseline_nanos.
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '4s';
@@ -46,6 +47,7 @@ ALTER TABLE ai_help.control
       AND normal_user_ids[1] <> normal_user_ids[2]
     )
   ),
+  ADD COLUMN normal_context_versions jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(normal_context_versions) = 'object'),
   ADD COLUMN normal_baseline_month date CHECK (EXTRACT(DAY FROM normal_baseline_month) = 1),
   ADD COLUMN normal_baseline_nanos bigint NOT NULL DEFAULT 0 CHECK (
     normal_baseline_nanos BETWEEN 0 AND 20000000000 AND (normal_baseline_month IS NOT NULL OR normal_baseline_nanos = 0)
@@ -55,6 +57,10 @@ ALTER TABLE ai_help.phase3_attempts
   ADD COLUMN budget_scope text NOT NULL DEFAULT 'qualification' CHECK (budget_scope IN ('qualification', 'normal'));
 
 UPDATE ai_help.control SET normal_user_ids = ARRAY[:'staff_user'::uuid, :'manager_user'::uuid],
+  normal_context_versions = jsonb_build_object(
+    :'staff_user'::uuid::text, jsonb_build_array(:'staff_guide'::text, :'staff_operational'::text),
+    :'manager_user'::uuid::text, jsonb_build_array(:'manager_guide'::text, :'manager_operational'::text)
+  ),
   normal_baseline_month = :'baseline_month'::date, normal_baseline_nanos = :'baseline_nanos'::bigint
 WHERE singleton;
 
