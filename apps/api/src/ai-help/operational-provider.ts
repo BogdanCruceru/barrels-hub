@@ -34,7 +34,7 @@ function tools(reports: boolean, attention = false, reportOnly = false) {
   }];
   if (reports) available.push({
     type: "function", name: "read_report", strict: true, parameters: toolParameters,
-    description: "Raport agregat. Alege report, domeniul și gruparea. Pentru comparație setează compare.",
+    description: "Raport agregat. Folosește group pentru comparații între grupuri și compare doar pentru comparații între perioade.",
   });
   return reportOnly && reports ? available.filter(tool => tool.name === "read_report") : available;
 }

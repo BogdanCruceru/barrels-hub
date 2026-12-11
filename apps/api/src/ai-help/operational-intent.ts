@@ -12,7 +12,7 @@ export function operationalRequestReferences(question: string) {
 
 const relativePeriods = [
   ["last_90_days", /\bultim\w* 90(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$))/g],
-  ["last_30_days", /\bultim\w* 30(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$))/g],
+  ["last_30_days", /\b(?:ultima luna\b|ultim\w* 30(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$)))/g],
   ["last_7_days", /\bultim\w* 7(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$))/g],
   ["this_month", /\bluna (?:aceasta|asta|curenta)\b/g],
   ["previous_month", /\bluna (?:trecuta|precedenta|anterioara)\b/g],
@@ -41,24 +41,29 @@ function calendarSelection(question: string, text: string, previousComparison: b
     new RegExp(`\\b(?:${namedMonth}) +20\\d{2}\\b|\\b(?:pe|din|pana la|data de) +\\d{1,2} +(?:${namedMonth})\\b`).test(rest) ||
     !usesIso && /\b(?:intre +\d+|(?:data de|in perioada) +\d+|(?:in|din|pentru) +20\d{2})\b/.test(rest) ||
     !previousComparison && /\b(?:perioada|intervalul) +(?:precedent\w*|anterior\w*|trecut\w*)\b/.test(rest);
-  if (otherCalendar || usesIso && relative.size) return { period: null, newPeriod: true, unresolvedPeriod: true, stateText: rest };
-  if (usesIso) return { period: null, newPeriod: true, unresolvedPeriod: false, stateText: rest };
+  if (otherCalendar || usesIso && relative.size) return { period: null, newPeriod: true, unresolvedPeriod: true, calendarPair: false, stateText: rest };
+  if (usesIso) return { period: null, newPeriod: true, unresolvedPeriod: false, calendarPair: false, stateText: rest };
 
   const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(text);
-  // A report already defines the earlier comparable cohort for these calendar pairs.
-  if (comparing && relative.size === 2) {
-    if (relative.has("this_month") && relative.has("previous_month")) relative.delete("previous_month");
-    if (relative.has("this_week") && relative.has("last_week")) relative.delete("last_week");
-  }
+  // The earlier cohort has the same local duration as the selected one.
+  const rollingMonthPair = relative.has("last_30_days") &&
+    /\bultima luna (?:cu|fata de|versus|vs|si) luna (?:precedenta|anterioara|trecuta)\b/.test(text);
+  const monthlyPair = relative.has("previous_month") && (relative.has("this_month") || rollingMonthPair);
+  const weeklyPair = relative.has("this_week") && relative.has("last_week");
+  const calendarPair = comparing && relative.size === 2 && (monthlyPair || weeklyPair);
+  if (calendarPair) relative.delete(monthlyPair ? "previous_month" : "last_week");
   return { period: relative.size === 1 ? [...relative][0]! : null,
-    newPeriod: relative.size > 0, unresolvedPeriod: relative.size > 1, stateText: rest };
+    newPeriod: relative.size > 0, unresolvedPeriod: relative.size > 1, calendarPair, stateText: rest };
 }
 
 
 export function operationalIntent(input: AiHelpQuestion) {
   const text = normalizeHelpText(input.question);
   const words = selectorWords(input.question).join(" ");
-  const contextualPrompt = !!input.operationalContext && /^(?:(?:dar|si|iar) +)?(?:care sunt prioritatile|poti detalia|detaliaza|poti da mai multe detalii)(?:$| (?:in|intr|din|la|pentru|luna|saptamana|de)\b)/.test(words);
+  const elaboration = /^(?:(?:dar|si|iar) +)?(?:(?:poti )?detalia(?:za)?|(?:poti )?da mai multe detalii|arata(?: mi)? detaliile|mai multe detalii)(?:$| (?:in|intr|din|la|pentru|despre|luna|saptamana|de|ce|cum|care|doar|numai)\b)/.exec(words);
+  const elaborate = !!input.operationalContext && !!elaboration;
+  const contextualPrompt = elaborate || !!input.operationalContext &&
+    /^(?:(?:dar|si|iar) +)?care sunt prioritatile(?:$| (?:in|intr|din|la|pentru|luna|saptamana|de)\b)/.test(words);
   const advise = /\b(?:recoman(?:d|z)\w*|prioriti\w*|atenti\w*|intervent\w*|ce sa fac|ce pot face)\b/.test(text);
   const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|aprobar\w*|locati\w*|divizi\w*|inbox|workload|raport\w*)\b/.test(text);
   const attention = advise && !contextualPrompt && (!specific || /\b(?:sinteza|situatia generala|activitatea operationala)\b/.test(text));
@@ -74,8 +79,16 @@ export function operationalIntent(input: AiHelpQuestion) {
   const ranking = /\b(?:cel\w* mai multe|cel\w* mai multi|cel\w* mai mare|primul loc|predomina|topul)\b/.test(text) ? "highest"
     : /\b(?:cel\w* mai putine|cel\w* mai putini|cel\w* mai mic)\b/.test(text) ? "lowest" : null;
   const rankingDimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
+  const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(text);
+  const comparisonDimension = comparing ? rankingDimension : null;
+  const priorLength = words.match(/\b(?:cu|fata de|versus|vs) (?:cele )?(\d+) (?:de )?zile (?:anterioare|precedente)\b/)?.[1];
+  const equivalentPriorLength = priorLength !== undefined && calendar.period === "last_" + priorLength + "_days";
+  const temporalComparison = calendar.calendarPair || previousComparison || equivalentPriorLength;
+  const unresolvedPeriod = calendar.unresolvedPeriod || priorLength !== undefined && !equivalentPriorLength;
   const detailed = !ranking && /\b(?:raport\w*|compar\w*|tabel\w*|distribut\w*|evoluti\w*|detali\w*)\b/.test(text);
-  return { text, advise, attention, continuation, contextualPrompt, intersects, pastDeadline, ...calendar, comparePrior, ranking, rankingDimension, detailed } as const;
+  return { text, advise, attention, continuation, contextualPrompt, elaborate: elaborate && continuation,
+    bareElaboration: elaborate && continuation && elaboration?.[0] === words, intersects, pastDeadline,
+    ...calendar, unresolvedPeriod, comparePrior, comparing, comparisonDimension, temporalComparison, ranking, rankingDimension, detailed } as const;
 }
 
 export type OperationalIntent = ReturnType<typeof operationalIntent>;
@@ -98,7 +111,8 @@ export function operationalHints(input: AiHelpQuestion) {
     : /\b(?:inchis\w*|finalizat\w*)\b/.test(intent.stateText) ? "closed"
     : /\brezolvat\w*\b/.test(intent.stateText) ? "resolved"
     : /\b(?:nerezolvat\w*|restant\w*|deschis\w*|asteptare)\b/.test(intent.stateText) ? "outstanding" : null;
-  return { topic, state, period: intent.period, advise: intent.advise, comparison: intent.comparePrior || /\b(?:compar\w*|fata de|versus|vs)\b/.test(text),
+  return { topic, state, period: intent.period, advise: intent.advise,
+    comparison: intent.temporalComparison || intent.comparing && !intent.comparisonDimension,
     continuation: intent.continuation, intersection: intent.intersects, pastDeadline: intent.pastDeadline,
     ranking: intent.ranking, group: intent.rankingDimension, detail: intent.detailed,
     personal: /\b(?:mie|mele|mei|ale mele|imi revin|imi sunt atribuit\w*|mai am de|restant\w* am)\b/.test(text),

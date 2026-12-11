@@ -41,11 +41,23 @@ export type OperationalBreakdown = {
   complete: boolean;
 };
 export type OperationalReferences = Readonly<Record<string, NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]>>>;
+export type OperationalTaskDetail = {
+  id: string;
+  code: string;
+  title: string;
+  status: TaskDto["status"];
+  location: string;
+  division: string;
+  due: string;
+  assignee: string;
+  delay: string;
+};
 export type OperationalRead = {
   result: AiOperationalResult;
   directions: OperationalDirections;
   breakdowns?: readonly OperationalBreakdown[];
   references?: OperationalReferences;
+  taskDetails?: readonly OperationalTaskDetail[];
   proof: string;
 };
 
@@ -54,17 +66,19 @@ export const metric = (id: string, label: string, value: number | null,
   ({ id, label, value, unit, ...(sample === undefined ? {} : { sample }) });
 
 export function finishOperationalRead(result: AiOperationalResult, evidence: unknown, directions: OperationalDirections = {},
-  breakdowns?: readonly OperationalBreakdown[], references?: OperationalReferences): OperationalRead {
+  breakdowns?: readonly OperationalBreakdown[], references?: OperationalReferences,
+  taskDetails?: readonly OperationalTaskDetail[]): OperationalRead {
   const parsed = aiOperationalResultSchema.parse(result);
   // Revalidation receives filters in the contract's order, regardless of how the original query assembled them.
   const snapshot = { ...result, filters: parsed.filters };
-  return { result: parsed, directions, breakdowns, references,
+  return { result: parsed, directions, breakdowns, references, taskDetails,
     proof: createHash("sha256").update(JSON.stringify([snapshot, evidence, directions, breakdowns, references])).digest("hex") };
 }
 
 export function operationalLabel(value: string) { return value.trim().slice(0, 100); }
+const localDateTime = new Intl.DateTimeFormat("ro-RO", { timeZone: operationalTimezone, dateStyle: "short", timeStyle: "short" });
 const dateCell = (value: string | undefined) => value && Number.isFinite(Date.parse(value))
-  ? new Intl.DateTimeFormat("ro-RO", { timeZone: operationalTimezone, dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "—";
+  ? localDateTime.format(new Date(value)) : "—";
 
 const matches = (left: string, right: string) => normalizeHelpText(left.trim()) === normalizeHelpText(right.trim());
 const selected = (list: Choices, selector: string | null) => {
@@ -172,14 +186,40 @@ function groupedRows<T>(rows: readonly T[], keyFor: (row: T) => string, labelFor
 }
 
 function taskReference(task: TaskDto, location: string): NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]> {
-  const label = [code(task.code), location].filter(value => value && value !== "—").join(" · ");
+  const label = [code(task.code), operationalLabel(task.title ?? "") || location].filter(value => value && value !== "—").join(" · ");
   return { label: label.slice(0, 100) || "Deschide taskul", destination: { route: "tasks", id: task.id } };
+}
+
+function taskDeadlineOrder(a: TaskDto, b: TaskDto) {
+  return (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+}
+
+function taskDetail(task: TaskDto, asOf: number, location: string, division: string): OperationalTaskDetail {
+  const elapsed = asOf - Date.parse(task.dueAt ?? "");
+  const overdue = taskOpen.has(task.status) && elapsed > 0;
+  const minutes = Math.floor(elapsed / 60_000);
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor(minutes % 1_440 / 60);
+  const delay = !overdue ? "—" : days ? days + " z " + hours + " h" : hours ? hours + " h " + minutes % 60 + " min"
+    : minutes ? minutes + " min" : "Sub 1 min";
+  return {
+    id: task.id, code: code(task.code), title: operationalLabel(task.title ?? "") || "Titlu indisponibil",
+    status: task.status, location, division, due: dateCell(task.dueAt),
+    assignee: operationalLabel(task.assigneeName ?? "") || "Indisponibil", delay,
+  };
+}
+
+function taskTable(title: string, details: readonly OperationalTaskDetail[]): Table {
+  return { title, columns: ["Cod", "Titlu", "Stare", "Locație", "Divizie", "Termen", "Executant", "Întârziere"],
+    rows: details.map(task => ({
+      cells: [task.code, task.title, task.status, task.location, task.division, task.due, task.assignee, task.delay],
+      destination: { route: "tasks", id: task.id },
+    })) };
 }
 
 function recommendTasks(tasks: readonly TaskDto[], asOf: number, locationName: (id: string) => string) {
   const refs: Record<string, NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]>> = {};
-  const scheduled = [...tasks].sort((a, b) => (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") ||
-    a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const scheduled = [...tasks].sort(taskDeadlineOrder);
   for (const fact of ["overdue", "blocked", "unacknowledged", "upcoming"] as const) {
     const example = scheduled.find(task => taskOperationalFlags(task, asOf)[fact]);
     if (example) refs[fact] = taskReference(example, locationName(example.locationId));
@@ -235,7 +275,7 @@ function unresolvedArea(text: string, names: readonly NamedScope[], continuation
   // With a continuation in hand, a bare narrowing prompt still needs a resolvable target.
   let start = 0;
   while (["dar", "si", "iar", "doar", "numai", "exclusiv", "exact", "tocmai"].includes(word(start))) start++;
-  return continuation && start > 0 && !/^(?:fara|pastreaza|restrange|extinde|poti|detaliaza)$/.test(word(start)) && unknown(start);
+  return continuation && start > 0 && !/^(?:fara|pastreaza|restrange|extinde|poti|detaliaza|compara|comparati)$/.test(word(start)) && unknown(start);
 }
 
 
@@ -359,6 +399,13 @@ export class OperationalData {
       const today = operationalPeriods({ ...filters, period: "today" }, asOf)![0]!;
       const dueToday = tasks.filter(task => taskOperationalFlags(task, time).upcoming && inOperationalPeriod(task.dueAt, today));
       const workloadVisible = limited(workload).filter(item => locationLabels.has(item.task.locationId));
+      const todayIds = new Set(dueToday.map(task => task.id));
+      const priority = (task: TaskDto) => taskOperationalFlags(task, time).pastDeadline || task.status === "BLOCKED" ? 0
+        : todayIds.has(task.id) ? 1 : task.status === "ASSIGNED" ? 2 : 3;
+      const taskDetails = [...tasks].sort((a, b) => priority(a) - priority(b) || taskDeadlineOrder(a, b))
+        .slice(0, previewLimit).map(task => taskDetail(task, time, locationName(task.locationId), divisionName(task.responsibleDivisionId)));
+      if (taskDetails.length) data.tables.push(taskTable("Taskuri de urmărit", taskDetails));
+      if (tasks.length > previewLimit) data.limits.push("Tabelul detaliat afișează primele 10 taskuri din selecție.");
       data.facts.push(...taskFacts(tasks, time, new Map()), metric("due_today", "Termene rămase pentru astăzi", dueToday.length),
         metric("inbox_actions", "Situații distincte care necesită acțiune", overview.actionCount),
         metric("pending_requests", "Cereri nerezolvate", requests.length));
@@ -379,7 +426,7 @@ export class OperationalData {
         requests.map(item => [item.id, item.status]).sort(),
         overview.taskActions.map(item => item.task.id).sort(), overview.entries.map(item => [item.id, item.action]).sort(),
         workloadVisible.map(item => [item.task.id, item.reasons]).sort(),
-      ], {}, undefined, references);
+      ], {}, undefined, references, taskDetails);
     }
 
     if (filters.view === "scopes") {
@@ -441,12 +488,9 @@ export class OperationalData {
       const data = result(workloadView ? "Workload · situații care necesită intervenție" : "Taskuri", workloadView ? "workload" : "tasks");
       data.facts.push(metric("total", workloadView ? "Taskuri distincte cu semnale Workload" : "Taskuri selectate", found.length),
         ...taskFacts(found, asOf.getTime(), reasons));
-      data.tables.push({ title: "Taskuri vizibile", columns: ["Cod", "Stare", "Locație", "Divizie", "Termen", "Executant"],
-        rows: found.slice(0, previewLimit).map(task => ({ cells: [code(task.code), task.status,
-          locationName(task.locationId), divisionName(task.responsibleDivisionId), dateCell(task.dueAt),
-          operationalLabel(task.assigneeName ?? "") || "Indisponibil"],
-          destination: { route: "tasks", id: task.id },
-        })) });
+      const taskDetails = found.slice(0, previewLimit).map(task => taskDetail(task, asOf.getTime(),
+        locationName(task.locationId), divisionName(task.responsibleDivisionId)));
+      data.tables.push(taskTable("Taskuri vizibile", taskDetails));
       let breakdown: OperationalBreakdown | undefined;
       if (filters.group && filters.group !== "none") {
         const key = filters.group === "location" ? (task: TaskDto) => task.locationId
@@ -466,7 +510,7 @@ export class OperationalData {
       // Canonical row IDs and decisions stay in process and prove the same current set on recheck.
       return finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
         task.locationId, task.responsibleDivisionId, reasons.get(task.id)]), {}, breakdown && [breakdown],
-        recommendTasks(found, asOf.getTime(), locationName));
+        recommendTasks(found, asOf.getTime(), locationName), taskDetails);
     }
 
     const decisions = filters.view === "decisions";

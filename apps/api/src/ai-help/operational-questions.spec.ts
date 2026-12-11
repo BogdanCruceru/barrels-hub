@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AiHelpQuestion, AiOperationalFilters, AuthPrincipal, TaskDto } from "@barrels/contracts";
+import { aiHelpReplySchema, type AiHelpQuestion, type AiOperationalFilters, type AuthPrincipal, type TaskDto } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { HelpTransportError, operationalCountBody, type OperationalTransport } from "./help-bridge";
 import type { HelpBudget } from "./help-budget";
@@ -398,6 +398,142 @@ describe("Phase 3A stateless operational turn", () => {
     expect(String(payload.input)).not.toContain(subject);
     expect(JSON.parse(String(payload.input))).not.toHaveProperty("selectors");
     expect(test.reporting.read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Compară activitatea locațiilor", false],
+    ["Compară activitatea pe locații din ultimele 30 de zile", false],
+    ["Compară locațiile din ultimele 30 de zile cu perioada precedentă", true],
+    ["Compară locațiile din ultimele 30 de zile cu cele 30 de zile anterioare", true],
+  ] as const)("resolves the location axis for %s and keeps only the requested time comparison", async (question, compare) => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    test.input.question = question;
+    const routed = { ...filters, view: "report", period: "last_30_days", compare: !compare, assignee: null,
+      state: null, group: null, reportDomain: "both" } as const;
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify(routed) })]));
+    test.reporting.read.mockImplementation(async (_actor, selected, asOf, anchor) =>
+      finishOperationalRead({ ...result.result, asOf: asOf.toISOString(), filters: selected,
+        periods: operationalPeriods(selected, anchor ?? asOf)!, locations: ["Laborator Nord", "Laborator Sud"],
+        facts: [metric("current_tasks", "Taskuri", 15), metric("current_requests", "Cereri", 9),
+          ...(selected.compare ? [metric("previous_tasks", "Taskuri anterior", 10), metric("delta_tasks", "Diferență", 5)] : [])],
+      }, "comparative-location-fixture", {}, [
+        { subject: "tasks", dimension: "location", complete: true, groups: [
+          { label: "Laborator Nord", count: 11 }, { label: "Laborator Sud", count: 4 },
+        ] },
+        { subject: "requests", dimension: "location", complete: true, groups: [
+          { label: "Laborator Nord", count: 3 }, { label: "Laborator Sud", count: 6 },
+        ] },
+      ]));
+
+    const reply = aiHelpReplySchema.parse(await test.ask());
+    expect(reply).toMatchObject({ status: "answered", result: { filters: { group: "location", compare } } });
+    expect(reply.text).toContain("Laborator Nord are 11 taskuri");
+    expect(reply.text).toContain("Diferența este de 7 taskuri");
+    expect(reply.result?.periods).toHaveLength(compare ? 2 : 1);
+    expect(reply.result?.presentation?.conclusions.join(" ")).toContain("Laborator Sud are 6 cereri");
+    expect(test.reader.read).not.toHaveBeenCalled();
+    const [payload] = test.transport.operational.mock.calls[0]!;
+    expect(String(payload.input)).not.toMatch(/Laborator Nord|Laborator Sud/);
+    expect(JSON.parse(String(payload.input)).signals.group).toBe("location");
+    expect(test.transport.countOperational).toHaveBeenCalledOnce();
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+  });
+
+  it("clears the second location when a continuation changes the comparison to divisions", async () => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const previous = { ...filters, view: "report", period: "last_30_days", location: "Laborator Nord",
+      compareWith: "Laborator Sud", group: "location", compare: false, assignee: null } as const;
+    Object.assign(test.input, { question: "Dar compară pe divizii", operationalContext: previous });
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify({ ...previous, compareWith: null }) })]));
+    await test.ask();
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal, expect.objectContaining({
+      group: "division", location: "Laborator Nord", compareWith: null, compare: false,
+    }), expect.any(Date), expect.any(Date));
+  });
+
+  it("uses the last 30 local days and the preceding equivalent period for the ordinary month comparison", async () => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    test.input.question = "Compară activitatea din ultima lună cu luna precedentă";
+    const route = { ...filters, view: "report", assignee: null, state: null, period: "previous_month", compare: false } as const;
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify(route) })]));
+    const anchor = new Date("2026-12-11T12:00:00.000Z");
+    test.reporting.read.mockImplementation(async (_actor, selected) => finishOperationalRead({
+      ...result.result, filters: selected, periods: operationalPeriods(selected, anchor)!,
+      facts: [metric("current_tasks", "Taskuri", 8), metric("previous_tasks", "Taskuri anterior", 4), metric("delta_tasks", "Diferență", 4)],
+    }, "comparative-month-fixture"));
+    const reply = aiHelpReplySchema.parse(await test.ask());
+    expect(reply).toMatchObject({ status: "answered", result: { filters: { period: "last_30_days", compare: true } } });
+    const [current, previous] = reply.result?.periods ?? [];
+    expect(current).toMatchObject({ from: "2026-11-11T22:00:00.000Z", observedUntil: "2026-12-11T12:00:00.000Z" });
+    expect(previous).toMatchObject({ from: "2026-10-12T21:00:00.000Z", observedUntil: "2026-11-11T12:00:00.000Z" });
+    expect(equivalentOperationalPeriods(current!, previous!)).toBe(true);
+    const date = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "medium" });
+    expect(reply.text).toContain(date.format(new Date(current!.from)));
+    expect(reply.text).toContain(date.format(new Date(previous!.from)));
+  });
+
+  it("keeps the comparison in the response contract with long canonical group labels", () => {
+    const test = setup(true, true);
+    test.input.question = "Compară activitatea locațiilor";
+    const long = ["Nord " + "A".repeat(95), "Sud " + "B".repeat(96)];
+    const read = finishOperationalRead({ ...result.result,
+      filters: { ...filters, view: "report", group: "location", period: "last_30_days", compare: false },
+      facts: [metric("current_tasks", "Taskuri", 6), metric("current_requests", "Cereri", 10)],
+    }, "long-location-fixture", {}, (["tasks", "requests"] as const).map(subject => ({
+      subject, dimension: "location", complete: true, groups: [{ label: long[0]!, count: 4 }, { label: long[1]!, count: 2 }],
+    })));
+    const { text, presentation } = presentOperational(read, operationalIntent(test.input));
+    expect(aiHelpReplySchema.safeParse({ requestId: test.input.requestId, status: "answered", text, sources: [],
+      result: { ...read.result, presentation } }).success).toBe(true);
+    expect(presentation.conclusions[0]).toContain("Diferența este de 2 cereri");
+    const large = { ...read, breakdowns: read.breakdowns?.map(set => ({ ...set, complete: false,
+      groups: [{ label: long[0]!, count: 2_147_483_647 }, { label: long[1]!, count: 1 }],
+    })) };
+    const largeReply = presentOperational(large, operationalIntent(test.input));
+    expect(largeReply.presentation.conclusions[0]?.length).toBeLessThanOrEqual(280);
+    expect(aiHelpReplySchema.safeParse({ requestId: test.input.requestId, status: "answered", text: largeReply.text,
+      sources: [], result: { ...read.result, presentation: largeReply.presentation } }).success).toBe(true);
+  });
+
+  it("elaborates a grouped report with a new proportion instead of repeating its volume difference", () => {
+    const test = setup(true, true);
+    const read = finishOperationalRead({ ...result.result,
+      filters: { ...filters, view: "report", group: "location" },
+      facts: [metric("current_tasks", "Taskuri", 8)],
+    }, "location-follow-up-fixture", {}, [
+      { subject: "tasks", dimension: "location", complete: true, groups: [
+        { label: "Nord", count: 6 }, { label: "Sud", count: 2 },
+      ] },
+    ]);
+    const initial = presentOperational(read, operationalIntent({ ...test.input, question: "Compară activitatea locațiilor" }));
+    const follow = presentOperational(read, operationalIntent({ ...test.input, question: "Poți detalia?", operationalContext: read.result.filters }));
+    expect(initial.text).toContain("Diferența este de 4 taskuri");
+    expect(follow.text).toContain("Nord concentrează 75%");
+    expect(follow.presentation.recommendations).toEqual([]);
+  });
+
+  it("clarifies the time window before dispatch when the requested prior period has another duration", async () => {
+    const test = setup(true, true);
+    test.input.question = "Compară locațiile din ultimele 30 de zile cu cele 7 zile anterioare";
+    expect(await test.ask()).toMatchObject({ status: "clarify", text: expect.stringContaining("Ce intervale") });
+    expect(test.transport.countOperational).not.toHaveBeenCalled();
+  });
+
+  it("keeps formal location and month comparisons Executive-only", async () => {
+    const test = setup(false, true);
+    for (const question of ["Compară activitatea locațiilor", "Compară activitatea din ultima lună cu luna precedentă"]) {
+      test.input.question = question;
+      expect((await test.ask()).status).toBe("clarify");
+    }
+    expect(test.reporting.read).not.toHaveBeenCalled();
+    expect(test.reader.read).not.toHaveBeenCalled();
+    expect(test.transport.operational).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("validates comparative synthesis after a verified conversational scope change (%s)", async valid => {

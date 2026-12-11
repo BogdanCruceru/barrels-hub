@@ -1,6 +1,7 @@
 import { aiOperationalActions, type AiOperationalNarrative, type AiOperationalPresentation } from "@barrels/contracts";
 import { filtersBlockedPastDeadline, type OperationalFact, type OperationalRead } from "./operational-data";
 import type { OperationalIntent } from "./operational-intent";
+import { operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
 type Action = AiOperationalNarrative["recommendations"][number]["action"];
 export type NarrativeValidation = "accepted" | "envelope" | "incomplete" | "message" | "schema" |
@@ -109,17 +110,104 @@ const requestStatus: Record<string, string> = {
   VERIFIED: "verificată", REOPENED: "redeschisă", ACCEPTED: "acceptată", IMPLEMENTED: "implementată", CANCELLED: "anulată",
 };
 
+const periodDate = new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeZone: operationalTimezone });
+const periodDateTime = new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeStyle: "short", timeZone: operationalTimezone });
+
+function periodRange(period: OperationalPeriod) {
+  const beginning = periodDate.format(new Date(period.from));
+  const ending = period.observedUntil ? periodDateTime.format(new Date(period.observedUntil))
+    : periodDate.format(new Date(Date.parse(period.until) - 1));
+  return beginning + " – " + ending;
+}
+
+// The tables keep the full names. Narrative conclusions have a smaller wire limit.
+const groupLabel = (label: string) => label.length > 60 ? label.slice(0, 43) + "…" + label.slice(-16) : label;
+
+function compareGroups(read: OperationalRead, intent: OperationalIntent) {
+  const { filters, periods } = read.result;
+  const dimension = filters.group;
+  if (intent.ranking || filters.view !== "report" || (dimension !== "location" && dimension !== "division") ||
+      !(intent.comparing || intent.elaborate || filters.compareWith)) return;
+  const sets = read.breakdowns?.filter(set => set.dimension === dimension) ?? [];
+  if (!sets.length) return;
+  const summaries = sets.flatMap(set => {
+    const ordered = [...set.groups].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "ro"));
+    const high = ordered[0], low = ordered.at(-1);
+    if (!high || !low || ordered.length < 2 || new Set(ordered.map(group => group.label)).size !== ordered.length) return [];
+    const words = set.subject === "requests" ? requestWords(read, isUnresolved(read)) : taskWords(read);
+    const delta = high.count - low.count;
+    const total = ordered.reduce((sum, group) => sum + group.count, 0);
+    const scope = !set.complete ? "Dintre grupurile afișate, " : ordered.length > 2 ? "Între extreme, " : "";
+    const highLabel = groupLabel(high.label);
+    const lowLabel = groupLabel(low.label);
+    if (highLabel === lowLabel) return [];
+    const text = scope + highLabel + " are " + amount(high.count, ...words) + ", iar " + lowLabel + " are " +
+      amount(low.count, ...words) + (delta ? ". Diferența este de " + amount(delta, ...words) + "." : ". Volumele sunt egale.");
+    const proportion = set.complete && total > 0
+      ? highLabel + " concentrează " + numeric(100 * high.count / total) + "% din " + words[1] + " din selecție."
+      : undefined;
+    return [{ text, highLabel, lowLabel, words, delta, proportion }];
+  });
+  const primary = summaries[0];
+  const groups = dimension === "location" ? "locații" : "divizii";
+  return {
+    text: primary?.text ?? "Comparația are nevoie de cel puțin două " + groups + " distincte în selecția autorizată.",
+    conclusions: [...summaries.slice(1).map(item => item.text.length <= 280 ? item.text :
+      "Pentru " + item.words[1] + ", diferența între " + item.highLabel + " și " + item.lowLabel +
+      " este de " + numeric(item.delta) + ". Valorile sunt în tabel."),
+      ...(periods.length === 1 ? ["Intervalul analizat este " + periodRange(periods[0]!) + "."] : [])],
+    proportions: summaries.flatMap(item => item.proportion ? [item.proportion] : []),
+    recommendation: primary?.delta ? {
+      text: "Compară distribuția pe stări pentru " + primary.highLabel + " și " + primary.lowLabel +
+        " în același interval. Volumul diferă cu " + amount(primary.delta, ...primary.words) + ".",
+    } : undefined,
+  };
+}
+
+function taskDetailConclusion(task: NonNullable<OperationalRead["taskDetails"]>[number]) {
+  const due = task.due === "—" ? "Termen indisponibil" : "Termen " + task.due;
+  return "Executant " + task.assignee + ". " + due + (task.delay === "—" ? "." : ". Întârziere " + task.delay + ".");
+}
+
 export function presentOperational(read: OperationalRead, intent: OperationalIntent, narrative?: AiOperationalNarrative) {
   const { result } = read;
   const facts = new Map(result.facts.map(fact => [fact.id, fact]));
   const value = (id: string) => facts.get(id)?.value;
   const view = result.filters.view;
   const ranked = rankAnswer(read, intent);
-  const detailed = view === "report" && (intent.detailed || !intent.ranking && (result.periods.length === 2 || result.filters.compareWith));
-  const conclusions = [...(ranked?.conclusions ?? [])];
+  const spatial = compareGroups(read, intent);
+  const detailed = view === "report" && (intent.detailed || intent.elaborate ||
+    !intent.ranking && (result.periods.length === 2 || result.filters.compareWith));
+  const [proportion, ...otherProportions] = spatial?.proportions ?? [];
+  const conclusions = [...(ranked?.conclusions ?? []),
+    ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
   const metrics = new Set<string>();
-  let text = ranked?.text ?? "";
+  let text = ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
   if (!text && !result.facts.length) text = "Selecția nu conține date operaționale pentru contul curent.";
+  if (!text && intent.elaborate) {
+    const example = read.taskDetails?.[0];
+    if (example) {
+      text = "Detaliile selecției încep cu „" + example.title + "” (" + example.code + "). Tabelul arată statusul și termenele taskurilor.";
+      conclusions.push(taskDetailConclusion(example));
+      for (const id of ["blocked", "due_today", "unacknowledged"]) if ((value(id) ?? 0) > 0) metrics.add(id);
+    } else if (view === "report") {
+      const resolved = value("current_resolved_tasks");
+      const pending = value("current_pending_requests");
+      if (resolved !== undefined || pending !== undefined) {
+        const breakdown = [
+          ...(typeof resolved === "number" ? [amount(resolved, "task rezolvat", "taskuri rezolvate")] : []),
+          ...(typeof pending === "number" ? [amount(pending, "cerere nerezolvată", "cereri nerezolvate")] : []),
+        ];
+        text = "În detalierea perioadei selectate apar " + breakdown.join(" și ") + ". Tabelele descompun selecția pe stări.";
+        for (const id of ["current_resolved_tasks", "current_outstanding", "current_pending_requests"]) if (facts.has(id)) metrics.add(id);
+      }
+    } else if (view === "requests" || view === "decisions") {
+      const pending = value("pending_requests");
+      if (typeof pending === "number") {
+        text = "Din selecția consultată sunt încă nerezolvate " + amount(pending, "cerere", "cereri") + ". Tabelul arată tipul și starea fiecărei cereri afișate.";
+      }
+    }
+  }
   if (!text && view === "attention") {
     const urgent = [["overdue", ["lucrare cu termen depășit", "lucrări cu termen depășit"]],
       ["blocked", ["task blocat", "taskuri blocate"]], ["due_today", ["termen rămas astăzi", "termene rămase astăzi"]],
@@ -131,14 +219,21 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     if ((value("workload_actions") ?? 0) > 0) conclusions.push("Workload semnalează " + amount(value("workload_actions")!, "task distinct", "taskuri distincte") + ".");
     if (items.length > 3) for (const [id] of urgent) if ((value(id) ?? 0) > 0) metrics.add(id);
   }
-  if (!text && view === "report") {
+  if (view === "report" && result.facts.length) {
     const items = [["tasks", taskWords(read)], ["requests", requestWords(read, isUnresolved(read))]] as const;
     const totals = (prefix: string) => items.flatMap(([id, words]) => value(prefix + id) === undefined ? [] :
       [amount(value(prefix + id) ?? 0, ...words)]);
     const current = totals("current_");
     const previous = totals("previous_");
-    text = current.length ? "În perioada selectată apar " + current.join(" și ") + (previous.length ?
-      ". În perioada de comparație apar " + previous.join(" și ") + "." : ".") : "Selecția nu conține indicatori de raport.";
+    const [selectedPeriod, comparedPeriod] = result.periods;
+    if (!text) {
+      const selectedLabel = selectedPeriod ? "În intervalul " + periodRange(selectedPeriod) : "În perioada selectată";
+      const comparedLabel = comparedPeriod ? "În intervalul " + periodRange(comparedPeriod) : "În perioada de comparație";
+      text = current.length ? selectedLabel + " apar " + current.join(" și ") + (previous.length ?
+        ". " + comparedLabel + " apar " + previous.join(" și ") + "." : ".") : "Selecția nu conține indicatori de raport.";
+    } else if (selectedPeriod && comparedPeriod) {
+      conclusions.push("Intervalele comparate sunt " + periodRange(selectedPeriod) + " și " + periodRange(comparedPeriod) + ".");
+    }
     if (detailed) for (const [id] of items) {
       if (facts.has("current_" + id)) metrics.add("current_" + id);
       if (facts.has("previous_" + id)) metrics.add("previous_" + id);
@@ -182,13 +277,15 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     if (Object.values(read.directions).includes("insufficient")) conclusions.push("Eșantionul disponibil nu susține o concluzie de tendință.");
   }
 
-  const recommendations = (intent.advise || detailed || view === "attention" || view === "workload")
+  const recommendations = intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
     ? presentRecommendations(read, facts, narrative) : [];
+  if (spatial?.recommendation && !intent.elaborate) recommendations.unshift(spatial.recommendation);
   const presentation: AiOperationalPresentation = {
-    detail: detailed ? "report" : "point", conclusions: conclusions.slice(0, 4), recommendations,
-    metrics: [...metrics].slice(0, 6),
+    detail: detailed || intent.elaborate ? "report" : "point", conclusions: conclusions.slice(0, 4),
+    recommendations: recommendations.slice(0, 4), metrics: [...metrics].slice(0, 6),
   };
-  return { text, presentation };
+  const tables = view === "attention" && !intent.elaborate ? [] : result.tables;
+  return { text, presentation, tables };
 }
 
 function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>,
@@ -201,6 +298,7 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
     action === "prioritize_deadlines" && (facts.get("overdue")?.value ?? 0) > 0 ||
     action === "review_blocks" && (facts.get("blocked")?.value ?? 0) > 0) : [];
   const selected = [...new Set([...urgent, ...modelChoice.keys(), ...order])];
+  const mentioned = new Set<string>();
   return selected.flatMap(action => {
     const available = options.find(option => option.action === action)?.facts ?? [];
     const matching = modelChoice.get(action)?.find(id => available.includes(id));
@@ -208,6 +306,19 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
     const value = id ? facts.get(id)?.value : null;
     if (!id || !value) return [];
     const reference = read.references?.[id];
+    const target = reference?.destination.id;
+    if (target && mentioned.has(target)) return [];
+    if (target) mentioned.add(target);
+    const task = reference?.destination.route === "tasks" ? read.taskDetails?.find(item => item.id === target) : undefined;
+    if (task) {
+      const owner = task.assignee === "Indisponibil" ? "cu executantul" : "cu " + task.assignee;
+      const due = task.due === "—" ? "" : " Termenul este " + task.due + ".";
+      const late = task.delay === "—" ? "" : " Întârziere " + task.delay + ".";
+      const actionText = action === "review_blocks" ? "Clarifică " + owner + " ce deblochează taskul."
+        : action === "check_assignments" ? "Confirmă preluarea " + owner + "."
+        : "Confirmă " + owner + " ce se poate livra și când vine următoarea actualizare.";
+      return [{ text: actionText + due + late, reference }];
+    }
     let text: string;
     switch (action) {
       case "prioritize_deadlines":

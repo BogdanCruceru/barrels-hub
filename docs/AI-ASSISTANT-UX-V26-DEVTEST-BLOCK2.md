@@ -95,6 +95,18 @@ Cele trei ture sintetice au fost reconciliate. Cele patru apeluri OpenAI au îns
 
 Revenirea folosește perechea API `b1c43996-3d5f-4054-aab7-db0b9455ba40` și Web `9dbf928d-65b8-4b1b-88c9-6e01bb502985`. Oprește generarea pentru revenire, verifică readiness și catalogul, apoi aplică decizia operatorului privind generarea. Pentru retestare, închide filele Development/Test, redeschide aplicația și începe cu „Ce necesită atenția mea astăzi?” urmată de „Poți detalia?”. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
+### Calitatea conversației manageriale în Development/Test
+
+Pe baza `fdd4c4cf`, continuarea „Poți detalia?” păstra filtrele, dar folosea aceeași prezentare a faptelor și aceeași ordine a recomandărilor. Intenția de comparație activa implicit axa temporală chiar și pentru locuri. Formularea „ultima lună” era tratată ca interval nerezolvat. Aceste comportamente au fost reproduse cu fixture-uri sintetice.
+
+O detaliere fără selectoare noi păstrează selecția ultimei ture. API-ul recitește taskurile în aria canonică, prezintă titlul, executantul, termenul, starea și întârzierea disponibilă și oferă linkuri interne pentru rândurile vizibile. Detalierea rapoartelor pe grupuri adaugă ponderi când cohorta este completă. Recomandările folosesc taskuri concrete și enunță o singură dată acțiunile care se referă la același rând. Tabelul și detaliile pe care se bazează recomandările participă la dovada M1. O schimbare a selecției sau a datelor vizibile este reverificată canonic.
+
+Comparația locațiilor grupează activitatea în intervalul solicitat. Diferențele dintre volumele locațiilor sunt vizibile în răspuns, iar toate valorile afișabile rămân în tabelele existente. O comparație temporală explicită poate fi analizată și împreună cu dimensiunea locație. „Ultima lună cu luna precedentă” folosește ultimele 30 de zile locale și cele 30 de zile echivalente anterioare, cu limitele exacte în răspuns. Duratele explicit diferite primesc o clarificare despre interval. Rapoartele formale păstrează restricția Executive.
+
+Față de Phase 3 locală, DevTest folosește GPT-6.2 Sol High pentru interpretarea intențiilor și ghiduri, iar backendul formulează concluziile operaționale din dovezile canonice. Pentru selecțiile deja determinate de context, detalierea și prioritățile folosesc direct aceleași citiri autorizate. Datele necesare pentru sinteza liberă a modelului rămân locale. Îmbunătățirea folosește clasamente, ponderi, comparații și recomandări legate de dovezi, păstrând semnalele controlate de rutare și configurația High, Standard și `store=false`. Dacă este necesară ulterior sinteza modelului pe dovezi suplimentare, o extindere minimă ar fi o proiecție semantică explicit aprobată și revizuită a intențiilor și motivelor de analiză, limitată la câmpuri fără valori operaționale sau identificatori.
+
+Verificarea focalizată a acoperit răspunsurile și continuitatea, ambele axe, intervalele echivalente, etichete lungi, recomandările și revalidarea după schimbarea datelor. Contractul Web existent interpretează același format de tabele și surse. [Rutare](../apps/api/src/ai-help/operational-questions.ts) · [Citire canonică](../apps/api/src/ai-help/operational-data.ts) · [Prezentare](../apps/api/src/ai-help/operational-presentation.ts)
+
 ### Deciziile Product Owner pentru release-urile următoare
 
 Actualizarea AI pentru Commercial este amânată. Pentru Client Production, direcția aprobată este o singură livrare a asistentului funcțional, după verificarea securității, confidențialității și condițiilor de promovare ale instanței. Admiterea va folosi autorizarea canonică și limitele persistente aprobate pentru client.

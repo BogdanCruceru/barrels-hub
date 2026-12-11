@@ -25,7 +25,9 @@ const attentionRoute = { view: "attention", state: null, withinState: null, peri
   reportDomain: null, compareWith: null, reset: true };
 
 async function setup() {
-  const task = { id: randomUUID(), code: "QA-007", status: "BLOCKED", locationId: location.id, assigneeId: actor.userId } as TaskDto;
+  const task = { id: randomUUID(), code: "QA-007", title: "Revizie pompă sintetică", status: "BLOCKED", createdAt: "2026-12-01T10:00:00.000Z",
+    locationId: location.id, assigneeId: actor.userId, assigneeName: "Andrei sintetic",
+    dueAt: new Date(Date.now() - 49 * 3_600_000).toISOString() } as TaskDto;
   const taskRead = vi.fn<() => Promise<TaskDto[]>>().mockResolvedValue([task]);
   const repository = { listTaskFilterCatalog: async () => ({ locations: [location], divisions: [] }), listReadableTasks: taskRead };
   const requests = { list: async () => [] };
@@ -59,15 +61,16 @@ async function setup() {
     {} as HelpQuestions, engine);
   vi.spyOn(service as unknown as { profile: () => typeof profile }, "profile").mockReturnValue(profile);
   const catalog = await service.catalog(actor, "home", true, true);
-  const ask = async () => aiHelpReplySchema.parse(await service.ask({
-    requestId: randomUUID(), contextVersion: catalog.contextVersion, screen: "home",
-    question: "Ce necesită atenția mea astăzi?", operational: true, revalidation: true,
-  }, actor, "synthetic"));
+  const ask = async (question = "Ce necesită atenția mea astăzi?", previous?: AiHelpReply) =>
+    aiHelpReplySchema.parse(await service.ask({
+      requestId: randomUUID(), contextVersion: catalog.contextVersion, screen: "home", question,
+      operational: true, revalidation: true, ...(previous?.result ? { operationalContext: previous.result.filters } : {}),
+    }, actor, "synthetic"));
   const revalidate = (...replies: AiHelpReply[]) => service.revalidate(aiHelpRevalidationSchema.parse(JSON.parse(JSON.stringify({
     contextVersion: catalog.contextVersion, results: replies.map(reply => ({ id: reply.requestId, filters: reply.result?.filters,
       asOf: reply.result?.asOf, periodAsOf: reply.result?.periodAsOf, proof: reply.operationalProof })),
   }))), actor, "synthetic");
-  return { taskRead, transport, verify, budget, ask, revalidate };
+  return { task, taskRead, transport, verify, budget, ask, revalidate };
 }
 
 it("keeps a signed attention response after the canonical JSON round-trip", async () => {
@@ -83,6 +86,52 @@ it("keeps a signed attention response after the canonical JSON round-trip", asyn
   const result = await fixture.revalidate(reply);
   expect(fixture.taskRead).toHaveBeenCalledOnce();
   expect(result).toEqual({ visible: [reply.requestId] });
+});
+
+it("answers a bare follow-up with new authorized task detail in the existing selection, without a provider call", async () => {
+  const fixture = await setup();
+  fixture.taskRead.mockResolvedValue([
+    fixture.task,
+    { ...fixture.task, id: randomUUID(), assigneeId: randomUUID(), title: "Taskul altui executant" },
+    { ...fixture.task, id: randomUUID(), locationId: randomUUID(), title: "Taskul altei locații" },
+  ]);
+  const initial = await fixture.ask();
+  expect(initial.result?.tables).toEqual([]);
+  expect(initial.result?.presentation?.recommendations).toEqual([
+    expect.objectContaining({ text: expect.stringContaining("Clarifică cu Andrei sintetic"),
+      reference: expect.objectContaining({ destination: { route: "tasks", id: fixture.task.id } }) }),
+  ]);
+
+  const detailed = await fixture.ask("Poți detalia?", initial);
+  expect(detailed.status).toBe("answered");
+  expect(detailed.text).toContain("Revizie pompă sintetică");
+  expect(detailed.text).not.toBe(initial.text);
+  expect(detailed.result?.filters).toEqual(initial.result?.filters);
+  expect(detailed.result?.tables[0]).toMatchObject({
+    columns: ["Cod", "Titlu", "Stare", "Locație", "Divizie", "Termen", "Executant", "Întârziere"],
+    rows: [{ cells: ["QA-007", "Revizie pompă sintetică", "BLOCKED", "Laborator Nord", "Neatribuită",
+      expect.stringMatching(/\d{2}\/\d{2}\/\d{4}|\d{2}\.\d{2}\.\d{4}/), "Andrei sintetic", "2 z 1 h"],
+      destination: { route: "tasks", id: fixture.task.id } }],
+  });
+  expect(detailed.result?.presentation?.recommendations).toEqual([]);
+  expect(JSON.stringify(detailed)).not.toMatch(/altui executant|altei locații/);
+  expect(fixture.transport.countOperational).not.toHaveBeenCalled();
+  expect(fixture.transport.operational).not.toHaveBeenCalled();
+  await expect(fixture.revalidate(initial, detailed)).resolves.toEqual({ visible: [initial.requestId, detailed.requestId] });
+
+  // Details are part of the proof, even when counts and permissions stay the same.
+  fixture.taskRead.mockResolvedValue([{ ...fixture.task, title: "Verificare suplimentară" }]);
+  await expect(fixture.revalidate(detailed)).resolves.toEqual({ visible: [] });
+});
+
+it("mentions the same actionable task once when it is overdue and unacknowledged", async () => {
+  const fixture = await setup();
+  fixture.taskRead.mockResolvedValue([{ ...fixture.task, status: "ASSIGNED" }]);
+  const reply = await fixture.ask();
+  expect(reply.result?.presentation?.recommendations).toEqual([
+    expect.objectContaining({ text: expect.stringContaining("Confirmă cu Andrei sintetic"),
+      reference: expect.objectContaining({ destination: { route: "tasks", id: fixture.task.id } }) }),
+  ]);
 });
 
 it("withdraws a signed answer when the source or session is no longer authorized", async () => {

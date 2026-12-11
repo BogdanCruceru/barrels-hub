@@ -111,24 +111,33 @@ export class OperationalQuestions {
     if (!actor) return response("access_changed");
     const hints = operationalHints(input);
     if (!hints.topic && !hints.continuation) return response("clarify");
-    if (intent.unresolvedPeriod) return response("clarify");
+    if (intent.unresolvedPeriod) {
+      return response("clarify", intent.comparing
+        ? "Ce intervale vrei să compar? Poți preciza două perioade comparabile, de exemplu ultimele 30 de zile față de cele 30 de zile anterioare."
+        : "Ce interval vrei să consult? Poți preciza datele de început și sfârșit.");
+    }
     const local = await this.data.selectLocal(actor, input.question, intent.continuation).catch(() => null);
     if (!local) return response("unavailable");
     const periodSelection = local.from ? { period: "custom" as const, from: local.from, to: local.to }
       : hints.period ? { period: hints.period, from: null, to: null } : undefined;
     const attention = intent.attention || previous?.view === "attention" && !hints.topic;
     const report = reports && (hints.topic === "report" || !local.subject && previous?.view === "report");
+    const comparisonDimension = local.secondLocation ? "location" : local.secondDivision ? "division" : intent.comparisonDimension;
+    const temporalComparison = comparisonDimension ? intent.temporalComparison : hints.comparison;
     if (local.needsClarification || intent.newPeriod && !periodSelection || local.subject && report ||
         (local.secondLocation || local.secondDivision) && !(reports && (report || hints.comparison)) ||
         periodSelection && !operationalPeriods({ ...periodSelection, view: report ? "report" : "tasks",
-          compare: report && (hints.comparison || previous?.compare === true) }, new Date()) ||
+          compare: report && (temporalComparison || !comparisonDimension && previous?.compare === true) }, new Date()) ||
         attention && (local.location || local.division || local.subject || local.from || hints.period && hints.period !== "today")) {
       return response("clarify");
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
     const routingOnly = this.transport.routingOnly === true;
-    // This intent already fixes every selector on the hosted path. The provider cannot refine the selection.
-    const routePayload = routingOnly && intent.attention ? null : routingPayload(input, reports, routingOnly ? undefined : local);
+    // An unqualified request for details keeps the previous selection, subject to the same canonical reads.
+    const detailSelection = routingOnly && intent.bareElaboration && !local.location && !local.division && !local.subject &&
+      !periodSelection ? previous : undefined;
+    const routePayload = routingOnly && (intent.attention || detailSelection)
+      ? null : routingPayload(input, reports, routingOnly ? undefined : local);
     if (routePayload && (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
         Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256)) return response("clarify");
     let reserved = false;
@@ -201,7 +210,7 @@ export class OperationalQuestions {
       reserved = true;
       if (!await context.current()) return await finish(response("access_changed"));
 
-      let turn: ReturnType<typeof readRoute> = { filters: attentionFilters, clear: [] };
+      let turn: ReturnType<typeof readRoute> = { filters: detailSelection ?? attentionFilters, clear: [] };
       if (routePayload) {
         const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
         if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
@@ -228,7 +237,7 @@ export class OperationalQuestions {
       const refineDeadline = previous && (previous.view === "tasks" || previous.view === "workload") &&
         intent.intersects && intent.pastDeadline && otherState !== undefined &&
         (otherState === null || ["all", "outstanding", "unresolved", "overdue"].includes(otherState));
-      const group = local.secondDivision ? "division" : local.secondLocation ? "location" : turn.filters.group;
+      const group = comparisonDimension ?? turn.filters.group;
       const clearLocation = /\b(?:toate locatiile|(?:fara filtrul de|indiferent de) locati[ae])\b/.test(intent.text);
       const clearDivision = /\b(?:toate diviziile|(?:fara filtrul de|indiferent de) divizi[ae])\b/.test(intent.text);
       const clearPeriod = /\b(?:toate perioadele|(?:fara filtrul de|indiferent de) perioada)\b/.test(intent.text);
@@ -240,7 +249,7 @@ export class OperationalQuestions {
           withinState: hints.state && hints.state !== retained.state ? null : retained.withinState,
           subject: retained.subject, assignee: retained.assignee, requestKind: retained.requestKind,
           reportDomain: retained.reportDomain, group: retained.group, compareWith: retained.compareWith,
-          compare: report && hints.comparison ? true : retained.compare } : {}),
+          compare: report && temporalComparison ? true : retained.compare } : {}),
         ...(local.location || previous ? { location: local.location ?? (clearLocation ? null : previous!.location) } : {}),
         ...(local.division || previous ? { division: local.division ?? (clearDivision ? null : previous!.division) } : {}),
         ...(local.subject ? { subject: local.subject } : {}),
@@ -262,7 +271,11 @@ export class OperationalQuestions {
       if (comparison) proposed = { ...previous, compare: true, reset: false };
       if (intent.attention) proposed = attentionFilters;
       const clear = intent.attention || comparison || refineDeadline ? [] : turn.clear;
-      const filters = effectiveOperationalFilters(proposed, previous, clear, explicit);
+      const comparisonScope = view === "report" && comparisonDimension
+        ? { group: comparisonDimension, compare: temporalComparison,
+          ...(retained?.group !== comparisonDimension && !local.secondLocation && !local.secondDivision ? { compareWith: null } : {}) }
+        : {};
+      const filters = effectiveOperationalFilters(proposed, previous, clear, { ...explicit, ...comparisonScope });
       const asOf = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
       const samePeriod = previous && filters.view === previous.view && filters.period === previous.period &&
@@ -280,8 +293,8 @@ export class OperationalQuestions {
         catch { return false; }
       };
       const present = (resultNarrative?: AiOperationalNarrative) => {
-        const { text, presentation } = presentOperational(read, intent, resultNarrative);
-        const data = { ...read.result, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
+        const { text, presentation, tables } = presentOperational(read, intent, resultNarrative);
+        const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
         const reply = response(resultNarrative || routingOnly ? "answered" : "incomplete", text, data);
         return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;
       };
