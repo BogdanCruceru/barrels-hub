@@ -76,15 +76,14 @@ export class HelpBudget {
 
   private get ledger() { return this.phase === 3 ? phaseThreeLedger : historyLedger; }
 
-  private control(profile: HelpModelProfile, lock = false, userId?: string): { sql: string; args: string[] } {
+  private control(profile: HelpModelProfile, lock = false): { sql: string; args: string[] } {
     const args = [profile.model, profile.effort];
     if (this.hosted) {
       const relation = lock ? "ai_help.lock_control()" : "ai_help.control";
       return { sql: "SELECT cap_nanos FROM " + relation + " WHERE singleton AND enabled AND model = $1 AND reasoning = $2 " +
         "AND current_database() = $3 AND instance_binding = $4 AND runtime_role = current_user " +
-        "AND cardinality(normal_user_ids) = 2 AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)" +
-        (userId === undefined ? "" : " AND $5::uuid = ANY(normal_user_ids)"),
-        args: [...args, this.hosted.database, this.hosted.instance, ...(userId === undefined ? [] : [userId])] };
+        "AND normal_all_active AND EXISTS (SELECT 1 FROM ai_help.schema_revision WHERE version = 1)",
+        args: [...args, this.hosted.database, this.hosted.instance] };
     }
     const sql = this.phase === 2 ? matchingControl : phaseThreeControl + " AND current_database() = 'barrels_ai_help_devtest'";
     return { sql: lock ? sql + " FOR UPDATE" : sql, args };
@@ -103,8 +102,8 @@ export class HelpBudget {
     return /^[0-9]{1,10}$/.test(setting) && cap <= localPhaseTwoBudget ? cap : null;
   }
 
-  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false, userId?: string): Promise<number | null> {
-    const { sql, args } = this.control(profile, lock, userId);
+  private async cap(database: DatabaseTransaction, profile: HelpModelProfile, lock = false): Promise<number | null> {
+    const { sql, args } = this.control(profile, lock);
     const { rows } = await database.query<{ cap_nanos: string | null }>(sql, args);
     return this.resolveCap(rows[0]?.cap_nanos);
   }
@@ -120,19 +119,8 @@ export class HelpBudget {
     return rows[0]?.within_cap === true;
   }
 
-  async allowsHostedContext(userId: string, version: string): Promise<boolean> {
-    if (!this.hosted) return true;
-    const { rows } = await this.database.query<{ allowed: boolean }>(`SELECT EXISTS (
-      SELECT 1 FROM ai_help.control WHERE singleton AND instance_binding = $3 AND current_database() = $4
-        AND runtime_role = current_user AND $1::uuid = ANY(normal_user_ids)
-        AND (normal_context_versions -> ($1::uuid)::text) ? $2::text
-    ) AS allowed`, [userId, version, this.hosted.instance, this.hosted.database]);
-    return rows[0]?.allowed === true;
-  }
-
-  async enabled(profile: HelpModelProfile, userId?: string): Promise<boolean> {
-    if (this.hosted && userId === undefined) return false;
-    const cap = await this.cap(this.database, profile, false, userId);
+  async enabled(profile: HelpModelProfile): Promise<boolean> {
+    const cap = await this.cap(this.database, profile);
     return cap !== null && await this.withinCap(this.database, cap, this.hosted ? helpReservation : 0);
   }
 
@@ -141,7 +129,7 @@ export class HelpBudget {
     const reservation = operational ? operationalReservation : helpReservation;
     return this.database.transaction(async tx => {
       // A shared control lock serializes quota reservations and the independent dispatch stop.
-      const cap = await this.cap(tx, profile, true, userId);
+      const cap = await this.cap(tx, profile, true);
       if (cap === null) return "disabled";
       const columns = 'request_id, user_id, started_at, state, charged_nanos, reserved_nanos';
       const all = this.phase === 3
@@ -249,7 +237,7 @@ export class HelpBudget {
     const expires = activeUntil ? await activeUntil() : Number.POSITIVE_INFINITY;
     if (expires === null || expires <= Date.now()) return "access_changed";
 
-    const { sql, args } = this.control(profile, false, userId);
+    const { sql, args } = this.control(profile);
     args.push(requestId, userId);
     const request = "$" + (args.length - 1), user = "$" + args.length;
     const { index, reservation } = stepInfo(step);

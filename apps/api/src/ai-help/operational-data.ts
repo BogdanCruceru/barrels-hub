@@ -9,7 +9,7 @@ import { TaskAttentionService } from "../work-requests/task-attention.service";
 import { WorkRequestsRepository, type OperationalReadWindow } from "../work-requests/work-requests.repository";
 import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { normalizeHelpText } from "./help-guides";
-import { selectorWords } from "./operational-intent";
+import { operationalRequestReferences, selectorWords } from "./operational-intent";
 import { inOperationalPeriod, operationalPeriods, operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
 const readLimit = 1_000;
@@ -286,8 +286,7 @@ export class OperationalData {
       /\b(?:(?:in|din|la|pentru) divizi(?:a|e|ile)|divizia) (?!(?:mea|noastra|curenta|responsabila|taskului)\b)/g);
     const conflictingName = locations.spans.some(location => divisions.spans.some(division =>
       location.start === division.start && location.end === division.end));
-    const references = [...new Set((question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/gi) ?? [])
-      .map(value => value.toUpperCase()))];
+    const references = operationalRequestReferences(question);
     const subject = references[0] ?? null;
     const namedReference = /\b(?:sesizar\w*|cerer\w*)\s+(?:(?:nr|numaru\w*|cod(?:ul)?|id(?:ul)?)\b|\d+\b)/.test(text);
     const referenceVisible = !subject || (await this.requests.list(principal, 2, { locations: principal.locationIds, subject })).length === 1;

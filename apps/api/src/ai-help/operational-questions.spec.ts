@@ -34,7 +34,7 @@ const result = finishOperationalRead({
 const observation = (message: object = { observations: [1], interpretations: [], recommendations: [{ action: "review_blocks", facts: [1] }] }) =>
   envelope([{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(message) }] }]);
 
-function setup(reports = false) {
+function setup(reports = false, routingOnly = false) {
   const principal: AuthPrincipal = { userId: randomUUID(), displayName: "A", roles: ["STAFF"], locationIds: [randomUUID()] };
   const ctx = { version: "a".repeat(64), userId: principal.userId, reports,
     current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
@@ -59,6 +59,7 @@ function setup(reports = false) {
   const reporting = { read: vi.fn<OperationalReporting["read"]>().mockResolvedValue(result) };
   const beforeReady = vi.fn<(synthesis: boolean) => Promise<void>>().mockResolvedValue(undefined);
   const simulated: OperationalTransport = {
+    routingOnly,
     countOperational: async (payload, synthesis, guard) => {
       await beforeReady(synthesis);
       await guard();
@@ -331,6 +332,72 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.reporting.read).toHaveBeenCalledWith(test.principal,
       { ...previous, compare: true, reset: false }, expect.any(Date), new Date(anchor));
     expect(test.transport.operational.mock.calls[0]![0]).toMatchObject({ tools: [{ name: "read_report" }] });
+  });
+
+  it("keeps the hosted report's data, comparison and recommendations in the authorized backend", async () => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const previous = { ...filters, view: "report", period: "last_30_days", location: "LOCAL_PRIOR_LOCATION",
+      reportDomain: "tasks", assignee: null } as const;
+    const selected = { ...previous, location: "LOCAL_NEW_LOCATION", compare: true, reset: false } as const;
+    const anchor = "2026-01-05T15:00:00.000Z";
+    const periods = operationalPeriods(selected, new Date(anchor))!;
+    const read = finishOperationalRead({ ...result.result, filters: selected, periods, locations: [selected.location],
+      facts: [metric("current_tasks", "Taskuri", 63), metric("previous_tasks", "Taskuri", 20),
+        metric("delta_tasks", "Diferență", 43), metric("current_overdue", "Termene depășite", 7)],
+    }, "synthetic-hosted-scope", { delta_tasks: "increase" });
+    Object.assign(test.input, { question: "Compară rezultatele cu perioada precedentă în LOCAL_NEW_LOCATION",
+      operationalContext: previous, operationalPeriodAsOf: anchor, revalidation: true });
+    const local = await test.reader.selectLocal(test.principal, "");
+    test.reader.selectLocal.mockResolvedValue({ ...local, location: selected.location });
+    test.reporting.read.mockResolvedValue(read);
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ name: "read_report", arguments: JSON.stringify({ ...previous, location: null, compare: true }) })]));
+
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "answered", result: { periods,
+      facts: expect.arrayContaining([expect.objectContaining({ id: "delta_tasks", value: 43 })]),
+      presentation: { conclusions: [expect.stringContaining("diferență +43")],
+        recommendations: [expect.objectContaining({ text: expect.stringContaining("7 lucrări cu termen depășit") })] },
+      tables: [expect.objectContaining({ rows: [expect.objectContaining({ cells: expect.arrayContaining(["LOCAL_ONLY_SYNTHETIC_TEXT"]) })] })],
+    } });
+    expect(test.reader.read).not.toHaveBeenCalled();
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal, selected, expect.any(Date), new Date(anchor));
+    expect(test.budget.claimOperationalStep.mock.calls.map(args => args[2])).toEqual(["route_count", "route"]);
+    expect(test.transport.countOperational).toHaveBeenCalledOnce();
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+    for (const [payload, synthesis] of [...test.transport.countOperational.mock.calls, ...test.transport.operational.mock.calls]) {
+      expect(synthesis).toBe(false);
+      const input = JSON.parse(String(payload.input));
+      expect(input).toHaveProperty("signals");
+      expect(input).not.toHaveProperty("evidence");
+      expect(input).not.toHaveProperty("selectors");
+      for (const localValue of [test.input.question, previous.location, selected.location, anchor, test.principal.userId,
+        test.principal.locationIds[0], "LOCAL_ONLY_SYNTHETIC_TEXT", "current_tasks", "current_overdue"]) {
+        expect(JSON.stringify(payload)).not.toContain(localValue);
+      }
+    }
+  });
+
+  it("keeps a hosted follow-up from a report to a scoped request without sending the reference", async () => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const previous = { ...filters, view: "report", reportDomain: "tasks", compare: true, assignee: null } as const;
+    const subject = "P3-R72345";
+    Object.assign(test.input, { question: "Dar care e starea cererii " + subject + "?", operationalContext: previous });
+    const local = await test.reader.selectLocal(test.principal, "");
+    test.reader.selectLocal.mockResolvedValue({ ...local, subject });
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([reason,
+      call({ arguments: JSON.stringify({ ...filters, view: "request", state: null, assignee: null }) })]));
+
+    expect((await test.ask()).status).toBe("answered");
+    expect(test.reader.read).toHaveBeenCalledWith(test.principal,
+      expect.objectContaining({ view: "request", reportDomain: null, compare: null, subject }), expect.any(Date), expect.any(Date));
+    const [payload] = test.transport.operational.mock.calls[0]!;
+    expect(payload).toMatchObject({ tools: [expect.objectContaining({ name: "read_operational" })] });
+    expect(String(payload.input)).not.toContain(subject);
+    expect(JSON.parse(String(payload.input))).not.toHaveProperty("selectors");
+    expect(test.reporting.read).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("validates comparative synthesis after a verified conversational scope change (%s)", async valid => {

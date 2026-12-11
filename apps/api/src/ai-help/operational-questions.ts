@@ -121,7 +121,8 @@ export class OperationalQuestions {
       return response("clarify");
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
-    const routePayload = routingPayload(input, reports, local);
+    const routingOnly = this.transport.routingOnly === true;
+    const routePayload = routingPayload(input, reports, routingOnly ? undefined : local);
     if (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
         Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256) return response("clarify");
     let reserved = false;
@@ -278,9 +279,13 @@ export class OperationalQuestions {
       const present = (resultNarrative?: AiOperationalNarrative) => {
         const { text, presentation } = presentOperational(read, intent, resultNarrative);
         const data = { ...read.result, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
-        const reply = response(resultNarrative ? "answered" : "incomplete", text, data);
+        const reply = response(resultNarrative || routingOnly ? "answered" : "incomplete", text, data);
         return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;
       };
+      if (routingOnly) {
+        const settled = await finish(present());
+        return await stillReadable() ? settled : response("access_changed");
+      }
       const synthesis = synthesisPayload(input, local, read);
       if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit ||
           Buffer.byteLength(JSON.stringify(operationalCountBody(synthesis))) > synthesisInputLimit - 256) {

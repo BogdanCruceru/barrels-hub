@@ -64,18 +64,26 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     await admin.query("INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos) " +
       "VALUES($1,$2,'settled','gpt-6.2-sol','high',100,99)", [randomUUID(), staff]);
     await admin.query(migration("hosted-normal-use-v1.sql", inputs));
-    expect((await admin.query("SELECT budget_scope, charged_nanos FROM ai_help.phase3_attempts")).rows)
-      .toEqual([{ budget_scope: "qualification", charged_nanos: "99" }]);
+    await admin.query("INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos,budget_scope) " +
+      "VALUES($1,$2,'settled','gpt-6.2-sol','high',100,87,'normal')", [randomUUID(), manager]);
+    await admin.query(migration("hosted-active-accounts-v1.sql", inputs));
+    expect((await admin.query("SELECT budget_scope, charged_nanos FROM ai_help.phase3_attempts ORDER BY budget_scope")).rows)
+      .toEqual([{ budget_scope: "normal", charged_nanos: "87" }, { budget_scope: "qualification", charged_nanos: "99" }]);
+    expect((await admin.query("SELECT enabled, normal_all_active, normal_user_ids, normal_context_versions, " +
+      "normal_baseline_month::text, normal_baseline_nanos FROM ai_help.control WHERE singleton")).rows).toEqual([
+      { enabled: false, normal_all_active: true, normal_user_ids: [], normal_context_versions: {},
+        normal_baseline_month: inputs.baseline_month, normal_baseline_nanos: inputs.baseline_nanos },
+    ]);
     first = new Pool({ connectionString: db.connectionString, options: "-c role=" + runtime });
     second = new Pool({ connectionString: db.connectionString, options: "-c role=" + runtime });
     expect((await first.query("SELECT current_user AS role")).rows).toEqual([{ role: runtime }]);
-    expect(await ledger(first).enabled(profile, staff)).toBe(false);
+    expect(await ledger(first).enabled(profile)).toBe(false);
   }, 20_000);
 
   beforeEach(async () => {
     await admin.query("TRUNCATE ai_help.reconciliation, ai_help.phase3_attempts, ai_help.attempts");
-    await admin.query("UPDATE ai_help.control SET enabled=true, normal_user_ids=ARRAY[$1::uuid,$2::uuid]," +
-      "normal_baseline_month=NULL, normal_baseline_nanos=0 WHERE singleton", [staff, manager]);
+    await admin.query("UPDATE ai_help.control SET enabled=true, " +
+      "normal_baseline_month=NULL, normal_baseline_nanos=0 WHERE singleton");
   });
 
   afterAll(async () => {
@@ -108,30 +116,28 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     }, 3, { database: db.databaseName, instance: binding });
   }
 
-  it("admits only the two configured UUIDs and guards direct reservations", async () => {
+  it("adopts later authenticated principals on the same ledger and enforces the operator stop", async () => {
     const budget = ledger(first);
-    expect(await budget.enabled(profile, outsider)).toBe(false);
-    expect(await budget.allowsHostedContext(staff, "a".repeat(64))).toBe(true);
-    expect(await budget.allowsHostedContext(manager, "d".repeat(64))).toBe(true);
-    expect(await budget.allowsHostedContext(staff, "c".repeat(64))).toBe(false);
-    expect(await budget.allowsHostedContext(outsider, "a".repeat(64))).toBe(false);
-    expect(await budget.reserve(outsider, randomUUID(), profile)).toBe("disabled");
+    // Canonical authentication supplies this principal to the ledger. It needs no ledger entry.
+    const newPrincipal = randomUUID();
     const insert = "INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,budget_scope) " +
       "VALUES($1,$2,'counting','gpt-6.2-sol','high',100,$3)";
-    await expect(first.query(insert, [randomUUID(), outsider, "normal"])).rejects.toMatchObject({ code: "42501" });
-    await expect(first.query(insert, [randomUUID(), staff, "qualification"])).rejects.toMatchObject({ code: "42501" });
+    await expect(first.query(insert, [randomUUID(), newPrincipal, "qualification"])).rejects.toMatchObject({ code: "42501" });
+    await expect(first.query("UPDATE ai_help.control SET normal_all_active=false")).rejects.toMatchObject({ code: "42501" });
     const id = randomUUID();
-    expect(await budget.enabled(profile, staff)).toBe(true);
-    expect(await budget.reserve(staff, id, profile)).toBe("reserved");
+    expect(await budget.enabled(profile)).toBe(true);
+    expect(await budget.reserve(newPrincipal, id, profile)).toBe("reserved");
     expect(await ledger(second).reserve(manager, randomUUID(), profile, true)).toBe("reserved");
     expect((await admin.query("SELECT budget_scope FROM ai_help.phase3_attempts")).rows)
       .toEqual([{ budget_scope: "normal" }, { budget_scope: "normal" }]);
     expect(await budget.claimOperationalStep(id, profile, "guide_count")).toBe(true);
-    expect(await budget.admitDispatch(id, staff, profile, "guide_count", async () => true)).toBe("admitted");
+    expect(await budget.admitDispatch(id, newPrincipal, profile, "guide_count", async () => true)).toBe("admitted");
     await budget.recordOperationalStep(id, "guide_count", { http: 200, elapsedMs: 1, countedInput: 200 });
     expect(await budget.claimOperationalStep(id, profile, "guide")).toBe(true);
-    await admin.query("UPDATE ai_help.control SET normal_user_ids=ARRAY[$1::uuid,$2::uuid]", [outsider, manager]);
-    expect(await budget.admitDispatch(id, staff, profile, "guide", async () => true)).toBe("disabled");
+    await admin.query("UPDATE ai_help.control SET enabled=false WHERE singleton");
+    expect(await budget.admitDispatch(id, newPrincipal, profile, "guide", async () => true)).toBe("disabled");
+    expect(await budget.reserve(staff, randomUUID(), profile)).toBe("disabled");
+    await expect(first.query(insert, [randomUUID(), staff, "normal"])).rejects.toMatchObject({ code: "42501" });
   });
 
   it("counts reservations across users before either can exceed the shared UTC day", async () => {

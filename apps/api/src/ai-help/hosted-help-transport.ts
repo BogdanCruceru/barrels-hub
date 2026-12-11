@@ -7,9 +7,11 @@ import {
 } from "./help-bridge";
 import { maxHelpPayloadBytes, type HelpProviderPayload } from "./help-provider";
 import type { HostedHelpConfig } from "./hosted-help-config";
-import { routingByteLimit, synthesisByteLimit } from "./operational-limits";
+import { routingByteLimit } from "./operational-limits";
 
 export class HostedHelpTransport implements AiHelpTransport {
+  readonly routingOnly = true;
+
   constructor(private readonly config: HostedHelpConfig, private readonly open = request) {}
 
   count(payload: HelpProviderPayload, beforeDispatch: BeforeHelpDispatch) {
@@ -21,11 +23,13 @@ export class HostedHelpTransport implements AiHelpTransport {
   }
 
   countOperational(payload: Record<string, unknown>, synthesis: boolean, beforeDispatch: BeforeHelpDispatch) {
-    return this.invoke(true, operationalCountBody(payload), synthesis ? synthesisByteLimit : routingByteLimit, 15_000, beforeDispatch);
+    if (synthesis) return Promise.reject(new HelpDispatchRefused("disabled"));
+    return this.invoke(true, operationalCountBody(payload), routingByteLimit, 15_000, beforeDispatch);
   }
 
   operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
-    return this.invoke(false, payload, synthesis ? synthesisByteLimit : routingByteLimit, timeoutMs, beforeDispatch);
+    if (synthesis) return Promise.reject(new HelpDispatchRefused("disabled"));
+    return this.invoke(false, payload, routingByteLimit, timeoutMs, beforeDispatch);
   }
 
   private invoke(count: boolean, payload: object, maxBytes: number, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {

@@ -39,6 +39,14 @@ Operatorul comută `ai_help.control.enabled` sub rolul `ai_help_operator`, limit
 
 Acest flux păstrează intrarea obișnuită a aplicației și autentificarea canonică. Configurația se aplică întâi cu AI OFF și se verifică împreună cu revizia API care o folosește. Rolloutul folosește exclusiv API-ul Development/Test. [Barrels Hub Development/Test](https://barrelsweb-production.up.railway.app/)
 
+### Accesul conturilor active · candidat Development/Test
+
+Candidatul extinde chatul la orice cont activ cu sesiune validă, inclusiv conturile create ulterior. API-ul recitește identitatea și aria canonică la fiecare tură și înainte de expediere. Rapoartele formale rămân rezervate rolului Executive. Locațiile, permisiunile individuale și Management Scope continuă să delimiteze datele folosite pentru fiecare răspuns.
+
+OpenAI primește semnale de intenție cu valori prestabilite pentru întrebările operaționale. Pentru ghiduri primește și textul static din documentația produsului. Întrebările și istoricul lor în clar, referințele, datele operaționale și agregările rămân în aplicație. Backendul calculează și prezintă indicatorii, comparațiile și recomandările pe baza datelor pentru care utilizatorul are acces. GPT-6.2 Sol High continuă să clasifice intenția și să formuleze ghidurile cu Standard și `store=false`.
+
+Migrarea DevTest se aplică pe primarul verificat, cu AI OFF și toate tentativele reconciliate. Înlocuiește configurația celor două conturi cu admiterea canonică și păstrează istoricul, rezervele și plafoanele comune de 5 USD pe zi UTC și 20 USD pe lună UTC. Operatorul păstrează controlul ON/OFF. Pentru rollback, oprește generarea și revino la deploymentul API anterior, păstrând migrarea și registrul. Revizia anterioară refuză generarea cu configurația nouă de admitere. [Migrarea pentru conturi active](../apps/api/src/ai-help/hosted-active-accounts-v1.sql)
+
 ### Planul anterior al calificării Blocului 2
 
 ## Preflight și configurație

@@ -52,6 +52,16 @@ describe("Linux hosted AI transport boundary", () => {
     ]) expect(hostedHelpConfig({ ...env, ...change }, "linux")).toBeNull();
   });
 
+  it("refuses hosted operational evidence for both counting and generation before opening a socket", async () => {
+    const test = simulation();
+    const payload = { input: JSON.stringify({ evidence: { facts: [["blocked", 63]] } }) };
+    const gate = vi.fn(async () => undefined);
+    await expect(test.transport.countOperational(payload, true, gate)).rejects.toMatchObject({ code: "disabled" });
+    await expect(test.transport.operational(payload, true, 500, gate)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
   it("writes exactly once to the fixed TLS endpoint only after transport readiness and authorization", async () => {
     const test = simulation();
     let release!: () => void;

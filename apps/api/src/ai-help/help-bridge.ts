@@ -12,6 +12,7 @@ export interface HelpTransport {
 }
 
 export interface OperationalTransport {
+  readonly routingOnly?: boolean;
   countOperational(payload: Record<string, unknown>, synthesis: boolean, beforeDispatch: BeforeHelpDispatch): Promise<HelpWireResult>;
   operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch): Promise<HelpWireResult>;
 }

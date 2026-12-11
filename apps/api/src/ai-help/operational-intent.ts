@@ -5,6 +5,11 @@ export function selectorWords(value: string) {
   return normalizeHelpText(value).match(/[a-z0-9]+/g) ?? [];
 }
 
+export function operationalRequestReferences(question: string) {
+  return [...new Set((question.match(/\b(?:P3-R\d{2,8}|[a-z]{2,6}-\d{2,8}(?:-\d{1,8})?)\b/gi) ?? [])
+    .map(value => value.toUpperCase()))];
+}
+
 const relativePeriods = [
   ["last_90_days", /\bultim\w* 90(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$))/g],
   ["last_30_days", /\bultim\w* 30(?: (?:de )?zile\b|(?= (?:si|sau|fata|versus|vs)|$))/g],
