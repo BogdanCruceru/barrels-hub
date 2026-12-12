@@ -1,3 +1,9 @@
+# Common AI project context · 12 December 2026
+
+The Client Production AI Assistant is ON at `a4e7e53c` for active, authenticated accounts. Canonical permissions decide which data each account can consult. Executive retains formal reports. GPT-6.2 Sol High uses Standard and `store=false`. Eligible aggregated values are banded and verified on the backend, and protected selections stay local. Client caps are 5 USD/day and 50 USD/month, shared across the instance. Rule 14 governs hosted validation. [Current AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
+## Prior UX v26 acceptance context
+
 # Common AI project context — UX v26 · 10 December 2026
 
 UX v26 is installed and accepted **46/46** physically and **41/41** locally including the prototype. Development/Test 22/22, Commercial 14/14 and Client Production 10/10 anonymous under Rule 14. LEGACY v24, ledger 1–24, was preserved. Commercial reached Operational Clean State with the inactive `QA_FOTO_180805` exception retained. Product Owner recorded no observations.

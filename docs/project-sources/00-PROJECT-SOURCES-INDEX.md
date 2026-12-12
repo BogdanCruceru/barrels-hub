@@ -1,3 +1,9 @@
+# Barrel Hub Instructor · Client Production AI · 12 December 2026
+
+The Client Production assistant is active for authorized accounts. The exact deployment pair, privacy policy, recovery proof and rollback are recorded in GitHub. DevTest and Commercial keep their own baselines. The affected cumulative sources are `COMMON-AI-PROJECT-CONTEXT.md`, `INSTANCE-CLIENT-PRODUCTION.md`, `INSTANCE-DEVTEST.md`, `BACKUP-RESTORE.md` and this index. Preserve the earlier historical sources. [Client Production AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
+## Prior UX v26 index
+
 # Barrel Hub Instructor — UX v26 · 10 December 2026
 
 UX v26 Manager Authority & Administration is deployed and physically accepted in Development/Test, Commercial and Client Production at **46/46 PASS**. Local UX is **41/41 PASS**, including the prototype. All three use LEGACY v24, ledger 1–24. The project mirror is refreshed cumulatively from the canonical repository documentation. A Project Sources replacement is verified separately through the project's active inventory, download and SHA-256 readback. [Instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
