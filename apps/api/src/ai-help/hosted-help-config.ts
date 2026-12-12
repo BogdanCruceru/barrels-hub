@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { assertApprovedProductionCa } from "../database/migration-connection";
+
 export interface HostedHelpBinding {
   database: string;
   instance: string;
@@ -6,6 +9,7 @@ export interface HostedHelpBinding {
 
 export interface HostedHelpConfig extends HostedHelpBinding {
   ledgerUrl: string;
+  ledgerTlsCa?: Buffer;
   apiKey: string;
   project: string;
   organization: string;
@@ -32,10 +36,11 @@ function clientProductionScope(env: NodeJS.ProcessEnv, binding: HostedHelpBindin
       env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || (ledger.port || "5432") !== "5432" ||
       ledger.searchParams.get("sslmode") !== "verify-full" || [...ledger.searchParams].length !== 1) return false;
 
-  // The pinned pg driver verifies the host in both modes with its native TLS semantics.
   const [appTlsMode, ...duplicateModes] = app.searchParams.getAll("sslmode");
-  if (appTlsMode !== "verify-full" && appTlsMode !== "require" || duplicateModes.length ||
-      [...app.searchParams.keys()].some(key => !["sslmode", "connect_timeout", "application_name"].includes(key))) return false;
+  const [appRoot, ...duplicateRoots] = app.searchParams.getAll("sslrootcert");
+  if (appTlsMode !== "verify-full" || duplicateModes.length || duplicateRoots.length ||
+      !/^\/tmp\/barrels-client-ca\.[A-Za-z0-9]{6}$/.test(appRoot ?? "") ||
+      [...app.searchParams.keys()].some(key => !["sslmode", "sslrootcert", "connect_timeout", "application_name"].includes(key))) return false;
 
   if (ledger.hostname === "aws-0-eu-central-1.pooler.supabase.com") {
     return decodeURIComponent(app.username) === "postgres." + clientDatabaseProject &&
@@ -72,10 +77,16 @@ export function hostedHelpConfig(env: NodeJS.ProcessEnv, platform = process.plat
         !ledger.username || !ledger.password || decodeURIComponent(app.username) === decodeURIComponent(ledger.username)) return null;
     if (clientProduction) {
       if (!clientProductionScope(env, { database, instance }, app, ledger)) return null;
+      const ledgerTlsCa = readFileSync(app.searchParams.get("sslrootcert")!);
+      assertApprovedProductionCa(ledgerTlsCa);
+      // pg applies TLS query parameters after its options. Use the verified bytes
+      // directly, with full peer and hostname verification in the dedicated pool.
+      ledger.search = "";
+      return { database, instance, ledgerUrl: ledger.toString(), ledgerTlsCa, apiKey, project, organization, clientProduction: true };
     } else if (env.RAILWAY_PROJECT_ID === clientProject || runtimeEnvironment === clientEnvironment ||
       env.RAILWAY_SERVICE_ID === clientService || instance === clientInstance || usesClientDatabase(app) || usesClientDatabase(ledger)) {
       return null;
     }
   } catch { return null; }
-  return { database, instance, ledgerUrl, apiKey, project, organization, ...(clientProduction ? { clientProduction: true } : {}) };
+  return { database, instance, ledgerUrl, apiKey, project, organization };
 }

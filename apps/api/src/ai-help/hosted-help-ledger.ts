@@ -11,7 +11,9 @@ export class HostedHelpLedger implements DatabaseTransaction, OnApplicationShutd
   constructor() {
     this.config = hostedHelpConfig(process.env);
     this.pool = this.config ? new Pool({ connectionString: this.config.ledgerUrl, max: 3,
-      connectionTimeoutMillis: 2_500, idleTimeoutMillis: 15_000, statement_timeout: 4_000 }) : null;
+      connectionTimeoutMillis: 2_500, idleTimeoutMillis: 15_000, statement_timeout: 4_000,
+      ...(this.config.ledgerTlsCa && { ssl: { ca: this.config.ledgerTlsCa, rejectUnauthorized: true } }),
+    }) : null;
     // The pool can lose an idle connection independently of an in-flight turn.
     this.pool?.on("error", () => undefined);
   }

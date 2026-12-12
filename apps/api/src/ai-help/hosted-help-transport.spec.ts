@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import type { request } from "node:https";
 import type { RequestOptions } from "node:https";
@@ -7,6 +8,16 @@ import { describe, expect, it, vi } from "vitest";
 import { HelpDispatchRefused } from "./help-bridge";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { assertApprovedProductionCa } from "../database/migration-connection";
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
+vi.mock("../database/migration-connection", async importOriginal => {
+  const actual = await importOriginal<typeof import("../database/migration-connection")>();
+  return { ...actual, assertApprovedProductionCa: vi.fn(actual.assertApprovedProductionCa) };
+});
 
 function environment(): NodeJS.ProcessEnv {
   const id = randomUUID();
@@ -63,17 +74,26 @@ describe("Linux hosted AI transport boundary", () => {
       AI_HELP_HOSTED_ENVIRONMENT_ID: "864f7470-3b98-467a-9f60-e0042c87df99",
       RAILWAY_SERVICE_ID: "c0e77764-8416-4994-8c87-d42384cc60f8",
       AI_HELP_HOSTED_DATABASE: "postgres", AI_HELP_HOSTED_INSTANCE: "client-" + databaseProject,
-      DATABASE_URL: `postgresql://postgres.${databaseProject}@${host}/postgres?sslmode=verify-full`,
+      DATABASE_URL: `postgresql://postgres.${databaseProject}@${host}/postgres?sslmode=verify-full&sslrootcert=/tmp/barrels-client-ca.Ab23Cd`,
       AI_HELP_LEDGER_DATABASE_URL: `postgresql://ai_help_runtime.${databaseProject}:${randomUUID()}@${host}/postgres?sslmode=verify-full`,
       AI_HELP_OPENAI_PROJECT: "proj_Z8M0w2gOJTySmnsl2IsA485X", AI_HELP_OPENAI_ORGANIZATION: "org-PoaPJV9I9P65dZ6W3Lri8w23",
     };
-    expect(hostedHelpConfig(clientEnv, "linux")).toMatchObject({ clientProduction: true, database: "postgres" });
-    expect(hostedHelpConfig({ ...clientEnv, DATABASE_URL: clientEnv.DATABASE_URL.replace("verify-full", "require") },
-      "linux")).toMatchObject({ clientProduction: true });
+    const candidateCa = Buffer.from("approved Client test CA");
+    vi.mocked(readFileSync).mockReturnValueOnce(candidateCa);
+    vi.mocked(assertApprovedProductionCa).mockImplementationOnce(() => undefined);
+    const config = hostedHelpConfig(clientEnv, "linux");
+    expect(config).toMatchObject({ clientProduction: true, database: "postgres", ledgerTlsCa: candidateCa });
+    expect(readFileSync).toHaveBeenCalledWith("/tmp/barrels-client-ca.Ab23Cd");
+    expect(assertApprovedProductionCa).toHaveBeenCalledWith(candidateCa);
+    expect(new URL(config!.ledgerUrl).search).toBe("");
+    vi.mocked(readFileSync).mockReturnValueOnce(Buffer.from("different CA"));
+    expect(hostedHelpConfig(clientEnv, "linux")).toBeNull();
     for (const change of [
       { AI_HELP_CLIENT_DISCLOSURE_POLICY: undefined }, { AI_HELP_HOSTED_DEVTEST: "true" },
       { AI_HELP_HOSTED_DEVTEST: "true", AI_HELP_HOSTED_CLIENT_PRODUCTION: undefined, AI_HELP_CLIENT_DISCLOSURE_POLICY: undefined },
-      { DATABASE_URL: clientEnv.DATABASE_URL.replace("?sslmode=verify-full", "") },
+      { DATABASE_URL: clientEnv.DATABASE_URL.split("&")[0] },
+      { DATABASE_URL: clientEnv.DATABASE_URL.replace("verify-full", "require") },
+      { DATABASE_URL: clientEnv.DATABASE_URL.replace("barrels-client-ca.Ab23Cd", "different-root.pem") },
       { DATABASE_URL: clientEnv.DATABASE_URL.replace("verify-full", "require&uselibpqcompat=true") },
       { RAILWAY_PROJECT_ID: randomUUID() }, { RAILWAY_SERVICE_ID: randomUUID() },
       { AI_HELP_OPENAI_PROJECT: "proj_synthetic_local_test" },
