@@ -303,7 +303,7 @@ O importare sau o rescriere administrativă a perioadelor istorice schimbă prov
 
 ### Dovada găzduită a sintezei operaționale
 
-În 12 decembrie 2026, `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0` a avansat fast-forward `codex/task-ux-chat`. API `0c9fe887-965b-4a99-987a-29cbe7396540` și Web `d35cedd9-ee89-426a-a6e8-4f6716ef86be` rulează acest SHA în Development/Test. Readiness direct și prin proxy a returnat HTTP 200, catalogul anonim HTTP 401, iar fila autentificată a afișat PWA `fa843d15-604d-48d6-b478-19db7f810d88`. AI a rămas ON pentru conturile active. Schema, registrul și plafoanele comune de 5 USD/zi și 20 USD/lună au fost reutilizate.
+În 12 decembrie 2026, `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0` a avansat fast-forward `codex/task-ux-chat`. API `0c9fe887-965b-4a99-987a-29cbe7396540` și Web `d35cedd9-ee89-426a-a6e8-4f6716ef86be` au rulat acest SHA la validarea sintezei în Development/Test. Readiness direct și prin proxy a returnat HTTP 200, catalogul anonim HTTP 401, iar fila autentificată a afișat PWA `fa843d15-604d-48d6-b478-19db7f810d88`. AI a rămas ON pentru conturile active. Schema, registrul și plafoanele comune de 5 USD/zi și 20 USD/lună au fost reutilizate.
 
 Contul obișnuit Product Owner a cerut recomandări pentru taskurile din octombrie 2026. GPT-6.2 Sol High a selectat analiza rezultatelor taskurilor rezolvate. În browser, răspunsul a început cu acea recomandare, a inclus indicatorul exact autorizat și a afișat perioada și dovezile raportului. Reproducerea locală a prezentatorului `94ab5f4` pe aceeași selecție a început cu mesajul generic despre absența urgenței. Prima expediere pe baseline a fost respinsă de verificarea automată înainte de trimitere. Registrul confirmă zero expediere și zero cost pentru acea tentativă.
 
@@ -318,3 +318,12 @@ Numărarea și generarea pentru rutare, respectiv pentru sinteză, au returnat H
 Review-ul independent a dat GO pentru controlul revizuit și cohorta matură probată. Au trecut 203 teste API focalizate, inclusiv 23 reverificate după ultimul control al tranzacțiilor, și 23 de teste Web. Două teste Web au fost omise de suita existentă. Buildurile API și Web au trecut. Acceptarea manuală este disponibilă în aplicație. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
 Revenirea revine la `94ab5f4`, mai întâi cu Web `1e40ba80-7e6b-42a8-b14b-d3f8bdc103bc`, apoi cu API `3bc46ad4-d681-4848-ab19-0dc530b4efa5`. Același registru păstrează consumul și rezervările.
+
+
+#### Corecția limitei de tentative · 12 decembrie 2026
+
+La 13:11, ora României, utilizarea normală a contului Product Owner a fost blocată înainte de rezervare de contorul vechi de 20 de tentative pe utilizator și zi UTC. Cinci dintre cele 20 de ture aveau cost zero. Registrul confirmă 0,105656 USD decontați în ziua UTC, 1,21006210 USD în luna UTC și zero rezervări deschise. Rezervarea operațională de 0,1162 USD încăpea în ambele plafoane comune.
+
+Commitul `ee4f75b850b8c0df4c96537578f05cf700e8ecb7` păstrează contorul în laboratorul local și aplică plafoanele comune la utilizarea normală găzduită. A avansat fast-forward `codex/task-ux-chat`. API-ul DevTest `d2078927-d762-49fa-94c5-411d44dbd131` rulează noul commit. Web rămâne pe artefactul `d35cedd9-ee89-426a-a6e8-4f6716ef86be`. Readiness direct și prin proxy a returnat HTTP 200, iar catalogul anonim HTTP 401.
+
+La 13:23, aceeași identitate a primit a 21-a consultare normală, cu răspuns în aplicație, zero etape OpenAI și 0 USD. Citirea ulterioară a confirmat AI ON pentru toate conturile active, zero rezervări nereconciliate și aceleași valori de consum. Cele patru teste focalizate, verificarea TypeScript și buildul API au trecut. Fallbackul API este `d7cfc328`, deployment `0c9fe887-965b-4a99-987a-29cbe7396540`, cu același registru. [Admiterea rezervării](../apps/api/src/ai-help/help-budget.ts)
