@@ -489,12 +489,14 @@ export class WorkRequestsRepository {
   }
 
   async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction, limit?: number,
-    window?: OperationalReadWindow): Promise<TaskDto[]> {
+    window?: OperationalReadWindow, taskIds?: readonly string[]): Promise<TaskDto[]> {
     if (!this.database?.enabled) {
-      const tasks = await this.filterReadableTasks(principal, await this.listTasks());
+      const candidates = await this.listTasks();
+      const ids = taskIds && new Set(taskIds);
+      const tasks = await this.filterReadableTasks(principal, ids ? candidates.filter(task => ids.has(task.id)) : candidates);
       return limit === undefined ? tasks : tasks.slice(0, limit);
     }
-    // Projection and authorization share one database snapshot.
+    // Projection and authorization share one snapshot, including when a caller narrows the canonical predicate to exact IDs.
     const due = "COALESCE(due_at, CASE WHEN pg_input_is_valid(payload->>'dueAt', 'timestamptz') THEN (payload->>'dueAt')::timestamptz END)";
     const date = window?.dateField === "due" ? due : "created_at";
     const filters = window ? `AND location_id=ANY($4::uuid[])
@@ -502,7 +504,7 @@ export class WorkRequestsRepository {
       AND ($7::uuid IS NULL OR responsible_division_id=$7) AND ($8::uuid IS NULL OR assignee_id=$8)
       AND ($9::text[] IS NULL OR payload->>'status'=ANY($9))
       AND ($10::timestamptz IS NULL OR ${due} < $10) AND ($11::timestamptz IS NULL OR ${due} >= $11)` : "";
-    const parameters = [principal.userId, null, limit ?? null, ...(window ? [window.locations, window.from ?? null,
+    const parameters = [principal.userId, taskIds ?? null, limit ?? null, ...(window ? [window.locations, window.from ?? null,
       window.until ?? null, window.division ?? null, window.assignee ?? null, window.statuses ?? null,
       window.dueBefore ?? null, window.dueAfter ?? null] : [])];
     const read = (executor: DatabaseTransaction) => executor.query<TaskRow>(

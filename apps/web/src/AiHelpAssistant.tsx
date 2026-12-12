@@ -112,7 +112,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
         const data = turn.reply?.result;
         const proof = turn.reply?.operationalProof;
         return data && proof ? [{ id: turn.id, filters: data.filters, asOf: data.asOf,
-          ...(data.periodAsOf ? { periodAsOf: data.periodAsOf } : {}), proof }] : [];
+          ...(data.periodAsOf ? { periodAsOf: data.periodAsOf } : {}),
+          ...(turn.reply?.operationalSelection ? { selection: turn.reply.operationalSelection } : {}), proof }] : [];
       });
       const removeWithdrawn = (visible: readonly string[]) => {
         const revoked = new Set(candidates.filter(item => !visible.includes(item.id)).map(item => item.id));
@@ -139,9 +140,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
         } else if (candidates.length) {
           if (!result.revalidation) { suspend(); return; }
-          const checked = await revalidateAiHelp(token, {
-            contextVersion: result.contextVersion, results: candidates,
-          }, request.signal);
+          const compatible = result.operationalSelections ? candidates : candidates.filter(item =>
+            !item.selection && !item.filters.attentionFacets && !item.filters.taskOrder && !item.filters.activePastDeadline);
+          const checked = compatible.length ? await revalidateAiHelp(token, {
+            contextVersion: result.contextVersion, results: compatible,
+          }, request.signal) : { visible: [] };
           if (request.signal.aborted) return;
           removeWithdrawn(checked.visible);
         }
@@ -277,6 +280,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const mostRecentContext = mostRecentTurn?.reply?.result;
     const operationalContext = visibleCatalog.operational ? mostRecentContext?.filters : undefined;
     const operationalPeriodAsOf = operationalContext ? mostRecentContext?.periodAsOf : undefined;
+    const currentSelections = mostRecentTurn?.reply?.operationalSelections ?? [];
+    const previousSelections = new Set(operationalContext ? [...turns].reverse().flatMap(turn =>
+      (turn.reply?.operationalSelections ?? []).filter(receipt => !currentSelections.includes(receipt))) : []);
     pending.current = controller;
     questionToPosition.current = id;
     setRevealing(null);
@@ -292,6 +298,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
           ...(operationalContext && mostRecentTurn ? { operationalContext, operationalPreviousQuestion: mostRecentTurn.question.slice(0, 200) } : {}),
           ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
           ...(visibleCatalog.operationalBasis ? { operationalBasis: mostRecentTurn?.reply?.operationalBasis ?? null } : {}),
+          ...(visibleCatalog.operationalSelections ? { operationalSelections: {
+            current: currentSelections, previous: [...previousSelections].slice(0, 6),
+          } } : {}),
           ...(visibleCatalog.operationalObjectives ? {
             operationalObjective: mostRecentTurn?.reply?.operationalObjective ?? null,
           } : {}),

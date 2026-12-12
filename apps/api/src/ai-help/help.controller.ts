@@ -14,10 +14,10 @@ export class AiHelpController {
   @Header("Cache-Control", "private, no-store")
   async catalog(@Req() request: AuthenticatedRequest, @Query("screen") input: unknown, @Query("operational") operational?: string,
     @Query("proof") proof?: string, @Query("objectives") objectives?: string, @Query("basis") basis?: string,
-    @Query("v11") v11?: string) {
+    @Query("v11") v11?: string, @Query("selections") selections?: string) {
     const screen = aiHelpScreenSchema.safeParse(input);
     if (!screen.success) throw new BadRequestException({ error: "ai_help_input_invalid", message: "Secțiunea este invalidă." });
-    const catalog = await this.help.catalog(request.principal, screen.data, operational === "1", proof === "1", objectives === "1", basis === "1");
+    const catalog = await this.help.catalog(request.principal, screen.data, operational === "1", proof === "1", objectives === "1", basis === "1", selections === "1");
     if (v11 !== "1") return catalog;
     const copy = process.env.AI_HELP_V11_COPY_ENABLED === "true";
     const quality = await this.quality.available();

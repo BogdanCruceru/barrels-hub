@@ -13,8 +13,8 @@ import {
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
-import { OperationalReadError } from "./operational-data";
-import { OperationalQuestions, type OperationalBasis } from "./operational-questions";
+import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
+import { OperationalQuestions, type OperationalBasis, type VerifiedOperationalSelection } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
 
 @Injectable()
@@ -88,7 +88,7 @@ export class AiHelpService {
   }
 
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false,
-    basis = false): Promise<AiHelpCatalog> {
+    basis = false, selections = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const generationEnabled = await this.generationAvailable();
@@ -97,6 +97,7 @@ export class AiHelpService {
       ...(operational && proof ? { revalidation: true as const } : {}),
       ...(operational && objectives ? { operationalObjectives: true as const } : {}),
       ...(operational && proof && basis ? { operationalBasis: true as const } : {}),
+      ...(operational && proof && selections ? { operationalSelections: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
@@ -135,17 +136,50 @@ export class AiHelpService {
     const activeUntil = () => this.dispatchDeadline(token, principal.userId);
     if (operational && isOperationalQuestion(input)) {
       const basis = this.readBasis(input, principal.userId, context.version);
-      const { basisFact, ...reply } = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil, basis }, profile);
+      const sent = input.operationalSelections;
+      const verifySelection = (receipt: string) => this.readSelection(receipt, principal.userId, context.version);
+      const selections = sent ? { current: sent.current.map(verifySelection), previous: sent.previous.map(verifySelection) } : undefined;
+      const { basisFact, selectionCandidates, ...reply } = await this.operationalQuestions!.ask(input,
+        { ...context, current, activeUntil, basis, selections }, profile);
       if (reply.result && reply.operationalProof) {
         const proof = reply.operationalProof;
         const signature = this.sign(principal.userId, context.version, { ...reply.result, id: reply.requestId }, proof);
         const operationalBasis = basisFact && input.operationalBasis !== undefined
           ? this.issueBasis(principal.userId, context.version, reply.result, proof, basisFact) : undefined;
-        return { ...reply, operationalProof: proof + "." + signature, ...(operationalBasis ? { operationalBasis } : {}) };
+        const operationalSelections = selectionCandidates?.slice(0, 4).map(candidate =>
+          this.issueSelection(principal.userId, context.version, reply.result!.asOf, candidate));
+        return { ...reply, operationalProof: proof + "." + signature, ...(operationalBasis ? { operationalBasis } : {}),
+          ...(operationalSelections?.length ? { operationalSelections } : {}) };
       }
       return reply;
     }
     return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile, onModelReply);
+  }
+
+  private signSelection(userId: string, version: string, encoded: string) {
+    return createHmac("sha256", this.receiptKey).update(JSON.stringify([
+      "barrels-ai-task-selection-v1", userId, version, encoded,
+    ])).digest("hex");
+  }
+
+  private issueSelection(userId: string, version: string, asOf: string, selection: OperationalTaskSelection) {
+    const encoded = Buffer.from(JSON.stringify([asOf, selection.facet, selection.ids])).toString("base64url");
+    return encoded + "." + this.signSelection(userId, version, encoded);
+  }
+
+  private readSelection(receipt: string, userId: string, version: string): VerifiedOperationalSelection | undefined {
+    if (!/^[A-Za-z0-9_-]{1,900}\.[a-f0-9]{64}$/.test(receipt)) return;
+    const [encoded, signature] = receipt.split(".") as [string, string];
+    const expected = this.signSelection(userId, version, encoded);
+    if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return;
+    try {
+      const [asOf, facet, ids] = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as
+        [string, OperationalTaskSelection["facet"], string[]];
+      const age = Date.now() - Date.parse(asOf);
+      if (!(age >= 0 && age <= 3_600_000) || !Array.isArray(ids) || !ids.length || ids.length > 10 ||
+          new Set(ids).size !== ids.length || !["tasks", "overdue", "blocked", "unacknowledged"].includes(facet)) return;
+      return { facet, ids, receipt };
+    } catch { return; }
   }
 
   private signBasis(userId: string, contextVersion: string, filters: AiHelpQuestion["operationalContext"], encoded: string) {
@@ -200,7 +234,10 @@ export class AiHelpService {
     for (const result of candidates) {
       if (Date.now() - now > 4_000) throw unavailable();
       try {
-        const proof = await this.operationalQuestions.currentProof(principal, result, context.reports);
+        const selection = result.selection && this.readSelection(result.selection, principal.userId, context.version);
+        if (result.selection && !selection) continue;
+        const proof = selection ? await this.operationalQuestions.currentProof(principal, result, context.reports, selection)
+          : await this.operationalQuestions.currentProof(principal, result, context.reports);
         if (proof && proof === result.proof.split(".")[0]) visible.push(result.id);
       } catch (error) {
         if (!(error instanceof OperationalReadError)) throw unavailable();

@@ -2,7 +2,8 @@ import type { AiHelpGuide, AiHelpQuestion, AiHelpReply } from "@barrels/contract
 import type { GuideStep, HelpBudget, OperationalStepEvidence } from "./help-budget";
 import { HelpDispatchRefused, HelpTransportError, type BeforeHelpDispatch, type HelpTransport, type HelpWireResult } from "./help-bridge";
 import {
-  guideView, operationalLookup, recommendsUnavailableSection, restrictedHelpInput, selectGuides, unavailableAssistantCapability,
+  guideSuggestions, guideView, normalizeHelpText, operationalLookup, operationalSuggestions, recommendsUnavailableSection,
+  restrictedHelpInput, selectGuides, unavailableAssistantCapability,
   unavailableHelpTopic, type HelpCapability, type HelpGuide,
 } from "./help-guides";
 import {
@@ -72,6 +73,20 @@ export class HelpQuestions {
     }
     if (unavailableHelpTopic(context.guides, input.question)) {
       return checkedReply(reply("guide", [], "Ghidul pentru această funcție nu este disponibil în contextul tău. Îți pot explica secțiunile afișate în aplicație."));
+    }
+    const greeting = normalizeHelpText(input.question).replace(/^(?:buna(?: ziua| dimineata| seara)?|salut(?:are)?|hei)\b[ !,.?-]*/, "").trim();
+    if (context.operational && input.operationalSelections !== undefined &&
+        (!greeting || /^(?:(?:cu ce|cum) ma poti (?:ajuta|sprijini)|ce (?:poti face|imi poti arata|te pot intreba))(?: (?:pentru mine|aici|azi|astazi|in aplicatie))*[?.! ]*$/.test(greeting))) {
+      const sources = guideSuggestions(context.guides, input.screen).slice(0, 3);
+      const operational = operationalSuggestions(context.capabilities);
+      const example = context.capabilities.includes("location") ? ({
+        tasks: "Ce taskuri au termenul depășit?", requests: "Ce cereri îmi revin?", inbox: "Ce necesită atenție în Inbox?",
+        workload: context.capabilities.includes("workload") ? "Ce taskuri necesită intervenție în Workload?" : undefined,
+        reports: context.capabilities.includes("reports") ? "Generează un raport de activitate." : undefined,
+      } as Partial<Record<AiHelpQuestion["screen"], string>>)[input.screen] : undefined;
+      const suggestion = example ?? operational[0];
+      const sample = suggestion ? " De exemplu, întreabă «" + suggestion + "»." : "";
+      return checkedReply(reply("guide", sources, "Te pot ghida în această secțiune și îți pot arăta situațiile pe care le poți consulta." + sample));
     }
     const selected = selectGuides(context.guides, input.screen, input.question, previous);
     const fallback = selected.slice(0, 3).map(guideView);

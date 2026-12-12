@@ -200,6 +200,53 @@ describe("native help panel", () => {
     } finally { await mounted.unmount(); router.dispose(); }
   });
 
+  it("carries signed selections in memory and withdraws incompatible replies after API rollback", async () => {
+    const router = fixture();
+    const filters: AiOperationalFilters = { view: "tasks", state: null, withinState: null, period: null,
+      from: null, to: null, location: null, division: null, assignee: null, requestKind: null, subject: null,
+      group: null, compare: null, reportDomain: null, compareWith: null, reset: false };
+    const receipts = ["older." + "a".repeat(64), "latest." + "b".repeat(64)];
+    const proof = "a".repeat(64) + "." + "b".repeat(64);
+    let compatible = true;
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false },
+      revalidation: true, ...(compatible ? { operationalSelections: true } as const : {}) }));
+    let round = 0;
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => {
+      const index = round++;
+      return { requestId: sent.requestId, status: "answered", text: ["Priorități inițiale", "Citire clasică", "Comparație semnată"][index] ?? "Ghid",
+        sources: [], operationalProof: proof, operationalSelections: [receipts[index === 1 ? 1 : 0]!],
+        ...(index === 2 ? { operationalSelection: receipts[0] } : {}),
+        result: { title: "Taskuri", asOf: "2026-12-10T09:00:00.000Z", timezone: "Europe/Bucharest",
+          filters: index === 0 ? { ...filters, view: "attention", attentionFacets: ["overdue"] } : filters,
+          periods: [], locations: [], facts: [], tables: [], sources: ["tasks"], limits: [] } };
+    });
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      const panel = mounted.container.querySelector("dialog")!;
+      for (let turn = 0; turn < 3; turn++) {
+        if (turn === 1) await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
+        await dispatchClick(panel.querySelector(".ai-help-suggestion")!);
+        await dispatchEventInAct(panel.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      const sent = vi.mocked(askAiHelp).mock.calls.map(call => call[1]);
+      expect(sent.map(item => item.operationalSelections)).toEqual([
+        { current: [], previous: [] }, { current: [receipts[0]], previous: [] },
+        { current: [receipts[1]], previous: [receipts[0]] },
+      ]);
+      vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: sent.map(item => item.requestId) });
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(vi.mocked(revalidateAiHelp).mock.lastCall?.[1].results[2]?.selection).toBe(receipts[0]);
+      compatible = false;
+      vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: [sent[1]!.requestId] });
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(vi.mocked(revalidateAiHelp).mock.lastCall?.[1].results.map(item => item.id)).toEqual([sent[1]!.requestId]);
+      expect(panel.textContent).toContain("Citire clasică");
+      expect(panel.textContent).not.toContain("Comparație semnată");
+      expect(panel.textContent).not.toContain("Priorități inițiale");
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
+
   it("withdraws only inaccessible replies on focus and reopening while a reveal is active", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
     const router = fixture("Ciornă păstrată");

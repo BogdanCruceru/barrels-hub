@@ -22,6 +22,7 @@ export type AiHelpRoute = keyof typeof aiHelpRoutes;
 const guideId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const contextVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const operationalBasisReceipt = z.string().regex(/^[A-Za-z0-9_-]{1,500}\.[a-f0-9]{64}$/);
+const operationalSelectionReceipt = z.string().regex(/^[A-Za-z0-9_-]{1,900}\.[a-f0-9]{64}$/);
 const route = z.enum(["home", "requests", "tasks", "inbox", "communications", "workload", "reports"]);
 export const aiHelpGuideSchema = z.object({
   id: guideId,
@@ -45,6 +46,7 @@ export const aiHelpCatalogSchema = z.object({
   revalidation: z.literal(true).optional(),
   operationalObjectives: z.literal(true).optional(),
   operationalBasis: z.literal(true).optional(),
+  operationalSelections: z.literal(true).optional(),
   operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
@@ -66,6 +68,9 @@ export const aiHelpQuestionSchema = z.object({
   operationalContext: aiOperationalFiltersSchema.optional(),
   operationalObjective: aiOperationalObjectiveSchema.nullable().optional(),
   operationalBasis: operationalBasisReceipt.nullable().optional(),
+  // An empty selection opts into the stateless continuation protocol on the first turn.
+  operationalSelections: z.object({ current: z.array(operationalSelectionReceipt).max(4),
+    previous: z.array(operationalSelectionReceipt).max(6) }).strict().optional(),
   operationalPreviousQuestion: z.string().trim().min(2).max(200).optional(),
   operationalPeriodAsOf: z.iso.datetime().optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
@@ -83,6 +88,8 @@ export const aiHelpReplySchema = z.object({
   result: aiOperationalResultSchema.optional(),
   operationalObjective: aiOperationalObjectiveSchema.optional(),
   operationalBasis: operationalBasisReceipt.optional(),
+  operationalSelections: z.array(operationalSelectionReceipt).max(4).optional(),
+  operationalSelection: operationalSelectionReceipt.optional(),
   operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
   copyText: z.string().min(1).max(1_200).optional(),
   feedbackId: z.uuid().optional(),
@@ -161,6 +168,7 @@ export const aiHelpRevalidationSchema = z.object({
   contextVersion,
   results: z.array(z.object({
     id: z.uuid(), filters: aiOperationalFiltersSchema, asOf: z.iso.datetime(), periodAsOf: z.iso.datetime().optional(),
+    selection: operationalSelectionReceipt.optional(),
     proof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/),
   }).strict()).max(12),
 }).strict();

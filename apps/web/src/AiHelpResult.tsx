@@ -137,7 +137,8 @@ export function AiHelpResult({ result, location, onNavigate, narrativeCharacters
     return fact && <Fragment key={id}>{fact.label} <strong>{valueText(fact)}</strong></Fragment>;
   };
   const tables = presentation?.detail === "point" && result.filters.view !== "attention" &&
-      (result.filters.group || result.filters.view === "report") ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
+      !result.filters.taskOrder && !result.filters.activePastDeadline &&
+      (result.filters.group && result.filters.group !== "none" || result.filters.view === "report") ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
   const labels = [
     result.filters.state && result.filters.state !== "all" ? states[result.filters.state] : null,
     result.filters.withinState ? states[result.filters.withinState] : null,

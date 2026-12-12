@@ -1,6 +1,6 @@
 # AI v1.1 — Feedback, Quality Analytics & Copy
 
-Candidat local pentru Development/Test. Domeniul acoperă AI-01, AI-02, AI-03 și ADM-01. Saved Conversations, salvarea analizelor, continuarea istoricului, memoria avansată și partajarea nativă sunt amânate pentru AI v1.2.
+Candidat local pentru Development/Test. Domeniul acoperă AI-01, AI-02, AI-03 și ADM-01. Istoricul persistent, salvarea analizelor, memoria avansată și partajarea nativă sunt în afara MVP-ului v1.1. AI v1.2A adaugă continuitate în conversația curentă. [Comportamentul local AI v1.2A](REPORT-TRACK-AI-PHASE-3.md#ai-v12a--continuitate-operațională-locală--12-decembrie-2026)
 
 ## Utilizare
 

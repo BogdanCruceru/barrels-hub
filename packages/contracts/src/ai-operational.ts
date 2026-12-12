@@ -8,6 +8,9 @@ export const aiOperationalKinds = ["all", "PROBLEM_REPORT", "APPROVAL_REQUEST", 
 export const aiOperationalGroups = ["none", "location", "division", "status"] as const;
 export const aiOperationalReportDomains = ["both", "tasks", "requests"] as const;
 
+export const aiAttentionFacets = ["overdue", "blocked", "unacknowledged", "requests"] as const;
+export type AiAttentionFacet = (typeof aiAttentionFacets)[number];
+
 const selector = z.string().trim().min(1).max(80).nullable();
 const civilDate = z.iso.date().nullable();
 export const aiOperationalFiltersSchema = z.object({
@@ -27,6 +30,10 @@ export const aiOperationalFiltersSchema = z.object({
   reportDomain: z.enum(aiOperationalReportDomains).nullable(),
   compareWith: selector,
   reset: z.boolean(),
+  // Local plan fields. The provider route schema excludes them.
+  attentionFacets: z.array(z.enum(aiAttentionFacets)).min(1).max(aiAttentionFacets.length).optional(),
+  taskOrder: z.literal("deadline").optional(),
+  activePastDeadline: z.literal(true).optional(),
 }).strict();
 export type AiOperationalFilters = z.infer<typeof aiOperationalFiltersSchema>;
 export const aiOperationalClearFields = [
@@ -36,7 +43,9 @@ export const aiOperationalClearFields = [
 export type AiOperationalClearField = (typeof aiOperationalClearFields)[number];
 export const aiOperationalGoals = ["enumerate", "consult", "compare", "prioritize", "explain", "recommend", "trend"] as const;
 export type AiOperationalGoal = (typeof aiOperationalGoals)[number];
-export const aiOperationalRouteFiltersSchema = aiOperationalFiltersSchema.extend({
+export const aiOperationalRouteFiltersSchema = aiOperationalFiltersSchema.omit({
+  attentionFacets: true, taskOrder: true, activePastDeadline: true,
+}).extend({
   goal: z.enum(aiOperationalGoals).nullable().optional(),
   clear: z.array(z.enum(aiOperationalClearFields)).max(aiOperationalClearFields.length).optional(),
 });
