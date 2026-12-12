@@ -1,4 +1,4 @@
-import { aiHelpFeedbackUpdateSchema, aiHelpQuestionSchema, aiHelpRevalidationSchema, aiHelpScreenSchema } from "@barrels/contracts";
+import { aiHelpFeedbackUpdateSchema, aiHelpPreferencesUpdateSchema, aiHelpQuestionSchema, aiHelpRevalidationSchema, aiHelpScreenSchema } from "@barrels/contracts";
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { type AuthenticatedRequest, JwtAuthGuard } from "../auth/auth.guard";
 import { AiHelpService } from "./help.service";
@@ -14,10 +14,12 @@ export class AiHelpController {
   @Header("Cache-Control", "private, no-store")
   async catalog(@Req() request: AuthenticatedRequest, @Query("screen") input: unknown, @Query("operational") operational?: string,
     @Query("proof") proof?: string, @Query("objectives") objectives?: string, @Query("basis") basis?: string,
-    @Query("v11") v11?: string, @Query("selections") selections?: string, @Query("saved") saved?: string) {
+    @Query("v11") v11?: string, @Query("selections") selections?: string, @Query("saved") saved?: string,
+    @Query("personalization") personalization?: string) {
     const screen = aiHelpScreenSchema.safeParse(input);
     if (!screen.success) throw new BadRequestException({ error: "ai_help_input_invalid", message: "Secțiunea este invalidă." });
-    const catalog = await this.help.catalog(request.principal, screen.data, operational === "1", proof === "1", objectives === "1", basis === "1", selections === "1", saved === "1");
+    const catalog = await this.help.catalog(request.principal, screen.data, operational === "1", proof === "1",
+      objectives === "1", basis === "1", selections === "1", saved === "1", personalization === "1");
     if (v11 !== "1") return catalog;
     const copy = process.env.AI_HELP_V11_COPY_ENABLED === "true";
     const quality = await this.quality.available();
@@ -29,7 +31,8 @@ export class AiHelpController {
   @Post("questions")
   @HttpCode(200)
   @Header("Cache-Control", "private, no-store")
-  async question(@Req() request: AuthenticatedRequest, @Body() input: unknown, @Query("v11") v11?: string) {
+  async question(@Req() request: AuthenticatedRequest, @Body() input: unknown, @Query("v11") v11?: string,
+    @Query("personalization") personalization?: string) {
     const question = aiHelpQuestionSchema.safeParse(input);
     if (!question.success) throw new BadRequestException({ error: "ai_help_input_invalid", message: "Întrebarea este invalidă." });
     const principal = request.principal;
@@ -38,7 +41,7 @@ export class AiHelpController {
     const started = performance.now();
     let fromModel = false;
     const onModelReply = this.quality.enabled ? () => { fromModel = true; } : undefined;
-    const reply = await this.help.ask(question.data, principal, token, onModelReply).catch(async (error: unknown) => {
+    const reply = await this.help.ask(question.data, principal, token, onModelReply, personalization === "1").catch(async (error: unknown) => {
       await this.quality.capture(question.data, principal.userId, undefined, false, performance.now() - started, false);
       throw error;
     });
@@ -49,6 +52,14 @@ export class AiHelpController {
     return copyText || feedbackId ? {
       ...reply, ...(copyText ? { copyText } : {}), ...(feedbackId ? { feedbackId } : {}),
     } : reply;
+  }
+
+  @Put("preferences")
+  @Header("Cache-Control", "private, no-store")
+  preferences(@Req() request: AuthenticatedRequest, @Body() input: unknown) {
+    const update = aiHelpPreferencesUpdateSchema.safeParse(input);
+    if (!update.success) throw new BadRequestException({ error: "ai_help_preferences_invalid", message: "Preferințele sunt invalide." });
+    return this.help.updatePreferences(request.principal, update.data.preferences);
   }
 
   @Put("answers/:id/feedback")

@@ -197,6 +197,20 @@ export function operationalSuggestions(capabilities: readonly HelpCapability[]):
   return ["Ce taskuri am de rezolvat?", "Ce termene am?", "Ce cereri am trimis?"];
 }
 
+export function contextualHelpSuggestions(capabilities: readonly HelpCapability[], screen: AiHelpScreen): string[] {
+  const available = operationalSuggestions(capabilities);
+  if (!available.length) return [];
+  const byScreen: Partial<Record<AiHelpScreen, string>> = {
+    tasks: "Ce taskuri au termenul depășit?",
+    inbox: "Ce necesită atenție în Inbox?",
+    requests: "Ce cereri îmi revin?",
+    workload: capabilities.includes("workload") ? "Ce taskuri necesită intervenție în Workload?" : undefined,
+    reports: capabilities.includes("reports") ? "Generează un raport de activitate." : undefined,
+  };
+  const relevant = byScreen[screen];
+  return relevant ? [relevant, ...available.filter(suggestion => suggestion !== relevant)].slice(0, 4) : available;
+}
+
 export function guideSuggestions(catalog: readonly HelpGuide[], screen: AiHelpScreen): AiHelpGuide[] {
   const scoped = catalog.filter(guide => (guide.screen === screen || (screen === "home" && guide.id === "send-notice")) &&
     (screen !== "tasks" || guide.id !== "open-tasks"));

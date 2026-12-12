@@ -42,6 +42,53 @@ const aiHelpFeaturesSchema = z.object({
   quality: z.literal(true).optional(),
 }).strict();
 
+export const aiHelpPreferencesSchema = z.object({
+  detail: z.enum(["short", "balanced", "detailed"]),
+  style: z.enum(["conversational", "structured", "managerial"]),
+  practicalRecommendations: z.boolean(),
+  adaptedSuggestions: z.boolean(),
+}).strict();
+export type AiHelpPreferences = z.infer<typeof aiHelpPreferencesSchema>;
+export const aiHelpPreferencesUpdateSchema = z.object({ preferences: aiHelpPreferencesSchema.nullable() }).strict();
+export const aiHelpDefaultPreferences: Readonly<AiHelpPreferences> = {
+  detail: "balanced", style: "conversational", practicalRecommendations: true, adaptedSuggestions: true,
+};
+
+const detailInstructions = {
+  "pe scurt": "short", scurt: "short", echilibrat: "balanced", "in detaliu": "detailed",
+  "pe larg": "detailed", detaliat: "detailed",
+} as const;
+const styleInstructions = {
+  "in format structurat": "structured", structurat: "structured", "in stil conversational": "conversational",
+  conversational: "conversational", "ca sinteza manageriala": "managerial", "sub forma unei sinteze manageriale": "managerial",
+} as const;
+const formatWords = [...Object.keys(detailInstructions), ...Object.keys(styleInstructions)]
+  .map(word => word.replace(/in /g, "[îi]n ").replace("conversational", "conversa[țt]ional")
+    .replace("sinteza manageriala", "sintez[ăa] managerial[ăa]")).join("|");
+const formatClause = `(?:${formatWords})(?:\\s+(?:și|si)\\s+(?:${formatWords}))?`;
+const leadingFormat = new RegExp(`^(?:r[ăa]spunde\\s+)?(${formatClause})\\s*[:,—]\\s*`, "iu");
+const trailingFormat = new RegExp(
+  `(?:\\s*[,.;!?]\\s*(?:r[ăa]spunde\\s+)?|\\s+(?=(?:pe |[îi]n |ca |sub forma )))((?:${formatClause}))\\s*[.!?]?$`, "iu",
+);
+
+/** Recognize presentation instructions while preserving the original spelling of the actual question. */
+export function splitAiHelpFormat(question: string) {
+  const format: Partial<Pick<AiHelpPreferences, "detail" | "style">> = {};
+  const head = leadingFormat.exec(question);
+  const rest = head ? question.slice(head[0].length).trim() : question;
+  const tail = trailingFormat.exec(rest);
+  const content = tail ? rest.slice(0, tail.index).trim() : rest;
+  if (content.length < 2) return { question, format };
+  for (const match of [head, tail]) {
+    const phrase = match?.[1]?.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+    for (const part of phrase?.split(/\s+si\s+/) ?? []) {
+      if (Object.hasOwn(detailInstructions, part)) format.detail = detailInstructions[part as keyof typeof detailInstructions];
+      if (Object.hasOwn(styleInstructions, part)) format.style = styleInstructions[part as keyof typeof styleInstructions];
+    }
+  }
+  return { question: content, format };
+}
+
 export const aiHelpCatalogSchema = z.object({
   screen: aiHelpScreenSchema,
   version: z.string().min(1).max(50),
@@ -53,6 +100,10 @@ export const aiHelpCatalogSchema = z.object({
   operationalBasis: z.literal(true).optional(),
   operationalSelections: z.literal(true).optional(),
   savedConversations: z.literal(true).optional(),
+  personalization: z.object({
+    preferences: aiHelpPreferencesSchema.nullable(),
+    suggestions: z.array(z.string().min(2).max(120)).max(4),
+  }).strict().optional(),
   operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),

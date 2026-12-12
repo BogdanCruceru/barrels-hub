@@ -36,3 +36,26 @@ export function hostedHelpConfig(env: NodeJS.ProcessEnv, platform = process.plat
   } catch { return null; }
   return { database, instance, ledgerUrl, apiKey, project, organization };
 }
+
+export interface PrivateHelpConnection extends HostedHelpBinding {
+  ledgerUrl: string;
+  lab?: true;
+}
+
+/** Reuse the qualified disposable AI lab. This branch cannot select a hosted target. */
+export function privateHelpLabConfig(env: NodeJS.ProcessEnv): PrivateHelpConnection | null {
+  const instance = env.AI_HELP_SAVED_LAB_INSTANCE;
+  const ledgerUrl = env.AI_HELP_SAVED_LAB_DATABASE_URL;
+  if (env.AI_HELP_LOCAL_DEVTEST !== "true" || env.DATA_STORE !== "postgres" ||
+      !instance || !/^[a-z0-9_-]{20,96}$/.test(instance) || !ledgerUrl) return null;
+  try {
+    const app = new URL(env.DATABASE_URL ?? "");
+    const ledger = new URL(ledgerUrl);
+    const database = decodeURIComponent(app.pathname.slice(1));
+    if (![app, ledger].every(url => ["postgres:", "postgresql:"].includes(url.protocol) &&
+        url.hostname === "127.0.0.1" && !url.search && !url.hash && !!url.username) ||
+        ledger.pathname !== app.pathname || ledger.port !== app.port || ledger.username === app.username ||
+        !/^aih_v12b_[a-z0-9_]*test[a-z0-9_]*$/.test(database)) return null;
+    return { ledgerUrl, database, instance, lab: true };
+  } catch { return null; }
+}

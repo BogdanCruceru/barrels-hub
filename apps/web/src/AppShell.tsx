@@ -358,7 +358,7 @@ export function AppShell(): React.JSX.Element {
           </div>
         </Link>
         <div className="topbar-actions">
-          {auth.principal && auth.token && <AiHelpAssistant token={auth.token}
+          {auth.principal && auth.token && <AiHelpAssistant token={auth.token} accountId={auth.principal.userId}
             key={JSON.stringify([auth.principal.userId, [...auth.principal.roles].sort(), [...auth.principal.locationIds].sort()])} />}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <>

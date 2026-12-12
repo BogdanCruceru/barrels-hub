@@ -1,8 +1,26 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { deleteAiHelpSaved, putAiHelpSaved } from "./api";
+import { deleteAiHelpSaved, putAiHelpPreferences, putAiHelpSaved } from "./api";
 import { pwaOperations } from "./pwa-update-safety";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("confirms a preference retry using the receipt of the same account", async () => {
+  const signal = new AbortController().signal;
+  const preferences = { detail: "short", style: "structured", practicalRecommendations: false, adaptedSuggestions: true } as const;
+  const transport = vi.fn().mockRejectedValueOnce(new TypeError("disconnected"))
+    .mockResolvedValueOnce(Response.json({ preferences: null })).mockResolvedValueOnce(Response.json({ preferences }));
+  vi.stubGlobal("fetch", transport);
+  try {
+    await expect(putAiHelpPreferences("first-token", "first", preferences, signal)).rejects.toThrow("disconnected");
+    expect(pwaOperations.isUncertain("ai-help-preferences/first")).toBe(true);
+    await expect(putAiHelpPreferences("second-token", "second", null, signal)).resolves.toEqual({ preferences: null });
+    expect(pwaOperations.isUncertain("ai-help-preferences/first")).toBe(true);
+    await expect(putAiHelpPreferences("renewed-first-token", "first", preferences, signal)).resolves.toEqual({ preferences });
+    expect(pwaOperations.uncertainWrite).toBe(false);
+    expect(transport.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", cache: "no-store", body: JSON.stringify({ preferences }) });
+    expect(transport.mock.calls[2]?.[1].body).toBe(transport.mock.calls[0]?.[1].body);
+  } finally { pwaOperations.confirm("ai-help-preferences/first"); }
+});
 
 it("fences an uncertain save until the same saved record is confirmed", async () => {
   const id = "765113cb-66cb-4d53-8567-d70673b5bd68";

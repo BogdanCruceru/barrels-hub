@@ -1,4 +1,5 @@
-import { aiHelpGeneralGuides, aiHelpRoutes, type AiHelpCatalog, type AiHelpGuide, type AiHelpReply, type AiHelpSavedOpen, type AiHelpSavedSummary, type AiHelpScreen } from "@barrels/contracts";
+import { aiHelpDefaultPreferences, aiHelpGeneralGuides, aiHelpRoutes, splitAiHelpFormat, type AiHelpCatalog, type AiHelpGuide,
+  type AiHelpReply, type AiHelpSavedOpen, type AiHelpSavedSummary, type AiHelpScreen } from "@barrels/contracts";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
@@ -6,10 +7,11 @@ import { appNavigationState } from "./app-navigation";
 import { AiHelpCopy } from "./AiHelpCopy";
 import { AiHelpFeedback, type FeedbackState } from "./AiHelpFeedback";
 import { AiHelpSavedControls } from "./AiHelpSavedControls";
-import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult } from "./AiHelpResult";
+import { AiHelpPreferencesControls } from "./AiHelpPreferencesControls";
+import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult, type AiHelpAnswerFormat } from "./AiHelpResult";
 import "./ai-help.css";
 
-type Turn = { id: string; question: string; reply?: AiHelpReply; feedback?: FeedbackState };
+type Turn = { id: string; question: string; reply?: AiHelpReply; feedback?: FeedbackState; format?: AiHelpAnswerFormat };
 const mobileWidth = "(max-width: 719px)";
 const reducedMotion = "(prefers-reduced-motion: reduce)";
 const firstReveal = 40;
@@ -33,7 +35,7 @@ export function aiHelpScreen(pathname: string): AiHelpScreen {
   return "other";
 }
 
-export function AiHelpAssistant({ token }: { token: string }) {
+export function AiHelpAssistant({ token, accountId }: { token: string; accountId: string }) {
   const location = useLocation();
   const screen = aiHelpScreen(location.pathname);
   const panelId = useId();
@@ -57,6 +59,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const lastVersion = useRef<string | null>(null);
+  const preferenceWrites = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -115,6 +118,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const load = (initial: boolean) => {
       if (active) return;
       const request = new AbortController();
+      const writesAtStart = preferenceWrites.current;
       active = request;
       if (initial) {
         setRevealing(null);
@@ -150,7 +154,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
         suspend();
         setCatalogLoading(false);
       }, 8_000);
-      void getAiHelpCatalog(token, screen, request.signal).then(async result => {
+      void getAiHelpCatalog(token, screen, request.signal, true).then(async result => {
         if (request.signal.aborted) return;
         if (lastVersion.current && lastVersion.current !== result.contextVersion) {
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
@@ -166,7 +170,13 @@ export function AiHelpAssistant({ token }: { token: string }) {
         }
         lastVersion.current = result.contextVersion;
         setNotice(current => current === revalidationUnavailable ? "" : current);
-        setCatalog(result);
+        setCatalog(current => {
+          if (current?.personalization && result.personalization && writesAtStart !== preferenceWrites.current &&
+              current.contextVersion === result.contextVersion) {
+            return { ...result, personalization: { ...result.personalization, preferences: current.personalization.preferences } };
+          }
+          return result;
+        });
       }).catch((error: unknown) => {
         if (request.signal.aborted) return;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -261,6 +271,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
 
   const suggestions = visibleCatalog?.suggestions ?? aiHelpGeneralGuides;
   const canAsk = visibleCatalog?.generationEnabled === true;
+  const personalization = visibleCatalog?.personalization;
 
   function close() {
     questionToPosition.current = null;
@@ -337,7 +348,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
     setNotice("");
     setQuestion("");
     if (turns.length >= 12) setOmitted(count => count + 1);
-    setTurns(items => [...items.slice(-11), { id, question: next }]);
+    const effective = personalization ? { ...(personalization.preferences ?? aiHelpDefaultPreferences), ...splitAiHelpFormat(next).format } : undefined;
+    const format = effective ? { detail: effective.detail, style: effective.style, practicalRecommendations: effective.practicalRecommendations } : undefined;
+    setTurns(items => [...items.slice(-11), { id, question: next, format }]);
     try {
       const reply = await askAiHelp(token, {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
@@ -354,7 +367,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
             operationalObjective: mostRecentTurn?.reply?.operationalObjective ?? null,
           } : {}),
         } : {}),
-      }, controller.signal, !!visibleCatalog.features);
+      }, controller.signal, !!visibleCatalog.features, !!personalization);
       if (controller.signal.aborted) return;
       if (reply.status === "access_changed") {
         clearContext(reply.text);
@@ -377,8 +390,16 @@ export function AiHelpAssistant({ token }: { token: string }) {
     }
   }
 
-  const suggestedQuestions = visibleCatalog?.operational?.suggestions?.length ? visibleCatalog.operational.suggestions :
+  const baselineQuestions = visibleCatalog?.operational?.suggestions?.length ? visibleCatalog.operational.suggestions :
     suggestions.map(guide => guide.title);
+  const savedPreferences = personalization?.preferences;
+  const lastReply = turns.at(-1)?.reply;
+  const selectionHint = canAsk && visibleCatalog?.operationalSelections && lastReply?.result &&
+    lastReply.operationalProof && lastReply.operationalSelections?.length && !lastReply.operationalCheckedAt;
+  const suggestedQuestions = !savedPreferences ? baselineQuestions :
+    savedPreferences.adaptedSuggestions ? [
+      ...(selectionHint ? ["Care dintre acestea sunt blocate?"] : []), ...(personalization?.suggestions ?? baselineQuestions),
+    ].slice(0, 4) : aiHelpGeneralGuides.map(guide => guide.title);
   const suggestionList = <div className="ai-help-guides">
     {canAsk ? suggestedQuestions.map(text => <button className="ai-help-suggestion" key={text} type="button"
       onClick={() => { setQuestion(text); input.current?.focus({ preventScroll: true }); }}>{text}</button>) :
@@ -432,6 +453,13 @@ export function AiHelpAssistant({ token }: { token: string }) {
               <p className="ai-help-intro">{visibleCatalog?.operational
                 ? "Întreabă despre aplicație, taskurile și cererile pe care ai acces să le vezi."
                 : "Întreabă cum folosești Report & Track. Folosește exemple fictive."}</p>
+              {personalization && <AiHelpPreferencesControls token={token} accountId={accountId} preferences={personalization.preferences}
+                onChange={preferences => {
+                  preferenceWrites.current++;
+                  setCatalog(current => current?.personalization && current.contextVersion === visibleCatalog?.contextVersion
+                    ? { ...current, personalization: { ...current.personalization, preferences } } : current);
+                }}
+                onSessionLost={() => { clearContext("Sesiunea sau accesul s-a schimbat."); setRefresh(value => value + 1); }} />}
               {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
                 <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
               {canAsk && hasConversation ? <details className="ai-help-suggestions">
@@ -458,6 +486,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
                     <div className={isLatest ? "ai-help-reply-space" : undefined}>
                       <div ref={isLatest ? latestReply : undefined}>
                         {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id}
+                          format={personalization && (turn.format ?? savedPreferences ?? undefined)}
                           location={location} onNavigate={close} onComplete={finishReveal} />}
                         {visibleCatalog.features?.copy && turn.reply && !turn.reply.result && turn.reply.copyText &&
                           revealing !== turn.id && <AiHelpCopy fragments={[turn.reply.copyText]} />}
@@ -495,8 +524,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
   </>;
 }
 
-function AiHelpAnswer({ reply, revealing, location, onNavigate, onComplete }: {
-  reply: AiHelpReply; revealing: boolean; location: Location; onNavigate(): void; onComplete(id: string): void;
+function AiHelpAnswer({ reply, revealing, format, location, onNavigate, onComplete }: {
+  reply: AiHelpReply; revealing: boolean; format?: AiHelpAnswerFormat;
+  location: Location; onNavigate(): void; onComplete(id: string): void;
 }) {
   const [visible, setVisible] = useState(firstReveal);
   const total = narrativeLength(reply);
@@ -530,14 +560,18 @@ function AiHelpAnswer({ reply, revealing, location, onNavigate, onComplete }: {
 
   // The API has already validated this reply. Only its presentation is incremental.
   const characters = revealing ? visible : undefined;
+  const usable = reply.result || reply.status === "answered" || reply.status === "guide" && reply.sources.length > 0;
+  const heading = usable && (format?.style === "managerial" ? "Sinteză managerială" : format?.style === "structured" ? "Răspuns structurat" : undefined);
+  const explicitAdvice = reply.operationalObjective?.goal === "recommend" || reply.operationalObjective?.goal === "prioritize";
   return <div className="ai-help-answer" aria-busy={revealing || undefined}>
+    {heading && <h3 className="ai-help-answer-heading">{heading}</h3>}
     {reply.result?.presentation ? <p className="ai-help-answer-direct">{aiHelpTextPrefix(reply.text, characters)}</p> :
       <AiHelpMarkdown text={reply.text} characters={characters} />}
     {reply.result && (!revealing || reply.result.presentation && visible > reply.text.length) &&
-      <AiHelpResult result={reply.result} location={location} onNavigate={onNavigate}
+      <AiHelpResult result={reply.result} location={location} onNavigate={onNavigate} format={format} explicitAdvice={explicitAdvice}
         narrativeCharacters={revealing ? visible - reply.text.length : undefined} />}
     {!revealing && reply.sources.length > 0 && <div className="ai-help-sources" aria-label="Surse">
-      {reply.sources.map(guide => <details key={guide.id}><summary>{guide.title}</summary>
+      {reply.sources.map(guide => <details key={guide.id} open={format?.detail === "detailed" || undefined}><summary>{guide.title}</summary>
         <GuideDetails guide={guide} location={location} onNavigate={onNavigate} />
       </details>)}
     </div>}

@@ -1,16 +1,12 @@
 import { aiHelpSavedLimits, aiHelpSavedSummarySchema, type AiHelpSavedSummary, type AiHelpSavedWrite } from "@barrels/contracts";
 import { ConflictException, GoneException, HttpException, NotFoundException, ServiceUnavailableException, type OnApplicationShutdown } from "@nestjs/common";
 import { Pool, type PoolClient } from "pg";
-import type { HostedHelpConfig } from "./hosted-help-config";
+import { privateHelpLabConfig, type HostedHelpConfig, type PrivateHelpConnection } from "./hosted-help-config";
 import { SavedConversationProof } from "./help-saved-proof";
 
-interface SavedConfig {
-  ledgerUrl: string;
-  database: string;
-  instance: string;
+interface SavedConfig extends PrivateHelpConnection {
   tableOid: string;
   key: Buffer;
-  lab?: boolean;
 }
 
 export function savedConversationConfig(env: NodeJS.ProcessEnv, hosted: HostedHelpConfig | null): SavedConfig | null {
@@ -18,20 +14,8 @@ export function savedConversationConfig(env: NodeJS.ProcessEnv, hosted: HostedHe
   if (enabled !== "true" || !key || !/^[a-f0-9]{64}$/.test(key) || !tableOid || !/^[1-9]\d{0,9}$/.test(tableOid)) return null;
   const secret = Buffer.from(key, "hex");
   if (hosted) return { database: hosted.database, instance: hosted.instance, ledgerUrl: hosted.ledgerUrl, tableOid, key: secret };
-  const instance = env.AI_HELP_SAVED_LAB_INSTANCE;
-  const ledgerUrl = env.AI_HELP_SAVED_LAB_DATABASE_URL;
-  if (env.AI_HELP_LOCAL_DEVTEST !== "true" || env.DATA_STORE !== "postgres" ||
-      !instance || !/^[a-z0-9_-]{20,96}$/.test(instance) || !ledgerUrl) return null;
-  try {
-    const app = new URL(env.DATABASE_URL ?? "");
-    const saved = new URL(ledgerUrl);
-    const database = decodeURIComponent(app.pathname.slice(1));
-    if (![app, saved].every(url => ["postgres:", "postgresql:"].includes(url.protocol) &&
-        url.hostname === "127.0.0.1" && !url.search && !url.hash && !!url.username) ||
-        saved.pathname !== app.pathname || saved.port !== app.port || saved.username === app.username ||
-        !/^aih_v12b_[a-z0-9_]*test[a-z0-9_]*$/.test(database)) return null;
-    return { ledgerUrl, database, instance, tableOid, key: secret, lab: true };
-  } catch { return null; }
+  const lab = privateHelpLabConfig(env);
+  return lab && { ...lab, tableOid, key: secret };
 }
 
 const unavailable = () => new ServiceUnavailableException({

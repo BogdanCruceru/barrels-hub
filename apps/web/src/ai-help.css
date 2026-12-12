@@ -102,7 +102,21 @@
 .ai-help-panel summary { cursor: pointer; min-block-size: 44px; align-content: center; }
 .ai-help-panel details ol { padding-inline-start: 24px; }
 .ai-help-panel li + li { margin-top: 5px; }
-.ai-help-library { margin-block: 8px; }
+.ai-help-library, .ai-help-preferences { margin-block: 8px; }
+.ai-help-preferences fieldset {
+  display: grid;
+  gap: .5rem;
+  min-inline-size: 0;
+  margin: .25rem 0 0;
+  padding: .5rem;
+  border: 1px solid var(--brand-border, #d6cec2);
+  border-radius: 8px;
+}
+.ai-help-preferences label, .ai-help-preferences-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ai-help-preferences label:has(select) { justify-content: space-between; }
+.ai-help-preferences select { max-inline-size: 100%; min-block-size: 36px; color: inherit; background: var(--brand-surface, #fffdf8); }
+.ai-help-preferences p { margin: .35rem 0; }
+.ai-help-answer-heading { margin-block: .2rem .45rem; font-size: 1rem; }
 .ai-help-library > details, .ai-help-guides > details, .ai-help-sources > details { border-bottom: 1px solid var(--brand-border, #d6cec2); padding-bottom: 4px; }
 .ai-help-panel a { color: var(--brand-primary, #356c54); }
 .ai-help-history > article { display: grid; margin-block: 10px; }

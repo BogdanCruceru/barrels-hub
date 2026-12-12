@@ -23,6 +23,36 @@ const result: AiOperationalResult = {
 };
 
 describe("AI help result presentation", () => {
+  it("changes the presentation without losing conclusions, authorized links or limitations", async () => {
+    const presented = { ...result, presentation: { detail: "report" as const, conclusions: ["Am verificat concluzia."],
+      recommendations: [{ text: "Acțiune opțională." }, { text: "Consultă elementul sursă.", reference: {
+        label: "Deschide taskul", destination: { route: "tasks" as const, id },
+      } }], metrics: ["blocked"] } };
+    const view = (detail: "short" | "detailed", style: "managerial" | "structured", explicitAdvice = false) =>
+      <MemoryRouter><AiHelpResult result={presented} format={{ detail, style, practicalRecommendations: false }}
+        explicitAdvice={explicitAdvice} location={{ pathname: "/", key: "local", hash: "", search: "", state: null }}
+        onNavigate={() => undefined} /></MemoryRouter>;
+    const ui = await mountReact(view("short", "managerial"));
+    try {
+      const headings = () => [...ui.container.querySelectorAll("h4")].map(heading => heading.textContent);
+      expect(headings()).toEqual(["Concluzii pentru decizie", "Elemente sursă", "Indicatori", "Surse", "Limite"]);
+      expect(ui.container.textContent).toContain("Am verificat concluzia.");
+      expect(ui.container.textContent).not.toContain("Acțiune opțională.");
+      expect(ui.container.querySelector(".ai-help-recommendation-link")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      expect(ui.container.querySelector(".ai-help-result-sources a")?.getAttribute("href")).toBe("/admin/reports");
+      const limit = [...ui.container.querySelectorAll("li")].find(item => item.textContent === "Bază comparabilă.");
+      expect(limit?.closest("details")).toBeNull();
+      const tables = [...ui.container.querySelectorAll("summary")].find(item => item.textContent === "Tabelele analizei");
+      expect(tables?.closest("details")?.open).toBe(false);
+      await ui.rerender(view("detailed", "structured", true));
+      expect(headings()).toEqual(["Indicatori", "Concluzii", "Recomandări", "Surse"]);
+      expect(ui.container.querySelector<HTMLDetailsElement>("details:has(table)")?.open).toBe(true);
+      expect(ui.container.textContent).toContain("Acțiune opțională.");
+      expect(ui.container.textContent).toContain("Bază comparabilă.");
+      expect(ui.container.textContent).toContain("Durată mediană");
+    } finally { await ui.unmount(); }
+  });
+
   it("uses safe Markdown elements without interpreting links or HTML", async () => {
     const ui = await mountReact(<AiHelpMarkdown text={"## Titlu\nText **accentuat**.\n- Primul\n- Al doilea\n1. Pas\n2. Următorul\n\n<script>local</script> [link](https://example.test)"} />);
     try {

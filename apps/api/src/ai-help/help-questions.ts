@@ -2,7 +2,7 @@ import type { AiHelpGuide, AiHelpQuestion, AiHelpReply } from "@barrels/contract
 import type { GuideStep, HelpBudget, OperationalStepEvidence } from "./help-budget";
 import { HelpDispatchRefused, HelpTransportError, type BeforeHelpDispatch, type HelpTransport, type HelpWireResult } from "./help-bridge";
 import {
-  guideSuggestions, guideView, normalizeHelpText, operationalLookup, operationalSuggestions, recommendsUnavailableSection,
+  contextualHelpSuggestions, guideSuggestions, guideView, normalizeHelpText, operationalLookup, recommendsUnavailableSection,
   restrictedHelpInput, selectGuides, unavailableAssistantCapability,
   unavailableHelpTopic, type HelpCapability, type HelpGuide,
 } from "./help-guides";
@@ -42,6 +42,7 @@ interface HelpQuestionContext {
   capabilities: readonly HelpCapability[];
   userId: string;
   operational?: boolean;
+  useGreetingExamples?(): Promise<boolean>;
   stillAllowed(): Promise<boolean>;
   activeUntil?: () => Promise<number | null>;
 }
@@ -78,13 +79,8 @@ export class HelpQuestions {
     if (context.operational && input.operationalSelections !== undefined &&
         (!greeting || /^(?:(?:cu ce|cum) ma poti (?:ajuta|sprijini)|ce (?:poti face|imi poti arata|te pot intreba))(?: (?:pentru mine|aici|azi|astazi|in aplicatie))*[?.! ]*$/.test(greeting))) {
       const sources = guideSuggestions(context.guides, input.screen).slice(0, 3);
-      const operational = operationalSuggestions(context.capabilities);
-      const example = context.capabilities.includes("location") ? ({
-        tasks: "Ce taskuri au termenul depășit?", requests: "Ce cereri îmi revin?", inbox: "Ce necesită atenție în Inbox?",
-        workload: context.capabilities.includes("workload") ? "Ce taskuri necesită intervenție în Workload?" : undefined,
-        reports: context.capabilities.includes("reports") ? "Generează un raport de activitate." : undefined,
-      } as Partial<Record<AiHelpQuestion["screen"], string>>)[input.screen] : undefined;
-      const suggestion = example ?? operational[0];
+      const examples = !context.useGreetingExamples || await context.useGreetingExamples();
+      const suggestion = examples ? contextualHelpSuggestions(context.capabilities, input.screen)[0] : undefined;
       const sample = suggestion ? " De exemplu, întreabă «" + suggestion + "»." : "";
       return checkedReply(reply("guide", sources, "Te pot ghida în această secțiune și îți pot arăta situațiile pe care le poți consulta." + sample));
     }

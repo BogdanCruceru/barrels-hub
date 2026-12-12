@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { aiHelpGeneralGuides, type AiHelpReply, type AiHelpSavedSummary, type AiOperationalFilters } from "@barrels/contracts";
+import { aiHelpGeneralGuides, type AiHelpPreferences, type AiHelpReply, type AiHelpSavedSummary, type AiOperationalFilters } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
-import { askAiHelp, deleteAiHelpSaved, getAiHelpCatalog, listAiHelpSaved, openAiHelpSaved, putAiHelpSaved, revalidateAiHelp, setAiHelpFeedback } from "./api";
+import { askAiHelp, deleteAiHelpSaved, getAiHelpCatalog, listAiHelpSaved, openAiHelpSaved, putAiHelpPreferences, putAiHelpSaved, revalidateAiHelp, setAiHelpFeedback } from "./api";
 import { advanceTimers, dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
 
 vi.mock("./api", async importOriginal => ({
@@ -16,6 +16,7 @@ vi.mock("./api", async importOriginal => ({
   listAiHelpSaved: vi.fn(),
   openAiHelpSaved: vi.fn(),
   putAiHelpSaved: vi.fn(),
+  putAiHelpPreferences: vi.fn(),
   deleteAiHelpSaved: vi.fn(),
 }));
 
@@ -24,7 +25,7 @@ function fixture(initialDraft = "") {
     const [account, setAccount] = useState<string | null>("first");
     const [draft, setDraft] = useState(initialDraft);
     return <>
-      <header>{account && <AiHelpAssistant key={account} token={account} />}</header>
+      <header>{account && <AiHelpAssistant key={account} token={account} accountId={account} />}</header>
       <input aria-label="Ciornă locală" value={draft} onChange={event => setDraft(event.target.value)} />
       <button type="button" onClick={() => setAccount("second")}>Schimbă contul</button>
       <button type="button" onClick={() => setAccount(null)}>Deconectare</button>
@@ -64,6 +65,107 @@ describe("native help panel", () => {
       else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
     });
     restoreAct();
+  });
+
+  it("applies saved preferences to answers, overrides both formats for one turn, and resets explicitly", async () => {
+    let saved: AiHelpPreferences | null = null;
+    const source = aiHelpGeneralGuides[0]!;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {},
+    }));
+    vi.mocked(getAiHelpCatalog).mockImplementation(async (_token, screen) => ({
+      ...catalog(true), screen, personalization: { preferences: saved, suggestions: ["Ce cereri am trimis?"] },
+    }));
+    vi.mocked(putAiHelpPreferences).mockImplementation(async (_token, _id, preferences) => {
+      saved = preferences;
+      return { preferences: saved };
+    });
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Deschide lista de cereri.", sources: [source],
+    }));
+    const router = fixture();
+    const ui = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(ui.container.querySelector(".ai-help-trigger")!);
+      expect(askAiHelp).not.toHaveBeenCalled();
+      expect(vi.mocked(getAiHelpCatalog).mock.lastCall?.at(-1)).toBe(true);
+      const settings = ui.container.querySelector<HTMLDetailsElement>(".ai-help-preferences")!;
+      const [detail, style] = settings.querySelectorAll("select");
+      expect(detail!.value).toBe("balanced");
+      expect(style!.value).toBe("conversational");
+      await dispatchClick(settings.querySelector("summary")!);
+      const select = async (control: HTMLSelectElement, value: string) => {
+        control.value = value;
+        await dispatchEventInAct(control, new Event("change", { bubbles: true }));
+      };
+      await select(detail!, "short");
+      await select(style!, "managerial");
+      expect(putAiHelpPreferences).not.toHaveBeenCalled();
+      await dispatchEventInAct(settings.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      expect(putAiHelpPreferences).toHaveBeenLastCalledWith("first", "first", {
+        detail: "short", style: "managerial", practicalRecommendations: true, adaptedSuggestions: true,
+      }, expect.any(AbortSignal));
+      expect(settings.textContent).toContain("Preferințele au fost salvate.");
+      expect(askAiHelp).not.toHaveBeenCalled();
+      expect(ui.container.querySelector(".ai-help-suggestion")?.textContent).toBe("Ce cereri am trimis?");
+
+      const ask = async (question: string) => {
+        const input = ui.container.querySelector("textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, question);
+        await dispatchEventInAct(input, new Event("input", { bubbles: true }));
+        await dispatchEventInAct(input.form!, new Event("submit", { bubbles: true, cancelable: true }));
+        return ui.container.querySelector<HTMLDivElement>(".ai-help-history article:last-child .ai-help-answer")!;
+      };
+      const first = await ask("Cum consult cererile?");
+      expect(first.querySelector("h3")?.textContent).toBe("Sinteză managerială");
+      expect(first.querySelector("details")?.open).toBe(false);
+      const second = await ask("Răspunde în format structurat și în detaliu: Cum consult cererile?");
+      expect(second.querySelector("h3")?.textContent).toBe("Răspuns structurat");
+      expect(second.querySelector("details")?.open).toBe(true);
+      expect(second.textContent).toContain(source.title);
+      expect(vi.mocked(askAiHelp).mock.lastCall?.at(-1)).toBe(true);
+      expect(putAiHelpPreferences).toHaveBeenCalledTimes(1);
+      const third = await ask("Cum consult din nou?");
+      expect(third.querySelector("h3")?.textContent).toBe("Sinteză managerială");
+
+      await dispatchClick(settings.querySelector('button[type="button"]')!);
+      expect(putAiHelpPreferences).toHaveBeenLastCalledWith("first", "first", null, expect.any(AbortSignal));
+      expect(settings.textContent).toContain("Preferințele au fost resetate.");
+      expect((await ask("Unde găsesc cererile?")).querySelector(".ai-help-answer-heading")).toBeNull();
+      expect(askAiHelp).toHaveBeenCalledTimes(4);
+    } finally { await ui.unmount(); router.dispose(); }
+  });
+
+  it("does not apply an unsaved preference or a late save to another account", async () => {
+    const first = { detail: "short", style: "structured", practicalRecommendations: false, adaptedSuggestions: false } as const;
+    vi.mocked(getAiHelpCatalog).mockImplementation(async token => ({
+      ...catalog(true), personalization: { preferences: token === "first" ? first : null, suggestions: ["Sugestie adaptată"] },
+    }));
+    let finish: (value: { preferences: AiHelpPreferences | null }) => void = () => undefined;
+    vi.mocked(putAiHelpPreferences).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const router = fixture();
+    const ui = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(ui.container.querySelector(".ai-help-trigger")!);
+      expect(ui.container.querySelector(".ai-help-suggestion")?.textContent).toBe(aiHelpGeneralGuides[0]!.title);
+      expect(ui.container.textContent).not.toContain("Sugestie adaptată");
+      const settings = ui.container.querySelector(".ai-help-preferences")!;
+      await dispatchClick(settings.querySelector("summary")!);
+      await dispatchClick(settings.querySelectorAll('input[type="checkbox"]')[1]!);
+      expect(ui.container.textContent).not.toContain("Sugestie adaptată");
+      await dispatchEventInAct(settings.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      const [, , pendingUpdate, signal] = vi.mocked(putAiHelpPreferences).mock.lastCall!;
+      expect(pendingUpdate?.adaptedSuggestions).toBe(true);
+      const switcher = [...ui.container.querySelectorAll("button")].find(button => button.textContent === "Schimbă contul")!;
+      await dispatchClick(switcher);
+      expect(signal.aborted).toBe(true);
+      await runInAct(() => finish({ preferences: pendingUpdate }));
+      await dispatchClick(ui.container.querySelector(".ai-help-trigger")!);
+      expect(ui.container.querySelector("select")?.value).toBe("balanced");
+      expect(ui.container.textContent).not.toContain("Preferințele au fost salvate.");
+      expect(ui.container.textContent).not.toContain("Sugestie adaptată");
+      expect(askAiHelp).not.toHaveBeenCalled();
+    } finally { await ui.unmount(); router.dispose(); }
   });
 
   it("leaves the application mounted and returns focus and route on close", async () => {
@@ -297,7 +399,11 @@ describe("native help panel", () => {
     const proof = "a".repeat(64) + "." + "b".repeat(64);
     let compatible = true;
     vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false },
-      revalidation: true, ...(compatible ? { operationalSelections: true } as const : {}) }));
+      revalidation: true, ...(compatible ? {
+        operationalSelections: true as const, personalization: { preferences: {
+          detail: "balanced" as const, style: "conversational" as const, practicalRecommendations: true, adaptedSuggestions: true,
+        }, suggestions: ["Ce cereri îmi revin?"] },
+      } : {}) }));
     let round = 0;
     vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => {
       const index = round++;
@@ -314,8 +420,10 @@ describe("native help panel", () => {
       const panel = mounted.container.querySelector("dialog")!;
       for (let turn = 0; turn < 3; turn++) {
         if (turn === 1) await dispatchClick(panel.querySelector(".ai-help-suggestions summary")!);
-        await dispatchClick(panel.querySelector(".ai-help-suggestion")!);
-        await dispatchEventInAct(panel.querySelector("form")!, new Event("submit", { bubbles: true, cancelable: true }));
+        const suggestion = panel.querySelector(".ai-help-suggestion")!;
+        expect(suggestion.textContent).toBe(turn === 0 ? "Ce cereri îmi revin?" : "Care dintre acestea sunt blocate?");
+        await dispatchClick(suggestion);
+        await dispatchEventInAct(panel.querySelector(".ai-help-compose")!, new Event("submit", { bubbles: true, cancelable: true }));
       }
       const sent = vi.mocked(askAiHelp).mock.calls.map(call => call[1]);
       expect(sent.map(item => item.operationalSelections)).toEqual([
@@ -332,6 +440,8 @@ describe("native help panel", () => {
       expect(panel.textContent).toContain("Citire clasică");
       expect(panel.textContent).not.toContain("Comparație semnată");
       expect(panel.textContent).not.toContain("Priorități inițiale");
+      expect(panel.querySelector(".ai-help-preferences")).toBeNull();
+      expect(panel.querySelector(".ai-help-guides")?.textContent).not.toContain("Care dintre acestea sunt blocate?");
     } finally { await mounted.unmount(); router.dispose(); }
   });
 

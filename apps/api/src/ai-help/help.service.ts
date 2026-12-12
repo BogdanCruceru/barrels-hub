@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiHelpSavedOpen, AiHelpSavedSnapshot, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
-import { ConflictException, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { aiHelpGeneralGuides, splitAiHelpFormat, type AiHelpCatalog, type AiHelpPreferences, type AiHelpQuestion,
+  type AiHelpReply, type AiHelpRevalidation, type AiHelpSavedOpen, type AiHelpSavedSnapshot, type AiHelpScreen, type AuthPrincipal } from "@barrels/contracts";
+import { ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { AuthService } from "../auth/auth.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -8,15 +9,22 @@ import { writesEnabled } from "../communications/communication-access";
 import { DatabaseService } from "../database/database.service";
 import { HelpBudget } from "./help-budget";
 import {
-  availableGuides, guideSuggestions, guideVersion, guideView, helpContextVersion, operationalSuggestions, type HelpCapability,
+  availableGuides, contextualHelpSuggestions, guideSuggestions, guideVersion, guideView, helpContextVersion,
+  operationalSuggestions, restrictedHelpInput, unavailableAssistantCapability, type HelpCapability,
 } from "./help-guides";
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
+import { AiHelpPreferencesStore } from "./help-preferences-store";
 import { AiHelpSavedStore } from "./help-saved-store";
 import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
 import { OperationalQuestions, type OperationalBasis, type VerifiedOperationalSelection } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
+
+// The existing access snapshot already contains the active locations visible to this principal.
+function hasActiveHelpLocations(revision?: string): boolean {
+  return revision !== undefined && (JSON.parse(revision) as [string[]])[0].length > 0;
+}
 
 @Injectable()
 export class AiHelpService {
@@ -31,6 +39,7 @@ export class AiHelpService {
     private readonly questions: HelpQuestions,
     @Optional() private readonly operationalQuestions?: OperationalQuestions,
     @Optional() private readonly saved?: AiHelpSavedStore,
+    @Optional() private readonly preferences?: AiHelpPreferencesStore,
   ) {}
 
   private async context(principal: AuthPrincipal, operational: boolean) {
@@ -54,7 +63,7 @@ export class AiHelpService {
       version: helpContextVersion(principal.userId, principal.roles, principal.locationIds, capabilities,
         operational ? { reports } : undefined, accessRevision),
       guides: availableGuides(capabilities, operational, reports),
-      capabilities, operational, reports, userId: principal.userId,
+      capabilities, operational, reports, accessRevision, userId: principal.userId,
     };
   }
 
@@ -90,10 +99,15 @@ export class AiHelpService {
   }
 
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false,
-    basis = false, selections = false, saved = false): Promise<AiHelpCatalog> {
+    basis = false, selections = false, saved = false, personalize = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
-    const { guides, version, reports, capabilities } = await this.context(principal, operational);
-    const generationEnabled = await this.generationAvailable();
+    const { guides, version, reports, capabilities, accessRevision } = await this.context(principal, operational);
+    const [generationEnabled, preferences] = await Promise.all([
+      this.generationAvailable(), personalize && this.database.enabled ? this.preferences?.load(principal.userId) : undefined,
+    ]);
+    const scoped = preferences !== undefined && operational && hasActiveHelpLocations(accessRevision);
+    const adapted = scoped ? contextualHelpSuggestions(capabilities, screen) : [];
+    const baseline = guideSuggestions(guides, screen);
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
@@ -102,9 +116,19 @@ export class AiHelpService {
       ...(operational && proof && selections ? { operationalSelections: true as const } : {}),
       ...(operational && proof && selections && saved && await this.saved?.available() ? { savedConversations: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
-      suggestions: guideSuggestions(guides, screen),
+      ...(preferences !== undefined ? { personalization: {
+        preferences, suggestions: adapted.length ? adapted : baseline.map(guide => guide.title),
+      } } : {}),
+      suggestions: baseline,
       guides: guides.map(guideView),
     };
+  }
+
+  async updatePreferences(principal: AuthPrincipal, preferences: AiHelpPreferences | null) {
+    if (!this.database.enabled || !this.preferences?.enabled) {
+      throw new NotFoundException({ error: "ai_help_preferences_disabled" });
+    }
+    return { preferences: await this.preferences.update(principal.userId, preferences) };
   }
 
   async generationAvailable() {
@@ -126,8 +150,16 @@ export class AiHelpService {
     return family ? Math.min(family.until, tokenExpires) : null;
   }
 
-  async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string, onModelReply?: () => void): Promise<AiHelpReply> {
+  async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string, onModelReply?: () => void,
+    personalize = false): Promise<AiHelpReply> {
     const operational = this.operational(input.operational === true);
+    const preferences = personalize && this.preferences?.enabled ? this.preferences : undefined;
+    if (preferences) {
+      const { question } = splitAiHelpFormat(input.question);
+      // A presentation directive cannot remove a refusal that applies to the actual input.
+      if (question !== input.question && !restrictedHelpInput(input.question) &&
+          !unavailableAssistantCapability(input.question, operational)) input = { ...input, question };
+    }
     const context = await this.context(principal, operational);
     const profile = this.profile();
     const current = async () => {
@@ -158,7 +190,11 @@ export class AiHelpService {
       }
       return reply;
     }
-    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile, onModelReply);
+    return this.questions.ask(input, {
+      ...context, stillAllowed: async () => !!await current(), activeUntil,
+      useGreetingExamples: preferences ? async () => hasActiveHelpLocations(context.accessRevision) &&
+        (await preferences.load(principal.userId))?.adaptedSuggestions !== false : undefined,
+    }, profile, onModelReply);
   }
 
   private makeSavedCapsule(owner: string, version: string, reply: AiHelpReply, proof: string,

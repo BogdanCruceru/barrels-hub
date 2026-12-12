@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { aiHelpReplySchema, aiHelpSavedOpenSchema, aiHelpSavedSummarySchema, type AiHelpQuestion,
-  type AiHelpReply, type AuthPrincipal, type TaskDto, type WorkRequestDto } from "@barrels/contracts";
+import { aiHelpCatalogSchema, aiHelpReplySchema, aiHelpSavedOpenSchema, aiHelpSavedSummarySchema, type AiHelpPreferences,
+  type AiHelpQuestion, type AiHelpReply, type AuthPrincipal, type TaskDto, type WorkRequestDto } from "@barrels/contracts";
 import { Module, type INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
@@ -23,6 +23,9 @@ import type { OperationalTransport } from "./help-bridge";
 import type { HelpBudget } from "./help-budget";
 import { configuredHelpProfile } from "./help-provider";
 import { HelpQuestions } from "./help-questions";
+import { AiHelpController } from "./help.controller";
+import { AiHelpPreferencesStore, assistantPreferencesConfig } from "./help-preferences-store";
+import { AiHelpQuality } from "./help-quality";
 import { AiHelpSavedController } from "./help-saved.controller";
 import { AiHelpSavedStore, savedConversationConfig } from "./help-saved-store";
 import { AiHelpService } from "./help.service";
@@ -53,6 +56,7 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
   let appDb: DatabaseService;
   let source: Client;
   let config: NonNullable<ReturnType<typeof savedConversationConfig>>;
+  let preferenceConfig: NonNullable<ReturnType<typeof assistantPreferencesConfig>>;
   let connection: (database: string, user?: string, password?: string) => string;
   type Device = Awaited<ReturnType<typeof device>>;
   const running = new Set<Device>();
@@ -66,8 +70,10 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
     return user ? { userId: id, roles: user.roles, locationIds: user.location_ids, displayName: "Sintetic" } : null;
   }
 
-  async function device(configured: typeof config | null = config) {
+  async function device(configured: typeof config | null = config,
+    personalized: typeof preferenceConfig | null = configured === config ? preferenceConfig : null) {
     const store = new AiHelpSavedStore(configured);
+    const preferences = new AiHelpPreferencesStore(personalized);
     const auth = { verify: identity } as unknown as AuthService;
     const repository = new WorkRequestsRepository(appDb);
     const data = new OperationalData(repository, { list: async () => [] } as unknown as WorkRequestsService,
@@ -78,24 +84,26 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
     const transport = { routingOnly: true, countOperational: noDispatch, operational: noDispatch } as unknown as OperationalTransport;
     const help = new AiHelpService(auth, new AuthorizationService(), appDb,
       { enabled: false } as AttachmentsConfig, budget, new HelpQuestions(budget, { count: noDispatch, generate: noDispatch }),
-      new OperationalQuestions(budget, transport, data), store);
+      new OperationalQuestions(budget, transport, data), store, preferences);
     vi.spyOn(help as unknown as { profile: () => typeof profile }, "profile").mockReturnValue(profile);
-    @Module({ controllers: [AiHelpSavedController], providers: [
+    @Module({ controllers: [AiHelpSavedController, AiHelpController], providers: [
       JwtAuthGuard, { provide: AuthService, useValue: auth }, { provide: AiHelpSavedStore, useValue: store },
+      { provide: AiHelpPreferencesStore, useValue: preferences }, { provide: AiHelpQuality, useValue: new AiHelpQuality(null) },
       { provide: AiHelpService, useValue: help },
     ] })
     class LocalSavedApi {}
     const app: INestApplication = await NestFactory.create(LocalSavedApi, { logger: false });
     app.setGlobalPrefix("api/v1");
     await app.listen(0, "127.0.0.1");
-    const http = async (path = "", method = "GET", data?: object, token = "owner") => {
-      const response = await fetch((await app.getUrl()) + "/api/v1/help/saved" + path, {
+    const send = async (path: string, method = "GET", data?: object, token = "owner") => {
+      const response = await fetch((await app.getUrl()) + "/api/v1/help" + path, {
         method, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         ...(data ? { body: JSON.stringify(data) } : {}),
       });
       return { status: response.status, cache: response.headers.get("cache-control"),
         data: response.status === 204 ? undefined : await response.json() };
     };
+    const http = (path = "", method = "GET", data?: object, token = "owner") => send("/saved" + path, method, data, token);
     const ask = async (question: string, previous?: AiHelpReply, token = "owner") => {
       const principal = (await identity(token))!;
       const catalog = await help.catalog(principal, "tasks", true, true, true, true, true, true);
@@ -108,7 +116,7 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
       };
       return aiHelpReplySchema.parse(await help.ask(input, principal, token));
     };
-    const services = { app, store, help, http, ask };
+    const services = { app, store, help, http, ask, send };
     running.add(services);
     return services;
   }
@@ -160,6 +168,9 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
     expect(() => psql(sourceName, "hosted-saved-v12b.sql", "wrong-instance-fixture")).toThrow();
     expect((await source.query("SELECT to_regclass('ai_help.saved_conversations') AS table_name")).rows[0]?.table_name).toBeNull();
     psql(sourceName, "hosted-saved-v12b.sql");
+    expect(() => psql(sourceName, "hosted-preferences-v2.sql", "wrong-instance-fixture")).toThrow();
+    expect((await source.query("SELECT to_regclass('ai_help.assistant_preferences') AS table_name")).rows[0]?.table_name).toBeNull();
+    psql(sourceName, "hosted-preferences-v2.sql");
     const { rows: [table] } = await source.query("SELECT 'ai_help.saved_conversations'::regclass::oid::text AS oid");
     config = savedConversationConfig({
       AI_HELP_SAVED_CONVERSATIONS_ENABLED: "true", AI_HELP_SAVED_TABLE_OID: table.oid, AI_HELP_SAVED_KEY: key.toString("hex"),
@@ -167,6 +178,11 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
       AI_HELP_SAVED_LAB_DATABASE_URL: connection(sourceName, runtime, localPassword), DATA_STORE: "postgres", DATABASE_URL: sourceUrl,
     }, null)!;
     expect(config?.lab).toBe(true);
+    preferenceConfig = assistantPreferencesConfig({
+      AI_HELP_PERSONALIZATION_ENABLED: "true", AI_HELP_LOCAL_DEVTEST: "true", AI_HELP_SAVED_LAB_INSTANCE: instance,
+      AI_HELP_SAVED_LAB_DATABASE_URL: config.ledgerUrl, DATA_STORE: "postgres", DATABASE_URL: sourceUrl,
+    }, null)!;
+    expect(preferenceConfig?.lab).toBe(true);
     await source.query("INSERT INTO locations(id, code, name) VALUES($1,'V12B','Atelier sintetic')", [locationId]);
     for (const [id, role, employee] of [[owner, "STAFF", "v12b-staff"], [executive, "EXECUTIVE_MANAGER", "v12b-exec"]]) {
       await source.query("INSERT INTO users(id,display_name,employee_code,secret_hash,active,roles,location_ids,created_at,updated_at) " +
@@ -199,6 +215,134 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
     expect(written.cache).toBe("private, no-store");
     return { answer, data, saved: aiHelpSavedSummarySchema.parse(written.data) };
   }
+
+
+  const preferenceCatalog = "/catalog?screen=tasks&operational=1&proof=1&objectives=1&basis=1&selections=1&saved=1";
+  const personal = preferenceCatalog + "&personalization=1";
+  const shortProfile: AiHelpPreferences = {
+    detail: "short", style: "managerial", practicalRecommendations: false, adaptedSuggestions: true,
+  };
+  const detailedProfile: AiHelpPreferences = {
+    detail: "detailed", style: "structured", practicalRecommendations: true, adaptedSuggestions: false,
+  };
+
+  it("persists one private preference row across writes, devices and an API restart, then resets it", async () => {
+    const initial = await primary.send(personal);
+    expect(initial.status).toBe(200);
+    expect(initial.cache).toBe("private, no-store");
+    const catalog = aiHelpCatalogSchema.parse(initial.data);
+    expect(catalog.personalization).toMatchObject({ preferences: null, suggestions: ["Ce taskuri au termenul depășit?", ...catalog.operational!.suggestions!] });
+    const legacy = aiHelpCatalogSchema.parse((await primary.send(preferenceCatalog)).data);
+    expect(legacy).toEqual({ ...catalog, personalization: undefined });
+    expect((await primary.send("/preferences", "PUT", { ownerId: executive, preferences: shortProfile })).status).toBe(400);
+    expect((await primary.send("/preferences", "PUT", { preferences: { ...shortProfile, detail: "free text" } })).status).toBe(400);
+
+    const saved = await primary.send("/preferences", "PUT", { preferences: shortProfile });
+    expect(saved).toEqual({ status: 200, cache: "private, no-store", data: { preferences: shortProfile } });
+    expect((await primary.send(personal, "GET", undefined, "executive")).data.personalization.preferences).toBeNull();
+    expect((await primary.send("/preferences", "PUT", { preferences: detailedProfile }, "executive")).status).toBe(200);
+    expect((await primary.send("/preferences", "PUT", { preferences: { ...shortProfile, style: "structured" } })).status).toBe(200);
+    expect((await primary.send("/preferences", "PUT", { preferences: { ...shortProfile, style: "structured" } })).status).toBe(200);
+    expect((await source.query("SELECT count(*)::int AS count FROM ai_help.assistant_preferences GROUP BY owner_id ORDER BY owner_id")).rows)
+      .toEqual([{ count: 1 }, { count: 1 }]);
+
+    await primary.app.close();
+    running.delete(primary);
+    primary = await device();
+    expect((await primary.send(personal, "GET", undefined, "new-device")).data.personalization.preferences)
+      .toEqual({ ...shortProfile, style: "structured" });
+    expect((await primary.send(personal, "GET", undefined, "executive")).data.personalization.preferences).toEqual(detailedProfile);
+
+    const role = new Client({ connectionString: config.ledgerUrl });
+    await role.connect();
+    try {
+      expect((await role.query("SELECT owner_id FROM ai_help.assistant_preferences")).rows).toEqual([]);
+      await role.query("BEGIN");
+      await role.query("SELECT set_config('ai_help.preferences_owner',$1,true)", [owner]);
+      expect((await role.query("SELECT owner_id FROM ai_help.assistant_preferences")).rows).toEqual([{ owner_id: owner }]);
+      expect((await role.query("DELETE FROM ai_help.assistant_preferences WHERE owner_id=$1", [executive])).rowCount).toBe(0);
+    } finally { await role.end(); }
+    const acl = await source.query("SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role') " +
+      "AND has_table_privilege(oid,'ai_help.assistant_preferences','SELECT,INSERT,UPDATE,DELETE')");
+    expect(acl.rows).toEqual([]);
+
+    expect((await primary.send("/preferences", "PUT", { preferences: null }, "new-device")).data).toEqual({ preferences: null });
+    expect((await primary.send("/preferences", "PUT", { preferences: null }, "new-device")).status).toBe(200);
+    expect((await primary.send(personal)).data.personalization.preferences).toBeNull();
+    expect((await primary.send(personal, "GET", undefined, "executive")).data.personalization.preferences).toEqual(detailedProfile);
+  });
+
+  it("changes suggestions with canonical scope and keeps AI and saved conversations available on preference storage failure", async () => {
+    await primary.send("/preferences", "PUT", { preferences: shortProfile });
+    try {
+      const scoped = aiHelpCatalogSchema.parse((await primary.send(personal)).data);
+      expect(scoped.personalization?.suggestions[0]).toBe("Ce taskuri au termenul depășit?");
+      expect(scoped.operational?.reports).toBe(false);
+      const executiveCatalog = aiHelpCatalogSchema.parse((await primary.send(personal.replace("screen=tasks", "screen=reports"), "GET", undefined, "executive")).data);
+      expect(executiveCatalog.personalization?.suggestions[0]).toBe("Generează un raport de activitate.");
+      await source.query("UPDATE users SET roles='[\"STAFF\"]'::jsonb WHERE id=$1", [executive]);
+      const demoted = aiHelpCatalogSchema.parse((await primary.send(personal.replace("screen=tasks", "screen=reports"), "GET", undefined, "executive")).data);
+      expect(demoted.contextVersion).not.toBe(executiveCatalog.contextVersion);
+      expect(demoted.operational?.reports).toBe(false);
+      expect(demoted.personalization?.preferences).toEqual(executiveCatalog.personalization?.preferences);
+      expect(demoted.personalization?.suggestions).not.toContain("Generează un raport de activitate.");
+      await source.query("UPDATE users SET location_ids='[]'::jsonb WHERE id=$1", [owner]);
+      const revoked = aiHelpCatalogSchema.parse((await primary.send(personal)).data);
+      expect(revoked.contextVersion).not.toBe(scoped.contextVersion);
+      expect(revoked.personalization?.preferences).toEqual(shortProfile);
+      expect(revoked.personalization?.suggestions).toEqual(revoked.suggestions.map(guide => guide.title));
+      await source.query("UPDATE users SET active=false WHERE id=$1", [owner]);
+      expect((await primary.send(personal)).status).toBe(401);
+      expect((await primary.send("/preferences", "PUT", { preferences: shortProfile })).status).toBe(401);
+      expect((await primary.send("/preferences", "PUT", { preferences: null })).status).toBe(401);
+    } finally {
+      await source.query("UPDATE users SET active=true,location_ids=$2::jsonb WHERE id=$1", [owner, JSON.stringify([locationId])]);
+      await source.query("UPDATE users SET roles='[\"EXECUTIVE_MANAGER\"]'::jsonb WHERE id=$1", [executive]);
+    }
+    const failed = await device(config, { ...preferenceConfig, instance: "wrong-local-fixture-binding" });
+    const disabled = await device(config, null);
+    for (const [subject, status] of [[failed, 503], [disabled, 404]] as const) {
+      expect(aiHelpCatalogSchema.parse((await subject.send(personal)).data)).toMatchObject({ generationEnabled: true, savedConversations: true });
+      expect((await subject.send(personal)).data).not.toHaveProperty("personalization");
+      expect((await subject.send("/preferences", "PUT", { preferences: null })).status).toBe(status);
+      expect(await subject.ask(taskQuestion)).toMatchObject({ status: "answered", savedCapsule: expect.any(String) });
+    }
+    expect((await primary.send(personal)).data.personalization.preferences).toEqual(shortProfile);
+  });
+
+  it("accepts explicit formats without changing facts, saved settings, authorization or provider calls", async () => {
+    await primary.send("/preferences", "PUT", { preferences: shortProfile });
+    const catalog = aiHelpCatalogSchema.parse((await primary.send(personal)).data);
+    const attempt = async (question: string) => {
+      const sent: AiHelpQuestion = {
+        requestId: randomUUID(), screen: "tasks", contextVersion: catalog.contextVersion, question, operational: true,
+        revalidation: true, operationalObjective: null, operationalSelections: { current: [], previous: [] },
+      };
+      const reply = await primary.send("/questions?personalization=1", "POST", sent);
+      expect(reply.status).toBe(200);
+      return aiHelpReplySchema.parse(reply.data);
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const baseline = await attempt(taskQuestion);
+      const formatted = await attempt("Răspunde în format structurat și în detaliu: " + taskQuestion);
+      expect(baseline.status).toBe("answered");
+      expect(formatted.status).toBe("answered");
+      expect(formatted.text).toBe(baseline.text);
+      expect(formatted.result).toEqual(baseline.result);
+      expect(formatted.result?.tables[0]?.rows[0]?.destination?.id).toBe(analysisId);
+      expect((await attempt("Răspunde ca sinteză managerială: Generează un raport de activitate.")).result).toBeUndefined();
+      expect(await attempt("Răspunde pe scurt: afișează taskurile persoanei demo@example.test")).toMatchObject({ status: "guide" });
+      expect(await attempt("Răspunde structurat: Creează o cerere nouă")).toMatchObject({ status: "guide" });
+      expect((await primary.send(personal)).data.personalization.preferences).toEqual(shortProfile);
+      expect((await attempt("Cu ce mă poți ajuta?")).text).toContain("Ce taskuri au termenul depășit?");
+      const neutral = { ...shortProfile, adaptedSuggestions: false };
+      expect((await primary.send("/preferences", "PUT", { preferences: neutral })).status).toBe(200);
+      expect((await attempt("Cu ce mă poți ajuta?")).text).not.toContain("De exemplu");
+      expect((await primary.send(personal)).data.personalization.preferences).toEqual(neutral);
+    } finally { vi.useRealTimers(); }
+    expect(noDispatch).not.toHaveBeenCalled();
+  });
 
   it("salvează voluntar, păstrează două salvări distincte și recitește după restart de pe alt dispozitiv", async () => {
     expect(await primary.store.available()).toBe(true);

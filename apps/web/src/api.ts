@@ -1,9 +1,10 @@
 import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import {
-  aiHelpAnalyticsSchema, aiHelpCatalogSchema, aiHelpFeedbackResponseSchema, aiHelpReplySchema, aiHelpRevalidationResponseSchema,
+  aiHelpAnalyticsSchema, aiHelpCatalogSchema, aiHelpFeedbackResponseSchema, aiHelpPreferencesUpdateSchema,
+  aiHelpReplySchema, aiHelpRevalidationResponseSchema,
   aiHelpSavedListSchema, aiHelpSavedOpenSchema, aiHelpSavedSummarySchema,
-  type AiHelpFeedbackUpdate, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen, type AiHelpSavedWrite,
+  type AiHelpFeedbackUpdate, type AiHelpPreferences, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen, type AiHelpSavedWrite,
 } from "@barrels/contracts";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -296,14 +297,26 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
   return request<T>("/communications"+path,{...authorized(token,{method:body===undefined?"GET":"POST",body:body===undefined?undefined:JSON.stringify(body),signal}),pwaReceipt:receipt});
 }
 
-export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
-  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1&selections=1&saved=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal, personalize = false) {
+  const query = `screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1&selections=1&saved=1` +
+    (personalize ? "&personalization=1" : "");
+  return performRequest("/help/catalog?" + query, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));
 }
 
-export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal, v11 = false) {
+export function putAiHelpPreferences(token: string, accountId: string, preferences: AiHelpPreferences | null, signal: AbortSignal) {
+  return request("/help/preferences", {
+    ...authorized(token, { method: "PUT", body: JSON.stringify({ preferences }), signal, cache: "no-store" }),
+    pwaReceipt: "ai-help-preferences/" + accountId,
+  }, apiUrl, true, async response => aiHelpPreferencesUpdateSchema.parse(await response.json()));
+}
+
+export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal, v11 = false, personalize = false) {
   // AI questions have their own journal and never write operational data.
-  return performRequest(v11 ? "/help/questions?v11=1" : "/help/questions", authorized(token, {
+  const query = new URLSearchParams();
+  if (v11) query.set("v11", "1");
+  if (personalize) query.set("personalization", "1");
+  return performRequest("/help/questions" + (query.size ? "?" + query.toString() : ""), authorized(token, {
     method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
   }), apiUrl, true, async response => aiHelpReplySchema.parse(await response.json()));
 }

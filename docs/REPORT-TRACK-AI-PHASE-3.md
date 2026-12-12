@@ -98,4 +98,4 @@ Validarea locală folosește cele șase formulări din diagnostic, corectarea ex
 
 AI v1.2A nu adaugă endpointuri, tabele, migrații sau stocare de conversații. Saved Conversations și Personalized Assistant rămân în afara acestei etape. Revenirea locală folosește `git revert <SHA-v1.2A>` pe ramura candidatului și buildurile Web/API ale sursei revenite. Registrul AI și schema existentă rămân aplicabile. Promovarea candidatului se face în release-ul consolidat, după aprobările separate pentru fiecare instanță.
 
-Continuarea locală pentru etapa următoare este documentată separat. [AI v1.2B · Saved Conversations](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md)
+Continuarea locală este documentată pe etape. [AI v1.2B · Saved Conversations](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md) · [AI v2 · Personalized Assistant](AI-ASSISTANT-V2-PERSONALIZATION.md)
