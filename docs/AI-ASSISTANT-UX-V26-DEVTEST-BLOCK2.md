@@ -181,6 +181,18 @@ Transportul păstrează GPT-6.2 Sol High, Standard, `store=false`, legarea la pr
 
 Revenirea folosește mai întâi Web `f3f3fa15-c3a6-415e-a0ac-07c5d2f09b8b`, apoi API `531b7708-298d-47ad-b6f5-d88a99ba9121`. Reîncarcă aplicația pentru preluarea versiunii compatibile. Folosește același registru și verifică readiness, catalogul și AI ON. Lotul QA este marcat și rămâne în aria existentă. Revenirea aplicației nu cere restore sau migrare.
 
+#### Calificarea și rolloutul lotului sintetic
+
+Commitul `94ab5f4547b3f581efcc7b848745e79825eb7c92` a avansat fast-forward branch-ul `codex/task-ux-chat`. API `3bc46ad4-d681-4848-ab19-0dc530b4efa5` rulează imaginea `sha256:4f4106809313f522b9aab74ffe8a17f53df25f939202ae7803570046d549353a`. Web `1e40ba80-7e6b-42a8-b14b-d3f8bdc103bc` rulează imaginea `sha256:411b5d66f8b563386795e0e3e5040891bdade692ff502dee3f03a1ac7760083d`, cu PWA `79489d29-1832-4e63-894b-84339a2b7219`. Readiness direct și prin proxy a returnat HTTP 200, catalogul anonim HTTP 401 și revalidarea M1 a celor două răspunsuri HTTP 200 în 430 ms. AI este ON pentru toate conturile active. Registrul are zero rezervări nereconciliate, cu limitele comune de 5 USD pe zi UTC și 20 USD pe lună UTC.
+
+Pe aceeași citire canonică, 2–7 decembrie 2026 a avut 12 taskuri, patru întârzieri și trei blocaje. Baseline-ul a afișat totalul în 5,613 s și a oferit recomandările generale în secțiunea secundară. Candidatul a pus prima acțiune în răspuns după 11,253 s. GPT a ales grupa QA cu trei întârzieri și două blocaje din șase taskuri și a recomandat confirmarea următoarei livrări și clarificarea blocajelor. Faptele și cifrele exacte au fost completate local după validare. Cele două tabele ale selecției au rămas disponibile.
+
+La „Dar pentru luna precedentă?”, baseline-ul a răspuns din nou cu totalul în 3,095 s. Candidatul a păstrat obiectivul de recomandare pentru 1–30 noiembrie 2026 și a indicat cealaltă grupă QA, cu patru întârzieri și un blocaj din șase taskuri, în 1,022 s. Tura a fost locală, cu zero etape OpenAI. Citirea comparativă a folosit aceleași permisiuni și același lot atestat.
+
+Sinteza reală a trecut cu HTTP 200, validare `accepted`, 532 tokeni de intrare și 449 de ieșire, dintre care 352 de raționament. Referința este `req_ff22781169494abab1eb42e036fdedac`. Verificarea completă a decontat estimativ 0,023018 USD, din care 0,009875 USD pe baseline și 0,013143 USD pe candidat. Prima întrebare de baseline a primit clarificare înainte de rezervare și a avut cost zero. Costurile și timpii sunt exemplare pentru cazurile verificate în această sesiune.
+
+Review-ul independent a dat GO pe SHA-ul instalat după includerea amprentei de proveniență în dovada M1. Au trecut 118 teste API focalizate, inclusiv regresiile SQL de raportare, și 100 de teste API pe ultima ajustare. Web a avut 23 de teste trecute și două condiționale neactivate. Au trecut buildurile API/Web și verificarea TypeScript. Sinteza găzduită demonstrată este cea pentru Taskuri pe lotul sintetic. Datele operaționale reale sau neconfirmate rămân în backend. Rapoartele formale rămân Executive-only, iar proba a folosit contul Manager QA. [Aplicația Development/Test](https://barrelsweb-production.up.railway.app/)
+
 ### Deciziile Product Owner pentru release-urile următoare
 
 Actualizarea AI pentru Commercial este amânată. Pentru Client Production, direcția aprobată este o singură livrare a asistentului funcțional, după verificarea securității, confidențialității și condițiilor de promovare ale instanței. Admiterea va folosi autorizarea canonică și limitele persistente aprobate pentru client.
