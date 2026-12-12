@@ -483,7 +483,7 @@ describe("Phase 3A stateless operational turn", () => {
     expect(answer.status).toBe("answered");
     expect(answer.text).toContain("distribuie activitatea");
     expect(answer.result?.narrative).toMatchObject({ observations: ["group_attention_0", "group_resolution_0"] });
-    expect(answer.result?.presentation?.conclusions.join(" ")).toContain("6 cu termen depășit");
+    expect(answer.result?.presentation?.conclusions.join(" ")).toContain("6 taskuri cu termen depășit");
     const advice = presentOperational(read, operationalIntent({ ...test.input, question: "Ce îmi recomanzi?" }), answer.result?.narrative);
     expect(advice.text).toContain("confirmă termenul următoarei livrări pentru 6 taskuri întârziate");
     expect(advice.presentation.recommendations).toEqual([]);
@@ -563,6 +563,25 @@ describe("Phase 3A stateless operational turn", () => {
     expect(reply.result?.presentation?.conclusions).toContain("Numărul și vechimea orientează trierea. Impactul se verifică în fiecare sesizare.");
     expect(issues.reader.read).toHaveBeenCalledWith(issues.principal,
       expect.objectContaining({ requestKind: "PROBLEM_REPORT", state: "outstanding" }), expect.any(Date), expect.any(Date));
+  });
+
+  it("renders a verified group action instead of repeating the same aggregate evidence", () => {
+    const report = { ...filters, view: "report", group: "location" } as const;
+    const read = finishOperationalRead({ ...result.result, filters: report, facts: [metric("current_blocked", "Blocaje", 4)] },
+      "synthetic fixture", {}, undefined, undefined, undefined,
+      { risks: [{ label: "Sud", total: 15, overdue: 5, blocked: 3 }, { label: "Nord", total: 28, overdue: 2, blocked: 1 }] });
+    const advice = presentOperational(read, operationalIntent({
+      requestId: randomUUID(), screen: "reports", contextVersion: "a".repeat(64), question: "Ce îmi recomanzi?",
+      operationalContext: report,
+    }), { observations: ["group_attention_0", "group_attention_1"], interpretations: [], recommendations: [
+      { action: "review_blocks", facts: ["current_blocked", "group_attention_0", "group_attention_1"] },
+    ] });
+    expect(advice.text).toBe("În Sud, cere o decizie sau o dată de revenire pentru 3 blocaje.");
+    expect(advice.presentation.conclusions).toEqual([
+      "Sud are 5 taskuri cu termen depășit și 3 blocaje din 15 taskuri din raport.",
+      "Nord are 2 taskuri cu termen depășit și 1 blocaj din 28 taskuri din raport.",
+    ]);
+    expect(advice.presentation.recommendations).toEqual([]);
   });
 
   it("uses the requests reader and ranks only unresolved problem reports by location", async () => {

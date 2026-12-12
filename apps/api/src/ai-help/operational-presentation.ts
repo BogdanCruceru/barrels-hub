@@ -318,17 +318,18 @@ function selectedGroupFindings(read: OperationalRead, narrative?: AiOperationalN
   if (!narrative) return [];
   const signals = new Map(synthesisGroupSignals(read).map(item => [item.id, item]));
   const prioritized = new Set([...narrative.observations, ...narrative.interpretations.map(item => item.fact)]);
-  return [...prioritized].flatMap(id => {
+  return [...prioritized].flatMap<{ kind: "pressure" | "resolution"; text: string }>(id => {
     const signal = signals.get(id);
     if (!signal) return [];
     const label = groupLabel(signal.label);
     if (signal.kind === "pressure") {
       const [overdue, blocked, total] = signal.values;
-      return [label + " · " + numeric(overdue) + " cu termen depășit și " + numeric(blocked) + " blocate din " + numeric(total) + " taskuri."];
+      return [{ kind: signal.kind, text: label + " are " + amount(overdue, "task cu termen depășit", "taskuri cu termen depășit") +
+        " și " + amount(blocked, "blocaj", "blocaje") + " din " + amount(total, "task", "taskuri") + " din raport." }];
     }
     const [current, previous, currentSample, currentTotal, previousSample, previousTotal] = signal.values;
-    return [label + " · mediana a fost " + numeric(current) + " h față de " + numeric(previous) +
-      " h, pe " + currentSample + " din " + currentTotal + " și, respectiv, " + previousSample + " din " + previousTotal + " taskuri."];
+    return [{ kind: signal.kind, text: label + " · mediana a fost " + numeric(current) + " h față de " + numeric(previous) +
+      " h, pe " + currentSample + " din " + currentTotal + " și, respectiv, " + previousSample + " din " + previousTotal + " taskuri." }];
   }).slice(0, 2);
 }
 
@@ -351,15 +352,16 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     : view === "attention" && !intent.elaborate ? priorityByGroup(read)
       : view === "report" ? reportFollowUp(read, facts, intent) : undefined;
   const modelFindings = selectedGroupFindings(read, narrative);
+  const modelActions = narrative && intent.goal === "recommend" ? presentRecommendations(read, facts, narrative, true) : [];
+  const [leadAction, ...otherActions] = modelActions;
+  const hasModelRisk = !!leadAction && modelFindings.some(finding => finding.kind === "pressure");
   const contrast = !analysis && spatial && !intent.elaborate && !modelFindings.length ? orderedReportRisks(read)[0] : undefined;
   const localFindings = contrast ? ["Pentru intervenție, " + groupLabel(contrast.label) + " are " +
     amount(contrast.overdue, "task cu termen depășit", "taskuri cu termen depășit") + " și " +
     amount(contrast.blocked, "blocaj", "blocaje") + " din " + amount(contrast.total, "task", "taskuri") + " din raport."] : [];
-  const conclusions = [...(analysis?.conclusions ?? []), ...modelFindings, ...localFindings, ...(ranked?.conclusions ?? []),
-    ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
+  const conclusions = [...(hasModelRisk ? [] : analysis?.conclusions ?? []), ...modelFindings.map(finding => finding.text),
+    ...localFindings, ...(ranked?.conclusions ?? []), ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
   const metrics = new Set<string>(analysis?.metrics);
-  const modelActions = narrative && intent.goal === "recommend" ? presentRecommendations(read, facts, narrative, true) : [];
-  const [leadAction, ...otherActions] = modelActions;
   const leadText = leadAction && !leadAction.reference ? leadAction.text : undefined;
   let text = leadText ?? analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
   if (!text && !result.facts.length) text = "Selecția nu conține date operaționale pentru contul curent.";
@@ -495,7 +497,8 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
   const mentioned = new Set<string>();
   return selected.flatMap(action => {
     const available = options.find(option => option.action === action)?.facts ?? [];
-    const matching = modelChoice.get(action)?.find(id => available.includes(id));
+    const cited = modelChoice.get(action)?.filter(id => available.includes(id)) ?? [];
+    const matching = cited.find(id => groupSignals.has(id)) ?? cited[0];
     if (onlySelected && !matching) return [];
     const id = !onlySelected && urgent.includes(action) ? available[0] : matching ?? available[0];
     const group = matching ? groupSignals.get(matching) : undefined;
