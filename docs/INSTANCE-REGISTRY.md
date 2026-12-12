@@ -1,5 +1,9 @@
 # Instance registry
 
+## AI assistant release on 12 December 2026
+
+Client Production API and Web run `a4e7e53c471e34fec3e0076456bf1365f1176f6e`. API `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5` and Web `9d87d78b-3770-4477-994c-ac3386e9c81d` are SUCCESS. AI is ON for active, authorized accounts, with Executive-only formal reports and shared 5 USD/day and 50 USD/month caps. LEGACY v24 and ledger 1–24 remain in place. The private `ai_help` schema uses revision 1. The UX v26 table below preserves its earlier acceptance record. [Exact releases, recovery and rollback](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
 ## UX v26 accepted baselines
 
 UX v26 — Manager Authority & Administration is physically accepted on all three isolated instances. Each remains on PostgreSQL LEGACY v24, ledger 1–24. This table records the delivered state from the release receipts and the closing read-only Railway verification of 10 December 2026.

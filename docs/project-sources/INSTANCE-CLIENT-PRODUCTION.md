@@ -1,3 +1,12 @@
+# Client Production · AI Assistant · 12 December 2026
+
+- API and Web use `a4e7e53c471e34fec3e0076456bf1365f1176f6e`. API deployment `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5` and Web deployment `9d87d78b-3770-4477-994c-ac3386e9c81d` are SUCCESS.
+- AI is ON with GPT-6.2 Sol High, Standard and `store=false`. Active, authenticated users have access within canonical permissions. Formal reports require Executive. Shared caps are 5 USD/day and 50 USD/month.
+- PostgreSQL remains LEGACY v24 with ledger 1–24. The separate `ai_help` registry uses revision 1. The independent restore matched 69/69 datasets and 45/45 objects. Retain the `deda110a` rollback pair and preserve the AI ledger on rollback.
+- Readiness and PWA assets passed. Rule 14 verification recorded zero trial logins, zero QA records and zero paid generations. Operational acceptance is separate from the technical deployment. [Release and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
+## Prior UX v26 acceptance
+
 # Client Production — UX v26 · 10 December 2026
 
 Android Chrome 5/5 and iPhone Safari 5/5, total **10/10 PASS**, anonymous read-only under Rule 14. Exact device check times were not supplied. Live trial authentication, renewal, writes, signed URL issuance and trial Push remain **NOT TESTED LIVE UNDER RULE 14**. The independent pre-release archive restored 69/69 datasets and 45/45 objects.

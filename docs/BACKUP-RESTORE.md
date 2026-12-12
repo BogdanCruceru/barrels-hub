@@ -1,5 +1,11 @@
 # Backup and restore
 
+## Client Production AI checkpoint · 12 December 2026
+
+The protected cutoff was **15:09:40 EET**. The encrypted archive `Client-Production-LEGACY-v24-pre-AI-20261212-mxkfey17.7z` was independently downloaded and matched **23,870,241 bytes** and SHA-256 `a2603ec230cd81cad41522b75f38a03bc19ecf816b2537a32297e21b7735f253`. Its inner manifest SHA-256 is `6682c5295a94a777051c686cce7f839187b13ffce42bf0e026aedc30e62acbf2`.
+
+The isolated restore matched **69/69 PostgreSQL datasets** and **45/45 private Storage objects**. Restricted RLS hid all private objects from the probe role. The API candidate and the previous exact fallback started in `verify`. The fallback also passed over the restored database after installing the private ledger with AI OFF. [Client AI release and rollback](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md) · [Qualified procedure](RECOVERY-LEGACY-V24.md)
+
 ## UX v26 LEGACY v24 recovery points
 
 Four independently downloaded encrypted archives were verified and restored in isolated PostgreSQL and Storage. Each belongs to its own instance, cutoff and separate private custody location. The existing official backup locations remain applicable. The filenames below identify the encrypted archives in the authorized custody. Private folder identifiers, password material, database row data and object contents stay with the operator evidence.

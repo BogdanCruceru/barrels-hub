@@ -1,3 +1,9 @@
+# Development/Test · AI Assistant baseline · 12 December 2026
+
+The accepted AI baseline used for Client Production promotion is API `ee4f75b850b8c0df4c96537578f05cf700e8ecb7` and Web `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0`. Shared AI caps are 5 USD/day and 20 USD/month. DevTest acceptance and data authorization apply to its own instance. [Exact deployment IDs and promotion record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
+## Prior UX v26 acceptance
+
 # Development/Test — UX v26 · 10 December 2026
 
 Android 11/11 and iPhone 11/11, total **22/22 PASS**. The pre-release archive restored 68/68 datasets and 43/43 private objects.
