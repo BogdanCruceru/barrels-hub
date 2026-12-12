@@ -7,7 +7,7 @@ import { configuredHelpProfile } from "./help-provider";
 import { effectiveOperationalFilters, finishOperationalRead, metric, OperationalReadError, taskOperationalFlags, type OperationalData } from "./operational-data";
 import { civilDay, equivalentOperationalPeriods, inOperationalPeriod, operationalPeriods } from "./operational-periods";
 import { operationalReservation, routingInputLimit } from "./operational-limits";
-import { isOperationalQuestion, readRoute, routingPayload } from "./operational-provider";
+import { isOperationalQuestion, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
 import { OperationalQuestions } from "./operational-questions";
 import { operationalHints, operationalIntent } from "./operational-intent";
 import { presentOperational } from "./operational-presentation";
@@ -498,6 +498,22 @@ describe("Phase 3A stateless operational turn", () => {
         expect(JSON.stringify(payload)).not.toContain(value);
       }
     }
+  });
+
+  it("suppresses under-sampled medians and their derived changes even on a certified synthetic comparative source", async () => {
+    const test = setup(true);
+    const report = { ...filters, view: "report", compare: true, period: "last_30_days" } as const;
+    const periods = operationalPeriods(report, new Date("2026-12-10T00:00:00.000Z"))!;
+    const read = finishOperationalRead({ ...result.result, filters: report, periods,
+      facts: [metric("current_resolution_hours", "Mediană cu eșantion mic", 137, "hours", 2),
+        metric("previous_resolution_hours", "Mediană anterioară", 24, "hours", 5),
+        metric("delta_resolution", "Diferență", 113, "hours"), metric("percent_resolution", "Variație", 470, "percent")],
+    }, [], { delta_resolution: "insufficient" });
+    const local = await test.reader.selectLocal(test.principal, "");
+    const payload = synthesisPayload(test.input, local, read);
+    const evidence = JSON.parse(String(operationalCountBody(payload).input)).evidence;
+    expect(evidence.facts).toEqual([["previous_resolution_hours", 24, "hours", 5]]);
+    expect(evidence.directions).toEqual([]);
   });
 
   it("withholds the synthesis generation when the exact certification is revoked after counting", async () => {

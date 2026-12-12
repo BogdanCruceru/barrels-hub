@@ -136,7 +136,12 @@ function projectedEvidence(read: OperationalRead, input: AiHelpQuestion) {
   const evidence = narrativeEvidence(read);
   const comparative = read.result.filters.view === "report" && read.result.periods.length === 2;
   const asksForDiagnostics = /\b(?:calitat\w*|lips\w*|recurent\w*|fara (?:termen|rezolvare|categorie))\b/.test(operationalIntent(input).text);
+  const sufficientMedian = (id: string) => (evidence.facts.find(fact => fact.id === id)?.sample ?? 0) >= 3;
+  const comparableMedians = comparative && read.directions.delta_resolution !== undefined && read.directions.delta_resolution !== "insufficient" &&
+    sufficientMedian("current_resolution_hours") && sufficientMedian("previous_resolution_hours");
   const facts = evidence.facts.filter(fact => operationalFactCode.test(fact.id) &&
+    (!fact.id.endsWith("resolution_hours") || sufficientMedian(fact.id)) &&
+    (!/^(?:delta|percent)_resolution$/.test(fact.id) || comparableMedians) &&
     (!comparative || asksForDiagnostics || !/^(?:current|previous)_(?:missing_due|missing_resolution|missing_category|recurring)$/.test(fact.id)));
   const groups = evidence.groups.filter(group => (group.subject === "tasks" || group.subject === "requests") &&
     groupDimensionCodes.includes(group.dimension) && group.count >= 3 && (group.prior === undefined || group.prior >= 3));
