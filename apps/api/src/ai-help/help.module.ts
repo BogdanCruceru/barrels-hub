@@ -13,6 +13,7 @@ import { OperationalQuestions } from "./operational-questions";
 import { AI_HELP_TRANSPORT, WindowsHelpTransport, type AiHelpTransport } from "./help-bridge";
 import { HostedHelpLedger } from "./hosted-help-ledger";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, HostedSyntheticEvidence, hostedSyntheticScope } from "./hosted-synthetic-evidence";
 import { HelpBudget } from "./help-budget";
 import { AiHelpController } from "./help.controller";
 import { HelpQuestions } from "./help-questions";
@@ -23,10 +24,13 @@ import { AiHelpService } from "./help.service";
   controllers: [AiHelpController],
   providers: [
     AiHelpService, OperationalData, OperationalQuestions, OperationalReporting, HostedHelpLedger,
-    { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) => {
-      const hosted = ledger.config;
-      return hosted ? new HostedHelpTransport(hosted) : new WindowsHelpTransport();
-    } },
+    { provide: AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
+      new HostedSyntheticEvidence(hostedSyntheticScope(ledger.config ?? undefined, process.env)) },
+    { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger, AI_HELP_HOSTED_SYNTHETIC_EVIDENCE],
+      useFactory: (ledger: HostedHelpLedger, evidence: HostedSyntheticEvidence) => {
+        const hosted = ledger.config;
+        return hosted ? new HostedHelpTransport(hosted, undefined, evidence) : new WindowsHelpTransport();
+      } },
     { provide: HelpBudget, inject: [DatabaseService, HostedHelpLedger],
       useFactory: (database: DatabaseService, ledger: HostedHelpLedger) => ledger.config
         ? new HelpBudget(ledger, 3, ledger.config)

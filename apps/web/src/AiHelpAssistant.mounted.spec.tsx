@@ -167,10 +167,13 @@ describe("native help panel", () => {
     const filters: AiOperationalFilters = { view: "tasks", state: "blocked", withinState: null, period: null,
       from: null, to: null, location: null, division: null, assignee: "me", requestKind: null, subject: null,
       group: null, compare: null, reportDomain: null, compareWith: null, reset: false };
-    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false } }));
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({
+      ...catalog(true), operational: { reports: false }, operationalObjectives: true,
+    }));
     vi.mocked(askAiHelp)
       .mockImplementationOnce(async (_token, sent) => ({
         requestId: sent.requestId, status: "answered", text: "Fapte verificate", sources: [],
+        operationalObjective: { goal: "recommend" },
         result: { title: "Taskuri", asOf: "2026-12-10T09:00:00.000Z", timezone: "Europe/Bucharest", filters,
           periods: [], locations: [], facts: [], tables: [], sources: ["tasks"], limits: [] },
       }))
@@ -187,6 +190,7 @@ describe("native help panel", () => {
       }
       const calls = vi.mocked(askAiHelp).mock.calls;
       expect(calls.map(call => call[1].operational)).toEqual([true, true, true]);
+      expect(calls.map(call => call[1].operationalObjective)).toEqual([null, { goal: "recommend" }, null]);
       expect(calls[1]?.[1].operationalContext).toEqual(filters);
       expect(calls[1]?.[1].operationalPreviousQuestion).toEqual(calls[0]?.[1].question);
       expect(calls[2]?.[1].operationalContext).toBeUndefined();

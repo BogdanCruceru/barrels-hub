@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { aiOperationalFiltersSchema, aiOperationalResultSchema } from "./ai-operational";
+import { aiOperationalFiltersSchema, aiOperationalGoals, aiOperationalResultSchema } from "./ai-operational";
 export * from "./ai-operational";
 export { aiHelpGeneralGuides } from "./ai-help-guides";
 
@@ -36,11 +36,17 @@ export const aiHelpCatalogSchema = z.object({
   contextVersion,
   generationEnabled: z.boolean(),
   revalidation: z.literal(true).optional(),
+  operationalObjectives: z.literal(true).optional(),
   operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
 }).strict();
 export type AiHelpCatalog = z.infer<typeof aiHelpCatalogSchema>;
+
+const aiOperationalObjectiveSchema = z.object({
+  goal: z.enum(aiOperationalGoals),
+  explains: z.enum(aiOperationalGoals).optional(),
+}).strict();
 
 export const aiHelpQuestionSchema = z.object({
   requestId: z.uuid(),
@@ -50,6 +56,7 @@ export const aiHelpQuestionSchema = z.object({
   operational: z.literal(true).optional(),
   revalidation: z.literal(true).optional(),
   operationalContext: aiOperationalFiltersSchema.optional(),
+  operationalObjective: aiOperationalObjectiveSchema.nullable().optional(),
   operationalPreviousQuestion: z.string().trim().min(2).max(200).optional(),
   operationalPeriodAsOf: z.iso.datetime().optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
@@ -65,6 +72,7 @@ export const aiHelpReplySchema = z.object({
   text: z.string().min(1).max(1_200),
   sources: z.array(aiHelpGuideSchema).max(3),
   result: aiOperationalResultSchema.optional(),
+  operationalObjective: aiOperationalObjectiveSchema.optional(),
   operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
 }).strict();
 export type AiHelpReply = z.infer<typeof aiHelpReplySchema>;

@@ -7,12 +7,14 @@ import {
 } from "./help-bridge";
 import { maxHelpPayloadBytes, type HelpProviderPayload } from "./help-provider";
 import type { HostedHelpConfig } from "./hosted-help-config";
-import { routingByteLimit } from "./operational-limits";
+import { routingByteLimit, synthesisByteLimit } from "./operational-limits";
+import type { HostedSyntheticEvidence } from "./hosted-synthetic-evidence";
 
 export class HostedHelpTransport implements AiHelpTransport {
   readonly routingOnly = true;
 
-  constructor(private readonly config: HostedHelpConfig, private readonly open = request) {}
+  constructor(private readonly config: HostedHelpConfig, private readonly open = request,
+    private readonly syntheticEvidence?: HostedSyntheticEvidence) {}
 
   count(payload: HelpProviderPayload, beforeDispatch: BeforeHelpDispatch) {
     return this.invoke(true, helpCountBody(payload), maxHelpPayloadBytes, 15_000, beforeDispatch);
@@ -23,13 +25,13 @@ export class HostedHelpTransport implements AiHelpTransport {
   }
 
   countOperational(payload: Record<string, unknown>, synthesis: boolean, beforeDispatch: BeforeHelpDispatch) {
-    if (synthesis) return Promise.reject(new HelpDispatchRefused("disabled"));
-    return this.invoke(true, operationalCountBody(payload), routingByteLimit, 15_000, beforeDispatch);
+    if (synthesis && !this.syntheticEvidence?.permits(payload)) return Promise.reject(new HelpDispatchRefused("disabled"));
+    return this.invoke(true, operationalCountBody(payload), synthesis ? synthesisByteLimit : routingByteLimit, 15_000, beforeDispatch);
   }
 
   operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
-    if (synthesis) return Promise.reject(new HelpDispatchRefused("disabled"));
-    return this.invoke(false, payload, routingByteLimit, timeoutMs, beforeDispatch);
+    if (synthesis && !this.syntheticEvidence?.permits(payload)) return Promise.reject(new HelpDispatchRefused("disabled"));
+    return this.invoke(false, payload, synthesis ? synthesisByteLimit : routingByteLimit, timeoutMs, beforeDispatch);
   }
 
   private invoke(count: boolean, payload: object, maxBytes: number, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {

@@ -57,6 +57,20 @@ function calendarSelection(question: string, text: string, previousComparison: b
 }
 
 
+const selectionWords = new Set([
+  "dar", "si", "iar", "doar", "numai", "in", "intr", "din", "la", "pentru", "pe",
+  "de", "intre", "pana", "aceeasi", "aceleasi", "acelasi", "acolo",
+  "analiza", "selectie", "filtru", "locatia", "divizia",
+]);
+
+function onlySelectionWords(text: string, names: readonly string[] = []) {
+  let remaining = " " + selectorWords(text.replace(/\b\d{4}[- ]\d{2}[- ]\d{2}\b/g, " ")).join(" ") + " ";
+  for (const name of names) {
+    remaining = remaining.replace(" " + selectorWords(name).join(" ") + " ", " ");
+  }
+  return selectorWords(remaining).every(word => selectionWords.has(word));
+}
+
 function analyzeIntent(input: AiHelpQuestion) {
   const text = normalizeHelpText(input.question);
   const words = selectorWords(input.question).join(" ");
@@ -88,7 +102,8 @@ function analyzeIntent(input: AiHelpQuestion) {
   const intersects = /\b(?:dintre (?:ele|acestea|(?:taskurile|cele) blocate)|din cele de mai sus)\b/.test(text);
   const pastDeadline = /\btermen(?:ul|e|ele)? (?:este |sunt )?depasit\w*\b/.test(text);
   const fresh = attention || newSubject;
-  const continuation = !!input.operationalContext && !fresh && (contextualPrompt || comparePrior || intersects ||
+  const periodRefinement = calendar.newPeriod && !calendar.unresolvedPeriod && onlySelectionWords(calendar.stateText);
+  const continuation = !!input.operationalContext && !fresh && (contextualPrompt || comparePrior || intersects || periodRefinement ||
     /^(?:dar|si|iar|aceleasi|numai|doar|din|in|intr|la|pentru|extinde|restrange|pastreaza|fara|cu exceptia|mai putin)\b/.test(words) ||
     /\b(?:aceste rezultate|aceleasi filtre|selectia anterioara|rezultatele de mai sus)\b/.test(text));
   const ranking = !advise && !trend ? (/\b(?:(?:cel\w*|cea) mai (?:multe|multi|mare)|primul loc|predomina|topul)\b/.test(words) ? "highest"
@@ -114,12 +129,18 @@ function analyzeIntent(input: AiHelpQuestion) {
 
 export function operationalIntent(input: AiHelpQuestion) {
   const intent = analyzeIntent(input);
-  const previousGoal = intent.continuation && input.operationalPreviousQuestion
-    ? analyzeIntent({ ...input, question: input.operationalPreviousQuestion }).goal : null;
-  return { ...intent, previousGoal };
+  const previous = intent.continuation ? input.operationalObjective : null;
+  const previousGoal = previous?.goal ?? (intent.continuation && input.operationalPreviousQuestion
+    ? analyzeIntent({ ...input, question: input.operationalPreviousQuestion }).goal : null);
+  return { ...intent, previousGoal, previousExplanation: previous?.explains };
 }
 
 export type OperationalIntent = ReturnType<typeof operationalIntent>;
+
+export function refinesOperationalSelection(intent: OperationalIntent, hasPeriod: boolean, labels: readonly string[]) {
+  return intent.continuation && intent.goal === "consult" && !intent.ranking &&
+    (hasPeriod || labels.length > 0) && onlySelectionWords(intent.stateText, labels);
+}
 
 // These are the only question-derived fields allowed across the provider boundary.
 export function operationalHints(input: AiHelpQuestion) {

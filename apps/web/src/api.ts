@@ -295,7 +295,7 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
 }
 
 export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
-  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1&objectives=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));
 }
 

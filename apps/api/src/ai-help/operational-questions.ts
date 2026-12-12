@@ -12,10 +12,11 @@ import {
   routingByteLimit, routingInputLimit, synthesisByteLimit, synthesisInputLimit, type OperationalStep,
 } from "./operational-limits";
 import { operationalUsage, readNarrativeOutcome, readRoute, routingPayload, synthesisPayload } from "./operational-provider";
-import { operationalHints, operationalIntent } from "./operational-intent";
+import { operationalHints, operationalIntent, refinesOperationalSelection } from "./operational-intent";
 import { operationalNarrativeReason, presentOperational } from "./operational-presentation";
 import { OperationalReporting } from "./operational-reporting";
 import { operationalPeriods } from "./operational-periods";
+import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, type SyntheticEvidence } from "./hosted-synthetic-evidence";
 
 interface OperationalContext {
   version: string;
@@ -27,7 +28,7 @@ interface OperationalContext {
 
 // Only a server-side authority for a verified synthetic source can admit the exact read.
 export const AI_HELP_SYNTHETIC_EVIDENCE = Symbol("AI_HELP_SYNTHETIC_EVIDENCE");
-type SyntheticEvidence = Pick<WeakSet<OperationalRead>, "has">;
+const analyticalGoals = new Set(["compare", "prioritize", "explain", "recommend", "trend"]);
 
 type Status = AiHelpReply["status"];
 const attentionFilters: AiOperationalFilters = {
@@ -71,6 +72,7 @@ export class OperationalQuestions {
     private readonly data: OperationalData,
     @Optional() private readonly reporting?: OperationalReporting,
     @Optional() @Inject(AI_HELP_SYNTHETIC_EVIDENCE) private readonly syntheticEvidence?: SyntheticEvidence,
+    @Optional() @Inject(AI_HELP_HOSTED_SYNTHETIC_EVIDENCE) private readonly hostedEvidence?: SyntheticEvidence,
   ) {}
 
   async currentProof(principal: AuthPrincipal, result: AiHelpRevalidation["results"][number], reports: boolean) {
@@ -140,10 +142,12 @@ export class OperationalQuestions {
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
     const routingOnly = this.transport.routingOnly === true || !this.syntheticEvidence;
-    // An unqualified request for details keeps the previous selection, subject to the same canonical reads.
-    const detailSelection = routingOnly && intent.bareElaboration && !local.location && !local.division && !local.subject &&
-      !periodSelection ? previous : undefined;
-    const routePayload = routingOnly && (intent.attention && !hints.group || detailSelection)
+    const selectionRefinement = !!previous && !local.subject && !local.secondLocation && !local.secondDivision &&
+      refinesOperationalSelection(intent, !!periodSelection, local.scopeLabels ?? []);
+    // A verified filter-only follow-up can keep its selection without a planner call.
+    const retainedSelection = routingOnly && (selectionRefinement ||
+      intent.bareElaboration && !local.location && !local.division && !local.subject && !periodSelection) ? previous : undefined;
+    const routePayload = routingOnly && (intent.attention && !hints.group || retainedSelection)
       ? null : routingPayload(input, reports, routingOnly ? undefined : local);
     if (routePayload && (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
         Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256)) return response("clarify");
@@ -217,7 +221,7 @@ export class OperationalQuestions {
       reserved = true;
       if (!await context.current()) return await finish(response("access_changed"));
 
-      let turn: ReturnType<typeof readRoute> = { filters: detailSelection ?? attentionFilters, clear: [], goal: null };
+      let turn: ReturnType<typeof readRoute> = { filters: retainedSelection ?? attentionFilters, clear: [], goal: null };
       if (routePayload) {
         const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
         if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
@@ -233,11 +237,15 @@ export class OperationalQuestions {
       if (!principal) return await finish(response("access_changed"));
       const scopeFollowUp = hints.topic === "scopes" && !!(local.location || local.division);
       const sameTopic = hints.topic === previous?.view || hints.topic === "tasks" && previous?.view === "workload";
-      const followsSelection = intent.contextualPrompt || !hints.topic || scopeFollowUp || sameTopic;
+      const followsSelection = selectionRefinement || intent.contextualPrompt || !hints.topic || scopeFollowUp || sameTopic;
       const view = local.subject ? "request" : intent.attention ? "attention"
         : previous && followsSelection ? previous.view : turn.filters.view;
-      const goal = intent.goal === "consult" && view !== "scopes" &&
-        (turn.goal === "recommend" || turn.goal === "explain" || turn.goal === "prioritize") ? turn.goal : intent.goal;
+      const carriedGoal = selectionRefinement && view === previous?.view && view !== "scopes" &&
+        intent.previousGoal !== "enumerate" && (intent.previousGoal !== "trend" || view === "report")
+        ? intent.previousGoal : null;
+      const goal = carriedGoal ?? (intent.goal === "consult" && view !== "scopes" &&
+        (turn.goal === "recommend" || turn.goal === "explain" || turn.goal === "prioritize") ? turn.goal : intent.goal);
+      const explains = goal === "explain" ? (intent.previousGoal === "explain" ? intent.previousExplanation : intent.previousGoal) : null;
       // The planner cannot substitute an enumeration or an unrelated dataset for explicit analysis.
       const rankingView = intent.ranking && (hints.topic === "tasks" || hints.topic === "requests" || hints.topic === "workload")
         ? hints.topic : null;
@@ -286,7 +294,7 @@ export class OperationalQuestions {
       if (comparison) proposed = { ...previous, compare: true, reset: false };
       if (intent.attention) proposed = { ...attentionFilters, group: hints.group, location: local.location,
         division: local.division, assignee: hints.personal ? "me" : null };
-      const clear = intent.attention || comparison || refineDeadline || intent.contextualAnalysis ? [] : turn.clear;
+      const clear = intent.attention || comparison || refineDeadline || intent.contextualAnalysis || selectionRefinement ? [] : turn.clear;
       const rankingScope = rankingView ? {
         ...(hints.group ? { group: hints.group } : {}), ...(hints.state ? { state: hints.state } : {}),
         ...(rankingView === "requests" && hints.problems ? { requestKind: "PROBLEM_REPORT" as const } : {}),
@@ -312,28 +320,37 @@ export class OperationalQuestions {
       const readForActor = (actor: AuthPrincipal) => filters.view === "report"
         ? this.reporting!.read(actor, filters, asOf, periodAsOf) : this.data.read(actor, filters, asOf, periodAsOf);
       const read = await readForActor(principal);
-      const stillReadable = async () => {
+      const evidence = routingOnly ? this.hostedEvidence : this.syntheticEvidence;
+      const stillReadable = async (requiredEvidence?: SyntheticEvidence) => {
         const current = await context.current();
         if (!current) return false;
-        try { return (await readForActor(current)).proof === read.proof && !!await context.current(); }
-        catch { return false; }
+        try {
+          const fresh = await readForActor(current);
+          return fresh.proof === read.proof && (!requiredEvidence || requiredEvidence.has(fresh)) && !!await context.current();
+        } catch { return false; }
       };
-      const certified = () => !routingOnly && this.syntheticEvidence?.has(read) === true;
+      const certified = () => evidence?.has(read) === true;
       const present = (resultNarrative?: AiOperationalNarrative, attempted = false) => {
         const { text, presentation, tables } = presentOperational(read,
-          { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize" }, resultNarrative);
+          { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize",
+            contextualAnalysis: intent.contextualAnalysis || selectionRefinement,
+            previousGoal: explains ?? intent.previousGoal }, resultNarrative);
         const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
-        const reply = response(resultNarrative || !attempted ? "answered" : "incomplete", text, data);
-        return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;
+        return {
+          ...response(resultNarrative || !attempted ? "answered" : "incomplete", text, data),
+          ...(input.revalidation ? { operationalProof: read.proof } : {}),
+          ...(input.operationalObjective !== undefined ? { operationalObjective: { goal, ...(explains ? { explains } : {}) } } : {}),
+        };
       };
       const settleAndVerify = async (reply: AiHelpReply, uncertain = false) => {
         const settled = await finish(reply, uncertain);
         return await stillReadable() ? settled : response("access_changed");
       };
-      if (!routePayload || !certified()) return await settleAndVerify(present());
-      const synthesisReadable = async () => certified() && await stillReadable() && certified();
+      if (!routePayload || !certified() || routingOnly && !analyticalGoals.has(goal)) return await settleAndVerify(present());
+      const synthesisReadable = async () => certified() && await stillReadable(evidence) && certified();
       if (!await synthesisReadable()) return await finish(response("access_changed"));
-      const synthesis = synthesisPayload(input, local, read);
+      const synthesis = synthesisPayload(input, local, read, goal);
+      if (evidence?.seal && !evidence.seal(read, synthesis)) return await settleAndVerify(present());
       if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit ||
           Buffer.byteLength(JSON.stringify(operationalCountBody(synthesis))) > synthesisInputLimit - 256) {
         return await settleAndVerify(present());

@@ -58,11 +58,11 @@ export function isOperationalQuestion(input: AiHelpQuestion): boolean {
 
 type LocalSelectors = { location: string | null; division: string | null; subject: string | null; from: string | null };
 
-function providerSignals(input: AiHelpQuestion, local?: LocalSelectors) {
+function providerSignals(input: AiHelpQuestion, local?: LocalSelectors, goal?: ReturnType<typeof operationalIntent>["goal"]) {
   const hints = operationalHints(input);
   const previous = hints.continuation ? input.operationalContext : undefined;
   const compact = (fields: object) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== false));
-  return { signals: compact(hints), selectors: local && compact({
+  return { signals: compact({ ...hints, goal: goal ?? hints.goal }), selectors: local && compact({
     location: !!local.location, division: !!local.division, request: !!local.subject, customPeriod: !!local.from,
   }), previous: previous && compact({
     view: previous.view, state: previous.state, withinState: previous.withinState, period: previous.period,
@@ -150,7 +150,8 @@ function projectedEvidence(read: OperationalRead, input: AiHelpQuestion) {
   return { ...evidence, facts, groups, signals, references, directions: evidence.directions.filter(([id]) => references.includes(id)) };
 }
 
-export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, read: OperationalRead) {
+export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, read: OperationalRead,
+  goal = operationalIntent(input).goal) {
   const evidence = projectedEvidence(read, input);
   const references = new Map(evidence.references.map((id, index) => [id, index + 1]));
   const groups: [string, string, number[][]][] = [];
@@ -177,9 +178,9 @@ export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, r
     source: read.result.filters.view,
   };
   return { ...base, max_output_tokens: synthesisOutputLimit, tool_choice: "none",
-    instructions: "Selectează în ordinea utilității pentru scop. Referințe de la 1: facts [indicator, valoare, unitate, eșantion], fiecare grup din groups, apoi signals. Signals descriu [termene depășite, blocaje, total] ori [ore curente, ore anterioare, eșantion curent, total curent, eșantion anterior, total anterior]. Separă riscul de volum. Folosește doar direcțiile și acțiunile susținute.",
+    instructions: "Selectează în ordinea utilității pentru scop. Referințe de la 1: facts [indicator, valoare, unitate, eșantion], fiecare grup din groups, apoi signals. Signals descriu [termene depășite, blocaje, total] ori [ore curente, ore anterioare, eșantion curent, total curent, eșantion anterior, total anterior]. Separă riscul de volum. Pentru recomandări sau priorități, citează semnalul de grup relevant când există și alege o acțiune susținută de acel semnal. Folosește doar direcțiile și acțiunile susținute.",
     text: { format: narrativeFormat },
-    input: JSON.stringify({ signals: providerSignals(input, local), previousGoal: operationalIntent(input).previousGoal ?? undefined, evidence: projected }),
+    input: JSON.stringify({ signals: providerSignals(input, local, goal), previousGoal: operationalIntent(input).previousGoal ?? undefined, evidence: projected }),
   };
 }
 

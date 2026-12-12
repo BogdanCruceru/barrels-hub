@@ -257,12 +257,16 @@ function measuredTrend(read: OperationalRead, intent: OperationalIntent): Manage
   };
 }
 
+function selectionSource(read: OperationalRead) {
+  return read.result.filters.view === "report" ? " din raport." : " din selecție.";
+}
+
 function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>, intent: OperationalIntent): ManagerialAnswer | undefined {
   if (intent.goal !== "recommend" && intent.goal !== "prioritize" && !(intent.goal === "explain" && intent.contextualAnalysis && !intent.elaborate)) return;
   if (intent.goal === "explain" && intent.previousGoal === "compare") {
     return {
       text: "Comparația arată cum se distribuie activitatea în perioada raportată. Pentru performanță merită verificate termenele, blocajele și timpii de rezolvare, cu baza fiecărui indicator.",
-      conclusions: ["Raportul numără elementele după data creării. Diferența dintre grupuri nu stabilește cauza ei."],
+      conclusions: [(read.result.filters.view === "report" ? "Raportul" : "Selecția") + " numără elementele după data creării. Diferența dintre grupuri nu stabilește cauza ei."],
     };
   }
   const risks = orderedReportRisks(read);
@@ -277,7 +281,7 @@ function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, Operat
       first.blocked > 0 ? amount(first.blocked, "task blocat", "taskuri blocate") : "",
     ].filter(Boolean).join(" și ");
     const why = first.overdue ? "Termenele depășite stabilesc prima prioritate" : "Blocajele stabilesc prima prioritate";
-    const base = ties.length === 1 ? group + " are " + affected + ", din " + amount(first.total, "task", "taskuri") + " din raport."
+    const base = ties.length === 1 ? group + " are " + affected + ", din " + amount(first.total, "task", "taskuri") + selectionSource(read)
       : names + more + " au aceeași prioritate, fiecare cu " + affected + ".";
     const scope = read.breakdowns?.some(item => item.subject === "tasks" && item.dimension === read.result.filters.group && item.complete)
       ? "" : " dintre grupurile afișate";
@@ -309,7 +313,7 @@ function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, Operat
   return { text: intent.goal === "recommend" ? firstAction!.action
     : intent.goal === "explain" ? "Ordinea intervenției vine din starea lucrărilor. Raportul arată " + basis + "."
       : "Începe cu " + firstAction!.label + ". Raportul arată " + basis + ".",
-    conclusions: intent.goal === "recommend" ? ["Propunerea se bazează pe " + basis + " din raport."] : [],
+    conclusions: intent.goal === "recommend" ? ["Propunerea se bazează pe " + basis + selectionSource(read)] : [],
     metrics: signals.map(signal => signal.id),
     recommendations: intent.goal === "explain" ? [] : (intent.goal === "recommend" ? nextActions : signals).map(signal => ({ text: signal.action })) };
 }
@@ -325,7 +329,7 @@ function selectedGroupFindings(read: OperationalRead, narrative?: AiOperationalN
     if (signal.kind === "pressure") {
       const [overdue, blocked, total] = signal.values;
       return [{ kind: signal.kind, text: label + " are " + amount(overdue, "task cu termen depășit", "taskuri cu termen depășit") +
-        " și " + amount(blocked, "blocaj", "blocaje") + " din " + amount(total, "task", "taskuri") + " din raport." }];
+        " și " + amount(blocked, "blocaj", "blocaje") + " din " + amount(total, "task", "taskuri") + selectionSource(read) }];
     }
     const [current, previous, currentSample, currentTotal, previousSample, previousTotal] = signal.values;
     return [{ kind: signal.kind, text: label + " · mediana a fost " + numeric(current) + " h față de " + numeric(previous) +
@@ -350,7 +354,7 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const [proportion, ...otherProportions] = spatial?.proportions ?? [];
   const analysis = intent.goal === "trend" && view === "report" ? measuredTrend(read, intent)
     : view === "attention" && !intent.elaborate ? priorityByGroup(read)
-      : view === "report" ? reportFollowUp(read, facts, intent) : undefined;
+      : view === "report" || (view === "tasks" && read.analysis?.risks) ? reportFollowUp(read, facts, intent) : undefined;
   const modelFindings = selectedGroupFindings(read, narrative);
   const modelActions = narrative && intent.goal === "recommend" ? presentRecommendations(read, facts, narrative, true) : [];
   const [leadAction, ...otherActions] = modelActions;
@@ -358,7 +362,7 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const contrast = !analysis && spatial && !intent.elaborate && !modelFindings.length ? orderedReportRisks(read)[0] : undefined;
   const localFindings = contrast ? ["Pentru intervenție, " + groupLabel(contrast.label) + " are " +
     amount(contrast.overdue, "task cu termen depășit", "taskuri cu termen depășit") + " și " +
-    amount(contrast.blocked, "blocaj", "blocaje") + " din " + amount(contrast.total, "task", "taskuri") + " din raport."] : [];
+    amount(contrast.blocked, "blocaj", "blocaje") + " din " + amount(contrast.total, "task", "taskuri") + selectionSource(read)] : [];
   const conclusions = [...(hasModelRisk ? [] : analysis?.conclusions ?? []), ...modelFindings.map(finding => finding.text),
     ...localFindings, ...(ranked?.conclusions ?? []), ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
   const metrics = new Set<string>(analysis?.metrics);

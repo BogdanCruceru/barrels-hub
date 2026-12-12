@@ -2,13 +2,14 @@ import {
   aiOperationalResultSchema, workRequestStatuses, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
   type AuthPrincipal, type ManagerialWorkloadItemDto, type TaskDto, type WorkRequestDto,
 } from "@barrels/contracts";
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { AttentionOverviewService } from "../work-requests/attention-overview.service";
 import { TaskAttentionService } from "../work-requests/task-attention.service";
 import { WorkRequestsRepository, type OperationalReadWindow } from "../work-requests/work-requests.repository";
 import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { normalizeHelpText } from "./help-guides";
+import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, type HostedSyntheticEvidence } from "./hosted-synthetic-evidence";
 import { operationalRequestReferences, selectorWords } from "./operational-intent";
 import { inOperationalPeriod, operationalPeriods, operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
@@ -339,6 +340,7 @@ export class OperationalData {
     private readonly requests: WorkRequestsService,
     private readonly attention: TaskAttentionService,
     private readonly inbox: AttentionOverviewService,
+    @Optional() @Inject(AI_HELP_HOSTED_SYNTHETIC_EVIDENCE) private readonly hostedEvidence?: HostedSyntheticEvidence,
   ) {}
 
   async selectLocal(principal: AuthPrincipal, question: string, continuation = false) {
@@ -399,7 +401,9 @@ export class OperationalData {
     const tooMany = locations.values.length === 2 && divisions.values.length === 2 ||
       [locations.values, divisions.values].some(values => values.length > 2 ||
         values.length === 2 && !/\b(?:compar\w*|vs|versus|fata de)\b/.test(text));
+    const scopeLabels = [...locations.values, ...divisions.values].map(item => item.name);
     return { location: locations.values[0]?.id ?? null, division: divisions.values[0]?.id ?? null,
+      ...(scopeLabels.length ? { scopeLabels } : {}),
       secondLocation: locations.values[1]?.id ?? null, secondDivision: divisions.values[1]?.id ?? null,
       needsClarification: namesPerson || locations.unresolved || divisions.unresolved || conflictingName || unresolvedScope || tooMany ||
         references.length > 1 || namedReference && !subject || !referenceVisible || dates.length !== 0 && !validDates,
@@ -564,6 +568,7 @@ export class OperationalData {
         locationName(task.locationId), divisionName(task.responsibleDivisionId)));
       data.tables.push(taskTable("Taskuri vizibile", taskDetails));
       let breakdown: OperationalBreakdown | undefined;
+      let analysis: OperationalAnalysis | undefined;
       if (filters.group && filters.group !== "none") {
         const key = filters.group === "location" ? (task: TaskDto) => task.locationId
           : filters.group === "division" ? (task: TaskDto) => task.responsibleDivisionId ?? ""
@@ -572,6 +577,19 @@ export class OperationalData {
         const grouped = groupedRows(found, key, label, "tasks", filters.group, locationLabels.keys());
         data.tables.push(grouped.table);
         breakdown = grouped.breakdown;
+        if (filters.group === "location" || filters.group === "division") {
+          const totals = new Map<string, { label: string; total: number; overdue: number; blocked: number }>();
+          for (const task of found) {
+            const id = key(task);
+            const summary = totals.get(id) ?? { label: label(id), total: 0, overdue: 0, blocked: 0 };
+            const flags = taskOperationalFlags(task, asOf.getTime());
+            summary.total++;
+            if (flags.overdue) summary.overdue++;
+            if (flags.blocked) summary.blocked++;
+            totals.set(id, summary);
+          }
+          analysis = { risks: [...totals.values()] };
+        }
       }
       data.limits.push(blockedPastDeadline
         ? "Selecția include taskurile blocate cu termen strict anterior consultării. Indicatorul general «Termen depășit» numără taskurile active neblocate."
@@ -580,9 +598,10 @@ export class OperationalData {
       if (period) data.limits.push(byDue ? "Axa perioadei este termenul taskului." : "Axa perioadei este data creării.");
       if (found.length > previewLimit) data.limits.push("Tabelul afișează primele 10 taskuri din selecția numărată.");
       // Canonical row IDs and decisions stay in process and prove the same current set on recheck.
-      return finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
+      const read = finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
         task.locationId, task.responsibleDivisionId, reasons.get(task.id)]), {}, breakdown && [breakdown],
-        recommendTasks(found, asOf.getTime(), locationName), taskDetails);
+        recommendTasks(found, asOf.getTime(), locationName), taskDetails, analysis);
+      return this.hostedEvidence?.admitTaskRead(read, found) ?? read;
     }
 
     const decisions = filters.view === "decisions";

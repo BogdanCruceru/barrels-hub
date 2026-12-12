@@ -87,7 +87,7 @@ export class AiHelpService {
     return requested && this.budget.phase === 3 && !!this.operationalQuestions && !!this.profile();
   }
 
-  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false): Promise<AiHelpCatalog> {
+  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const profile = this.profile();
@@ -95,6 +95,7 @@ export class AiHelpService {
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
+      ...(operational && objectives ? { operationalObjectives: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),

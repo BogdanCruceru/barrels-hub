@@ -714,6 +714,63 @@ describe("Phase 3A stateless operational turn", () => {
     }), expect.any(Date), expect.any(Date));
   });
 
+  it("keeps the managerial objective across date and scope changes and honors an explicit new objective", async () => {
+    const test = setup(true, true, null);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const report = { ...filters, view: "report", group: "location", period: "last_30_days",
+      state: null, compare: false, assignee: null, reportDomain: "tasks" } as const;
+    const west = randomUUID();
+    test.reader.selectLocal.mockImplementation(async (_actor, question) => ({
+      location: question.includes("Depoul Vest") ? west : null, division: null, secondLocation: null,
+      secondDivision: null, subject: null, from: null, to: null, needsClarification: false,
+      ...(question.includes("Depoul Vest") ? { scopeLabels: ["Depoul Vest"] } : {}),
+    }));
+    test.transport.operational.mockReset().mockResolvedValue(envelope([call({ name: "read_report", arguments: JSON.stringify(report) })]));
+    test.reporting.read.mockImplementation(async (_actor, selected, asOf, anchor) => {
+      const risks = [
+        { label: "Depoul Est", total: 14, overdue: selected.period === "previous_month" ? 6 : 1, blocked: 1 },
+        { label: "Depoul Vest", total: 10, overdue: 3, blocked: 2 },
+      ].filter(group => !selected.location || group.label === "Depoul Vest");
+      return finishOperationalRead({ ...result.result, asOf: asOf.toISOString(), filters: selected,
+        periodAsOf: anchor?.toISOString(), periods: operationalPeriods(selected, anchor ?? asOf)!,
+        facts: [metric("current_tasks", "Taskuri", risks.reduce((total, group) => total + group.total, 0))],
+      }, "synthetic-objective", {}, [{ subject: "tasks", dimension: "location", complete: true,
+        groups: risks.map(group => ({ label: group.label, count: group.total })),
+      }], undefined, undefined, { risks });
+    });
+    let last: ReturnType<typeof aiHelpReplySchema.parse> | undefined;
+    let lastQuestion: string | undefined;
+    async function ask(question: string) {
+      const reply = aiHelpReplySchema.parse(await test.engine.ask({ ...test.input, requestId: randomUUID(), question,
+        operationalObjective: last?.operationalObjective ?? null, operationalContext: last?.result?.filters,
+        operationalPeriodAsOf: last?.result?.periodAsOf, operationalPreviousQuestion: lastQuestion,
+      }, test.ctx, profile));
+      last = reply;
+      lastQuestion = question;
+      return reply;
+    }
+    await expect(ask("Compară activitatea locațiilor.")).resolves.toMatchObject({ operationalObjective: { goal: "compare" } });
+    await expect(ask("Care necesită cea mai mare atenție?")).resolves.toMatchObject({
+      operationalObjective: { goal: "prioritize" }, text: expect.stringContaining("Depoul Vest"),
+    });
+    await expect(ask("De ce?")).resolves.toMatchObject({ operationalObjective: { goal: "explain", explains: "prioritize" } });
+    await expect(ask("Ce îmi recomanzi?")).resolves.toMatchObject({
+      operationalObjective: { goal: "recommend" }, text: expect.stringContaining("Aș începe cu Depoul Vest"),
+    });
+    test.transport.operational.mockClear();
+    await expect(ask("Dar pentru luna precedentă?")).resolves.toMatchObject({
+      status: "answered", operationalObjective: { goal: "recommend" }, text: expect.stringContaining("Aș începe cu Depoul Est"),
+      result: { filters: { period: "previous_month", group: "location" } },
+    });
+    await expect(ask("Și la Depoul Vest?")).resolves.toMatchObject({
+      operationalObjective: { goal: "recommend" }, text: expect.stringContaining("Aș începe cu Depoul Vest"),
+      result: { filters: { period: "previous_month", location: west } },
+    });
+    expect(test.transport.operational).not.toHaveBeenCalled();
+    await expect(ask("Dar compară pe divizii")).resolves.toMatchObject({ operationalObjective: { goal: "compare" } });
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+  });
+
   it("uses the last 30 local days and the preceding equivalent period for the ordinary month comparison", async () => {
     const test = setup(true, true);
     test.principal.roles = ["EXECUTIVE_MANAGER"];
