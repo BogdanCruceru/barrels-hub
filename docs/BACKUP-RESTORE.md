@@ -1,5 +1,9 @@
 # Backup and restore
 
+## Commercial AI checkpoint — 12 December 2026
+
+The coherent PostgreSQL and Storage snapshot was captured at **19:46:50 EET** on Commercial `ac182a3d`, LEGACY v24, ledger 1–24. A separate download from the private Drive folder matched **110,960 bytes** and SHA-256 `d223f96137be1852dedf9cfa3e15f14cd52c41c5cea7b4f94d0206e1fae97c17`. The isolated restore matched **68/68 datasets and 4/4 objects**. RLS and candidate and fallback startup verification passed. The previous API also passed startup verification after the private AI ledger was installed with generation OFF. The checkpoint stopped and resumed the same API deployment within 64.592 seconds. AI rollback retains the new ledger and its commitments. [Release and fallback identifiers](AI-ASSISTANT-COMMERCIAL-20261212.md)
+
 ## Client Production AI checkpoint · 12 December 2026
 
 The protected cutoff was **15:09:40 EET**. The encrypted archive `Client-Production-LEGACY-v24-pre-AI-20261212-mxkfey17.7z` was independently downloaded and matched **23,870,241 bytes** and SHA-256 `a2603ec230cd81cad41522b75f38a03bc19ecf816b2537a32297e21b7735f253`. Its inner manifest SHA-256 is `6682c5295a94a777051c686cce7f839187b13ffce42bf0e026aedc30e62acbf2`.

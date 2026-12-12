@@ -1,5 +1,11 @@
 # Common AI project context · 12 December 2026
 
+## Commercial AI · 12 December 2026
+
+Commercial is AI ON at `afbeb9be`. Active accounts use canonical permissions and Executive has formal reports. The shared caps are 5 USD/day and 20 USD/month. Client Production and DevTest retain their qualified releases. The Commercial scope is clean with historic inactive synthetic records. Confirm data authority, permitted bands, DPA, transfers, retention and user notice before real customer use. [Commercial AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-COMMERCIAL-20261212.md)
+
+The approved roadmap is AI v1 Operational & Managerial Assistant, v1.1 Feedback & Quality Analytics, v1.2 Conversation Intelligence and v2 Personalized Assistant. Only v1 is part of the current rollout.
+
 The Client Production AI Assistant is ON at `a4e7e53c` for active, authenticated accounts. Canonical permissions decide which data each account can consult. Executive retains formal reports. GPT-6.2 Sol High uses Standard and `store=false`. Eligible aggregated values are banded and verified on the backend, and protected selections stay local. Client caps are 5 USD/day and 50 USD/month, shared across the instance. Rule 14 governs hosted validation. [Current AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
 
 ## Prior UX v26 acceptance context
