@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Commercial AI Assistant enabled
+
+Report & Track Commercial is AI ON for active, authenticated accounts with common 5 USD/day and 20 USD/month caps. The Product Owner accepted the check on their device. Commercial has no active customers or locations, so hosted synthesis over a populated cohort remains unexercised. Development/Test and Client Production retain their verified AI releases. [Commercial release and evidence](AI-ASSISTANT-COMMERCIAL-20261212.md) · [Client Production AI release](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
 ## UX v26 across all three instances
 
 UX v26 — Manager Authority & Administration is deployed and physically accepted. Product Owner recorded **46/46 PASS** with no observations. Development/Test passed 22/22, Commercial 14/14 and Client Production 10/10 under rule 14. Separately, local UX acceptance is **41/41 PASS**, including the prototype. The date and time of the individual Client device checks were not supplied.
@@ -8,7 +12,7 @@ Direct Task assignment, decentralized triage and redirection, multiple scoped re
 
 Commercial reached **Operational Clean State Verified** after removal of 80 UX v26 QA database records and two associated Storage objects. The Product Owner accepted the retained inactive `QA_FOTO_180805` history. Its published attachment protection and required audit remain in force. Physical purge remains unperformed. Commercial Provisioning & Demo Reset is separate future work. [Commercial Clean policy](REPORT-TRACK-COMMERCIAL-CLEAN.md)
 
-The shared LEGACY v24 reader and documented recovery procedure extend the previously published v23 reader and DPAPI custody. Four instance-specific independent restores passed and their cutoffs remain tied to the exact archives. The Development/Test DPAPI reuse gate after a full Windows boot applies to the demonstrated operator profile and slot. The future Update Manager Recovery Engine and AI Assistant integration remain separate. [Recovery](BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points) · [AI handover](AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
+The shared LEGACY v24 reader and documented recovery procedure extend the previously published v23 reader and DPAPI custody. Four instance-specific independent restores passed and their cutoffs remain tied to the exact archives. The Development/Test DPAPI reuse gate after a full Windows boot applies to the demonstrated operator profile and slot. Update Manager Recovery Engine and the AI releases are tracked separately. [Recovery](BACKUP-RESTORE.md#ux-v26-legacy-v24-recovery-points) · [AI handover](AI-ASSISTANT-UX-V26-HANDOVER-20261210.md)
 
 The sections below preserve earlier accepted baselines and dated limitations.
 

@@ -1,5 +1,9 @@
 # Report & Track Commercial Clean
 
+## Utilizarea asistentului AI
+
+Asistentul a fost activat pe inventarul Commercial Clean verificat la 12 decembrie 2026. La introducerea datelor reale ale unui client, ține generarea oprită pentru acele date până la consemnarea autorității de prelucrare, a agregărilor permise, DPA, garanțiilor pentru transferul Global, retenției și informării utilizatorilor. [Release și politica AI](AI-ASSISTANT-COMMERCIAL-20261212.md)
+
 **TEST → ACCEPTANCE → CLEANUP → CLEAN STATE VERIFIED.**
 
 Commercial deservește prezentarea și configurarea ghidată pentru viitori clienți. Pregătește instanța fără clienți activi sau date operaționale reale înainte de aplicarea procedurii proporționale. O organizație demonstrativă persistentă, accesul self-service al prospectului și copierea datelor Client Production necesită o decizie separată. Un client nou primește o instanță separată, cu deploy, PostgreSQL, Storage, credențiale și domeniu proprii. [Registrul instanțelor](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines)

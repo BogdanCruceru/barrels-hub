@@ -1,4 +1,12 @@
-# Barrel Hub Instructor · Client Production AI · 12 December 2026
+# Barrel Hub Instructor · AI releases · 12 December 2026
+
+## Commercial AI release · 12 December 2026
+
+Commercial, Client Production and Development/Test have active assistants with independently verified service pairs and instance-specific protections. [Commercial AI release and roadmap](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-COMMERCIAL-20261212.md) · [Client AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
+
+This synchronization updates `COMMON-AI-PROJECT-CONTEXT.md`, `INSTANCE-COMMERCIAL.md`, `BACKUP-RESTORE.md` and this index. The earlier cumulative contents and historical source inventory are preserved below.
+
+## Prior Client Production AI index · 12 December 2026
 
 The Client Production assistant is active for authorized accounts. The exact deployment pair, privacy policy, recovery proof and rollback are recorded in GitHub. DevTest and Commercial keep their own baselines. The affected cumulative sources are `COMMON-AI-PROJECT-CONTEXT.md`, `INSTANCE-CLIENT-PRODUCTION.md`, `INSTANCE-DEVTEST.md`, `BACKUP-RESTORE.md` and this index. Preserve the earlier historical sources. [Client Production AI release](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
 

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial AI Assistant
+
+Commercial enabled the assistant on 12 December 2026 at `afbeb9be` with common 5 USD/day and 20 USD/month caps. GPT-6.2 Sol High uses Standard and `store=false`. Backend authorization and the qualified banded policy apply, with formal reports reserved for Executive. Data approval and user notice are required before real customer onboarding. [Commercial AI release](AI-ASSISTANT-COMMERCIAL-20261212.md)
+
 ## AI Assistant in Client Production
 
 The assistant is active in Client Production from 12 December 2026 at `a4e7e53c`. Active accounts inherit canonical backend permissions, with formal reports reserved for Executive. The dedicated OpenAI project uses GPT-6.2 Sol High, Standard and `store=false` with common caps of 5 USD/day and 50 USD/month. Client Rule 14 applies to further verification. Development/Test and Commercial have their own baselines. [Current AI release record](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)

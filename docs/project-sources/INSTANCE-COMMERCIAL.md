@@ -1,4 +1,12 @@
-# Commercial — UX v26 · 10 December 2026
+# Report & Track Commercial
+
+## Commercial AI release · 12 December 2026
+
+AI ON for active, authenticated users with common 5 USD/day and 20 USD/month caps. GPT-6.2 Sol High uses Standard and `store=false`. Formal reports require Executive. The deployed API and Web source is `afbeb9be99d7f1d6b6909ca6af6f001c5a161ebd`. API `74b2a7b4-ee7c-49c7-8311-0f5fac4891e7` and Web `e5f61990-9477-4ad3-8dcf-020963b5d1fb` are SUCCESS. LEGACY v24 and ledger 1–24 remain in place with the separate private `ai_help` schema.
+
+The independently downloaded checkpoint restored 68/68 datasets and 4/4 objects. Keep the prior `ac182a3d` deployment pair for rollback and preserve the AI ledger and commitments. Technical guidance passed and the Product Owner accepted on their device. A populated hosted aggregate cohort was unavailable. [Commercial release, exact evidence and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-COMMERCIAL-20261212.md)
+
+## UX v26 · 10 December 2026
 
 Android 7/7 and iPhone 7/7, total **14/14 PASS**. The pre-release archive restored 68/68 datasets and 4/4 objects. The separate pre-cleanup archive restored 68/68 and 6/6. UX v26 cleanup removed 80 QA rows and two Storage objects. Operational Clean State was verified with the accepted inactive `QA_FOTO_180805` exception. Full physical QA purge was not performed.
 

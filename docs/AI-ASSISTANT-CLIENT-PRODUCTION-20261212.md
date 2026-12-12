@@ -11,7 +11,7 @@ Client Production enabled the assistant on **12 December 2026 at 15:41:33 EET**.
 | Development/Test | API | `ee4f75b850b8c0df4c96537578f05cf700e8ecb7` | `d2078927-d762-49fa-94c5-411d44dbd131` |
 | Development/Test | Web | `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0` | `d35cedd9-ee89-426a-a6e8-4f6716ef86be` |
 
-The Client release ports the accepted DevTest changes onto the Client baseline `deda110a861dbb46115435090d527bb86e252859`. Commercial remains on its previously accepted UX v26 baseline. [Baseline registry](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines)
+The Client release ports the accepted DevTest changes onto the Client baseline `deda110a861dbb46115435090d527bb86e252859`. Commercial was on its previously accepted UX v26 baseline at the Client release cutoff. [Later Commercial AI release](AI-ASSISTANT-COMMERCIAL-20261212.md) [Baseline registry](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines)
 
 ## Authorization, data and cost
 
