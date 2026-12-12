@@ -1,6 +1,6 @@
 # AI v2 — Personalized Assistant
 
-Candidatul local continuă checkpointul AI v1.2B `62e3ad24bcd5f03556bc68f9a4122725bfcf09d3`. Activarea hosted se califică separat pentru fiecare instanță. [Saved Conversations](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md)
+Candidatul local continuă checkpointul AI v1.2B `62e3ad24bcd5f03556bc68f9a4122725bfcf09d3`. Release-ul consolidat a fost verificat în Development/Test. [Release și checklist fizic](AI-ASSISTANT-V2-DEVTEST-RELEASE.md) · [Saved Conversations](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md)
 
 ## Preferințele din panoul AI
 
@@ -38,4 +38,4 @@ Revenirea din configurație folosește `AI_HELP_PERSONALIZATION_ENABLED=false`. 
 
 Laboratorul sintetic PostgreSQL 17.11 a verificat targetul greșit, rândul unic, resetarea, retry-ul, restartul API, alt dispozitiv, izolarea dintre conturi, contul dezactivat, schimbarea rolului și accesului, fallbackul și păstrarea răspunsului canonic la cererea de alt format. Chrome a verificat panoul la 320×720 și 1280×900. Probele Web au verificat aplicarea formatului, prioritatea instrucțiunii curente, sfaturile, selecția activă, revenirea și confirmarea salvării PWA. REG-01 acoperă bază și opțiune activată. REG-02 verifică două valori salvate consecutiv. REG-03 verifică rândurile reale, separarea conturilor și resetarea.
 
-Pentru review-ul consolidat rămân în evidență proba ACL țintită v1.2A pe PostgreSQL nativ până la confirmarea acoperirii complete prin dovezile v1.2B, cele două fixture-uri Web istorice lipsă, evaluarea de impact pentru cele 14 probe H1 extinse, aprobarea retenției de 90 de zile pentru Saved Conversations, restore-ul fizic și reconcilierea ștergerilor, acceptarea fizică și verificarea latenței și a comportamentului hosted. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+Review-ul consolidat a închis proba ACL nativă, cele 14 probe H1 și calificarea fizică a restaurării în laborator. Raportul Development/Test consemnează retenția aprobată, rezultatele hosted, limitele fixture-urilor istorice și checklistul de acceptare fizică. FINAL-05 rămâne CLOSED — NON-BLOCKING. [Raportul release-ului](AI-ASSISTANT-V2-DEVTEST-RELEASE.md)
