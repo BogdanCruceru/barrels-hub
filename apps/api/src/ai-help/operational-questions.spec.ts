@@ -6,10 +6,10 @@ import type { HelpBudget } from "./help-budget";
 import { configuredHelpProfile } from "./help-provider";
 import { effectiveOperationalFilters, finishOperationalRead, metric, OperationalReadError, taskOperationalFlags, type OperationalData } from "./operational-data";
 import { civilDay, equivalentOperationalPeriods, inOperationalPeriod, operationalPeriods } from "./operational-periods";
-import { operationalReservation } from "./operational-limits";
+import { operationalReservation, routingInputLimit } from "./operational-limits";
 import { isOperationalQuestion, readRoute, routingPayload } from "./operational-provider";
 import { OperationalQuestions } from "./operational-questions";
-import { operationalIntent } from "./operational-intent";
+import { operationalHints, operationalIntent } from "./operational-intent";
 import { presentOperational } from "./operational-presentation";
 import type { OperationalReporting } from "./operational-reporting";
 
@@ -379,6 +379,117 @@ describe("Phase 3A stateless operational turn", () => {
     }
   });
 
+  it.each([
+    "Ce recomandări ai pentru îmbunătățirea activității?",
+    "Ce recomandări ai și pe ce date te bazezi?",
+    "Ce ar trebui să prioritizez?",
+    "De ce ai tras această concluzie?",
+  ])("holds the previous comparative evidence for %s", async question => {
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const previous = { ...filters, view: "report", period: "last_30_days", location: "ARIE_LOCALA",
+      division: "DIVIZIE_LOCALA", group: "location", compare: true, reportDomain: "tasks", assignee: null, reset: false } as const;
+    const anchor = "2026-01-05T15:00:00.000Z";
+    const periods = operationalPeriods(previous, new Date(anchor))!;
+    const read = finishOperationalRead({ ...result.result, filters: previous, periods, periodAsOf: anchor,
+      facts: [metric("current_tasks", "Taskuri", 241), metric("previous_tasks", "Taskuri", 311),
+        metric("current_overdue", "Termene depășite", 7), metric("current_blocked", "Blocaje", 2)],
+    }, "synthetic-context");
+    Object.assign(test.input, { question, operationalContext: previous, operationalPeriodAsOf: anchor, revalidation: true });
+    test.reporting.read.mockResolvedValue(read);
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ name: "read_report", arguments: JSON.stringify({
+      ...filters, view: "report", period: "last_week", group: "status", goal: "consult",
+      reportDomain: "requests", clear: ["location", "division", "period", "group"], reset: true,
+    }) })]));
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "answered", result: { filters: previous, periods }, operationalProof: read.proof });
+    // AiHelpService adds the signature before returning the wire response.
+    expect(() => aiHelpReplySchema.parse({ ...reply, operationalProof: undefined })).not.toThrow();
+    expect(reply.text).toContain("7 taskuri cu termen depășit");
+    expect(reply.text).toContain("2 taskuri blocate");
+    expect(reply.result?.presentation?.conclusions.join(" ")).toContain("Intervalele comparate");
+    expect(reply.result?.presentation?.recommendations).toHaveLength(question.startsWith("De ce") ? 0 : 2);
+    expect(test.reader.read).not.toHaveBeenCalled();
+    expect(test.reporting.read).toHaveBeenCalledTimes(2);
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal, previous, expect.any(Date), new Date(anchor));
+    expect(test.transport.countOperational).toHaveBeenCalledOnce();
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+    for (const [payload, synthesis] of [...test.transport.countOperational.mock.calls, ...test.transport.operational.mock.calls]) {
+      expect(synthesis).toBe(false);
+      expect(JSON.parse(String(payload.input))).not.toHaveProperty("evidence");
+      for (const value of [question, previous.location, previous.division, anchor, test.principal.userId, "current_overdue", "current_blocked"]) {
+        expect(JSON.stringify(payload)).not.toContain(value);
+      }
+    }
+  });
+
+  it("lets a validated plan refine a consultation without giving it report access", async () => {
+    const test = setup(false, true);
+    test.input.question = "Care este situația taskurilor?";
+    const route = { ...filters, goal: "recommend" };
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ arguments: JSON.stringify(route) })]));
+    const reply = await test.ask();
+    expect(reply.result?.presentation?.recommendations).toMatchObject([{ text: expect.stringContaining("1 task blocat") }]);
+    expect(reply.result?.filters).not.toHaveProperty("goal");
+    expect(test.reporting.read).not.toHaveBeenCalled();
+    expect(readRoute(envelope([call({ arguments: JSON.stringify({ ...filters, goal: "choose_unverified_cause" }) })]).body, false)).toBeNull();
+    expect(readRoute(envelope([call({ name: "read_report", arguments: JSON.stringify({ ...route, view: "report" }) })]).body, false)).toBeNull();
+  });
+
+  it("uses the requests reader and ranks only unresolved problem reports by location", async () => {
+    const test = setup(false, true);
+    test.input.question = "Unde avem cele mai multe probleme nerezolvate?";
+    const requested = { ...filters, view: "requests", group: "location", requestKind: "PROBLEM_REPORT", reset: false, assignee: null } as const;
+    test.reader.read.mockResolvedValue(finishOperationalRead({ ...result.result, filters: requested,
+      facts: [metric("total", "Selecție", 12)] }, [], {}, [{ subject: "requests", dimension: "location", complete: true,
+        groups: [{ label: "Nord", count: 8 }, { label: "Sud", count: 4 }] }]));
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ arguments: JSON.stringify({
+      ...filters, view: "requests", state: null, group: null, requestKind: null, goal: "consult",
+    }) })]));
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "answered", text: expect.stringContaining("Nord are cele mai multe sesizări nerezolvate, cu 8 din 12") });
+    expect(test.reader.read).toHaveBeenCalledWith(test.principal, requested, expect.any(Date), expect.any(Date));
+    expect(test.reporting.read).not.toHaveBeenCalled();
+  });
+
+  it("observes cohort measurements for trends and blocks non-Executives before routing", async () => {
+    const question = "Unde s-a îmbunătățit activitatea?";
+    const staff = setup(false, true);
+    staff.input.question = question;
+    await expect(staff.ask()).resolves.toMatchObject({ status: "clarify" });
+    expect(staff.reporting.read).not.toHaveBeenCalled();
+    expect(staff.transport.countOperational).not.toHaveBeenCalled();
+
+    const test = setup(true, true);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    test.input.question = question;
+    const selected = { ...filters, view: "report", group: "location", period: "last_30_days", compare: true,
+      reportDomain: "tasks", state: null, assignee: null, reset: false } as const;
+    const periods = operationalPeriods(selected, new Date("2026-12-10T00:00:00.000Z"))!;
+    const measured = { ...result.result, filters: selected, periods, facts: [metric("current_tasks", "Taskuri", 150)] };
+    const resolution = [
+      { label: "Nord", currentHours: 4, previousHours: 9, currentSample: 8, previousSample: 7, currentTotal: 12, previousTotal: 11 },
+      { label: "Sud", currentHours: 1, previousHours: 30, currentSample: 2, previousSample: 8, currentTotal: 60, previousTotal: 42 },
+      { label: "Est", currentHours: 7, previousHours: 6, currentSample: 8, previousSample: 9, currentTotal: 78, previousTotal: 51 },
+    ];
+    test.reporting.read.mockResolvedValue(finishOperationalRead(measured, [], {}, undefined, undefined, undefined, { resolution }));
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ name: "read_report", arguments: JSON.stringify({
+      ...selected, group: null, compare: null, reportDomain: null, goal: "trend",
+    }) })]));
+    const reply = aiHelpReplySchema.parse(await test.ask());
+    expect(reply.text).toContain("Nord");
+    expect(reply.text).toContain("de la 9 h la 4 h");
+    expect(reply.text).not.toMatch(/Sud|Est/);
+    expect(reply.result?.presentation?.conclusions.join(" ")).toContain("8 din 12");
+    expect(test.reporting.read).toHaveBeenCalledWith(test.principal, selected, expect.any(Date), expect.any(Date));
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+
+    const withoutMatch = finishOperationalRead(measured, [], {}, undefined, undefined, undefined, { resolution: resolution.slice(1) });
+    expect(presentOperational(withoutMatch, operationalIntent(test.input)).text).toContain("nu arată schimbarea căutată");
+    const noData = finishOperationalRead(measured, []);
+    expect(presentOperational(noData, operationalIntent(test.input)).text).toContain("insuficiente");
+  });
+
   it("keeps a hosted follow-up from a report to a scoped request without sending the reference", async () => {
     const test = setup(true, true);
     test.principal.roles = ["EXECUTIVE_MANAGER"];
@@ -589,6 +700,28 @@ describe("Phase 3A stateless operational turn", () => {
 });
 
 describe("operational filters and local calendar", () => {
+  it("distinguishes plain enumeration, consultation, comparison, prioritization and explanation", () => {
+    const test = setup();
+    const hints = (question: string) => operationalHints({ ...test.input, question });
+    expect(hints("Listează locațiile disponibile.")).toMatchObject({ goal: "enumerate", topic: "scopes" });
+    expect(hints("Ce taskuri restante am?")).toMatchObject({ goal: "consult", topic: "tasks" });
+    expect(hints("Compară activitatea locațiilor.")).toMatchObject({ goal: "compare", topic: "report", group: "location" });
+    expect(hints("Ce ar trebui să prioritizez?")).toMatchObject({ goal: "prioritize", topic: "attention" });
+    expect(operationalHints({ ...test.input, question: "De ce?", operationalContext: filters })).toMatchObject({
+      goal: "explain", topic: "tasks", continuation: true,
+    });
+  });
+
+  it("keeps a densely filtered analytical routing turn within the existing byte-based bound", () => {
+    const test = setup(true, true);
+    const previous = { ...filters, view: "report", period: "last_90_days", group: "division", compare: true,
+      state: "outstanding", withinState: "overdue", reportDomain: "requests", requestKind: "PROBLEM_REPORT" } as const;
+    const input = { ...test.input, question: "Și câte dintre taskurile blocate au termenul depășit?",
+      operationalContext: previous };
+    const payload = routingPayload(input, true, { location: "local", division: "local", subject: null, from: "2026-12-10" });
+    expect(Buffer.byteLength(JSON.stringify(operationalCountBody(payload)))).toBeLessThanOrEqual(routingInputLimit - 256);
+  });
+
   it("preserves verified filters and honors an explicit reset", () => {
     const previous = { ...filters, location: "Nord", division: "OPS" } as const;
     const change = { ...filters, state: "blocked", assignee: null, reset: false } as const;

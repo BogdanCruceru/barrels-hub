@@ -14,7 +14,7 @@ import { ReportingService } from "../reporting/reporting.service";
 import { RequestReportingService } from "../reporting/request-reporting.service";
 import { normalizeHelpText } from "./help-guides";
 import {
-  finishOperationalRead, metric, operationalLabel, OperationalReadError, type OperationalBreakdown, type OperationalFact,
+  finishOperationalRead, metric, operationalLabel, OperationalReadError, type OperationalAnalysis, type OperationalBreakdown, type OperationalFact,
 } from "./operational-data";
 import { equivalentOperationalPeriods, operationalPeriods, operationalTimezone } from "./operational-periods";
 
@@ -129,6 +129,8 @@ export class OperationalReporting {
         result.limits.push("Cereri nerezolvate sunt cele fără stare terminală. Rezolvat și închis sunt indicatori separați.");
       }
       const breakdowns: OperationalBreakdown[] = [];
+      let analysis: OperationalAnalysis | undefined;
+      const comparable = periods.length === 2 && equivalentOperationalPeriods(periods[0]!, periods[1]!);
       if (dimensions.length) {
         const names = new Map([...catalog.locations, ...catalog.divisions].map(item => [item.id, operationalLabel(item.name)]));
         const scopedLabels = new Map(scopedLocations.map(item => [item.id, operationalLabel(item.name)]));
@@ -141,11 +143,23 @@ export class OperationalReporting {
         };
         include(taskRows, "Taskuri pe grupuri", "tasks", dimensions);
         include(requestRows, "Cereri pe grupuri", "requests", requestDimensions);
+        if (comparable && taskRows[0] && taskRows[1]) {
+          const previousGroups = new Map(taskRows[1].groups.map(group => [group.key, group]));
+          const labels = dimensions[0] === "location" ? scopedLabels : names;
+          const resolution = taskRows[0].groups.flatMap(group => {
+            const previous = previousGroups.get(group.key);
+            const label = labels.get(group.key);
+            if (!label || group.dimension !== dimensions[0] || group.measured === undefined || !previous) return [];
+            return [{ label, currentHours: group.resolutionHours ?? null, currentSample: group.measured, currentTotal: group.total,
+              previousHours: previous.resolutionHours ?? null, previousSample: previous.measured ?? 0, previousTotal: previous.total }];
+          });
+          analysis = { resolution };
+        }
         result.limits.push("Se afișează maximum 10 grupuri pe dimensiune. Totalurile folosesc toate rândurile eligibile.");
       }
       if (divisionIds.length && requestRows.length) result.limits.push("Filtrul de divizie la Cereri folosește dimensiunile de aprobare sau de îndeplinire. O cerere este numărată o singură dată în total.");
       if (periods.length === 2) {
-        if (equivalentOperationalPeriods(periods[0]!, periods[1]!)) {
+        if (comparable) {
           if (taskRows[0] && taskRows[1]) {
             comparison(result.facts, directions, "tasks", "Taskuri", taskRows[0].total, taskRows[1].total);
             comparison(result.facts, directions, "resolution", "Durată de rezolvare", taskRows[0].resolutionHours, taskRows[1].resolutionHours,
@@ -157,7 +171,7 @@ export class OperationalReporting {
           result.limits.push("Intervalele observate au durate locale diferite. Totalurile sunt descriptive. Diferențele, procentele și tendințele sunt indisponibile.");
         }
       }
-      return finishOperationalRead(result, [locationIds, divisionIds, assignee, taskRows, requestRows], directions, breakdowns);
+      return finishOperationalRead(result, [locationIds, divisionIds, assignee, taskRows, requestRows], directions, breakdowns, undefined, undefined, analysis);
     });
   }
 }

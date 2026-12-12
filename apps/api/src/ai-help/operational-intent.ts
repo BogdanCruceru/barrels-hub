@@ -1,4 +1,4 @@
-import type { AiHelpQuestion } from "@barrels/contracts";
+import type { AiHelpQuestion, AiOperationalGoal } from "@barrels/contracts";
 import { normalizeHelpText } from "./help-guides";
 
 export function selectorWords(value: string) {
@@ -62,31 +62,52 @@ export function operationalIntent(input: AiHelpQuestion) {
   const words = selectorWords(input.question).join(" ");
   const elaboration = /^(?:(?:dar|si|iar) +)?(?:(?:poti )?detalia(?:za)?|(?:poti )?da mai multe detalii|arata(?: mi)? detaliile|mai multe detalii)(?:$| (?:in|intr|din|la|pentru|despre|luna|saptamana|de|ce|cum|care|doar|numai)\b)/.exec(words);
   const elaborate = !!input.operationalContext && !!elaboration;
-  const contextualPrompt = elaborate || !!input.operationalContext &&
+  const recommend = /\b(?:recoman(?:d|z)\w*|sfatur\w*|sugere\w*|ce masuri|ce sa fac|ce pot face)\b/.test(words);
+  const prioritize = /\b(?:priorit\w*|atenti\w*|intervent\w*|urgent\w*|ar trebui sa|mai intai)\b/.test(words);
+  const explain = elaborate || /\b(?:de ce|explic\w*|justific\w*|motivele|pe ce date|ce dovezi|concluzi\w*|ce rezulta)\b/.test(words);
+  const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(words);
+  const dimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
+  const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|problem\w*|aprobar\w*|inbox|workload|raport\w*)\b/.test(words);
+  const newSubject = /\b(?:in general|de la zero|alta intrebare|schimba subiectul|renunta la selectia)\b/.test(words);
+  const freshAttention = (recommend || prioritize) && /\b(?:astazi|azi|acum)\b/.test(words);
+  const contextualAnalysis = !!input.operationalContext && !newSubject && !comparing && !freshAttention && (recommend || prioritize || explain) &&
+    (!specific || /\b(?:acest\w* (?:raport\w*|rezultat\w*|date|task\w*|cerer\w*)|raportul anterior|rezultatele de mai sus)\b/.test(words));
+  const contextualPrompt = elaborate || contextualAnalysis || !!input.operationalContext &&
     /^(?:(?:dar|si|iar) +)?care sunt prioritatile(?:$| (?:in|intr|din|la|pentru|luna|saptamana|de)\b)/.test(words);
-  const advise = /\b(?:recoman(?:d|z)\w*|prioriti\w*|atenti\w*|intervent\w*|ce sa fac|ce pot face)\b/.test(text);
-  const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|aprobar\w*|locati\w*|divizi\w*|inbox|workload|raport\w*)\b/.test(text);
-  const attention = advise && !contextualPrompt && (!specific || /\b(?:sinteza|situatia generala|activitatea operationala)\b/.test(text));
+  const improvement = /\b(?:imbunatat\w*|amelior\w*)\b/.test(words);
+  const worsening = /\b(?:deterior\w*|inrautat\w*)\b/.test(words);
+  const trend = !recommend && !prioritize && !contextualAnalysis && (improvement || worsening ||
+    /\b(?:evoluti\w*|tendint\w*)\b/.test(words));
+  const trendDirection = improvement === worsening ? null : improvement ? "improved" : "worsened";
+  const advise = recommend || prioritize;
+  const attention = advise && !contextualPrompt && !comparing && (!specific || !!dimension && prioritize && !/\braport\w*\b/.test(words) ||
+    /\b(?:sinteza|situatia generala|activitatea operationala)\b/.test(words));
   const previousComparison = /\b(?:compara|comparati\w*|comparatie)\b.*\b(?:perioada precedenta|perioada anterioara|intervalul precedent|intervalul anterior)\b/.test(words);
   const calendar = calendarSelection(input.question, words, previousComparison);
   const comparePrior = !calendar.newPeriod && previousComparison;
   const intersects = /\b(?:dintre (?:ele|acestea|(?:taskurile|cele) blocate)|din cele de mai sus)\b/.test(text);
   const pastDeadline = /\btermen(?:ul|e|ele)? (?:este |sunt )?depasit\w*\b/.test(text);
-  const fresh = attention || /\b(?:in general|de la zero|alta intrebare|schimba subiectul|renunta la selectia)\b/.test(text);
+  const fresh = attention || newSubject;
   const continuation = !!input.operationalContext && !fresh && (contextualPrompt || comparePrior || intersects ||
     /^(?:dar|si|iar|aceleasi|numai|doar|din|in|intr|la|pentru|extinde|restrange|pastreaza|fara|cu exceptia|mai putin)\b/.test(words) ||
     /\b(?:aceste rezultate|aceleasi filtre|selectia anterioara|rezultatele de mai sus)\b/.test(text));
-  const ranking = /\b(?:cel\w* mai multe|cel\w* mai multi|cel\w* mai mare|primul loc|predomina|topul)\b/.test(text) ? "highest"
-    : /\b(?:cel\w* mai putine|cel\w* mai putini|cel\w* mai mic)\b/.test(text) ? "lowest" : null;
-  const rankingDimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
-  const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(text);
-  const comparisonDimension = comparing ? rankingDimension : null;
+  const ranking = !advise && !trend ? (/\b(?:(?:cel\w*|cea) mai (?:multe|multi|mare)|primul loc|predomina|topul)\b/.test(words) ? "highest"
+    : /\b(?:cel\w*|cea) mai (?:putine|putini|mic\w*)\b/.test(words) ? "lowest" : null) : null;
+  const rankingDimension = dimension ?? ((ranking || trend) && /^\bunde\b/.test(words) ? "location" : null);
+  const comparisonDimension = comparing || trend ? rankingDimension : null;
+  const listScope = /\b(?:enumera\w*|listeaza\w*|lista|catalog\w*|disponib\w*|optiun\w*|accesibil\w*|am acces|pot consulta|exista)\b/.test(words) ||
+    /^(?:ce|care) (?:sunt )?(?:locati\w*|divizi\w*)$/.test(words);
+  const catalog = !!dimension && listScope && !specific && !advise && !explain && !comparing && !ranking && !trend &&
+    !/\bactivitat\w*\b/.test(words);
+  const goal: AiOperationalGoal = recommend ? "recommend" : prioritize ? "prioritize" : trend ? "trend"
+    : comparing ? "compare" : explain ? "explain" : catalog ? "enumerate" : "consult";
   const priorLength = words.match(/\b(?:cu|fata de|versus|vs) (?:cele )?(\d+) (?:de )?zile (?:anterioare|precedente)\b/)?.[1];
   const equivalentPriorLength = priorLength !== undefined && calendar.period === "last_" + priorLength + "_days";
-  const temporalComparison = calendar.calendarPair || previousComparison || equivalentPriorLength;
+  const temporalComparison = trend || calendar.calendarPair || previousComparison || equivalentPriorLength;
   const unresolvedPeriod = calendar.unresolvedPeriod || priorLength !== undefined && !equivalentPriorLength;
   const detailed = !ranking && /\b(?:raport\w*|compar\w*|tabel\w*|distribut\w*|evoluti\w*|detali\w*)\b/.test(text);
-  return { text, advise, attention, continuation, contextualPrompt, elaborate: elaborate && continuation,
+  return { text, goal, advise, attention, trendDirection, continuation, contextualPrompt, contextualAnalysis: contextualAnalysis && continuation,
+    elaborate: elaborate && continuation,
     bareElaboration: elaborate && continuation && elaboration?.[0] === words, intersects, pastDeadline,
     ...calendar, unresolvedPeriod, comparePrior, comparing, comparisonDimension, temporalComparison, ranking, rankingDimension, detailed } as const;
 }
@@ -98,21 +119,22 @@ export function operationalHints(input: AiHelpQuestion) {
   const intent = operationalIntent(input);
   const text = intent.text;
   const topic = intent.attention ? "attention"
-    : /\b(?:raport\w*|distribut\w*|evoluti\w*|compara\w*)\b/.test(text) ? "report"
+    : intent.goal === "trend" || /\b(?:raport\w*|distribut\w*|evoluti\w*|compara\w*)\b/.test(text) ? "report"
+    : intent.contextualAnalysis ? input.operationalContext!.view
     : /\b(?:aprobar\w*|decizi\w*)\b/.test(text) ? "decisions"
     : /\b(?:inbox|notificar\w*)\b/.test(text) ? "inbox"
     : /\b(?:workload|incarcarea)\b/.test(text) ? "workload"
     : /\b(?:sesizar\w*|cerer\w*|sugestii|probleme)\b/.test(text) ? "requests"
     : /\b(?:task\w*|lucrar\w*|activitat\w*|termen\w*|blocaj\w*)\b/.test(text) ? "tasks"
-    : /\b(?:locati\w*|divizi\w*|aria)\b/.test(text) ? "scopes" : null;
+    : intent.goal === "enumerate" || /\baria\b/.test(text) && intent.goal === "consult" ? "scopes" : null;
   const state = /\bbloc\w*\b/.test(intent.stateText) ? "blocked" : intent.pastDeadline || /\bintarzi\w*\b/.test(intent.stateText) ? "overdue"
     : /\b(?:neprelu\w*|neconfirm\w*)\b/.test(intent.stateText) ? "unacknowledged"
     : /\b(?:viitor\w*|urmatoar\w*|apropiat\w*)\b/.test(intent.stateText) ? "upcoming"
     : /\b(?:inchis\w*|finalizat\w*)\b/.test(intent.stateText) ? "closed"
     : /\brezolvat\w*\b/.test(intent.stateText) ? "resolved"
     : /\b(?:nerezolvat\w*|restant\w*|deschis\w*|asteptare)\b/.test(intent.stateText) ? "outstanding" : null;
-  return { topic, state, period: intent.period, advise: intent.advise,
-    comparison: intent.temporalComparison || intent.comparing && !intent.comparisonDimension,
+  return { topic, goal: intent.goal, state, period: intent.period,
+    comparison: intent.goal === "trend" || intent.temporalComparison || intent.comparing && !intent.comparisonDimension,
     continuation: intent.continuation, intersection: intent.intersects, pastDeadline: intent.pastDeadline,
     ranking: intent.ranking, group: intent.rankingDimension, detail: intent.detailed,
     personal: /\b(?:mie|mele|mei|ale mele|imi revin|imi sunt atribuit\w*|mai am de|restant\w* am)\b/.test(text),

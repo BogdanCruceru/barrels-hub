@@ -87,7 +87,9 @@ export class OperationalQuestions {
     if (unsupported) return response("guide", unsupported);
     if (!profile || profile.model !== solModel || profile.effort !== solReasoning) return response("disabled");
     const intent = operationalIntent(input);
-    if (requestsFormalReport(input, intent.continuation) && !context.reports) return response("clarify", operationalError.unavailable);
+    if (!context.reports && (intent.goal === "trend" || requestsFormalReport(input, intent.continuation))) {
+      return response("clarify", operationalError.unavailable);
+    }
     const reports = context.reports && !intent.attention;
     const previous = intent.continuation ? input.operationalContext : undefined;
     const priorReadable = async () => {
@@ -128,7 +130,7 @@ export class OperationalQuestions {
         (local.secondLocation || local.secondDivision) && !(reports && (report || hints.comparison)) ||
         periodSelection && !operationalPeriods({ ...periodSelection, view: report ? "report" : "tasks",
           compare: report && (temporalComparison || !comparisonDimension && previous?.compare === true) }, new Date()) ||
-        attention && (local.location || local.division || local.subject || local.from || hints.period && hints.period !== "today")) {
+        attention && (local.subject || local.from || hints.period && hints.period !== "today")) {
       return response("clarify");
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
@@ -136,7 +138,7 @@ export class OperationalQuestions {
     // An unqualified request for details keeps the previous selection, subject to the same canonical reads.
     const detailSelection = routingOnly && intent.bareElaboration && !local.location && !local.division && !local.subject &&
       !periodSelection ? previous : undefined;
-    const routePayload = routingOnly && (intent.attention || detailSelection)
+    const routePayload = routingOnly && (intent.attention && !hints.group || detailSelection)
       ? null : routingPayload(input, reports, routingOnly ? undefined : local);
     if (routePayload && (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
         Buffer.byteLength(JSON.stringify(operationalCountBody(routePayload))) > routingInputLimit - 256)) return response("clarify");
@@ -210,7 +212,7 @@ export class OperationalQuestions {
       reserved = true;
       if (!await context.current()) return await finish(response("access_changed"));
 
-      let turn: ReturnType<typeof readRoute> = { filters: detailSelection ?? attentionFilters, clear: [] };
+      let turn: ReturnType<typeof readRoute> = { filters: detailSelection ?? attentionFilters, clear: [], goal: null };
       if (routePayload) {
         const countedRoute = await call("route_count", guard => this.transport.countOperational(routePayload, false, guard), routingInputLimit, priorReadable);
         if (countedRoute.failure) return await finish(countedRoute.failure, countedRoute.uncertain);
@@ -227,7 +229,15 @@ export class OperationalQuestions {
       const scopeFollowUp = hints.topic === "scopes" && !!(local.location || local.division);
       const sameTopic = hints.topic === previous?.view || hints.topic === "tasks" && previous?.view === "workload";
       const followsSelection = intent.contextualPrompt || !hints.topic || scopeFollowUp || sameTopic;
-      const view = local.subject ? "request" : previous && followsSelection ? previous.view : turn.filters.view;
+      const view = local.subject ? "request" : intent.attention ? "attention"
+        : previous && followsSelection ? previous.view : turn.filters.view;
+      const goal = intent.goal === "consult" && view !== "scopes" &&
+        (turn.goal === "recommend" || turn.goal === "explain" || turn.goal === "prioritize") ? turn.goal : intent.goal;
+      // The planner cannot substitute an enumeration or an unrelated dataset for explicit analysis.
+      const rankingView = intent.ranking && (hints.topic === "tasks" || hints.topic === "requests" || hints.topic === "workload")
+        ? hints.topic : null;
+      if (rankingView && view !== rankingView && !(rankingView === "tasks" && view === "workload") ||
+          intent.goal === "trend" && view !== "report") return await finish(response("clarify"));
       const retained = previous?.view === view ? previous : undefined;
       const intersect = retained && retained.state && retained.state !== "all" && intent.intersects;
       const comparison = previous?.view === "report" && intent.comparePrior;
@@ -269,13 +279,22 @@ export class OperationalQuestions {
           { ...previous, state: "blocked", withinState: "overdue", reset: false };
       }
       if (comparison) proposed = { ...previous, compare: true, reset: false };
-      if (intent.attention) proposed = attentionFilters;
-      const clear = intent.attention || comparison || refineDeadline ? [] : turn.clear;
+      if (intent.attention) proposed = { ...attentionFilters, group: hints.group, location: local.location,
+        division: local.division, assignee: hints.personal ? "me" : null };
+      const clear = intent.attention || comparison || refineDeadline || intent.contextualAnalysis ? [] : turn.clear;
+      const rankingScope = rankingView ? {
+        ...(hints.group ? { group: hints.group } : {}), ...(hints.state ? { state: hints.state } : {}),
+        ...(rankingView === "requests" && hints.problems ? { requestKind: "PROBLEM_REPORT" as const } : {}),
+      } : {};
+      const trendScope = intent.goal === "trend" && !/\b(?:cerer\w*|sesizar\w*|problem\w*)\b/.test(intent.text)
+        ? { reportDomain: "tasks" as const } : {};
       const comparisonScope = view === "report" && comparisonDimension
         ? { group: comparisonDimension, compare: temporalComparison,
           ...(retained?.group !== comparisonDimension && !local.secondLocation && !local.secondDivision ? { compareWith: null } : {}) }
         : {};
-      const filters = effectiveOperationalFilters(proposed, previous, clear, { ...explicit, ...comparisonScope });
+      const filters = effectiveOperationalFilters(proposed, previous, clear, {
+        ...explicit, ...comparisonScope, ...rankingScope, ...trendScope,
+      });
       const asOf = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
       const samePeriod = previous && filters.view === previous.view && filters.period === previous.period &&
@@ -293,7 +312,8 @@ export class OperationalQuestions {
         catch { return false; }
       };
       const present = (resultNarrative?: AiOperationalNarrative) => {
-        const { text, presentation, tables } = presentOperational(read, intent, resultNarrative);
+        const { text, presentation, tables } = presentOperational(read,
+          { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize" }, resultNarrative);
         const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
         const reply = response(resultNarrative || routingOnly ? "answered" : "incomplete", text, data);
         return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;

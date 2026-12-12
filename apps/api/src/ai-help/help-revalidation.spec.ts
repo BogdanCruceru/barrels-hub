@@ -24,14 +24,14 @@ const attentionRoute = { view: "attention", state: null, withinState: null, peri
   location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
   reportDomain: null, compareWith: null, reset: true };
 
-async function setup() {
+async function setup(principal = actor, locations = [location], divisions: Array<{ id: string; name: string }> = []) {
   const task = { id: randomUUID(), code: "QA-007", title: "Revizie pompă sintetică", status: "BLOCKED", createdAt: "2026-12-01T10:00:00.000Z",
     locationId: location.id, assigneeId: actor.userId, assigneeName: "Andrei sintetic",
     dueAt: new Date(Date.now() - 49 * 3_600_000).toISOString() } as TaskDto;
   const taskRead = vi.fn<() => Promise<TaskDto[]>>().mockResolvedValue([task]);
-  const repository = { listTaskFilterCatalog: async () => ({ locations: [location], divisions: [] }), listReadableTasks: taskRead };
-  const requests = { list: async () => [] };
-  const inbox = { overview: async () => ({ actionCount: 0, entries: [], taskActions: [] }) };
+  const repository = { listTaskFilterCatalog: async () => ({ locations, divisions }), listReadableTasks: taskRead };
+  const requests = { list: vi.fn(async () => []) };
+  const inbox = { overview: vi.fn(async () => ({ actionCount: 0, entries: [], taskActions: [] })) };
   const data = new OperationalData(repository as unknown as WorkRequestsRepository, requests as unknown as WorkRequestsService,
     {} as TaskAttentionService, inbox as unknown as AttentionOverviewService);
   const transport: OperationalTransport = {
@@ -53,24 +53,24 @@ async function setup() {
       await allowed() ? "admitted" : "access_changed",
     claimOperationalStep: async () => true, settleOperational: vi.fn(async () => undefined), recordOperationalStep: async () => undefined,
   };
-  const verify = vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(actor);
+  const verify = vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal);
   const db = { enabled: true, supportsAttachmentDocuments: false, query: async () => ({ rows: [{ revision: "synthetic" }] }) };
   const engine = new OperationalQuestions(budget as unknown as HelpBudget, transport, data);
   const service = new AiHelpService({ verify } as unknown as AuthService, new AuthorizationService(),
     db as unknown as DatabaseService, { enabled: false } as AttachmentsConfig, budget as unknown as HelpBudget,
     {} as HelpQuestions, engine);
   vi.spyOn(service as unknown as { profile: () => typeof profile }, "profile").mockReturnValue(profile);
-  const catalog = await service.catalog(actor, "home", true, true);
+  const catalog = await service.catalog(principal, "home", true, true);
   const ask = async (question = "Ce necesită atenția mea astăzi?", previous?: AiHelpReply) =>
     aiHelpReplySchema.parse(await service.ask({
       requestId: randomUUID(), contextVersion: catalog.contextVersion, screen: "home", question,
       operational: true, revalidation: true, ...(previous?.result ? { operationalContext: previous.result.filters } : {}),
-    }, actor, "synthetic"));
+    }, principal, "synthetic"));
   const revalidate = (...replies: AiHelpReply[]) => service.revalidate(aiHelpRevalidationSchema.parse(JSON.parse(JSON.stringify({
     contextVersion: catalog.contextVersion, results: replies.map(reply => ({ id: reply.requestId, filters: reply.result?.filters,
       asOf: reply.result?.asOf, periodAsOf: reply.result?.periodAsOf, proof: reply.operationalProof })),
-  }))), actor, "synthetic");
-  return { task, taskRead, transport, verify, budget, ask, revalidate };
+  }))), principal, "synthetic");
+  return { task, taskRead, transport, verify, budget, requests, inbox, data, ask, revalidate };
 }
 
 it("keeps a signed attention response after the canonical JSON round-trip", async () => {
@@ -122,6 +122,70 @@ it("answers a bare follow-up with new authorized task detail in the existing sel
   // Details are part of the proof, even when counts and permissions stay the same.
   fixture.taskRead.mockResolvedValue([{ ...fixture.task, title: "Verificare suplimentară" }]);
   await expect(fixture.revalidate(detailed)).resolves.toEqual({ visible: [] });
+});
+
+it.each([
+  ["Care locație necesită cea mai mare atenție și de ce?", "location"],
+  ["Ce divizie necesită intervenție managerială?", "division"],
+  ["Care este locația care ar trebui tratată cu prioritate?", "location"],
+] as const)("ranks concrete authorized signals and retains M1 for %s", async (question, group) => {
+  const high = { id: randomUUID(), name: "Arie cu întârziere" };
+  const busy = { id: randomUUID(), name: "Arie cu volum" };
+  const idle = { id: randomUUID(), name: "Arie fără activitate" };
+  const hidden = { id: randomUUID(), name: "Arie neautorizată" };
+  const lateDivision = { id: randomUUID(), name: "Divizie cu întârziere" };
+  const busyDivision = { id: randomUUID(), name: "Divizie cu volum" };
+  const principal: AuthPrincipal = { ...actor, roles: ["LOCATION_MANAGER"], locationIds: [high.id, busy.id, idle.id] };
+  const fixture = await setup(principal, [high, busy, idle, hidden], [lateDivision, busyDivision]);
+  const late = { ...fixture.task, locationId: high.id, responsibleDivisionId: lateDivision.id };
+  const manyOnTrack = Array.from({ length: 12 }, () => ({ ...late, id: randomUUID(), locationId: busy.id,
+    responsibleDivisionId: busyDivision.id, dueAt: new Date(Date.now() + 72 * 3_600_000).toISOString(), status: "IN_PROGRESS" as const }));
+  fixture.taskRead.mockResolvedValue([late, ...manyOnTrack, { ...late, id: randomUUID(), locationId: hidden.id, title: "PRIVAT_ASCUNS" }]);
+  const reply = await fixture.ask(question);
+  expect(reply).toMatchObject({
+    status: "answered", text: expect.stringContaining((group === "location" ? high : lateDivision).name),
+    result: { filters: { view: "attention", group }, sources: ["tasks"], tables: [{ title: "Semnale de atenție" }],
+      presentation: { recommendations: [{ reference: { destination: { id: late.id, route: "tasks" } } }] } },
+  });
+  expect(reply.text).toContain("1 task cu termen trecut");
+  expect(JSON.stringify(reply)).not.toMatch(/PRIVAT_ASCUNS|Arie neautorizată|fără activitate.*bun/);
+  expect(fixture.requests.list).not.toHaveBeenCalled();
+  expect(fixture.inbox.overview).not.toHaveBeenCalled();
+  expect(fixture.transport.countOperational).toHaveBeenCalledOnce();
+  expect(fixture.transport.operational).toHaveBeenCalledOnce();
+  for (const transport of [fixture.transport.countOperational, fixture.transport.operational]) {
+    const payload = JSON.stringify(vi.mocked(transport).mock.calls[0]![0]);
+    for (const value of [question, late.id, high.name, lateDivision.name, late.title, late.assigneeName]) expect(payload).not.toContain(value);
+  }
+  await expect(fixture.revalidate(reply)).resolves.toEqual({ visible: [reply.requestId] });
+  fixture.taskRead.mockResolvedValue([{ ...late, status: "IN_PROGRESS", dueAt: manyOnTrack[0]!.dueAt }, ...manyOnTrack]);
+  await expect(fixture.revalidate(reply)).resolves.toEqual({ visible: [] });
+});
+
+it("accepts a recommendation purpose as a continuation and still rejects an unresolved location", async () => {
+  const { data } = await setup();
+  await expect(data.selectLocal(actor, "Ce recomandări ai pentru îmbunătățirea activității?", true)).resolves.toMatchObject({
+    needsClarification: false, location: null, division: null, subject: null,
+  });
+  await expect(data.selectLocal(actor, "Ce recomandări ai pentru locația Inventată?", true)).resolves.toMatchObject({
+    needsClarification: true,
+  });
+});
+
+it("keeps all tied groups and gives no priority when there are no actionable signals", async () => {
+  const second = { id: randomUUID(), name: "Laborator Sud" };
+  const fixture = await setup({ ...actor, locationIds: [location.id, second.id] }, [location, second]);
+  fixture.taskRead.mockResolvedValue([fixture.task, { ...fixture.task, id: randomUUID(), locationId: second.id }]);
+  const question = "Ce locații necesită atenție?";
+  const tied = await fixture.ask(question);
+  expect(tied.text).toContain("aceeași prioritate");
+  expect(tied.text).toContain(location.name);
+  expect(tied.text).toContain(second.name);
+  expect(tied.result?.presentation?.recommendations).toEqual([]);
+
+  fixture.taskRead.mockResolvedValue([]);
+  const empty = await fixture.ask(question);
+  expect(empty).toMatchObject({ status: "answered", text: expect.stringContaining("nu apar termene trecute"), result: { tables: [] } });
 });
 
 it("mentions the same actionable task once when it is overdue and unacknowledged", async () => {

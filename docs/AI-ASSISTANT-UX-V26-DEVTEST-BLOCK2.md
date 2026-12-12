@@ -115,6 +115,18 @@ Review-ul independent a confirmat commitul instalat și frontiera datelor. Au tr
 
 Revenirea reinstalează numai API-ul `97f252e3-15ea-4c09-a9bf-6e5eed9a1a4c` din `fdd4c4cf`, imagine `sha256:a360741eff16064ef33065c13e0c4c58ded1d2da0ca792a16a9d68a1b9fd604e`. Verifică readiness și catalogul după revenire. Pentru retestare, începe o conversație nouă cu „Ce necesită atenția mea astăzi?”, urmată de „Poți detalia?”. Un cont Executive poate verifica „Compară activitatea locațiilor” și „Compară activitatea din ultima lună cu luna precedentă”. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
+### Priorități și recomandări în conversația managerială
+
+Acceptarea manuală a versiunii `6c6347d` a trecut patru din șase cazuri. Cererea de prioritizare pe locații era clasificată drept inventar de locații. O recomandare după un raport putea porni o selecție separată, iar expresia de scop putea fi tratată ca nume de locație.
+
+Planul existent distinge scopul analitic de sursa citită. Poate propune enumerare, consultare, comparație, prioritizare, explicație, recomandare sau tendință. Backendul rezolvă selectorii în aria canonică, aplică filtrele explicite și validează planul înainte de citire. O continuare analitică folosește selecția și ancora raportului anterior până la o schimbare explicită. Pentru detalii sunt disponibile aceleași câmpuri de task și aceleași linkuri autorizate.
+
+Prioritatea pe locații sau divizii folosește taskurile active vizibile. Ordinea este dată de numărul de termene trecute, apoi de blocaje și de scadențele rămase în ziua curentă. Semnalele se pot suprapune, iar egalitățile sunt păstrate. Raportul Executive de tendință compară timpul median de rezolvare pentru taskurile finalizate în fiecare interval observat. O comparație pe grupuri cere intervale locale echivalente și cel puțin trei măsurători în fiecare interval. Răspunsul indică valorile, acoperirea și limitele dovezii. Recomandările de după un raport folosesc termenele, blocajele și cererile nerezolvate din selecția respectivă.
+
+GPT-6.2 Sol High primește semnale și filtre categoriale pentru rutare în Development/Test. Dovada, cifrele, etichetele, perioadele exacte și legăturile concrete rămân în backend. În laboratorul sintetic Phase 3, pasul de sinteză a putut folosi o proiecție numerică. Pentru sinteză similară în DevTest ar fi necesară aprobarea explicită a unei proiecții cu grupuri anonime, intervale echivalente, numărători cu denominatori, mediane cu eșantionul și acoperirea lor, plus tipurile verificate de acțiuni. Pragurile pentru grupuri mici și verificarea concluziilor ar trebui stabilite odată cu proiecția.
+
+Controalele existente includ Executive-only pentru rapoarte, dovada M1 verificată pe sursele canonice, rezervarea înainte de expediere, Standard, `store=false`, registrul persistent și comutatorul central. API-ul de revenire este `6c6347d`, deployment `d3d152dd-372c-4aba-8f57-685ffc28fc62`. [Plan și verificare](../apps/api/src/ai-help/operational-questions.ts) · [Dovezi autorizate](../apps/api/src/ai-help/operational-data.ts) · [Comparația operațională](../apps/api/src/ai-help/operational-reporting.ts)
+
 ### Deciziile Product Owner pentru release-urile următoare
 
 Actualizarea AI pentru Commercial este amânată. Pentru Client Production, direcția aprobată este o singură livrare a asistentului funcțional, după verificarea securității, confidențialității și condițiilor de promovare ale instanței. Admiterea va folosi autorizarea canonică și limitele persistente aprobate pentru client.

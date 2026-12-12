@@ -127,7 +127,7 @@ function compareGroups(read: OperationalRead, intent: OperationalIntent) {
   const { filters, periods } = read.result;
   const dimension = filters.group;
   if (intent.ranking || filters.view !== "report" || (dimension !== "location" && dimension !== "division") ||
-      !(intent.comparing || intent.elaborate || filters.compareWith)) return;
+      !(intent.comparing || intent.elaborate || intent.contextualAnalysis || filters.compareWith)) return;
   const sets = read.breakdowns?.filter(set => set.dimension === dimension) ?? [];
   if (!sets.length) return;
   const summaries = sets.flatMap(set => {
@@ -164,6 +164,87 @@ function compareGroups(read: OperationalRead, intent: OperationalIntent) {
   };
 }
 
+type ManagerialAnswer = {
+  text: string;
+  conclusions: string[];
+  recommendations?: AiOperationalPresentation["recommendations"];
+  metrics?: string[];
+};
+
+function priorityByGroup(read: OperationalRead): ManagerialAnswer | undefined {
+  const groups = read.analysis?.attention;
+  if (!groups) return;
+  const [first] = groups;
+  if (!first) return {
+    text: "În taskurile active vizibile nu apar termene trecute, blocaje sau scadențe rămase azi pentru această selecție.",
+    conclusions: ["Evaluarea performanței cere și date despre rezultate, termene și perioada observată."],
+  };
+  const top = groups.filter(group => group.pastDue === first.pastDue && group.blocked === first.blocked && group.dueToday === first.dueToday);
+  const names = top.slice(0, 3).map(group => groupLabel(group.label)).join(", ");
+  const others = top.length > 3 ? " și încă " + numeric(top.length - 3) : "";
+  const signals = [
+    first.pastDue && amount(first.pastDue, "task cu termen trecut", "taskuri cu termen trecut"),
+    first.blocked && amount(first.blocked, "blocaj", "blocaje"),
+    first.dueToday && amount(first.dueToday, "scadență rămasă azi", "scadențe rămase azi"),
+  ].filter(Boolean).join(", ");
+  const next = first.pastDue ? "Verifică termenul trecut cel mai vechi și confirmă următoarea actualizare."
+    : first.blocked ? "Verifică primul blocaj și stabilește ce decizie sau informație ar permite reluarea."
+      : "Confirmă stadiul pentru scadența cea mai apropiată.";
+  return {
+    text: top.length === 1 ? "Aș începe cu " + names + ". În taskurile vizibile apar " + signals + "."
+      : names + others + " au aceeași prioritate, fiecare cu " + signals + ".",
+    conclusions: ["Ordinea semnalelor este termen trecut, apoi blocaj și scadență astăzi. Un task poate avea mai multe semnale."],
+    recommendations: top.length === 1 ? [{ text: next, reference: first.reference }] : [],
+  };
+}
+
+function measuredTrend(read: OperationalRead, intent: OperationalIntent): ManagerialAnswer {
+  const measured = (read.analysis?.resolution ?? []).flatMap(group => {
+    if (group.currentSample < 3 || group.previousSample < 3 || group.currentHours === null || group.previousHours === null) return [];
+    return [{ ...group, delta: Math.round(group.currentHours * 100) - Math.round(group.previousHours * 100) }];
+  });
+  const direction = intent.trendDirection;
+  const ranked = measured.filter(group => direction === "improved" ? group.delta < 0 : direction === "worsened" ? group.delta > 0 : group.delta !== 0)
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const top = ranked[0];
+  const evidence = "Comparația măsoară orele dintre creare și rezolvare pentru taskurile finalizate în fiecare interval. Sunt necesare cel puțin trei măsurători în fiecare grup și perioadă.";
+  if (!top) return {
+    text: measured.length ? "În grupurile măsurabile, mediana timpului de rezolvare nu arată schimbarea căutată."
+      : "Datele comparabile sunt insuficiente pentru a stabili o schimbare a timpului median de rezolvare pe grupuri.",
+    conclusions: [evidence],
+  };
+  const similar = ranked.filter(group => group.delta === top.delta);
+  const text = groupLabel(top.label) + (similar.length > 1 ? " și alte " + numeric(similar.length - 1) + " grupuri au aceeași schimbare. Acolo, mediana" :
+    " are cea mai mare " + (top.delta < 0 ? "scădere" : "creștere") + " a medianei dintre grupurile măsurabile afișate. Mediana") +
+    " a trecut de la " + numeric(top.previousHours!) + " h la " + numeric(top.currentHours!) + " h.";
+  return {
+    text,
+    conclusions: ["Eșantionul pentru " + groupLabel(top.label) + " include " + top.currentSample + " din " + top.currentTotal +
+      " taskuri în intervalul mai recent și " + top.previousSample + " din " + top.previousTotal + " în cel anterior.", evidence],
+  };
+}
+
+function reportFollowUp(facts: ReadonlyMap<string, OperationalFact>, intent: OperationalIntent): ManagerialAnswer | undefined {
+  if (intent.goal !== "recommend" && intent.goal !== "prioritize" && !(intent.goal === "explain" && intent.contextualAnalysis && !intent.elaborate)) return;
+  const candidates = [
+    ["current_overdue", "task cu termen depășit", "taskuri cu termen depășit", "Verifică cel mai vechi termen din selecția raportului și stabilește cu executantul o dată de actualizare."],
+    ["current_blocked", "task blocat", "taskuri blocate", "Cere pentru fiecare blocaj decizia necesară sau dependența de rezolvat înainte de a realoca lucrări."],
+    ["current_pending_requests", "cerere nerezolvată", "cereri nerezolvate", "Începe trierea cu cea mai veche cerere deschisă și confirmă persoana care o va prelua."],
+  ] as const;
+  const signals = candidates.flatMap(([id, singular, plural, action]) => {
+    const value = facts.get(id)?.value;
+    return value && value > 0 ? [{ id, label: amount(value, singular, plural), action }] : [];
+  });
+  const conclusions = ["Indicatorii descriu starea observată a elementelor create în perioada selectată."];
+  if (!signals.length) return {
+    text: "Raportul consultat nu identifică termene depășite, blocaje sau cereri nerezolvate pentru indicatorii disponibili.",
+    conclusions: [...conclusions, "Diferențele de volum pot orienta verificarea distribuției pe stări."],
+  };
+  const text = "În selecția raportului apar " + signals.map(signal => signal.label).join(", ") + ".";
+  return { text, conclusions, metrics: signals.map(signal => signal.id),
+    recommendations: intent.goal === "explain" ? [] : signals.map(signal => ({ text: signal.action })) };
+}
+
 function taskDetailConclusion(task: NonNullable<OperationalRead["taskDetails"]>[number]) {
   const due = task.due === "—" ? "Termen indisponibil" : "Termen " + task.due;
   return "Executant " + task.assignee + ". " + due + (task.delay === "—" ? "." : ". Întârziere " + task.delay + ".");
@@ -179,12 +260,15 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const detailed = view === "report" && (intent.detailed || intent.elaborate ||
     !intent.ranking && (result.periods.length === 2 || result.filters.compareWith));
   const [proportion, ...otherProportions] = spatial?.proportions ?? [];
-  const conclusions = [...(ranked?.conclusions ?? []),
+  const analysis = intent.goal === "trend" && view === "report" ? measuredTrend(read, intent)
+    : view === "attention" && !intent.elaborate ? priorityByGroup(read)
+      : view === "report" ? reportFollowUp(facts, intent) : undefined;
+  const conclusions = [...(analysis?.conclusions ?? []), ...(ranked?.conclusions ?? []),
     ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
-  const metrics = new Set<string>();
-  let text = ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
+  const metrics = new Set<string>(analysis?.metrics);
+  let text = analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
   if (!text && !result.facts.length) text = "Selecția nu conține date operaționale pentru contul curent.";
-  if (!text && intent.elaborate) {
+  if (!text && (intent.elaborate || intent.contextualAnalysis && intent.goal === "explain")) {
     const example = read.taskDetails?.[0];
     if (example) {
       text = "Detaliile selecției încep cu „" + example.title + "” (" + example.code + "). Tabelul arată statusul și termenele taskurilor.";
@@ -277,14 +361,15 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     if (Object.values(read.directions).includes("insufficient")) conclusions.push("Eșantionul disponibil nu susține o concluzie de tendință.");
   }
 
-  const recommendations = intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
-    ? presentRecommendations(read, facts, narrative) : [];
-  if (spatial?.recommendation && !intent.elaborate) recommendations.unshift(spatial.recommendation);
+  const recommendations = analysis?.recommendations ?? (intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
+    ? presentRecommendations(read, facts, narrative) : []);
+  if (spatial?.recommendation && !intent.elaborate && (!analysis || intent.advise && !recommendations.length)) recommendations.unshift(spatial.recommendation);
   const presentation: AiOperationalPresentation = {
     detail: detailed || intent.elaborate ? "report" : "point", conclusions: conclusions.slice(0, 4),
     recommendations: recommendations.slice(0, 4), metrics: [...metrics].slice(0, 6),
   };
-  const tables = view === "attention" && !intent.elaborate ? [] : result.tables;
+  const tables = view === "attention" && !intent.elaborate
+    ? read.analysis?.attention?.length ? result.tables.slice(0, 1) : [] : result.tables;
   return { text, presentation, tables };
 }
 

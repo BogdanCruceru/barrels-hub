@@ -34,7 +34,10 @@ export const aiOperationalClearFields = [
   "group", "compare", "reportDomain", "compareWith",
 ] as const;
 export type AiOperationalClearField = (typeof aiOperationalClearFields)[number];
+export const aiOperationalGoals = ["enumerate", "consult", "compare", "prioritize", "explain", "recommend", "trend"] as const;
+export type AiOperationalGoal = (typeof aiOperationalGoals)[number];
 export const aiOperationalRouteFiltersSchema = aiOperationalFiltersSchema.extend({
+  goal: z.enum(aiOperationalGoals).nullable().optional(),
   clear: z.array(z.enum(aiOperationalClearFields)).max(aiOperationalClearFields.length).optional(),
 });
 

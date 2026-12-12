@@ -52,12 +52,33 @@ export type OperationalTaskDetail = {
   assignee: string;
   delay: string;
 };
+type OperationalAttentionGroup = {
+  label: string;
+  pastDue: number;
+  blocked: number;
+  dueToday: number;
+  reference: OperationalReferences[string];
+};
+type OperationalResolutionGroup = {
+  label: string;
+  currentHours: number | null;
+  currentSample: number;
+  currentTotal: number;
+  previousHours: number | null;
+  previousSample: number;
+  previousTotal: number;
+};
+export type OperationalAnalysis = {
+  attention?: readonly OperationalAttentionGroup[];
+  resolution?: readonly OperationalResolutionGroup[];
+};
 export type OperationalRead = {
   result: AiOperationalResult;
   directions: OperationalDirections;
   breakdowns?: readonly OperationalBreakdown[];
   references?: OperationalReferences;
   taskDetails?: readonly OperationalTaskDetail[];
+  analysis?: OperationalAnalysis;
   proof: string;
 };
 
@@ -67,12 +88,14 @@ export const metric = (id: string, label: string, value: number | null,
 
 export function finishOperationalRead(result: AiOperationalResult, evidence: unknown, directions: OperationalDirections = {},
   breakdowns?: readonly OperationalBreakdown[], references?: OperationalReferences,
-  taskDetails?: readonly OperationalTaskDetail[]): OperationalRead {
+  taskDetails?: readonly OperationalTaskDetail[], analysis?: OperationalAnalysis): OperationalRead {
   const parsed = aiOperationalResultSchema.parse(result);
   // Revalidation receives filters in the contract's order, regardless of how the original query assembled them.
   const snapshot = { ...result, filters: parsed.filters };
-  return { result: parsed, directions, breakdowns, references, taskDetails,
-    proof: createHash("sha256").update(JSON.stringify([snapshot, evidence, directions, breakdowns, references])).digest("hex") };
+  const proofInput = [snapshot, evidence, directions, breakdowns, references];
+  if (analysis) proofInput.push(analysis);
+  return { result: parsed, directions, breakdowns, references, taskDetails, analysis,
+    proof: createHash("sha256").update(JSON.stringify(proofInput)).digest("hex") };
 }
 
 export function operationalLabel(value: string) { return value.trim().slice(0, 100); }
@@ -190,6 +213,35 @@ function taskReference(task: TaskDto, location: string): NonNullable<AiOperation
   return { label: label.slice(0, 100) || "Deschide taskul", destination: { route: "tasks", id: task.id } };
 }
 
+function groupAttention(tasks: readonly TaskDto[], group: "location" | "division", labels: ReadonlyMap<string, string>,
+  locationName: (id: string) => string, time: number, todayIds: ReadonlySet<string>) {
+  const groups = new Map<string, OperationalAttentionGroup & { example: TaskDto; priority: number }>();
+  for (const task of tasks) {
+    const key = group === "location" ? task.locationId : task.responsibleDivisionId;
+    const label = key && labels.get(key);
+    if (!key || !label) continue;
+    const pastDue = taskOperationalFlags(task, time).pastDeadline;
+    const blocked = task.status === "BLOCKED";
+    const dueToday = todayIds.has(task.id);
+    if (!pastDue && !blocked && !dueToday) continue;
+    const priority = pastDue ? 0 : blocked ? 1 : 2;
+    const current = groups.get(key) ?? { label, pastDue: 0, blocked: 0, dueToday: 0,
+      example: task, priority, reference: taskReference(task, locationName(task.locationId)) };
+    current.pastDue += Number(pastDue);
+    current.blocked += Number(blocked);
+    current.dueToday += Number(dueToday);
+    if (priority < current.priority || priority === current.priority && taskDeadlineOrder(task, current.example) < 0) {
+      current.example = task;
+      current.priority = priority;
+      current.reference = taskReference(task, locationName(task.locationId));
+    }
+    groups.set(key, current);
+  }
+  return [...groups.entries()].sort(([id, a], [otherId, b]) =>
+    b.pastDue - a.pastDue || b.blocked - a.blocked || b.dueToday - a.dueToday || id.localeCompare(otherId))
+    .map(([, { label, pastDue, blocked, dueToday, reference }]) => ({ label, pastDue, blocked, dueToday, reference }));
+}
+
 function taskDeadlineOrder(a: TaskDto, b: TaskDto) {
   return (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
@@ -236,7 +288,7 @@ const neutralTargets = new Set([
   "ele", "general", "total", "prezent", "lucru", "asteptare", "derulare", "curs", "timp", "termen", "nivel", "scopul",
   "favoarea", "mai", "a", "vedea",
 ]);
-const nonScopeTopic = /^(?:sarcin\w*|task\w*|cerer\w*|sesizar\w*|aprobar?\w*|problem\w*|decizi\w*|sugesti\w*|raport\w*|stadi\w*|rezultat\w*|detali\w*|prioritat\w*|bloc\w*|inchis\w*|restant\w*|rezolvat\w*|filtr\w*|selecti\w*|activitat\w*)$/;
+const nonScopeTopic = /^(?:sarcin\w*|task\w*|cerer\w*|sesizar\w*|aprobar?\w*|problem\w*|decizi\w*|sugesti\w*|raport\w*|stadi\w*|rezultat\w*|detali\w*|prioritat\w*|imbunatat\w*|amelior\w*|bloc\w*|inchis\w*|restant\w*|rezolvat\w*|filtr\w*|selecti\w*|activitat\w*)$/;
 const calendarTarget = /^(?:\d+|luna|saptamana|anul|intervalul|perioada|trimestrul|semestrul|ultim\w*|urmator\w*|astazi|azi|ieri|maine)$/;
 
 function unresolvedArea(text: string, names: readonly NamedScope[], continuation: boolean) {
@@ -324,9 +376,9 @@ export class OperationalData {
       return { values: [...new Map(matches.map(item => [item.id, item])).values()], spans: matches, unresolved: ambiguous || unresolved || unresolvedComparison };
     };
     const locations = named(catalog.locations.filter(item => principal.locationIds.includes(item.id)),
-      /\b(?:(?:in|din|la|pentru) locati(?:a|e|ile)|locatia|(?:in|din|la) zona) (?!(?:mea|noastra|curenta|taskului|cererii)\b)/g);
+      /\b(?:(?:in|din|la|pentru) locati(?:a|e|ile)|locatia|(?:in|din|la) zona) (?!(?:mea|noastra|curenta|taskului|cererii|care|cu|necesit\w*)\b)/g);
     const divisions = named(catalog.divisions,
-      /\b(?:(?:in|din|la|pentru) divizi(?:a|e|ile)|divizia) (?!(?:mea|noastra|curenta|responsabila|taskului)\b)/g);
+      /\b(?:(?:in|din|la|pentru) divizi(?:a|e|ile)|divizia) (?!(?:mea|noastra|curenta|responsabila|taskului|care|cu|necesit\w*)\b)/g);
     const conflictingName = locations.spans.some(location => divisions.spans.some(division =>
       location.start === division.start && location.end === division.end));
     const references = operationalRequestReferences(question);
@@ -374,9 +426,11 @@ export class OperationalData {
     });
 
     if (filters.view === "attention") {
-      if (location || division || filters.assignee || filters.subject || filters.requestKind && filters.requestKind !== "all" ||
-          filters.state && filters.state !== "all" || filters.withinState || filters.group && filters.group !== "none" ||
+      const group = filters.group === "location" || filters.group === "division" ? filters.group : null;
+      if (filters.assignee && filters.assignee !== "me" || filters.subject || filters.requestKind && filters.requestKind !== "all" ||
+          filters.state && filters.state !== "all" || filters.withinState || filters.group && filters.group !== "none" && !group ||
           filters.period && !["today", "any"].includes(filters.period)) throw new OperationalReadError("unsupported");
+      const scopedTasks = !!(group || location || division || filters.assignee);
       const data = result("Priorități operaționale", "tasks");
       data.periods = []; // Current conditions and today's due dates, rather than a creation-date cohort.
       delete data.periodAsOf;
@@ -385,36 +439,53 @@ export class OperationalData {
         return finishOperationalRead(data, []);
       }
       const manager = principal.roles.some(role => workManagers.some(allowed => allowed === role));
+      const personal = !manager || filters.assignee === "me";
       const [rawTasks, rawRequests, overview, workload] = await Promise.all([
         this.repository.listReadableTasks(principal, undefined, readLimit + 1, { ...locationWindow,
-          ...(manager ? {} : { assignee: principal.userId }), statuses: [...taskOpen] }),
-        this.requests.list(principal, readLimit + 1, { ...locationWindow, statuses: unresolvedRequests }),
-        this.inbox.overview(principal, false, false, false, false, true, readLimit),
-        manager ? this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() }) : Promise.resolve([]),
+          ...(division ? { division } : {}), ...(personal ? { assignee: principal.userId } : {}), statuses: [...taskOpen] }),
+        scopedTasks ? Promise.resolve([]) : this.requests.list(principal, readLimit + 1, { ...locationWindow, statuses: unresolvedRequests }),
+        scopedTasks ? Promise.resolve(null) : this.inbox.overview(principal, false, false, false, false, true, readLimit),
+        manager && !scopedTasks ? this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() }) : Promise.resolve([]),
       ]);
-      const tasks = limited(rawTasks).filter(task => locationLabels.has(task.locationId) &&
-        (manager || task.assigneeId === principal.userId) && taskOpen.has(task.status));
+      const tasks = limited(rawTasks).filter(task => locationLabels.has(task.locationId) && (!location || task.locationId === location) &&
+        (!division || task.responsibleDivisionId === division) && (!personal || task.assigneeId === principal.userId) &&
+        taskOpen.has(task.status));
       const requests = limited(rawRequests).filter(item => locationLabels.has(item.locationId) && requestOperationalFlags(item).unresolved);
       const time = asOf.getTime();
       const today = operationalPeriods({ ...filters, period: "today" }, asOf)![0]!;
       const dueToday = tasks.filter(task => taskOperationalFlags(task, time).upcoming && inOperationalPeriod(task.dueAt, today));
       const workloadVisible = limited(workload).filter(item => locationLabels.has(item.task.locationId));
       const todayIds = new Set(dueToday.map(task => task.id));
+      const analysis = group ? { attention: groupAttention(tasks, group, group === "location" ? locationLabels : divisionLabels,
+        locationName, time, todayIds) } : undefined;
+      if (analysis?.attention.length) {
+        data.tables.push({
+          title: "Semnale de atenție", columns: [group === "location" ? "Locație" : "Divizie", "Termen trecut", "Blocaje", "Scadente azi"],
+          rows: analysis.attention.slice(0, previewLimit).map(entry => ({
+            cells: [entry.label, String(entry.pastDue), String(entry.blocked), String(entry.dueToday)],
+          })),
+        });
+        if (analysis.attention.length > previewLimit) data.limits.push("Tabelul afișează primele 10 grupuri după semnalele de atenție.");
+      }
       const priority = (task: TaskDto) => taskOperationalFlags(task, time).pastDeadline || task.status === "BLOCKED" ? 0
         : todayIds.has(task.id) ? 1 : task.status === "ASSIGNED" ? 2 : 3;
       const taskDetails = [...tasks].sort((a, b) => priority(a) - priority(b) || taskDeadlineOrder(a, b))
         .slice(0, previewLimit).map(task => taskDetail(task, time, locationName(task.locationId), divisionName(task.responsibleDivisionId)));
       if (taskDetails.length) data.tables.push(taskTable("Taskuri de urmărit", taskDetails));
       if (tasks.length > previewLimit) data.limits.push("Tabelul detaliat afișează primele 10 taskuri din selecție.");
-      data.facts.push(...taskFacts(tasks, time, new Map()), metric("due_today", "Termene rămase pentru astăzi", dueToday.length),
-        metric("inbox_actions", "Situații distincte care necesită acțiune", overview.actionCount),
-        metric("pending_requests", "Cereri nerezolvate", requests.length));
-      if (manager) {
-        data.facts.push(metric("workload_actions", "Taskuri distincte cu semnale Workload", workloadVisible.length));
-        data.sources.push("workload");
+      data.facts.push(...taskFacts(tasks, time, new Map()), metric("due_today", "Termene rămase pentru astăzi", dueToday.length));
+      if (overview) {
+        data.facts.push(metric("inbox_actions", "Situații distincte care necesită acțiune", overview.actionCount),
+          metric("pending_requests", "Cereri nerezolvate", requests.length));
+        if (manager) {
+          data.facts.push(metric("workload_actions", "Taskuri distincte cu semnale Workload", workloadVisible.length));
+          data.sources.push("workload");
+        }
+        data.sources.push("inbox", "requests");
+        data.limits.push("Blocajele, termenele și semnalele Inbox sau Workload se pot suprapune. Termenele de astăzi pornesc de la momentul consultării.");
+      } else {
+        data.limits.push("Analiza include taskurile active vizibile. Termenele trecute pot include și taskuri blocate. Semnalele se pot suprapune.");
       }
-      data.sources.push("inbox", "requests");
-      data.limits.push("Blocajele, termenele și semnalele Inbox sau Workload se pot suprapune. Termenele de astăzi pornesc de la momentul consultării.");
       const references = recommendTasks(tasks, time, locationName);
       const due = [...dueToday].sort((a, b) => a.dueAt!.localeCompare(b.dueAt!))[0];
       if (due) references.due_today = taskReference(due, locationName(due.locationId));
@@ -424,9 +495,9 @@ export class OperationalData {
       return finishOperationalRead(data, [
         tasks.map(task => [task.id, task.status, task.dueAt, task.acknowledgedAt]).sort(),
         requests.map(item => [item.id, item.status]).sort(),
-        overview.taskActions.map(item => item.task.id).sort(), overview.entries.map(item => [item.id, item.action]).sort(),
+        overview?.taskActions.map(item => item.task.id).sort() ?? [], overview?.entries.map(item => [item.id, item.action]).sort() ?? [],
         workloadVisible.map(item => [item.task.id, item.reasons]).sort(),
-      ], {}, undefined, references, taskDetails);
+      ], {}, undefined, references, taskDetails, analysis);
     }
 
     if (filters.view === "scopes") {

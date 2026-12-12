@@ -261,6 +261,9 @@ export class ReportingRepository {
     const divisions = add(selectedDivisions);
     const attentionState = add(attention);
     const resolved = DATE_FIELD_EXPRESSIONS.resolvedAt;
+    const groupedResolution = cohorts.length === 2 && dimensions.length > 0;
+    const measuredInCohort = groupedResolution
+      ? `, tasks.payload->>'status' IN ('RESOLVED','ADMIN_CLOSED') AND ${resolved} < c.ends AS resolved_in_cohort` : "";
     const { rows } = await transaction.query<TaskReportAggregate>(`
       WITH ${periods}, eligible AS MATERIALIZED (
         SELECT c.cohort, tasks.id, tasks.location_id, tasks.responsible_division_id,
@@ -269,7 +272,7 @@ export class ReportingRepository {
           ${overdueExpression()} AS overdue,
           COALESCE(tasks.due_at >= $2::timestamptz AND tasks.payload->>'status' IN ('ASSIGNED','ACKNOWLEDGED','IN_PROGRESS'),false) AS upcoming,
           CASE WHEN ${resolved} >= tasks.created_at AND ${resolved} <= $2::timestamptz
-            THEN EXTRACT(EPOCH FROM (${resolved} - tasks.created_at))::double precision / 3600 END AS duration
+            THEN EXTRACT(EPOCH FROM (${resolved} - tasks.created_at))::double precision / 3600 END AS duration${measuredInCohort}
         FROM tasks JOIN cohorts c ON tasks.created_at >= c.starts AND tasks.created_at < c.ends
         WHERE ${where.sql} AND (cardinality(${divisions}::uuid[])=0 OR tasks.responsible_division_id=ANY(${divisions}::uuid[]))
           AND (${attentionState}::text IS NULL
@@ -288,7 +291,7 @@ export class ReportingRepository {
         count(*) FILTER (WHERE e.status IN ('RESOLVED','ADMIN_CLOSED') AND e.duration IS NULL)::int AS "missingResolution",
         count(e.duration)::int AS measured,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY e.duration) AS "resolutionHours",
-        ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)")}
+        ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)", groupedResolution)}
       FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort
       GROUP BY c.cohort ORDER BY c.cohort`, where.values);
     return rows;

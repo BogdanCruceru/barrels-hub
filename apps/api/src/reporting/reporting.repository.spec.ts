@@ -166,6 +166,32 @@ afterEach(async () => {
 });
 
 describe("ReportingRepository SQL filters", () => {
+  it("measures grouped resolution inside each observation cutoff and excludes a location outside the authorized cohort", async () => {
+    const { database, repository } = await harness();
+    const date = (day: number, hour: number) => "2026-09-" + String(day).padStart(2, "0") + "T" + String(hour).padStart(2, "0") + ":00:00.000Z";
+    const cohorts = [{ from: date(2, 0), until: date(3, 0), observedUntil: date(2, 10) },
+      { from: date(1, 0), until: date(2, 0), observedUntil: date(1, 10) }];
+    const cases = [
+      { day: 2, hour: 2 }, { day: 2, hour: 3 }, { day: 2, hour: 5 },
+      { day: 1, hour: 4 }, { day: 1, hour: 6 }, { day: 1, hour: 8 },
+      { day: 1, hour: 10 }, { day: 1, hour: 12 }, { day: 2, hour: 0 },
+      { day: 1, hour: 2, locationId: locationB },
+      { day: 2, hour: 9, status: "IN_PROGRESS" as const },
+    ];
+    for (const [index, item] of cases.entries()) {
+      await seedTask(database, { id: "30000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+        code: "QA-" + index, createdAt: date(item.day, 1), status: item.status ?? "RESOLVED",
+        locationId: item.locationId, payload: { resolvedAt: date(item.day, item.hour) } });
+    }
+    const tx: DatabaseTransaction = { query: async (sql, values = []) => await database.query(sql, [...values] as never[]) as never };
+    const aggregates = await repository.summarize({ effectiveLocationIds: [locationA], filters: filters(), generatedAt },
+      cohorts, ["location"], [], null, tx);
+    expect(aggregates.map(row => row.groups)).toEqual([
+      [{ dimension: "location", key: locationA, total: 5, measured: 3, resolutionHours: 2 }],
+      [{ dimension: "location", key: locationA, total: 5, measured: 3, resolutionHours: 5 }],
+    ]);
+  });
+
   it.each([
     ["ALL", null, ["NULL", "B", "A"]],
     ["SPECIFIC", divisionA, ["A"]],

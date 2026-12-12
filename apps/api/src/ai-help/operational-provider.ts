@@ -1,5 +1,5 @@
 import {
-  aiOperationalClearFields, aiOperationalDirections, aiOperationalGroups, aiOperationalKinds, aiOperationalRouteFiltersSchema,
+  aiOperationalClearFields, aiOperationalDirections, aiOperationalGoals, aiOperationalGroups, aiOperationalKinds, aiOperationalRouteFiltersSchema,
   aiOperationalActions, aiOperationalRoutingItemsSchema,
   aiOperationalModes, aiOperationalNarrativeSchema, aiOperationalPeriods, aiOperationalReportDomains, aiOperationalViews,
   type AiHelpQuestion, type AiOperationalNarrative,
@@ -15,13 +15,13 @@ const nullableEnum = (values: readonly string[]) => ({ type: ["string", "null"],
 const toolParameters = {
   type: "object", additionalProperties: false,
   properties: {
-    view: { type: "string", enum: aiOperationalViews },
+    view: { type: "string", enum: aiOperationalViews }, goal: nullableEnum(aiOperationalGoals),
     state: nullableEnum(aiOperationalModes), withinState: nullableEnum(aiOperationalModes), period: nullableEnum(aiOperationalPeriods),
     requestKind: nullableEnum(aiOperationalKinds), group: nullableEnum(aiOperationalGroups),
     compare: { type: ["boolean", "null"] }, reportDomain: nullableEnum(aiOperationalReportDomains),
     reset: { type: "boolean" }, clear: { type: "array", items: { type: "string", enum: aiOperationalClearFields }, maxItems: aiOperationalClearFields.length },
   },
-  required: ["view", "state", "withinState", "period", "requestKind", "group", "compare", "reportDomain", "reset", "clear"],
+  required: ["view", "goal", "state", "withinState", "period", "requestKind", "group", "compare", "reportDomain", "reset", "clear"],
 };
 
 function tools(reports: boolean, attention = false, reportOnly = false) {
@@ -30,11 +30,12 @@ function tools(reports: boolean, attention = false, reportOnly = false) {
   } : toolParameters;
   const available = [{
     type: "function", name: "read_operational", strict: true, parameters: operationParameters,
-    description: "Citire operațională. request selectează o cerere; attention sintetizează prioritățile.",
+    description: "scopes: enumără; attention: priorități; request: cerere.",
   }];
   if (reports) available.push({
-    type: "function", name: "read_report", strict: true, parameters: toolParameters,
-    description: "Raport agregat. Folosește group pentru comparații între grupuri și compare doar pentru comparații între perioade.",
+    type: "function", name: "read_report", strict: true,
+    parameters: { ...toolParameters, properties: { ...toolParameters.properties, view: { type: "string", enum: ["report"] } } },
+    description: "Raport agregat. group: dimensiune; compare: perioade.",
   });
   return reportOnly && reports ? available.filter(tool => tool.name === "read_report") : available;
 }
@@ -46,7 +47,7 @@ export function isOperationalQuestion(input: AiHelpQuestion): boolean {
   const intent = operationalIntent(input);
   const text = intent.text.trim().replace(/^(?:schimba subiectul|alta intrebare|de la zero)\s*[,.:!?—-]+\s*/, "");
   if (/\b(?:cum|unde)\b.*\b(?:folosesc|trimit|atasez|raportez|preiau|accesez|navighez|filtrez|organizez|gestionez)\b/.test(text)) return false;
-  return intent.continuation || intent.attention ||
+  return intent.continuation || intent.attention || intent.goal === "trend" ||
     /\b(?:compara|rezuma|cate|cati|situatii necesita|activitatea|ce se intampla cu|blocaj\w*|intarzier\w*)\b/.test(text) ||
     /\b(?:raport|rapoarte)\b.*\b(?:zile|activitate|luna|comparativ|perioada|inteligent\w*)\b/.test(text) ||
     /^(?:fa-mi|genereaza|pregateste|arata-mi)\b.*\braport\w*\b/.test(text) ||
@@ -74,7 +75,7 @@ export function routingPayload(input: AiHelpQuestion, reports: boolean, local?: 
   const reportOnly = reports && (hints.topic === "report" || hints.continuation &&
     input.operationalContext?.view === "report" && operationalRequestReferences(input.question).length === 0);
   return { ...base, max_output_tokens: routingOutputLimit, tools: tools(reportOnly, hints.topic === "attention", reportOnly), tool_choice: "auto",
-    instructions: "Alege o citire din semnale. Null păstrează filtrul, clear îl elimină. Folosește numai filtre susținute. Selectoarele se aplică local.",
+    instructions: "Plan din semnale. Null reține filtrul; clear îl șterge. Selectoarele se aplică local.",
     input: JSON.stringify(providerSignals(input, local)) };
 }
 function envelope(body: unknown) {
@@ -107,8 +108,8 @@ export function readRoute(body: unknown, reports: boolean) {
       from: null, to: null, location: null, division: null, assignee: null, subject: null, compareWith: null,
     });
     if (!parsed.success || (parsed.data.view === "report") !== (call.name === "read_report")) return null;
-    const { clear = [], ...filters } = parsed.data;
-    return { filters, clear };
+    const { clear = [], goal = null, ...filters } = parsed.data;
+    return { filters, clear, goal };
   } catch { return null; }
 }
 
