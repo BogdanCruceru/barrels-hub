@@ -7,7 +7,8 @@ import type {
 } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { reportCohorts, reportContributions, reportDistributions, type ReportCohort, type ReportDimension, type TaskReportAggregate } from "./report-analytics";
 
 const REPORT_TIMEZONE = "Europe/Bucharest";
 const ACTIVE_OVERDUE_STATUSES = ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"] as const;
@@ -251,6 +252,55 @@ function taskReportRow(row: TaskReportDatabaseRow): TaskReportRowDto {
 export class ReportingRepository {
   constructor(private readonly database: DatabaseService) {}
 
+  async summarize(query: TaskReportRepositoryQuery, cohorts: readonly ReportCohort[],
+    dimensions: readonly ReportDimension[], selectedDivisions: readonly string[], attention: "upcoming" | "unacknowledged" | null,
+    transaction: DatabaseTransaction, includeContributions = false): Promise<TaskReportAggregate[]> {
+    const where = buildWhere(query);
+    const add = (value: unknown) => "$" + where.values.push(value);
+    const periods = reportCohorts(add(JSON.stringify(cohorts)));
+    const group = add(dimensions);
+    const divisions = add(selectedDivisions);
+    const attentionState = add(attention);
+    const resolved = DATE_FIELD_EXPRESSIONS.resolvedAt;
+    const groupedResolution = cohorts.length === 2 && dimensions.length > 0;
+    const measuredInCohort = groupedResolution
+      ? `, tasks.payload->>'status' IN ('RESOLVED','ADMIN_CLOSED') AND ${resolved} < c.ends AS resolved_in_cohort` : "";
+    const { rows } = await transaction.query<TaskReportAggregate>(`
+      WITH ${periods}, eligible AS MATERIALIZED (
+        SELECT c.cohort, tasks.id, tasks.location_id, tasks.responsible_division_id,
+          ${includeContributions ? "tasks.assignee_id AS contributor, tasks.updated_at >= tasks.created_at AND tasks.updated_at < c.ends AS stable," : ""}
+          tasks.payload->>'status' AS status, tasks.due_at,
+          COALESCE(tasks.payload->>'status'='ASSIGNED' AND NULLIF(tasks.payload->>'acknowledgedAt','') IS NULL,false) AS unacknowledged,
+          ${overdueExpression()} AS overdue,
+          COALESCE(tasks.due_at >= $2::timestamptz AND tasks.payload->>'status' IN ('ASSIGNED','ACKNOWLEDGED','IN_PROGRESS'),false) AS upcoming,
+          CASE WHEN ${resolved} >= tasks.created_at AND ${resolved} <= $2::timestamptz
+            THEN EXTRACT(EPOCH FROM (${resolved} - tasks.created_at))::double precision / 3600 END AS duration${measuredInCohort}
+        FROM tasks JOIN cohorts c ON tasks.created_at >= c.starts AND tasks.created_at < c.ends
+        WHERE ${where.sql} AND (cardinality(${divisions}::uuid[])=0 OR tasks.responsible_division_id=ANY(${divisions}::uuid[]))
+          AND (${attentionState}::text IS NULL
+            OR (${attentionState}='upcoming' AND tasks.due_at >= $2::timestamptz AND tasks.payload->>'status' IN ('ASSIGNED','ACKNOWLEDGED','IN_PROGRESS'))
+            OR (${attentionState}='unacknowledged' AND tasks.payload->>'status'='ASSIGNED' AND NULLIF(tasks.payload->>'acknowledgedAt','') IS NULL))
+      )
+      SELECT c.cohort, count(e.id)::int AS total,
+        count(*) FILTER (WHERE e.status IN ('ASSIGNED','ACKNOWLEDGED','IN_PROGRESS','BLOCKED'))::int AS outstanding,
+        count(*) FILTER (WHERE e.overdue)::int AS overdue,
+        count(*) FILTER (WHERE e.status='BLOCKED')::int AS blocked,
+        count(*) FILTER (WHERE e.unacknowledged)::int AS unacknowledged,
+        count(*) FILTER (WHERE e.upcoming)::int AS upcoming,
+        count(*) FILTER (WHERE e.status='RESOLVED')::int AS resolved,
+        count(*) FILTER (WHERE e.status='ADMIN_CLOSED')::int AS closed,
+        count(*) FILTER (WHERE e.id IS NOT NULL AND e.due_at IS NULL)::int AS "missingDue",
+        count(*) FILTER (WHERE e.status IN ('RESOLVED','ADMIN_CLOSED') AND e.duration IS NULL)::int AS "missingResolution",
+        count(e.duration)::int AS measured,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY e.duration) AS "resolutionHours",
+        ${includeContributions ? reportContributions : ""}
+        ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)",
+          groupedResolution ? "comparison" : dimensions.length ? "signals" : undefined)}
+      FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort
+      GROUP BY c.cohort ORDER BY c.cohort`, where.values);
+    return rows;
+  }
+
   async findTasks(query: TaskReportRepositoryQuery): Promise<TaskReportRepositoryResult> {
     const where = buildWhere(query);
     return this.database.transaction(async (transaction) => {
@@ -315,8 +365,9 @@ export class ReportingRepository {
 
   async listAssigneeOptions(
     effectiveLocationIds: readonly string[],
+    transaction: DatabaseTransaction = this.database,
   ): Promise<TaskReportAssigneeOptionDto[]> {
-    const result = await this.database.query<AssigneeOptionRow>(
+    const result = await transaction.query<AssigneeOptionRow>(
       `WITH ranked_assignees AS (
          SELECT
            tasks.assignee_id,

@@ -150,14 +150,19 @@ export class AuditService {
     }));
   }
 
-  async reporterRedirectionNotices(reporterId: string): Promise<InboxAttentionEntryDto[]> {
+  async reporterRedirectionNotices(reporterId: string, maxVisible?: number): Promise<InboxAttentionEntryDto[]> {
     if (!this.database?.enabled) return [];
-    const { rows } = await this.database.query<{
+    const read = (executor: DatabaseTransaction) => executor.query<{
       id: string; request_id: string; title: string; division_name: string; occurred_at: Date; read: boolean;
     }>(`SELECT a.id, r.id AS request_id, r.payload->>'title' AS title,
       a.metadata->>'toDivisionName' AS division_name, a.occurred_at,
       ${redirectionReadSql} AS read
-      ${reporterRedirectionsSql} ORDER BY a.occurred_at DESC, a.id DESC`, [reporterId]);
+      ${reporterRedirectionsSql} ORDER BY a.occurred_at DESC, a.id DESC LIMIT $2::int`,
+    [reporterId, maxVisible === undefined ? null : maxVisible + 1]);
+    const { rows } = maxVisible === undefined ? await read(this.database) : await this.database.transaction(async tx => {
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      return read(tx);
+    });
     return rows.map(row => ({ kind: "redirection", id: row.id, requestId: row.request_id, title: row.title,
       divisionName: row.division_name, createdAt: row.occurred_at.toISOString(), action: false, read: row.read }));
   }

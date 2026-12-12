@@ -4,7 +4,9 @@ import type {
   RequestReporterOption,
 } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { reportCohorts, reportContributions, reportDistributions, requestClosedStates, requestResolvedStates,
+  type ReportCohort, type ReportDimension, type RequestReportAggregate } from "./report-analytics";
 
 // Payload references are legacy strings. Never cast unvalidated legacy text to UUID.
 const uuid = (value: string): string =>
@@ -168,6 +170,42 @@ export class RequestReportingRepository {
         })),
       };
     });
+  }
+
+  async summarize(locationIds: readonly string[], cohorts: readonly ReportCohort[], dimensions: readonly ReportDimension[],
+    kind: string | null, states: readonly string[] | null, divisions: readonly string[],
+    transaction: DatabaseTransaction, includeContributions = false): Promise<RequestReportAggregate[]> {
+    // Reuse the canonical independent/linked location policy. Only grouping keys and
+    // stable fields enter this read. Category codes are counted, never returned as text.
+    const { rows } = await transaction.query<RequestReportAggregate>(`
+      ${base}, ${reportCohorts("$2")}, eligible AS MATERIALIZED (
+        SELECT c.cohort, w.id, w.report_location_id AS location_id,
+          ${includeContributions ? "w.reporter_id AS contributor, w.updated_at >= w.created_at AND w.updated_at < c.ends AS stable," : ""} w.payload->>'kind' AS kind,
+          w.payload->>'status' AS status, w.approval_division_id, w.fulfillment_division_id,
+          CASE WHEN w.payload->>'categoryCode' ~ '^[A-Za-z0-9._-]{1,80}$' THEN w.payload->>'categoryCode' END AS category
+        FROM scoped w JOIN cohorts c ON w.created_at >= c.starts AND w.created_at < c.ends
+        WHERE ($4::text IS NULL OR w.payload->>'kind'=$4) AND ($5::text[] IS NULL OR w.payload->>'status'=ANY($5))
+          AND (cardinality($6::uuid[])=0 OR w.approval_division_id=ANY($6) OR w.fulfillment_division_id=ANY($6))
+      )
+      SELECT c.cohort, count(e.id)::int AS total,
+        count(*) FILTER (WHERE e.kind='PROBLEM_REPORT')::int AS problems,
+        count(*) FILTER (WHERE e.kind='APPROVAL_REQUEST')::int AS approvals,
+        count(*) FILTER (WHERE e.kind='SUGGESTION')::int AS suggestions,
+        count(*) FILTER (WHERE e.id IS NOT NULL AND NOT (coalesce(e.status,'')=ANY($7::text[])))::int AS pending,
+        count(*) FILTER (WHERE e.status IN ('RESOLVED','VERIFIED'))::int AS resolved,
+        count(*) FILTER (WHERE e.status=ANY($8::text[]))::int AS closed,
+        count(*) FILTER (WHERE e.kind='PROBLEM_REPORT' AND e.category IS NULL)::int AS "missingCategory",
+        (SELECT count(*)::int FROM (
+          SELECT category, location_id FROM eligible
+          WHERE cohort=c.cohort AND kind='PROBLEM_REPORT' AND category IS NOT NULL
+          GROUP BY category, location_id HAVING count(*)>=3
+        ) recurring) AS "repeatedCategoryGroups",
+        ${includeContributions ? reportContributions : ""}
+        ${reportDistributions("$3", "('location',e.location_id::text), ('approval',e.approval_division_id::text), ('fulfillment',e.fulfillment_division_id::text)")}
+      FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort
+      GROUP BY c.cohort ORDER BY c.cohort`,
+    [locationIds, JSON.stringify(cohorts), dimensions, kind, states, divisions, requestResolvedStates, requestClosedStates]);
+    return rows;
   }
 
   async listReporters(locationIds: string[]): Promise<RequestReporterOption[]> {

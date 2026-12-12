@@ -1,0 +1,45 @@
+import { Module } from "@nestjs/common";
+import { AttachmentsModule } from "../attachments/attachments.module";
+import { AuthModule } from "../auth/auth.module";
+import { AuthorizationModule } from "../authorization/authorization.module";
+import { DatabaseModule } from "../database/database.module";
+import { DatabaseService } from "../database/database.service";
+import { WorkRequestsModule } from "../work-requests/work-requests.module";
+import { ReportingModule } from "../reporting/reporting.module";
+import { OperationalReporting } from "./operational-reporting";
+import { phaseThreeLocal } from "./operational-limits";
+import { OperationalData } from "./operational-data";
+import { OperationalQuestions } from "./operational-questions";
+import { AI_HELP_TRANSPORT, WindowsHelpTransport, type AiHelpTransport } from "./help-bridge";
+import { HostedHelpLedger } from "./hosted-help-ledger";
+import { HostedHelpTransport } from "./hosted-help-transport";
+import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, HostedSyntheticEvidence, hostedSyntheticScope } from "./hosted-synthetic-evidence";
+import { HelpBudget } from "./help-budget";
+import { AiHelpController } from "./help.controller";
+import { HelpQuestions } from "./help-questions";
+import { AiHelpService } from "./help.service";
+
+@Module({
+  imports: [AuthModule, AuthorizationModule, DatabaseModule, AttachmentsModule, WorkRequestsModule, ReportingModule],
+  controllers: [AiHelpController],
+  providers: [
+    AiHelpService, OperationalData, OperationalQuestions, OperationalReporting, HostedHelpLedger,
+    { provide: AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) => {
+      const clientProduction = ledger.config?.clientProduction === true;
+      return new HostedSyntheticEvidence(clientProduction || hostedSyntheticScope(ledger.config ?? undefined, process.env),
+        undefined, clientProduction);
+    } },
+    { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger, AI_HELP_HOSTED_SYNTHETIC_EVIDENCE],
+      useFactory: (ledger: HostedHelpLedger, evidence: HostedSyntheticEvidence) => {
+        const hosted = ledger.config;
+        return hosted ? new HostedHelpTransport(hosted, undefined, evidence) : new WindowsHelpTransport();
+      } },
+    { provide: HelpBudget, inject: [DatabaseService, HostedHelpLedger],
+      useFactory: (database: DatabaseService, ledger: HostedHelpLedger) => ledger.config
+        ? new HelpBudget(ledger, 3, ledger.config)
+        : new HelpBudget(database, phaseThreeLocal(process.env) ? 3 : 2) },
+    { provide: HelpQuestions, inject: [HelpBudget, AI_HELP_TRANSPORT],
+      useFactory: (budget: HelpBudget, transport: AiHelpTransport) => new HelpQuestions(budget, transport) },
+  ],
+})
+export class AiHelpModule {}

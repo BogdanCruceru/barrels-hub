@@ -16,6 +16,7 @@ import {
 import { useAuth } from "./auth";
 import { brand } from "./brand";
 import { AppBackNavigation, appNavigationState } from "./app-navigation";
+import { AiHelpAssistant } from "./AiHelpAssistant";
 import { adminCategories } from "./AdminWorkspace";
 import { confirmDiscardDraft, managedNavigationBlocker } from "./NavigationLeaveGuard";
 import { FollowUpFeedback } from "./FollowUpFeedback";
@@ -356,6 +357,8 @@ export function AppShell(): React.JSX.Element {
           </div>
         </Link>
         <div className="topbar-actions">
+          {auth.principal && auth.token && <AiHelpAssistant token={auth.token}
+            key={JSON.stringify([auth.principal.userId, [...auth.principal.roles].sort(), [...auth.principal.locationIds].sort()])} />}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <>
               <div className="desktop-admin-actions">

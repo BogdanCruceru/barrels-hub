@@ -17,7 +17,7 @@ import { DatabaseService, type DatabaseTransaction } from "../database/database.
 import { TASK_MANAGEMENT_READ_SQL } from "../authorization/task-read.policy";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { AuthorizationService } from "../authorization/authorization.service";
-import { WorkRequestsRepository } from "./work-requests.repository";
+import { WorkRequestsRepository, type OperationalReadWindow } from "./work-requests.repository";
 
 @Injectable()
 export class TaskAttentionService {
@@ -42,6 +42,7 @@ export class TaskAttentionService {
     actor: AuthPrincipal,
     includeAcknowledgements = false,
     includeTaskStarted = false,
+    maxVisible?: number,
   ): Promise<TaskAssignmentNotificationDto[]> {
     if (!this.database.enabled) throw new ServiceUnavailableException("Persistent Inbox required");
     return this.read(async (tx) => {
@@ -62,12 +63,12 @@ export class TaskAttentionService {
           OR (n.notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')
             AND t.assignee_id=u.id AND n.payload->>'assignmentCycleId'=c.id::text AND c.ended_at IS NULL
             AND (n.notification_type<>'TASK_ASSIGNED' OR c.assigning_actor_id IS DISTINCT FROM u.id)))
-      ORDER BY n.created_at DESC,n.id`,
-        [actor.userId, includeAcknowledgements, includeTaskStarted],
+      ORDER BY n.created_at DESC,n.id LIMIT $4::int`,
+        [actor.userId, includeAcknowledgements, includeTaskStarted, maxVisible === undefined ? null : maxVisible + 1],
       );
-      const tasks = new Map(
-        (await this.tasks.listReadableTasks(actor, tx)).map((task) => [task.id, task]),
-      );
+      const readable = await this.tasks.listReadableTasks(actor, tx, maxVisible === undefined ? undefined : maxVisible + 1);
+      enforceAttentionLimit(maxVisible, rows.rows.length, readable.length);
+      const tasks = new Map(readable.map(task => [task.id, task]));
       return rows.rows.flatMap((row) => {
         const task = tasks.get(row.task_id);
         return task
@@ -87,11 +88,12 @@ export class TaskAttentionService {
   async states(
     principal: AuthPrincipal,
     notifications?: ManagerNotificationDto[],
+    options?: { maxVisible: number; time?: number; window?: OperationalReadWindow },
   ): Promise<TaskAttentionStateDto[]> {
     if (!this.database.enabled)
       throw new ServiceUnavailableException("Persistent attention required");
     const notices =
-      notifications ?? (await this.requests?.listManagerNotifications(principal)) ?? [];
+      notifications ?? (await this.requests?.listManagerNotifications(principal, options?.maxVisible)) ?? [];
     return this.read(async (tx) => {
       const user = (
         await tx.query<{ active: boolean; roles: AuthPrincipal["roles"]; location_ids: string[] }>(
@@ -101,7 +103,9 @@ export class TaskAttentionService {
       ).rows[0];
       if (!user?.active) return [];
       const actor = { ...principal, roles: user.roles, locationIds: user.location_ids };
-      const tasks = await this.tasks.listReadableTasks(actor, tx);
+      if (options?.window) await tx.query("SET LOCAL statement_timeout = '4s'");
+      const tasks = await this.tasks.listReadableTasks(actor, tx, options ? options.maxVisible + 1 : undefined, options?.window);
+      enforceAttentionLimit(options?.maxVisible, tasks.length);
       if (!tasks.length) return [];
       const flags = (
         await tx.query<{
@@ -163,7 +167,7 @@ export class TaskAttentionService {
                   n.resumePlanState === "AWAITING",
               ),
             },
-            Date.now(),
+            options?.time ?? Date.now(),
           ),
         );
       }
@@ -171,10 +175,16 @@ export class TaskAttentionService {
     });
   }
 
-  async workload(actor: AuthPrincipal): Promise<ManagerialWorkloadItemDto[]> {
-    return (await this.states(actor))
+  async workload(actor: AuthPrincipal, options?: { maxVisible: number; time?: number; window?: OperationalReadWindow }): Promise<ManagerialWorkloadItemDto[]> {
+    return (await this.states(actor, undefined, options))
       .filter((s) => s.managerial && s.workloadReasons.length > 0)
       .map((s) => ({ task: s.task, reasons: s.workloadReasons }));
+  }
+}
+
+export function enforceAttentionLimit(limit: number | undefined, ...counts: number[]): void {
+  if (limit !== undefined && counts.some(count => count > limit)) {
+    throw new ServiceUnavailableException({ error: "attention_read_limit" });
   }
 }
 

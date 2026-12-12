@@ -7,6 +7,7 @@ import {
   type CreatedPostgresTestDatabase,
 } from "../../test/postgres-test-harness";
 import { DatabaseService } from "../database/database.service";
+import { applySchemaMigrationV24 } from "../database/schema-v24";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { OrganizationService } from "../organization/organization.service";
@@ -46,9 +47,14 @@ describe.skipIf(!harness.target.allowed)(
       vi.stubEnv("TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED", "true");
       await harness.ensureDisposableClusterRoles();
       created = await harness.createDatabase("bh103_attention_workflow");
-      db = new DatabaseService(
-        new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }),
-      );
+      const config = { DATA_STORE: "postgres", DATABASE_URL: created.connectionString };
+      db = new DatabaseService(new ConfigService({ ...config, API_SCHEMA_POLICY: "apply" }));
+      await db.onModuleInit();
+      await db.transaction(tx => applySchemaMigrationV24({
+        query: tx.query.bind(tx), exec: async sql => { await tx.query(sql); },
+      }, true));
+      await db.onApplicationShutdown();
+      db = new DatabaseService(new ConfigService({ ...config, API_SCHEMA_POLICY: "verify" }));
       await db.onModuleInit();
       repo = new WorkRequestsRepository(db);
       attention = new TaskAttentionService(db, repo);
