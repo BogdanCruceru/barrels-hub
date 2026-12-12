@@ -209,7 +209,7 @@ async function main() {
     assert.ok(profile?.model === "gpt-6.2-sol" && profile.effort === "high", "PHASE3_QUALITY_PROFILE");
     const runId = process.env.AI_HELP_QUALITY_RUN_ID;
     assert.ok(/^[a-f0-9]{12}$/.test(runId ?? ""), "PHASE3_QUALITY_RUN_ID");
-    const receipt = join(process.env.LOCALAPPDATA, "ReportTrackAI-DevTest-Phase2-Lab", "phase3", "response-quality-" + runId + ".jsonl");
+    const receipt = join(process.env.LOCALAPPDATA, "ReportTrackAI-DevTest-Phase2-Lab", "response-quality-" + runId + ".jsonl");
     const password = readFileSync(0, "utf8").trim();
     assert.ok(/^[a-f0-9]{48}$/.test(password), "PHASE3_QUALITY_CUSTODY");
     closeSync(openSync(receipt, "wx"));
