@@ -129,7 +129,7 @@ Controalele existente includ Executive-only pentru rapoarte, dovada M1 verificat
 
 #### Rollout managerial și retestare · 12 decembrie 2026
 
-API `57e2c9e0-a362-4ade-825f-2d2687f26bd9` servește commitul `6e59214b29a67168b3f9e8650f786aa1adb1efda`, imagine `sha256:1266af26c7d722519891159dfaef194595f5d4689031cd8b9d4bf5b642dc6796`. Branch-ul `codex/task-ux-chat` a avansat fast-forward de la `6c6347d`. Web servește `fdd4c4cf` din deploymentul `baf40c1e-36e7-43ff-aabf-d7d5d80c64be`. API-ul pornește în mod normal, cu verificarea schemei LEGACY v24. Fallbackul `6c6347d` este disponibil pentru rollback în Railway.
+API `57e2c9e0-a362-4ade-825f-2d2687f26bd9` a servit commitul `6e59214b29a67168b3f9e8650f786aa1adb1efda`, imagine `sha256:1266af26c7d722519891159dfaef194595f5d4689031cd8b9d4bf5b642dc6796`. Branch-ul `codex/task-ux-chat` a avansat fast-forward de la `6c6347d`. Web servește `fdd4c4cf` din deploymentul `baf40c1e-36e7-43ff-aabf-d7d5d80c64be`. API-ul pornește în mod normal, cu verificarea schemei LEGACY v24. Fallbackul `6c6347d` este disponibil pentru rollback în Railway.
 
 Au trecut 96 de teste focalizate, verificarea TypeScript și buildul API. Review-ul a urmărit selecția canonică, restricția Executive, proiecția trimisă către model, validarea planului și dovada M1. Testele de analiză au folosit date sintetice și transport simulat. Readiness direct și prin proxy a returnat HTTP 200, iar catalogul anonim HTTP 401. Contul sintetic din setul Tehnic a confirmat autentificarea și catalogul cu HTTP 200, generarea și M1 active, rapoartele Executive indisponibile contului, apoi logout HTTP 204.
 
@@ -148,6 +148,20 @@ Pentru sinteza suplimentară, executorul Windows construiește o sursă PostgreS
 O politică pentru date reale ar cere aprobarea separată a sursei, scopului, câmpurilor, pragurilor pentru combinații rare și retenției. Interfața de admitere și validarea faptelor pot fi reutilizate pentru o astfel de decizie. Cele două trasee păstrează modelul GPT-6.2 Sol High, Standard, `store=false`, registrul persistent și limitele existente. [Proiecția și schema](../apps/api/src/ai-help/operational-provider.ts) · [Admiterea citirii](../apps/api/src/ai-help/operational-questions.ts) · [Executor sintetic](../tools/ai-help/response-quality-evaluate.cjs)
 
 Revenirea folosește perechea Web `fdd4c4cf` și API `6e59214`. În rollout, API-ul compatibil precede Web. La revenire, pornește Web-ul anterior înainte de API, apoi reîncarcă aplicația pentru preluarea versiunii compatibile. Folosește același registru și verifică readiness, catalogul și starea controlului.
+
+#### Dovezile calificării și rolloutului · 12 decembrie 2026
+
+Sursa de calificare a conținut 84 de rânduri generate în memorie, cu amprenta fixture `204d912773fca5cffe8b1d706349322b9bfd737a62935ff608bb3cc439675672`. Prima probă a decontat rutarea, iar validatorul nativ a oprit numărarea pentru sinteză înainte de expediere. Corecția de precedență PowerShell a trecut cinci cazuri offline. Review-ul independent a confirmat candidatul final și păstrarea frontierei autorizate.
+
+Cele două ture reale GPT-6.2 Sol High au încheiat toate cele patru etape cu HTTP 200 și sinteză acceptată. Ele au durat 17,273 s și 15,100 s. Citirea și prezentarea locală ale aceleiași dovezi au durat 16 ms și 10 ms în laborator. Sintezele au referințele `req_c52895cf4c2d4c7293b94fed275d204b` și `req_df1c702f8b8d4cb7b78f3dc33c6d2b9c`. Intrarea a avut aceeași amprentă la numărare și la generare în fiecare tură. Amprentele sunt `7200abef7397ebcc220badf76d494d19a6f74acb59950688fe046126c5a9eb13` și `feb08f7476a714e5fa15a4adacee9aee9d6ab7d7655bd48c14651e5338721718`.
+
+Registrul laboratorului a decontat trei tentative cu 0,036037 USD, inclusiv prima rutare. Costul estimat al generărilor este 0,021482 USD, pentru 2.911 tokeni de intrare și 1.566 de ieșire, inclusiv 1.102 de raționament. API-ul local anterior a revenit cu HTTP 200 și control OFF. Ultima ajustare de prezentare a fost verificată offline pe cele două răspunsuri reale, cu aceeași sursă și aceeași validare. Comparația a arătat 28 de taskuri în Nord și 15 în Sud. Recomandarea a folosit cele trei blocaje și cele cinci termene depășite din Sud și a indicat două acțiuni concrete.
+
+Au trecut 116 teste API focalizate, apoi 86 de regresii API pe ultima prezentare. Web a avut 23 de teste trecute și două condiționale neactivate. Au trecut verificările TypeScript și buildurile API/Web. Probele de protecție au verificat refuzul sintezei fără proveniență, suprimarea eșantioanelor mici, egressul minimizat în ambele etape și revalidarea înainte de afișare.
+
+Commitul `6be896513cdf04f87d531fb61d17c21b2e7fe911` a fost publicat fast-forward pe `codex/task-ux-chat`. API `531b7708-298d-47ad-b6f5-d88a99ba9121` servește imaginea `sha256:3de1ee8603aa5e43f250e4d98f0776e8f08e7529ab44ec5cc2f09c809246e282`. Web `f3f3fa15-c3a6-415e-a0ac-07c5d2f09b8b` servește imaginea `sha256:56d50d5d03aea0d3502b970fc2da419899b6238240814c1a82e5030677720ca9` și PWA `a5b9277a-005f-4506-8a78-2d504bacce7d`. Readiness direct și prin proxy a dat HTTP 200, iar catalogul anonim HTTP 401. Fallbackurile sunt API `57e2c9e0-a362-4ade-825f-2d2687f26bd9` din `6e59214` și Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` din `fdd4c4cf`.
+
+Contul sintetic din setul Tehnic a primit prioritățile în 1,405 s și detalierea în 1,057 s, cu aceeași selecție și text nou. Revalidarea M1 a confirmat ambele în 0,563 s. Fiecare tură a fost decontată cu zero etape OpenAI. AI este ON pentru toate conturile active. Registrul găzduit păstrează plafoanele comune de 5 USD pe zi UTC și 20 USD pe lună UTC și a arătat zero rezervări nereconciliate după verificare. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
 ### Deciziile Product Owner pentru release-urile următoare
 

@@ -1,5 +1,11 @@
 # Instance registry
 
+## Development/Test AI Assistant · Calitatea răspunsurilor · 2026-12-12
+
+API `531b7708-298d-47ad-b6f5-d88a99ba9121` și Web `f3f3fa15-c3a6-415e-a0ac-07c5d2f09b8b` servesc commitul `6be896513cdf04f87d531fb61d17c21b2e7fe911` în `talented-wisdom`. PWA `a5b9277a-005f-4506-8a78-2d504bacce7d` este servită împreună cu CSS-ul recomandărilor. Supabase `ogjorcenpvkrknjvarve` folosește LEGACY v24 și registrul AI persistent.
+
+**AI ON** pentru conturile active și autentificate. Plafoanele comune sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Sinteza suplimentară a fost calificată în laborator pe o sursă integral sintetică. Dezvoltarea găzduită folosește rutare categorială și redactare operațională locală. Proba găzduită a confirmat continuitatea, M1 și decontarea la zero. Perechea de fallback este Web `fdd4c4cf` urmat de API `6e59214`. [Dovezi, cost și rollback](AI-ASSISTANT-UX-V26-DEVTEST-BLOCK2.md#dovezile-calificării-și-rolloutului--12-decembrie-2026)
+
 ## Development/Test AI Assistant · Analiză managerială · 2026-12-12
 
 API `57e2c9e0-a362-4ade-825f-2d2687f26bd9` rulează commitul `6e59214b29a67168b3f9e8650f786aa1adb1efda` în `talented-wisdom`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` servește `fdd4c4cf`. Readiness direct și prin proxy HTTP 200. Catalog anonim HTTP 401, catalog autentificat sintetic HTTP 200. Supabase `ogjorcenpvkrknjvarve` folosește LEGACY v24 și registrul AI persistent.
