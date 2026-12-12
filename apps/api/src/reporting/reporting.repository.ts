@@ -8,7 +8,7 @@ import type {
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
-import { reportCohorts, reportDistributions, type ReportCohort, type ReportDimension, type TaskReportAggregate } from "./report-analytics";
+import { reportCohorts, reportContributions, reportDistributions, type ReportCohort, type ReportDimension, type TaskReportAggregate } from "./report-analytics";
 
 const REPORT_TIMEZONE = "Europe/Bucharest";
 const ACTIVE_OVERDUE_STATUSES = ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"] as const;
@@ -253,7 +253,8 @@ export class ReportingRepository {
   constructor(private readonly database: DatabaseService) {}
 
   async summarize(query: TaskReportRepositoryQuery, cohorts: readonly ReportCohort[],
-    dimensions: readonly ReportDimension[], selectedDivisions: readonly string[], attention: "upcoming" | "unacknowledged" | null, transaction: DatabaseTransaction): Promise<TaskReportAggregate[]> {
+    dimensions: readonly ReportDimension[], selectedDivisions: readonly string[], attention: "upcoming" | "unacknowledged" | null,
+    transaction: DatabaseTransaction, includeContributions = false): Promise<TaskReportAggregate[]> {
     const where = buildWhere(query);
     const add = (value: unknown) => "$" + where.values.push(value);
     const periods = reportCohorts(add(JSON.stringify(cohorts)));
@@ -267,6 +268,7 @@ export class ReportingRepository {
     const { rows } = await transaction.query<TaskReportAggregate>(`
       WITH ${periods}, eligible AS MATERIALIZED (
         SELECT c.cohort, tasks.id, tasks.location_id, tasks.responsible_division_id,
+          ${includeContributions ? "tasks.assignee_id AS contributor, tasks.updated_at >= tasks.created_at AND tasks.updated_at < c.ends AS stable," : ""}
           tasks.payload->>'status' AS status, tasks.due_at,
           COALESCE(tasks.payload->>'status'='ASSIGNED' AND NULLIF(tasks.payload->>'acknowledgedAt','') IS NULL,false) AS unacknowledged,
           ${overdueExpression()} AS overdue,
@@ -291,6 +293,7 @@ export class ReportingRepository {
         count(*) FILTER (WHERE e.status IN ('RESOLVED','ADMIN_CLOSED') AND e.duration IS NULL)::int AS "missingResolution",
         count(e.duration)::int AS measured,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY e.duration) AS "resolutionHours",
+        ${includeContributions ? reportContributions : ""}
         ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)",
           groupedResolution ? "comparison" : dimensions.length ? "signals" : undefined)}
       FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort

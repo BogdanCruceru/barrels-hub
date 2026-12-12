@@ -10,6 +10,7 @@ import { WorkRequestsRepository, type OperationalReadWindow } from "../work-requ
 import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { normalizeHelpText } from "./help-guides";
 import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, type HostedSyntheticEvidence } from "./hosted-synthetic-evidence";
+import type { OperationalDisclosure } from "./operational-disclosure";
 import { operationalRequestReferences, selectorWords } from "./operational-intent";
 import { inOperationalPeriod, operationalPeriods, operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
@@ -81,6 +82,7 @@ export type OperationalRead = {
   references?: OperationalReferences;
   taskDetails?: readonly OperationalTaskDetail[];
   analysis?: OperationalAnalysis;
+  disclosure?: OperationalDisclosure;
   proof: string;
 };
 
@@ -549,7 +551,10 @@ export class OperationalData {
       };
       const workload = workloadView ? limited(await this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime(), window })) : null;
       const reasons = new Map(workload?.map(item => [item.task.id, item.reasons]));
-      const readable = workload?.map(item => item.task) ?? limited(await this.repository.listReadableTasks(principal, undefined, readLimit + 1, window));
+      const cohort = !workloadView && this.hostedEvidence?.needsOperationalCohort(filters, periods, asOf)
+        ? await this.repository.readAssistantTaskCohort(principal, readLimit + 1, window) : undefined;
+      const readable = workload?.map(item => item.task) ?? limited(cohort?.tasks ??
+        await this.repository.listReadableTasks(principal, undefined, readLimit + 1, window));
       const rows = readable.filter(task => locationLabels.has(task.locationId));
       const visibleAssignees = [...new Map(rows.map(task => [task.assigneeId, { id: task.assigneeId, name: task.assigneeName }])).values()];
       const assignee = filters.assignee === "me" ? principal.userId : selected(visibleAssignees, filters.assignee);
@@ -564,6 +569,8 @@ export class OperationalData {
       const data = result(workloadView ? "Workload · situații care necesită intervenție" : "Taskuri", workloadView ? "workload" : "tasks");
       data.facts.push(metric("total", workloadView ? "Taskuri distincte cu semnale Workload" : "Taskuri selectate", found.length),
         ...taskFacts(found, asOf.getTime(), reasons));
+      if (cohort?.complete) data.facts.push(metric("resolved_tasks", "Taskuri rezolvate",
+        found.filter(task => task.status === "RESOLVED").length));
       const taskDetails = found.slice(0, previewLimit).map(task => taskDetail(task, asOf.getTime(),
         locationName(task.locationId), divisionName(task.responsibleDivisionId)));
       data.tables.push(taskTable("Taskuri vizibile", taskDetails));
@@ -601,7 +608,13 @@ export class OperationalData {
       const read = finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
         task.locationId, task.responsibleDivisionId, reasons.get(task.id)]), {}, breakdown && [breakdown],
         recommendTasks(found, asOf.getTime(), locationName), taskDetails, analysis);
-      return this.hostedEvidence?.admitTaskRead(read, found) ?? read;
+      const attested = this.hostedEvidence?.admitTaskRead(read, found) ?? read;
+      if (attested !== read || !cohort?.complete || found.length !== cohort.tasks.length) return attested;
+      return this.hostedEvidence?.admitOperationalRead(read, [{
+        subject: "tasks", complete: true, cohorts: [found.map(task => ({
+          contributor: task.assigneeId, location: task.locationId, status: task.status,
+        }))],
+      }]) ?? read;
     }
 
     const decisions = filters.view === "decisions";

@@ -289,6 +289,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
         ...(visibleCatalog.operational ? { operational: true as const,
           ...(operationalContext && mostRecentTurn ? { operationalContext, operationalPreviousQuestion: mostRecentTurn.question.slice(0, 200) } : {}),
           ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
+          ...(visibleCatalog.operationalBasis ? { operationalBasis: mostRecentTurn?.reply?.operationalBasis ?? null } : {}),
           ...(visibleCatalog.operationalObjectives ? {
             operationalObjective: mostRecentTurn?.reply?.operationalObjective ?? null,
           } : {}),

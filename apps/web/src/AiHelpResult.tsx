@@ -77,6 +77,7 @@ const actions: Record<AiOperationalNarrative["recommendations"][number]["action"
   check_assignments: "Verifică atribuirea și preluarea lucrărilor",
   review_inbox: "Revizuiește acțiunile din Inbox",
   review_pending: "Verifică cererile care sunt încă în lucru",
+  review_resolution: "Analizează ce a funcționat la taskurile rezolvate",
 };
 const directions: Record<AiOperationalNarrative["interpretations"][number]["direction"], string> = {
   increase: "Valoarea a crescut în intervalele comparate",

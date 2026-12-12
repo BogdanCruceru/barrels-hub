@@ -5,7 +5,7 @@ import type {
 } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
-import { reportCohorts, reportDistributions, requestClosedStates, requestResolvedStates,
+import { reportCohorts, reportContributions, reportDistributions, requestClosedStates, requestResolvedStates,
   type ReportCohort, type ReportDimension, type RequestReportAggregate } from "./report-analytics";
 
 // Payload references are legacy strings. Never cast unvalidated legacy text to UUID.
@@ -174,12 +174,13 @@ export class RequestReportingRepository {
 
   async summarize(locationIds: readonly string[], cohorts: readonly ReportCohort[], dimensions: readonly ReportDimension[],
     kind: string | null, states: readonly string[] | null, divisions: readonly string[],
-    transaction: DatabaseTransaction): Promise<RequestReportAggregate[]> {
+    transaction: DatabaseTransaction, includeContributions = false): Promise<RequestReportAggregate[]> {
     // Reuse the canonical independent/linked location policy. Only grouping keys and
     // stable fields enter this read. Category codes are counted, never returned as text.
     const { rows } = await transaction.query<RequestReportAggregate>(`
       ${base}, ${reportCohorts("$2")}, eligible AS MATERIALIZED (
-        SELECT c.cohort, w.id, w.report_location_id AS location_id, w.payload->>'kind' AS kind,
+        SELECT c.cohort, w.id, w.report_location_id AS location_id,
+          ${includeContributions ? "w.reporter_id AS contributor, w.updated_at >= w.created_at AND w.updated_at < c.ends AS stable," : ""} w.payload->>'kind' AS kind,
           w.payload->>'status' AS status, w.approval_division_id, w.fulfillment_division_id,
           CASE WHEN w.payload->>'categoryCode' ~ '^[A-Za-z0-9._-]{1,80}$' THEN w.payload->>'categoryCode' END AS category
         FROM scoped w JOIN cohorts c ON w.created_at >= c.starts AND w.created_at < c.ends
@@ -199,6 +200,7 @@ export class RequestReportingRepository {
           WHERE cohort=c.cohort AND kind='PROBLEM_REPORT' AND category IS NOT NULL
           GROUP BY category, location_id HAVING count(*)>=3
         ) recurring) AS "repeatedCategoryGroups",
+        ${includeContributions ? reportContributions : ""}
         ${reportDistributions("$3", "('location',e.location_id::text), ('approval',e.approval_division_id::text), ('fulfillment',e.fulfillment_division_id::text)")}
       FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort
       GROUP BY c.cohort ORDER BY c.cohort`,

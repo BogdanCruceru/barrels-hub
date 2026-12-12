@@ -1,8 +1,10 @@
-import type { TaskDto } from "@barrels/contracts";
+import type { AiOperationalFilters, TaskDto } from "@barrels/contracts";
 import { createHash } from "node:crypto";
 import type { HostedHelpBinding } from "./hosted-help-config";
 import { hostedSyntheticTaskDigests } from "./hosted-synthetic-task-manifest";
 import type { OperationalRead } from "./operational-data";
+import { operationalCohortAllowed, operationalDisclosure, type DisclosureSource } from "./operational-disclosure";
+import type { OperationalPeriod } from "./operational-periods";
 
 export const AI_HELP_HOSTED_SYNTHETIC_EVIDENCE = Symbol("AI_HELP_HOSTED_SYNTHETIC_EVIDENCE");
 
@@ -50,6 +52,22 @@ export class HostedSyntheticEvidence implements SyntheticEvidence {
     // fixture-only field outside the visible table or its aggregate values.
     const proof = createHash("sha256").update(JSON.stringify(["hosted-synthetic-tasks-v1", read.proof, fingerprints])).digest("hex");
     const attested = { ...read, proof };
+    this.reads.add(attested);
+    return attested;
+  }
+
+  needsOperationalCohort(filters: AiOperationalFilters, periods: readonly OperationalPeriod[], asOf: Date) {
+    return this.enabled && operationalCohortAllowed(filters, periods, asOf);
+  }
+
+  admitOperationalRead(read: OperationalRead, sources: readonly DisclosureSource[]) {
+    if (!this.enabled) return read;
+    const disclosure = operationalDisclosure(read, sources);
+    if (!disclosure) return read;
+    // The operator attests the dedicated DevTest source. Bind the eligible
+    // policy projection to the concrete authorized snapshot for H1 and M1.
+    const proof = createHash("sha256").update(JSON.stringify(["hosted-devtest-operational-v1", read.proof, disclosure, sources])).digest("hex");
+    const attested = { ...read, disclosure, proof };
     this.reads.add(attested);
     return attested;
   }

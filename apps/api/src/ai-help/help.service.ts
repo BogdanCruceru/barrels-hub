@@ -14,7 +14,7 @@ import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
 import { OperationalReadError } from "./operational-data";
-import { OperationalQuestions } from "./operational-questions";
+import { OperationalQuestions, type OperationalBasis } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
 
 @Injectable()
@@ -87,7 +87,8 @@ export class AiHelpService {
     return requested && this.budget.phase === 3 && !!this.operationalQuestions && !!this.profile();
   }
 
-  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false): Promise<AiHelpCatalog> {
+  async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false,
+    basis = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const profile = this.profile();
@@ -96,6 +97,7 @@ export class AiHelpService {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
       ...(operational && objectives ? { operationalObjectives: true as const } : {}),
+      ...(operational && proof && basis ? { operationalBasis: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
@@ -128,15 +130,46 @@ export class AiHelpService {
     };
     const activeUntil = () => this.dispatchDeadline(token, principal.userId);
     if (operational && isOperationalQuestion(input)) {
-      const reply = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil }, profile);
+      const basis = this.readBasis(input, principal.userId, context.version);
+      const { basisFact, ...reply } = await this.operationalQuestions!.ask(input, { ...context, current, activeUntil, basis }, profile);
       if (reply.result && reply.operationalProof) {
         const proof = reply.operationalProof;
         const signature = this.sign(principal.userId, context.version, { ...reply.result, id: reply.requestId }, proof);
-        return { ...reply, operationalProof: proof + "." + signature };
+        const operationalBasis = basisFact && input.operationalBasis !== undefined
+          ? this.issueBasis(principal.userId, context.version, reply.result, proof, basisFact) : undefined;
+        return { ...reply, operationalProof: proof + "." + signature, ...(operationalBasis ? { operationalBasis } : {}) };
       }
       return reply;
     }
     return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile);
+  }
+
+  private signBasis(userId: string, contextVersion: string, filters: AiHelpQuestion["operationalContext"], encoded: string) {
+    return createHmac("sha256", this.receiptKey).update(JSON.stringify([
+      "barrels-ai-operational-basis-v1", userId, contextVersion, filters, encoded,
+    ])).digest("hex");
+  }
+
+  private issueBasis(userId: string, contextVersion: string, result: NonNullable<AiHelpReply["result"]>, proof: string, fact: string) {
+    const encoded = Buffer.from(JSON.stringify([fact, proof, result.asOf, result.periodAsOf ?? result.asOf])).toString("base64url");
+    return encoded + "." + this.signBasis(userId, contextVersion, result.filters, encoded);
+  }
+
+  private readBasis(input: AiHelpQuestion, userId: string, contextVersion: string): OperationalBasis | undefined {
+    if (!input.operationalBasis || !input.operationalContext) return;
+    const [encoded, signature] = input.operationalBasis.split(".");
+    if (!encoded || !signature || !/^[a-f0-9]{64}$/.test(signature)) return;
+    const expected = this.signBasis(userId, contextVersion, input.operationalContext, encoded);
+    if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return;
+    try {
+      const [fact, proof, rawAsOf, rawPeriod] = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as string[];
+      const asOf = new Date(rawAsOf ?? "");
+      const periodAsOf = new Date(rawPeriod ?? "");
+      const age = Date.now() - asOf.getTime();
+      if (!fact || !proof || !/^[a-z0-9_]{1,64}$/.test(fact) || !/^[a-f0-9]{64}$/.test(proof) ||
+          !(age >= 0 && age <= 3_600_000) || !(periodAsOf <= asOf)) return;
+      return { fact, proof, asOf, periodAsOf };
+    } catch { return; }
   }
 
   private sign(userId: string, contextVersion: string,

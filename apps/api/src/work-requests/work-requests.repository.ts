@@ -20,7 +20,7 @@ import { operationalManagerRoles } from "../authorization/authorization.service"
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
-import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
+import { canReadMemoryTask, readableTaskIds, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import {
   INDEPENDENT_PROBLEM_DIVISION_SQL,
   INDEPENDENT_REQUEST_MANAGER_SQL,
@@ -38,6 +38,7 @@ import {
   type OutboxEvent,
 } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { closedCohortWritersDrained } from "../reporting/report-analytics";
 import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied, LINKED_APPROVAL_DECISION_SQL } from "./linked-approvals.policy";
 
 const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('id',id,'reporterId',reporter_id)
@@ -514,6 +515,33 @@ export class WorkRequestsRepository {
       return read(tx);
     }) : await read(transaction ?? this.database);
     return result.rows.map(taskFromRow);
+  }
+
+  async readAssistantTaskCohort(principal: AuthPrincipal, limit: number, window: OperationalReadWindow) {
+    if (!this.database?.enabled || !window.from || !window.until ||
+        !await closedCohortWritersDrained(this.database, window.until)) {
+      return { tasks: await this.listReadableTasks(principal, undefined, limit, window), complete: false };
+    }
+    return this.database.transaction(async tx => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      const tasks = await this.listReadableTasks(principal, tx, limit, window);
+      const locations = new Set(tasks.map(task => task.locationId));
+      if (tasks.length >= limit || locations.size !== 1) return { tasks, complete: false };
+      const [location] = locations;
+      // NULL division asks the canonical management predicate for whole-location
+      // authority. Personal and division-specific grants cannot prove that cohort.
+      const { rows } = await tx.query(`SELECT 1 FROM users u
+        JOIN locations l ON l.id=$2 AND l.active
+        CROSS JOIN LATERAL (SELECT l.id AS location_id, NULL::uuid AS responsible_division_id) t
+        WHERE u.id=$1 AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+          AND (${TASK_MANAGEMENT_READ_SQL})
+          AND NOT EXISTS (SELECT 1 FROM tasks snapshot
+            WHERE snapshot.location_id=l.id AND snapshot.created_at >= $3 AND snapshot.created_at < $4
+              AND (snapshot.updated_at < snapshot.created_at OR snapshot.updated_at >= $4))`,
+      [principal.userId, location, window.from, window.until]);
+      return { tasks, complete: rows.length === 1 };
+    });
   }
 
   async readTaskSummary(principal: AuthPrincipal, managerLocations: string[], now: string): Promise<TaskSummaryDto> {

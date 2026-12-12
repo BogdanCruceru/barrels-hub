@@ -11,10 +11,10 @@ export class AiHelpController {
   @Get("catalog")
   @Header("Cache-Control", "private, no-store")
   catalog(@Req() request: AuthenticatedRequest, @Query("screen") input: unknown, @Query("operational") operational?: string,
-    @Query("proof") proof?: string, @Query("objectives") objectives?: string) {
+    @Query("proof") proof?: string, @Query("objectives") objectives?: string, @Query("basis") basis?: string) {
     const screen = aiHelpScreenSchema.safeParse(input);
     if (!screen.success) throw new BadRequestException({ error: "ai_help_input_invalid", message: "Secțiunea este invalidă." });
-    return this.help.catalog(request.principal, screen.data, operational === "1", proof === "1", objectives === "1");
+    return this.help.catalog(request.principal, screen.data, operational === "1", proof === "1", objectives === "1", basis === "1");
   }
 
   @Post("questions")

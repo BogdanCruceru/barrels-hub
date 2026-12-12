@@ -437,7 +437,8 @@ describe("Phase 3A stateless operational turn", () => {
     const route = { ...filters, goal: "recommend" };
     test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ arguments: JSON.stringify(route) })]));
     const reply = await test.ask();
-    expect(reply.result?.presentation?.recommendations).toMatchObject([{ text: expect.stringContaining("1 task blocat") }]);
+    expect(reply.text).toContain("1 task blocat");
+    expect(reply.result?.presentation?.recommendations).toEqual([]);
     expect(reply.result?.filters).not.toHaveProperty("goal");
     expect(test.reporting.read).not.toHaveBeenCalled();
     expect(readRoute(envelope([call({ arguments: JSON.stringify({ ...filters, goal: "choose_unverified_cause" }) })]).body, false)).toBeNull();
@@ -481,7 +482,7 @@ describe("Phase 3A stateless operational turn", () => {
         recommendations: [{ action: "prioritize_deadlines", facts: [5] }] }));
     const answer = aiHelpReplySchema.parse(await test.ask());
     expect(answer.status).toBe("answered");
-    expect(answer.text).toContain("distribuie activitatea");
+    expect(answer.text).toContain("Comparația folosește volumele");
     expect(answer.result?.narrative).toMatchObject({ observations: ["group_attention_0", "group_resolution_0"] });
     expect(answer.result?.presentation?.conclusions.join(" ")).toContain("6 taskuri cu termen depășit");
     const advice = presentOperational(read, operationalIntent({ ...test.input, question: "Ce îmi recomanzi?" }), answer.result?.narrative);

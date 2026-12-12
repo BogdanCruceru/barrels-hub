@@ -76,16 +76,23 @@ function analyzeIntent(input: AiHelpQuestion) {
   const words = selectorWords(input.question).join(" ");
   const elaboration = /^(?:(?:dar|si|iar) +)?(?:(?:poti )?detalia(?:za)?|(?:poti )?da mai multe detalii|arata(?: mi)? detaliile|mai multe detalii)(?:$| (?:in|intr|din|la|pentru|despre|luna|saptamana|de|ce|cum|care|doar|numai)\b)/.exec(words);
   const elaborate = !!input.operationalContext && !!elaboration;
-  const recommend = /\b(?:recoman(?:d|z)\w*|sfatur\w*|sugere\w*|ce masuri|ce sa fac|ce pot face)\b/.test(words);
-  const prioritize = /\b(?:priorit\w*|atenti\w*|intervent\w*|urgent\w*|ar trebui sa|mai intai)\b/.test(words);
-  const explain = elaborate || /\b(?:de ce|explic\w*|justific\w*|motivele|pe ce date|pe ce (?:te )?baze\w*|ce dovezi|concluzi\w*|ce rezulta)\b/.test(words);
+  const evidence = /\b(?:pe (?:ce|care)(?: date| dovezi| cifre| indicatori)? (?:te |se )?baze\w*|pe ce date|care (?:sunt )?dovezile|ce (?:date|dovezi|cifre|indicatori|masuratori) (?:au |ar )?(?:susti\w*|justifi\w*|fundament\w*|indica\w*)|ce dovezi)\b/.test(words);
+  const explainsWhy = /\b(?:de ce|explic\w*|justific\w*|motivele|concluzi\w*|ce rezulta)\b/.test(words);
+  const asksForReasons = !!input.operationalContext && (evidence || explainsWhy);
+  const asksForAdvice = /\b(?:ce|care) (?:sunt |ar fi |imi |ne |mai )*(?:recomanz\w*|recomandari|sfatur\w*|sugere\w*|masuri|sa fac|pot face)\b|^(?:recomanda|sugereaza|propune)\b/.test(words);
+  const asksForPriority = /\b(?:ce|care) (?:sunt |sau |ar fi )?prioritat\w*|\b(?:ce|care|unde) .{0,55}\b(?:necesita|merita|are nevoie de) .{0,32}\b(?:atentie|interventie)\b/.test(words);
+  const recommend = /\b(?:recoman(?:d|z)\w*|sfatur\w*|sugere\w*|ce masuri|ce sa fac|ce pot face)\b/.test(words) &&
+    (!asksForReasons || asksForAdvice);
+  const prioritize = /\b(?:priorit\w*|atenti\w*|intervent\w*|urgent\w*|ar trebui sa|mai intai)\b/.test(words) &&
+    (!asksForReasons || asksForPriority);
+  const explain = elaborate || evidence || explainsWhy;
   const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(words);
   const dimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
   const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|problem\w*|aprobar\w*|inbox|workload|raport\w*)\b/.test(words);
   const newSubject = /\b(?:in general|de la zero|alta intrebare|schimba subiectul|renunta la selectia)\b/.test(words);
   const freshAttention = (recommend || prioritize) && /\b(?:astazi|azi|acum)\b/.test(words);
   const contextualAnalysis = !!input.operationalContext && !newSubject && !comparing && !freshAttention && (recommend || prioritize || explain) &&
-    (!specific || /\b(?:acest\w* (?:raport\w*|rezultat\w*|date|task\w*|cerer\w*)|raportul anterior|rezultatele de mai sus)\b/.test(words));
+    (!specific || evidence || /\b(?:acest\w* (?:raport\w*|rezultat\w*|date|task\w*|cerer\w*)|raportul anterior|rezultatele de mai sus)\b/.test(words));
   const contextualPrompt = elaborate || contextualAnalysis || !!input.operationalContext &&
     /^(?:(?:dar|si|iar) +)?care sunt prioritatile(?:$| (?:in|intr|din|la|pentru|luna|saptamana|de)\b)/.test(words);
   const improvement = /\b(?:imbunatat\w*|amelior\w*)\b/.test(words);
@@ -122,7 +129,7 @@ function analyzeIntent(input: AiHelpQuestion) {
   const unresolvedPeriod = calendar.unresolvedPeriod || priorLength !== undefined && !equivalentPriorLength;
   const detailed = !ranking && /\b(?:raport\w*|compar\w*|tabel\w*|distribut\w*|evoluti\w*|detali\w*)\b/.test(text);
   return { text, goal, advise, attention, trendDirection, continuation, contextualPrompt, contextualAnalysis: contextualAnalysis && continuation,
-    elaborate: elaborate && continuation,
+    elaborate: elaborate && continuation, justification: goal === "explain" && contextualAnalysis && continuation && !elaborate,
     bareElaboration: elaborate && continuation && elaboration?.[0] === words, intersects, pastDeadline,
     ...calendar, unresolvedPeriod, comparePrior, comparing, comparisonDimension, temporalComparison, ranking, rankingDimension, detailed } as const;
 }

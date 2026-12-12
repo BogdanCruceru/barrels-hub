@@ -18,12 +18,20 @@ import { OperationalReporting } from "./operational-reporting";
 import { operationalPeriods } from "./operational-periods";
 import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, type SyntheticEvidence } from "./hosted-synthetic-evidence";
 
+export interface OperationalBasis {
+  fact: string;
+  proof: string;
+  asOf: Date;
+  periodAsOf: Date;
+}
+
 interface OperationalContext {
   version: string;
   userId: string;
   reports: boolean;
   current(): Promise<AuthPrincipal | null>;
   activeUntil?: () => Promise<number | null>;
+  basis?: OperationalBasis;
 }
 
 // Only a server-side authority for a verified synthetic source can admit the exact read.
@@ -84,7 +92,7 @@ export class OperationalQuestions {
       : await this.data.read(principal, result.filters, asOf, period);
     return read.proof;
   }
-  async ask(input: AiHelpQuestion, context: OperationalContext, profile: HelpModelProfile | null): Promise<AiHelpReply> {
+  async ask(input: AiHelpQuestion, context: OperationalContext, profile: HelpModelProfile | null): Promise<AiHelpReply & { basisFact?: string }> {
     const response = (status: Status, message = messages[status], data?: AiHelpReply["result"]): AiHelpReply => ({
       requestId: input.requestId, status, text: message, sources: [], ...(data ? { result: data } : {}),
     });
@@ -144,9 +152,13 @@ export class OperationalQuestions {
     const routingOnly = this.transport.routingOnly === true || !this.syntheticEvidence;
     const selectionRefinement = !!previous && !local.subject && !local.secondLocation && !local.secondDivision &&
       refinesOperationalSelection(intent, !!periodSelection, local.scopeLabels ?? []);
-    // A verified filter-only follow-up can keep its selection without a planner call.
+    // Pure detail and justification re-read the established selection through the
+    // canonical reader. A new selector or a new metric goes through normal planning.
+    const establishedJustification = intent.justification && !hints.state && !hints.personal &&
+      !intent.intersects && !intent.ranking && !!intent.previousGoal && intent.previousGoal !== "enumerate";
     const retainedSelection = routingOnly && (selectionRefinement ||
-      intent.bareElaboration && !local.location && !local.division && !local.subject && !periodSelection) ? previous : undefined;
+      (intent.bareElaboration || establishedJustification) && !local.location && !local.division &&
+        !local.subject && !periodSelection) ? previous : undefined;
     const routePayload = routingOnly && (intent.attention && !hints.group || retainedSelection)
       ? null : routingPayload(input, reports, routingOnly ? undefined : local);
     if (routePayload && (Buffer.byteLength(JSON.stringify(routePayload)) > routingByteLimit ||
@@ -156,7 +168,7 @@ export class OperationalQuestions {
     let narrative: AiOperationalNarrative | undefined;
     const began = Date.now();
 
-    const finish = async (reply: AiHelpReply, uncertain = false) => {
+    const finish = async <Reply extends AiHelpReply>(reply: Reply, uncertain = false): Promise<Reply> => {
       await this.budget.settleOperational(input.requestId, reply.status, Date.now() - began, uncertain);
       reserved = false;
       return reply;
@@ -317,9 +329,28 @@ export class OperationalQuestions {
       const periodAsOf = samePeriod && !proposed.reset && !intent.newPeriod &&
         lastPeriodAsOf && lastPeriodAsOf.getTime() <= asOf.getTime() ? lastPeriodAsOf : asOf;
       if (filters.view === "report" && (!reports || !this.reporting)) return await finish(response("clarify", operationalError.unavailable));
-      const readForActor = (actor: AuthPrincipal) => filters.view === "report"
-        ? this.reporting!.read(actor, filters, asOf, periodAsOf) : this.data.read(actor, filters, asOf, periodAsOf);
-      const read = await readForActor(principal);
+      let selection = { filters, asOf, periodAsOf };
+      const readForActor = (actor: AuthPrincipal, scope = selection) => scope.filters.view === "report"
+        ? this.reporting!.read(actor, scope.filters, scope.asOf, scope.periodAsOf)
+        : this.data.read(actor, scope.filters, scope.asOf, scope.periodAsOf);
+      const previousBasis = establishedJustification && retainedSelection && retainedSelection.view === view
+        ? context.basis : undefined;
+      let trustedFact: string | undefined;
+      let baseRead: OperationalRead | undefined;
+      if (previousBasis && retainedSelection) {
+        const previousSelection = { filters: retainedSelection, asOf: previousBasis.asOf, periodAsOf: previousBasis.periodAsOf };
+        try {
+          const fresh = await readForActor(principal, previousSelection);
+          if (fresh.proof === previousBasis.proof) {
+            trustedFact = previousBasis.fact;
+            baseRead = fresh;
+            selection = previousSelection;
+          }
+        } catch (error) {
+          if (!(error instanceof OperationalReadError)) throw error;
+        }
+      }
+      const read = baseRead ?? await readForActor(principal);
       const evidence = routingOnly ? this.hostedEvidence : this.syntheticEvidence;
       const stillReadable = async (requiredEvidence?: SyntheticEvidence) => {
         const current = await context.current();
@@ -331,22 +362,24 @@ export class OperationalQuestions {
       };
       const certified = () => evidence?.has(read) === true;
       const present = (resultNarrative?: AiOperationalNarrative, attempted = false) => {
-        const { text, presentation, tables } = presentOperational(read,
+        const { text, presentation, tables, basisFact } = presentOperational(read,
           { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize",
             contextualAnalysis: intent.contextualAnalysis || selectionRefinement,
-            previousGoal: explains ?? intent.previousGoal }, resultNarrative);
+            previousGoal: explains ?? intent.previousGoal }, resultNarrative, trustedFact);
         const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
         return {
           ...response(resultNarrative || !attempted ? "answered" : "incomplete", text, data),
           ...(input.revalidation ? { operationalProof: read.proof } : {}),
+          ...(input.operationalBasis !== undefined && basisFact ? { basisFact } : {}),
           ...(input.operationalObjective !== undefined ? { operationalObjective: { goal, ...(explains ? { explains } : {}) } } : {}),
         };
       };
-      const settleAndVerify = async (reply: AiHelpReply, uncertain = false) => {
+      const settleAndVerify = async (reply: AiHelpReply & { basisFact?: string }, uncertain = false) => {
         const settled = await finish(reply, uncertain);
         return await stillReadable() ? settled : response("access_changed");
       };
-      if (!routePayload || !certified() || routingOnly && !analyticalGoals.has(goal)) return await settleAndVerify(present());
+      if (!routePayload || !certified() || routingOnly && !analyticalGoals.has(goal) ||
+          read.disclosure && (input.operationalBasis === undefined || input.revalidation !== true)) return await settleAndVerify(present());
       const synthesisReadable = async () => certified() && await stillReadable(evidence) && certified();
       if (!await synthesisReadable()) return await finish(response("access_changed"));
       const synthesis = synthesisPayload(input, local, read, goal);

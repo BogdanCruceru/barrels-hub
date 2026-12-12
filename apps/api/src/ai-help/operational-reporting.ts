@@ -2,12 +2,12 @@ import {
   taskStatuses, workRequestStatuses, type AiOperationalFilters, type AiOperationalNarrative,
   type AiOperationalResult, type AuthPrincipal, type TaskReportNormalizedFilters, type TaskStatus,
 } from "@barrels/contracts";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService } from "../database/database.service";
 import { readTaskFilterCatalog } from "../work-requests/task-filter-options.repository";
 import {
-  requestClosedStates, requestResolvedStates, type ReportAggregate, type ReportDimension,
+  closedCohortWritersDrained, requestClosedStates, requestResolvedStates, type ReportAggregate, type ReportDimension,
   type RequestReportAggregate, type TaskReportAggregate,
 } from "../reporting/report-analytics";
 import { ReportingService } from "../reporting/reporting.service";
@@ -17,6 +17,7 @@ import {
   finishOperationalRead, metric, operationalLabel, OperationalReadError, type OperationalAnalysis, type OperationalBreakdown, type OperationalFact,
 } from "./operational-data";
 import { equivalentOperationalPeriods, operationalPeriods, operationalTimezone } from "./operational-periods";
+import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, type HostedSyntheticEvidence } from "./hosted-synthetic-evidence";
 
 type Table = AiOperationalResult["tables"][number];
 const activeTaskStates: TaskStatus[] = ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"];
@@ -36,6 +37,7 @@ export class OperationalReporting {
     private readonly authorization: AuthorizationService,
     private readonly tasks: ReportingService,
     private readonly requests: RequestReportingService,
+    @Optional() @Inject(AI_HELP_HOSTED_SYNTHETIC_EVIDENCE) private readonly hostedEvidence?: HostedSyntheticEvidence,
   ) {}
 
   async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf) {
@@ -44,6 +46,8 @@ export class OperationalReporting {
     const effectiveFilters = { ...filters, period: !filters.period || filters.period === "any" ? "last_30_days" as const : filters.period };
     const periods = operationalPeriods(effectiveFilters, periodAsOf);
     if (!periods?.length) throw new OperationalReadError("unsupported");
+    const needsContributions = this.hostedEvidence?.needsOperationalCohort(effectiveFilters, periods, asOf) === true &&
+      await closedCohortWritersDrained(this.database, periods[0]!.until);
     return this.database.transaction(async tx => {
       await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
       await tx.query("SET LOCAL statement_timeout = '4s'");
@@ -98,11 +102,12 @@ export class OperationalReporting {
       // An empty filtered catalog never means all locations. Canonical services
       // resolve a supplied empty filter to the actor's access, so skip them here.
       const empty = !locationIds.length;
+      const includeContributions = !empty && needsContributions;
       const taskRows = domain === "requests" || empty ? [] :
-        await this.tasks.summarizeForAssistant(principal, where, asOf.toISOString(), periods, dimensions, divisionIds, attention, tx);
+        await this.tasks.summarizeForAssistant(principal, where, asOf.toISOString(), periods, dimensions, divisionIds, attention, tx, includeContributions);
       const requestRows = domain === "tasks" || empty ? [] :
         await this.requests.summarizeForAssistant(principal, locationIds, periods, requestDimensions,
-          filters.requestKind === "all" ? null : filters.requestKind, requestScope(filters.state), divisionIds, tx);
+          filters.requestKind === "all" ? null : filters.requestKind, requestScope(filters.state), divisionIds, tx, includeContributions);
 
       const result: AiOperationalResult = {
         title: domain === "tasks" ? "Raport operațional · Taskuri" : domain === "requests" ? "Raport operațional · Cereri" : "Raport operațional",
@@ -180,7 +185,15 @@ export class OperationalReporting {
           result.limits.push("Intervalele observate au durate locale diferite. Totalurile sunt descriptive. Diferențele, procentele și tendințele sunt indisponibile.");
         }
       }
-      return finishOperationalRead(result, [locationIds, divisionIds, assignee, taskRows, requestRows], directions, breakdowns, undefined, undefined, analysis);
+      // Only server-scoped metadata from the same authorized snapshot is passed to the projection.
+      const strip = ({ contributions: _private, ...row }: ReportAggregate) => row;
+      const read = finishOperationalRead(result, [locationIds, divisionIds, assignee,
+        taskRows.map(strip), requestRows.map(strip)], directions, breakdowns, undefined, undefined, analysis);
+      if (!includeContributions) return read;
+      return this.hostedEvidence?.admitOperationalRead(read, [
+        { subject: "tasks", complete: true, cohorts: taskRows.map(row => row.contributions) },
+        { subject: "requests", complete: true, cohorts: requestRows.map(row => row.contributions) },
+      ]) ?? read;
     });
   }
 }

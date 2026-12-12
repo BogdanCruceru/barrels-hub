@@ -1,7 +1,17 @@
+import type { DatabaseTransaction } from "../database/database.service";
+
 export type ReportCohort = { from: string; until: string; observedUntil?: string };
 export type ReportDimension = "location" | "division" | "approval" | "fulfillment";
 
+// Private shape used only by the operational assistant. No source text or names.
+export interface OperationalContribution {
+  contributor: string;
+  location: string;
+  status: string;
+}
+
 export interface ReportAggregate {
+  contributions?: OperationalContribution[] | null;
   cohort: number;
   total: number;
   statuses: Record<string, number>;
@@ -43,6 +53,29 @@ export function reportCohorts(parameter: string) {
     FROM jsonb_array_elements(${parameter}::jsonb) WITH ORDINALITY AS input(period, ordinality)
   )`;
 }
+
+// Check the writer horizon before taking the data snapshot. A role without
+// visibility, or a prepared transaction of unknown age, fails closed.
+export async function closedCohortWritersDrained(database: DatabaseTransaction, end: string) {
+  try {
+    const { rows } = await database.query<{ drained: boolean }>(`SELECT
+      pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')
+      AND NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+        AND backend_type='client backend' AND pid<>pg_backend_pid() AND (state IS NULL OR xact_start < $1::timestamptz))
+      AND NOT EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database=current_database()) AS drained`, [end]);
+    return rows[0]?.drained === true;
+  } catch {
+    return false;
+  }
+}
+
+// A post-close write invalidates the entire cell. It must never create a new
+// population by dropping the modified row before aggregating.
+export const reportContributions = `CASE WHEN count(e.id) <= 1000
+    AND coalesce(bool_and(e.stable IS TRUE) FILTER (WHERE e.id IS NOT NULL), true)
+    THEN coalesce(jsonb_agg(jsonb_build_object('contributor',e.contributor,'location',e.location_id,'status',e.status)
+      ORDER BY e.id) FILTER (WHERE e.id IS NOT NULL),'[]'::jsonb)
+    END AS contributions,`;
 
 // Both repositories scope rows first. These projections use the same materialized
 // cohort as the summary and limit only the optional grouping display.

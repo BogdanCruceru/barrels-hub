@@ -93,9 +93,10 @@ export class ReportingService {
 
   async summarizeForAssistant(principal: AuthPrincipal, where: TaskReportNormalizedFilters, generatedAt: string,
     cohorts: readonly ReportCohort[], dimensions: readonly ReportDimension[],
-    divisionIds: readonly string[], attention: "upcoming" | "unacknowledged" | null, transaction: DatabaseTransaction) {
+    divisionIds: readonly string[], attention: "upcoming" | "unacknowledged" | null, transaction: DatabaseTransaction, includeContributions = false) {
     const effectiveLocationIds = this.authorization.getEffectiveReportLocationIds(principal, where.locationIds);
-    return this.repository.summarize({ effectiveLocationIds, filters: where, generatedAt }, cohorts, dimensions, divisionIds, attention, transaction);
+    return this.repository.summarize({ effectiveLocationIds, filters: where, generatedAt }, cohorts, dimensions, divisionIds,
+      attention, transaction, includeContributions);
   }
 
   async listAssigneesForAssistant(principal: AuthPrincipal, locationIds: readonly string[], transaction: DatabaseTransaction) {

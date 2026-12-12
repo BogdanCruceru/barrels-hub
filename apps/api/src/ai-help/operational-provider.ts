@@ -134,27 +134,32 @@ const groupDimensionCodes = ["location", "division", "status", "approval", "fulf
 
 function projectedEvidence(read: OperationalRead, input: AiHelpQuestion) {
   const evidence = narrativeEvidence(read);
+  const disclosure = read.disclosure;
   const comparative = read.result.filters.view === "report" && read.result.periods.length === 2;
   const asksForDiagnostics = /\b(?:calitat\w*|lips\w*|recurent\w*|fara (?:termen|rezolvare|categorie))\b/.test(operationalIntent(input).text);
   const sufficientMedian = (id: string) => (evidence.facts.find(fact => fact.id === id)?.sample ?? 0) >= 3;
   const comparableMedians = comparative && read.directions.delta_resolution !== undefined && read.directions.delta_resolution !== "insufficient" &&
     sufficientMedian("current_resolution_hours") && sufficientMedian("previous_resolution_hours");
   const facts = evidence.facts.filter(fact => operationalFactCode.test(fact.id) &&
+    (!disclosure || Object.hasOwn(disclosure.facts, fact.id)) &&
     (!fact.id.endsWith("resolution_hours") || sufficientMedian(fact.id)) &&
     (!/^(?:delta|percent)_resolution$/.test(fact.id) || comparableMedians) &&
     (!comparative || asksForDiagnostics || !/^(?:current|previous)_(?:missing_due|missing_resolution|missing_category|recurring)$/.test(fact.id)));
-  const groups = evidence.groups.filter(group => (group.subject === "tasks" || group.subject === "requests") &&
-    groupDimensionCodes.includes(group.dimension) && group.count >= 3 && (group.prior === undefined || group.prior >= 3));
-  const signals = evidence.signals.slice(0, 6);
+  const groups = disclosure ? [] : evidence.groups.filter(group => groupDimensionCodes.includes(group.dimension) &&
+    group.count >= 3 && (group.prior === undefined || group.prior >= 3));
+  const signals = disclosure ? [] : evidence.signals.slice(0, 6);
   const references = [...facts.map(fact => fact.id), ...groups.map(group => group.id), ...signals.map(signal => signal.id)];
-  return { ...evidence, facts, groups, signals, references, directions: evidence.directions.filter(([id]) => references.includes(id)) };
+  const actions = evidence.actions.map(({ action, facts: sources }) => ({
+    action, facts: sources.filter(id => references.includes(id)),
+  })).filter(item => item.facts.length);
+  return { facts, groups, signals, references, actions, directions: evidence.directions.filter(([id]) => references.includes(id)) };
 }
 
 export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, read: OperationalRead,
   goal = operationalIntent(input).goal) {
   const evidence = projectedEvidence(read, input);
   const references = new Map(evidence.references.map((id, index) => [id, index + 1]));
-  const groups: [string, string, number[][]][] = [];
+  const groups: Array<[string, string, number[][]]> = [];
   for (const { subject, dimension, count, prior } of evidence.groups) {
     const last = groups.at(-1);
     const totals = prior === undefined ? [count] : [count, prior];
@@ -164,8 +169,9 @@ export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, r
   // References are 1-based positions. Groups follow facts in their own section.
   // Rendered labels, actual IDs, and links stay local. Units and samples appear only where needed.
   const projected = {
-    facts: evidence.facts.map(({ id, value, unit, sample }) => [id, value,
-      ...(unit === "count" && sample === undefined ? [] : [unit]), ...(sample === undefined ? [] : [sample])]),
+    facts: evidence.facts.map(({ id, value, unit, sample }) => read.disclosure
+      ? [id, read.disclosure.facts[id], unit] : [id, value,
+        ...(unit === "count" && sample === undefined ? [] : [unit]), ...(sample === undefined ? [] : [sample])]),
     groups,
     directions: evidence.directions.map(([id, direction]) => [references.get(id), direction]),
     signals: evidence.signals.map(signal => [signal.kind, ...signal.values]),
@@ -173,12 +179,15 @@ export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, r
       const allowed = facts.flatMap(id => references.get(id) ?? []);
       return allowed.length ? [[action, allowed]] : [];
     }),
-    periods: read.result.periods.map(({ from, until, observedUntil }) =>
-      [Math.round((Date.parse(observedUntil ?? until) - Date.parse(from)) / 3_600_000), !!observedUntil]),
+    periods: read.disclosure ? read.result.periods.map(() => "closed_month") :
+      read.result.periods.map(({ from, until, observedUntil }) =>
+        [Math.round((Date.parse(observedUntil ?? until) - Date.parse(from)) / 3_600_000), !!observedUntil]),
     source: read.result.filters.view,
   };
   return { ...base, max_output_tokens: synthesisOutputLimit, tool_choice: "none",
-    instructions: "Selectează în ordinea utilității pentru scop. Referințe de la 1: facts [indicator, valoare, unitate, eșantion], fiecare grup din groups, apoi signals. Signals descriu [termene depășite, blocaje, total] ori [ore curente, ore anterioare, eșantion curent, total curent, eșantion anterior, total anterior]. Separă riscul de volum. Pentru recomandări sau priorități, citează semnalul de grup relevant când există și alege o acțiune susținută de acel semnal. Folosește doar direcțiile și acțiunile susținute.",
+    instructions: read.disclosure
+      ? "Alege dovezile relevante pentru scop. Referințele facts încep de la 1. Valorile [a,b] sunt intervale. Alege acțiuni numai din actions și citează dovezile asociate. Pentru comparație, folosește doar direcțiile verificate din directions. Separă volumul de performanță. Nu presupune ce indică datele care lipsesc."
+      : "Selectează dovezile în ordinea utilității pentru scop. Referințe de la 1: facts [indicator, valoare, unitate, eșantion], fiecare grup din groups, apoi signals. Signals descriu [termene depășite, blocaje, total] ori [ore curente, ore anterioare, eșantion curent, total curent, eșantion anterior, total anterior]. Separă riscul de volum. Pentru recomandare, leagă acțiunea de semnalul de grup relevant. Pentru comparație, selectează perechea sau direcția susținută. Folosește doar direcțiile și acțiunile furnizate.",
     text: { format: narrativeFormat },
     input: JSON.stringify({ signals: providerSignals(input, local, goal), previousGoal: operationalIntent(input).previousGoal ?? undefined, evidence: projected }),
   };
@@ -194,7 +203,7 @@ export function readNarrativeOutcome(body: unknown, read: OperationalRead, input
     const wire: unknown = JSON.parse(text);
     if (!wire || typeof wire !== "object" || Array.isArray(wire)) return { validation: "schema" };
     const content = wire as Record<string, unknown>;
-    const { references: refs, directions } = projectedEvidence(read, input);
+    const { references: refs, directions, actions } = projectedEvidence(read, input);
     const resolve = (ref: unknown) => typeof ref === "number" && Number.isSafeInteger(ref) ? refs[ref - 1] : undefined;
     const mapArray = (value: unknown, map: (entry: unknown) => unknown) => Array.isArray(value) ? value.map(map) : value;
     const resolveItems = (values: unknown, field: "fact" | "facts") => mapArray(values, entry => {
@@ -211,6 +220,11 @@ export function readNarrativeOutcome(body: unknown, read: OperationalRead, input
         read.result.periods.length === 2 && directions.length > 0 && !decoded.data.interpretations.length) {
       return { validation: "schema" };
     }
+    if (!decoded.data.interpretations.every(item => directions.some(([id, direction]) => id === item.fact && direction === item.direction))) {
+      return { validation: "direction" };
+    }
+    if (!decoded.data.recommendations.every(item => actions.some(allowed => allowed.action === item.action &&
+      item.facts.every(id => allowed.facts.includes(id))))) return { validation: "recommendation" };
     return { validation: "accepted", narrative: decoded.data };
   } catch { return { validation: "schema" }; }
 }

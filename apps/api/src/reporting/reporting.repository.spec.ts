@@ -1,7 +1,8 @@
-import type { TaskReportNormalizedFilters, TaskStatus } from "@barrels/contracts";
+import type { AuthPrincipal, TaskDto, TaskReportNormalizedFilters, TaskStatus } from "@barrels/contracts";
 import { PGlite } from "@electric-sql/pglite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseService, DatabaseTransaction } from "../database/database.service";
+import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import { ReportingRepository } from "./reporting.repository";
 
 const locationA = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -33,7 +34,7 @@ function filters(
   };
 }
 
-async function harness(): Promise<{ database: PGlite; repository: ReportingRepository }> {
+async function harness(): Promise<{ database: PGlite; repository: ReportingRepository; taskReader: WorkRequestsRepository }> {
   const database = new PGlite();
   databases.push(database);
   await database.exec(`
@@ -78,6 +79,7 @@ async function harness(): Promise<{ database: PGlite; repository: ReportingRepos
       (await database.query(text, [...values] as never[])) as never,
   };
   const adapter = {
+    enabled: true,
     query: executor.query,
     transaction: async <Result>(
       work: (transaction: DatabaseTransaction) => Promise<Result>,
@@ -96,6 +98,7 @@ async function harness(): Promise<{ database: PGlite; repository: ReportingRepos
   return {
     database,
     repository: new ReportingRepository(adapter as unknown as DatabaseService),
+    taskReader: new WorkRequestsRepository(adapter as unknown as DatabaseService),
   };
 }
 
@@ -166,6 +169,41 @@ afterEach(async () => {
 });
 
 describe("ReportingRepository SQL filters", () => {
+  it("keeps all authorized rows local when any row in the closed cohort changed after its cutoff", async () => {
+    const { database, repository, taskReader } = await harness();
+    const from = "2026-10-01T00:00:00.000Z";
+    const until = "2026-11-01T00:00:00.000Z";
+    const first = "30000000-0000-4000-8000-000000000057";
+    const complementary = "30000000-0000-4000-8000-000000000058";
+    await seedTask(database, { id: first, code: "STABLE", createdAt: from, status: "RESOLVED" });
+    await seedTask(database, { id: complementary, code: "OTHER", createdAt: from, status: "ASSIGNED" });
+    await database.exec(`
+      ALTER TABLE locations ADD COLUMN active boolean NOT NULL DEFAULT true;
+      ALTER TABLE users ADD COLUMN roles jsonb NOT NULL DEFAULT '["EXECUTIVE_MANAGER"]'::jsonb;
+      ALTER TABLE users ADD COLUMN location_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
+      CREATE TABLE user_management_scopes (user_id uuid, location_id uuid, division_id uuid, active boolean);
+      CREATE TABLE location_divisions (location_id uuid, division_id uuid, active boolean);
+    `);
+    await database.query("INSERT INTO users (id,display_name,active,location_ids) VALUES ($1,'Reviewer',true,jsonb_build_array($2::uuid))",
+      [assigneeA, locationA]);
+    const base = [{ id: first, locationId: locationA }, { id: complementary, locationId: locationA }] as TaskDto[];
+    vi.spyOn(taskReader, "listReadableTasks").mockResolvedValue(base);
+    const actor: AuthPrincipal = { userId: assigneeA, displayName: "Reviewer", roles: ["EXECUTIVE_MANAGER"], locationIds: [locationA] };
+    const window = { locations: [locationA], from, until };
+    const tx: DatabaseTransaction = { query: async (sql, values = []) => await database.query(sql, [...values] as never[]) as never };
+    const readReport = () => repository.summarize({ effectiveLocationIds: [locationA], filters: filters(), generatedAt: until },
+      [{ from, until }], [], [], null, tx, true);
+    await expect(readReport()).resolves.toMatchObject([{ total: 2, contributions: expect.arrayContaining([
+      { contributor: assigneeA, location: locationA, status: "RESOLVED" }, { contributor: assigneeA, location: locationA, status: "ASSIGNED" },
+    ]) }]);
+    await expect(taskReader.readAssistantTaskCohort(actor, 10, window)).resolves.toEqual({ tasks: base, complete: true });
+    await database.query("UPDATE users SET roles='[\"STAFF\"]'::jsonb WHERE id=$1", [assigneeA]);
+    await expect(taskReader.readAssistantTaskCohort(actor, 10, window)).resolves.toEqual({ tasks: base, complete: false });
+    await database.query("UPDATE users SET roles='[\"EXECUTIVE_MANAGER\"]'::jsonb WHERE id=$1", [assigneeA]);
+    await database.query("UPDATE tasks SET updated_at=$2 WHERE id=$1", [complementary, until]);
+    await expect(readReport()).resolves.toMatchObject([{ total: 2, contributions: null }]);
+    await expect(taskReader.readAssistantTaskCohort(actor, 10, window)).resolves.toEqual({ tasks: base, complete: false });
+  });
   it("measures grouped resolution inside each observation cutoff and excludes a location outside the authorized cohort", async () => {
     const { database, repository } = await harness();
     const date = (day: number, hour: number) => "2026-09-" + String(day).padStart(2, "0") + "T" + String(hour).padStart(2, "0") + ":00:00.000Z";

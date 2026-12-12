@@ -4,6 +4,8 @@ import type { OperationalIntent } from "./operational-intent";
 import { operationalTimezone, type OperationalPeriod } from "./operational-periods";
 
 type Action = AiOperationalNarrative["recommendations"][number]["action"];
+type Recommendation = AiOperationalPresentation["recommendations"][number];
+type SupportedRecommendation = Recommendation & { fact: string };
 export type NarrativeValidation = "accepted" | "envelope" | "incomplete" | "message" | "schema" |
   "unknown_fact" | "direction" | "recommendation";
 const actionFacts: Record<Action, readonly string[]> = {
@@ -12,6 +14,7 @@ const actionFacts: Record<Action, readonly string[]> = {
   review_inbox: ["inbox_actions", "workload_actions"],
   check_assignments: ["unacknowledged", "current_unacknowledged"],
   review_pending: ["pending_requests", "current_pending_requests"],
+  review_resolution: ["current_resolved_tasks", "resolved_tasks"],
 };
 
 function orderedReportRisks(read: OperationalRead) {
@@ -22,7 +25,7 @@ function orderedReportRisks(read: OperationalRead) {
 }
 
 function synthesisGroupSignals(read: OperationalRead) {
-  const pressures = orderedReportRisks(read).filter(group => group.total >= 3).slice(0, 3)
+  const pressures = orderedReportRisks(read).filter(group => read.disclosure ? group.total > 0 : group.total >= 3).slice(0, 3)
     .map(({ label, overdue, blocked, total }, index) => ({
       id: "group_attention_" + index, kind: "pressure" as const, label, values: [overdue, blocked, total] as const,
     }));
@@ -43,7 +46,7 @@ export function narrativeEvidence(read: OperationalRead) {
   const facts = read.result.facts.filter(fact => fact.value !== null);
   const groups = (read.breakdowns ?? []).slice(0, 4).flatMap((set, index) => set.groups.slice(0, 8)
     .map((group, rank) => ({ id: "group_" + index + "_" + rank, subject: set.subject, dimension: set.dimension,
-      count: group.count, ...(group.prior === undefined ? {} : { prior: group.prior }) })));
+      label: group.label, count: group.count, ...(group.prior === undefined ? {} : { prior: group.prior }) })));
   const positive = new Set(facts.filter(fact => fact.value! > 0).map(fact => fact.id));
   const factIds = new Set(facts.map(fact => fact.id));
   const signals = synthesisGroupSignals(read);
@@ -52,7 +55,7 @@ export function narrativeEvidence(read: OperationalRead) {
   for (const signal of signals) {
     if (signal.kind === "resolution") directions.push([signal.id, signal.direction]);
   }
-  const actions = aiOperationalActions.map(action => ({
+  const actions = aiOperationalActions.filter(action => read.disclosure || action !== "review_resolution").map(action => ({
     action,
     facts: [...actionFacts[action].filter(id => positive.has(id)), ...signals.flatMap(signal =>
       signal.kind === "pressure" && (action === "prioritize_deadlines" && signal.values[0] > 0 ||
@@ -199,6 +202,7 @@ function compareGroups(read: OperationalRead, intent: OperationalIntent) {
 
 type ManagerialAnswer = {
   text: string;
+  basisFact?: string;
   conclusions: string[];
   recommendations?: AiOperationalPresentation["recommendations"];
   metrics?: string[];
@@ -264,10 +268,20 @@ function selectionSource(read: OperationalRead) {
 function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>, intent: OperationalIntent): ManagerialAnswer | undefined {
   if (intent.goal !== "recommend" && intent.goal !== "prioritize" && !(intent.goal === "explain" && intent.contextualAnalysis && !intent.elaborate)) return;
   if (intent.goal === "explain" && intent.previousGoal === "compare") {
-    return {
-      text: "Comparația arată cum se distribuie activitatea în perioada raportată. Pentru performanță merită verificate termenele, blocajele și timpii de rezolvare, cu baza fiecărui indicator.",
-      conclusions: [(read.result.filters.view === "report" ? "Raportul" : "Selecția") + " numără elementele după data creării. Diferența dintre grupuri nu stabilește cauza ei."],
+    const comparison = compareGroups(read, intent);
+    if (comparison) return {
+      text: comparison.proportions.length ? comparison.proportions.join(" ") :
+        "Comparația folosește volumele din aceleași filtre. " + comparison.text,
+      conclusions: ["Volumele arată distribuția activității. Cauzele și performanța cer date despre termene și stări."],
     };
+    const recent = facts.get("current_tasks")?.value;
+    const earlier = facts.get("previous_tasks")?.value;
+    if (typeof recent === "number" && typeof earlier === "number") return {
+      text: "Am comparat " + amount(recent, "task", "taskuri") + " din perioada selectată cu " +
+        amount(earlier, "task", "taskuri") + " din perioada de referință. Cohortele folosesc data creării.",
+      conclusions: [],
+    };
+    return;
   }
   const risks = orderedReportRisks(read);
   const first = risks[0];
@@ -287,11 +301,17 @@ function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, Operat
       ? "" : " dintre grupurile afișate";
     const next = first.overdue ? "Ia termenul depășit cel mai vechi și confirmă cu executantul data următoarei livrări sau actualizări."
       : "Cere pentru primul blocaj decizia necesară sau dependența de rezolvat și stabilește un termen de revenire.";
+    const nextGroup = risks.find(item => !ties.includes(item));
+    const crossCheck = nextGroup ? "În " + groupLabel(nextGroup.label) + ", aceeași selecție arată " +
+      amount(nextGroup.overdue, "task cu termen depășit", "taskuri cu termen depășit") + " și " +
+      amount(nextGroup.blocked, "blocaj", "blocaje") + " din " + amount(nextGroup.total, "task", "taskuri") + "." : undefined;
     return {
-      text: intent.goal === "explain" ? why + scope + ". " + base
+      ...(intent.goal === "recommend" ? { basisFact: synthesisGroupSignals(read)
+        .find(signal => signal.kind === "pressure" && signal.label === first.label)?.id } : {}),
+      text: intent.goal === "explain" ? base + " " + why + scope + ". La egalitate, contează blocajele."
         : intent.goal === "recommend" ? "Aș începe cu " + (ties.length === 1 ? group : names + more) + scope + ". " + next
           : base + " Aici aș verifica prima dată situația" + scope + ".",
-      conclusions: intent.goal === "recommend" ? [base] : [],
+      conclusions: intent.goal === "recommend" ? [base] : intent.goal === "explain" && crossCheck ? [crossCheck] : [],
       recommendations: intent.goal === "prioritize" ? [{ text: next }] : [],
     };
   }
@@ -310,7 +330,8 @@ function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, Operat
   };
   const basis = signals.map(signal => signal.label).join(" și ");
   const [firstAction, ...nextActions] = signals;
-  return { text: intent.goal === "recommend" ? firstAction!.action
+  return { ...(intent.goal === "recommend" ? { basisFact: firstAction!.id } : {}),
+    text: intent.goal === "recommend" ? firstAction!.action
     : intent.goal === "explain" ? "Ordinea intervenției vine din starea lucrărilor. Raportul arată " + basis + "."
       : "Începe cu " + firstAction!.label + ". Raportul arată " + basis + ".",
     conclusions: intent.goal === "recommend" ? ["Propunerea se bazează pe " + basis + selectionSource(read)] : [],
@@ -342,7 +363,70 @@ function taskDetailConclusion(task: NonNullable<OperationalRead["taskDetails"]>[
   return "Executant " + task.assignee + ". " + due + (task.delay === "—" ? "." : ". Întârziere " + task.delay + ".");
 }
 
-export function presentOperational(read: OperationalRead, intent: OperationalIntent, narrative?: AiOperationalNarrative) {
+const evidenceLabels: Record<string, [string, string]> = {
+  overdue: ["task cu termen depășit", "taskuri cu termen depășit"],
+  blocked: ["task blocat", "taskuri blocate"],
+  due_today: ["scadență rămasă astăzi", "scadențe rămase astăzi"],
+  upcoming: ["task cu termen prezent sau viitor", "taskuri cu termen prezent sau viitor"],
+  unacknowledged: ["task nepreluat", "taskuri nepreluate"],
+  pending_requests: ["cerere nerezolvată", "cereri nerezolvate"],
+  outstanding: ["task restant", "taskuri restante"],
+  resolved_tasks: ["task rezolvat", "taskuri rezolvate"],
+  inbox_actions: ["acțiune în Inbox", "acțiuni în Inbox"],
+  workload_actions: ["semnal Workload", "semnale Workload"],
+};
+
+function observedEvidence(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>, basis?: string): ManagerialAnswer {
+  const view = read.result.filters.view;
+  const total = facts.get("total")?.value;
+  const supported = [...facts].flatMap(([id, fact]) => {
+    const indicator = id.replace(/^current_/, "");
+    const label = evidenceLabels[indicator];
+    return label && typeof fact.value === "number" && fact.value > 0
+      ? [{ id, text: amount(fact.value, ...label) }] : [];
+  });
+  const primary = supported.find(item => item.id === basis) ?? supported[0];
+  const secondary = supported.filter(item => item.id !== primary?.id).slice(0, 2);
+  const [period] = read.result.periods;
+  const time = period ? "În intervalul " + periodRange(period) : "În selecția recitită";
+  if (!primary) return {
+    text: time + ", indicatorii disponibili nu susțin o recomandare punctuală. O intervenție cere un semnal verificabil, cum ar fi o întârziere sau un blocaj.",
+    conclusions: [], recommendations: [],
+  };
+  const totalText = typeof total === "number" && (view === "tasks" || view === "workload" || view === "requests")
+    ? " din " + amount(total, ...(view === "requests" ? requestWords(read) : taskWords(read))) : "";
+  const conclusions = secondary.length ? ["Mai apar " + secondary.map(item => item.text).join(" și ") +
+    ". Indicatorii se pot suprapune când privesc același task."] : [];
+  const reference = read.references?.[primary.id];
+  if (reference) {
+    const detail = read.taskDetails?.find(item => item.id === reference.destination.id);
+    if (detail) conclusions.push(taskDetailConclusion(detail));
+  }
+  return {
+    text: time + ", baza verificabilă este " + primary.text + totalText + ".",
+    conclusions,
+    recommendations: reference ? [{ text: "Consultă elementul sursă.", reference }] : [],
+  };
+}
+
+function selectedComparison(read: OperationalRead, narrative: AiOperationalNarrative | undefined): string | undefined {
+  if (!narrative || !read.disclosure) return;
+  const direction = narrative.interpretations.find(item => item.fact === "delta_tasks" || item.fact === "delta_requests");
+  if (!direction) return;
+  const isTasks = direction.fact === "delta_tasks";
+  const subject = isTasks ? "tasks" : "requests";
+  const words = isTasks ? taskWords(read) : requestWords(read);
+  const current = read.result.facts.find(fact => fact.id === "current_" + subject)?.value;
+  const prior = read.result.facts.find(fact => fact.id === "previous_" + subject)?.value;
+  if (typeof current !== "number" || typeof prior !== "number") return;
+  return "Volumul " + (direction.direction === "increase" ? "a crescut" : "a scăzut") + " de la " +
+    amount(prior, ...words) + " la " + amount(current, ...words) + " în intervalele comparate.";
+}
+
+const renderedAdvice = ({ text, reference }: SupportedRecommendation): Recommendation => ({ text, ...(reference ? { reference } : {}) });
+
+export function presentOperational(read: OperationalRead, intent: OperationalIntent, narrative?: AiOperationalNarrative,
+  trustedFact?: string) {
   const { result } = read;
   const facts = new Map(result.facts.map(fact => [fact.id, fact]));
   const value = (id: string) => facts.get(id)?.value;
@@ -352,22 +436,35 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const detailed = view === "report" && (intent.detailed || intent.elaborate ||
     !intent.ranking && (result.periods.length === 2 || result.filters.compareWith));
   const [proportion, ...otherProportions] = spatial?.proportions ?? [];
-  const analysis = intent.goal === "trend" && view === "report" ? measuredTrend(read, intent)
-    : view === "attention" && !intent.elaborate ? priorityByGroup(read)
-      : view === "report" || (view === "tasks" && read.analysis?.risks) ? reportFollowUp(read, facts, intent) : undefined;
+  const explanation = intent.justification || intent.contextualAnalysis && intent.goal === "explain" && !intent.elaborate;
+  const wantsActions = explanation || intent.advise || detailed || view === "attention" || view === "workload";
+  const decisions = wantsActions ? presentRecommendations(read, facts, narrative) : [];
+  const groupAnswer = view === "report" || (view === "tasks" && read.analysis?.risks) ? reportFollowUp(read, facts, intent) : undefined;
+  const citedGroup = explanation && trustedFact
+    ? selectedGroupFindings(read, { observations: [trustedFact], interpretations: [], recommendations: [] })[0] : undefined;
+  const citedAnswer = citedGroup
+    ? { text: citedGroup.text, conclusions: [], recommendations: [] } : explanation && trustedFact && facts.has(trustedFact)
+      ? observedEvidence(read, facts, trustedFact) : undefined;
+  const analysis = citedAnswer ?? (explanation && intent.previousGoal === "trend" && view === "report" ? measuredTrend(read, intent)
+    : explanation && !groupAnswer ? observedEvidence(read, facts, decisions[0]?.fact)
+      : intent.goal === "trend" && view === "report" ? measuredTrend(read, intent)
+        : view === "attention" && !intent.elaborate ? priorityByGroup(read) : groupAnswer);
   const modelFindings = selectedGroupFindings(read, narrative);
+  const modelComparison = intent.goal === "compare" ? selectedComparison(read, narrative) : undefined;
   const modelActions = narrative && intent.goal === "recommend" ? presentRecommendations(read, facts, narrative, true) : [];
-  const [leadAction, ...otherActions] = modelActions;
+  const useLocalLead = !narrative && intent.goal === "recommend" && !analysis && !ranked && !spatial;
+  const [leadAction, ...otherActions] = useLocalLead ? decisions : modelActions;
   const hasModelRisk = !!leadAction && modelFindings.some(finding => finding.kind === "pressure");
   const contrast = !analysis && spatial && !intent.elaborate && !modelFindings.length ? orderedReportRisks(read)[0] : undefined;
   const localFindings = contrast ? ["Pentru intervenție, " + groupLabel(contrast.label) + " are " +
     amount(contrast.overdue, "task cu termen depășit", "taskuri cu termen depășit") + " și " +
     amount(contrast.blocked, "blocaj", "blocaje") + " din " + amount(contrast.total, "task", "taskuri") + selectionSource(read)] : [];
   const conclusions = [...(hasModelRisk ? [] : analysis?.conclusions ?? []), ...modelFindings.map(finding => finding.text),
-    ...localFindings, ...(ranked?.conclusions ?? []), ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
+    ...localFindings, ...(ranked?.conclusions ?? []), ...(intent.elaborate ? otherProportions :
+      modelComparison ? ["Comparația privește volumele din selecția autorizată. Termenele și blocajele se interpretează separat."] : spatial?.conclusions ?? [])];
   const metrics = new Set<string>(analysis?.metrics);
-  const leadText = leadAction && !leadAction.reference ? leadAction.text : undefined;
-  let text = leadText ?? analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
+  const leadText = leadAction && (useLocalLead || !leadAction.reference) ? leadAction.text : undefined;
+  let text = leadText ?? modelComparison ?? analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
   if (!text && !result.facts.length) text = "Selecția nu conține date operaționale pentru contul curent.";
   if (!text && (intent.elaborate || intent.contextualAnalysis && intent.goal === "explain")) {
     const example = read.taskDetails?.[0];
@@ -425,7 +522,7 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
         ". " + comparedLabel + " apar " + previous.join(" și ") + "." : ".") : "Selecția nu conține indicatori de raport.";
     } else if (selectedPeriod && comparedPeriod) {
       conclusions.push("Intervalele comparate sunt " + periodRange(selectedPeriod) + " și " + periodRange(comparedPeriod) + ".");
-    } else if (analysis && selectedPeriod && !spatial) {
+    } else if ((analysis || leadAction) && selectedPeriod && !spatial) {
       conclusions.push("Raportul acoperă " + periodRange(selectedPeriod) + ".");
     }
     if (detailed) for (const [id] of items) {
@@ -472,9 +569,10 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   }
 
   const recommendations = leadAction
-    ? [...(leadAction.reference ? [leadAction] : []), ...otherActions]
+    ? [...(leadAction.reference ? [useLocalLead ? { text: "Consultă elementul sursă.", reference: leadAction.reference }
+      : renderedAdvice(leadAction)] : []), ...otherActions.map(renderedAdvice)]
     : analysis?.recommendations ?? (intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
-      ? presentRecommendations(read, facts, narrative) : []);
+      ? decisions.map(renderedAdvice) : []);
   if (!leadAction && spatial?.recommendation && !intent.elaborate && (!analysis || intent.advise && !recommendations.length)) {
     recommendations.unshift(spatial.recommendation);
   }
@@ -484,12 +582,14 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   };
   const tables = view === "attention" && !intent.elaborate
     ? read.analysis?.attention?.length ? result.tables.slice(0, 1) : [] : result.tables;
-  return { text, presentation, tables };
+  const basisFact = intent.goal === "recommend" ? leadAction?.fact ?? analysis?.basisFact : trustedFact;
+  return { text, presentation, tables, basisFact };
 }
 
 function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>,
-  narrative: AiOperationalNarrative | undefined, onlySelected = false): AiOperationalPresentation["recommendations"] {
-  const order: readonly Action[] = ["prioritize_deadlines", "review_blocks", "review_inbox", "check_assignments", "review_pending"];
+  narrative: AiOperationalNarrative | undefined, onlySelected = false): SupportedRecommendation[] {
+  const order: readonly Action[] = ["prioritize_deadlines", "review_blocks", "review_inbox", "check_assignments", "review_pending",
+    "review_resolution"];
   const options = narrativeEvidence(read).actions;
   const modelChoice = new Map(narrative?.recommendations.map(item => [item.action, item.facts]) ?? []);
   const groupSignals = new Map(synthesisGroupSignals(read).map(signal => [signal.id, signal]));
@@ -509,7 +609,7 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
     if (group?.kind === "pressure" && (action === "prioritize_deadlines" || action === "review_blocks")) {
       const label = groupLabel(group.label);
       const [overdue, blocked] = group.values;
-      return [{ text: action === "prioritize_deadlines"
+      return [{ fact: matching!, text: action === "prioritize_deadlines"
         ? "În " + label + ", confirmă termenul următoarei livrări pentru " + amount(overdue, "task întârziat", "taskuri întârziate") + ". Începe cu termenul cel mai vechi."
         : "În " + label + ", cere o decizie sau o dată de revenire pentru " + amount(blocked, "blocaj", "blocaje") + "." }];
     }
@@ -527,7 +627,7 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
       const actionText = action === "review_blocks" ? "Clarifică " + owner + " ce deblochează taskul."
         : action === "check_assignments" ? "Confirmă preluarea " + owner + "."
         : "Confirmă " + owner + " ce se poate livra și când vine următoarea actualizare.";
-      return [{ text: actionText + due + late, reference }];
+      return [{ fact: id, text: actionText + due + late, reference }];
     }
     let text: string;
     switch (action) {
@@ -554,7 +654,11 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
         text = "Revizuiește " + amount(value, "cerere nerezolvată", "cereri nerezolvate") +
           ". Începe cu cea mai veche din selecție și verifică dacă are nevoie de triere sau de o decizie.";
         break;
+      case "review_resolution":
+        text = "Revizuiește rezultatele celor " + amount(value, "task rezolvat", "taskuri rezolvate") +
+          ". Folosește exemplele verificate pentru a stabili ce merită repetat în perioada următoare.";
+        break;
     }
-    return [{ text, ...(reference ? { reference } : {}) }];
+    return [{ fact: id, text, ...(reference ? { reference } : {}) }];
   }).slice(0, 4);
 }

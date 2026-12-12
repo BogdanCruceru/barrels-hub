@@ -82,9 +82,9 @@ export class RequestReportingService {
 
   async summarizeForAssistant(principal: AuthPrincipal, requestedLocationIds: readonly string[], cohorts: readonly ReportCohort[],
     dimensions: readonly ReportDimension[], kind: string | null, states: readonly string[] | null,
-    divisionIds: readonly string[], transaction: DatabaseTransaction) {
+    divisionIds: readonly string[], transaction: DatabaseTransaction, includeContributions = false) {
     const locationIds = this.authorization.getEffectiveReportLocationIds(principal, requestedLocationIds);
-    return this.repository.summarize(locationIds, cohorts, dimensions, kind, states, divisionIds, transaction);
+    return this.repository.summarize(locationIds, cohorts, dimensions, kind, states, divisionIds, transaction, includeContributions);
   }
 
   async reporters(raw: unknown, principal: AuthPrincipal) {

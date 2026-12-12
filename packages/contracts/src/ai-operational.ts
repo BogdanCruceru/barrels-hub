@@ -61,7 +61,7 @@ export const aiOperationalNarrativeMessageSchema = z.object({
 const operationalRouteSchema = z.enum(["tasks", "requests", "inbox", "workload", "reports"]);
 const factCode = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 const metricUnit = z.enum(["count", "hours", "percent"]);
-export const aiOperationalActions = ["review_blocks", "prioritize_deadlines", "check_assignments", "review_inbox", "review_pending"] as const;
+export const aiOperationalActions = ["review_blocks", "prioritize_deadlines", "check_assignments", "review_inbox", "review_pending", "review_resolution"] as const;
 export const aiOperationalDirections = ["increase", "decrease", "unchanged", "insufficient"] as const;
 export const aiOperationalNarrativeSchema = z.object({
   observations: z.array(factCode).max(8),
