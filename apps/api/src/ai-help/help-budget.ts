@@ -161,7 +161,8 @@ export class HelpBudget {
       }
       const dayCap = this.phase === 3 ? phaseThreeDayBudget : helpDayBudget;
       const monthCap = this.phase === 3 ? phaseThreeMonthBudget : helpMonthBudget;
-      if (Number(tally.user_today) >= helpUserDayLimit) return "budget";
+      // The local qualification lab retains its per-user attempt cap.
+      if (!this.hosted && Number(tally.user_today) >= helpUserDayLimit) return "budget";
       if (this.hosted ? !await this.withinCap(tx, cap, reservation) :
         Number(tally.day_nanos) + reservation > dayCap || Number(tally.month_nanos) + reservation > monthCap) return "budget";
       const scopeColumn = this.hosted ? ", budget_scope" : "";
