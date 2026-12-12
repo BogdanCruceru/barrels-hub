@@ -110,7 +110,8 @@ try {
                 if ($groupSignals -isnot [array] -or $groupSignals.Count -gt 6) { throw 'PHASE3_GROUP_SIGNALS' }
                 foreach ($entry in $groupSignals) {
                     if ($entry -isnot [array] -or
-                        !($entry[0] -ceq 'pressure' -and $entry.Count -eq 4 -or $entry[0] -ceq 'resolution' -and $entry.Count -eq 7) -or
+                        !(($entry[0] -ceq 'pressure' -and $entry.Count -eq 4) -or
+                          ($entry[0] -ceq 'resolution' -and $entry.Count -eq 7)) -or
                         @($entry | Select-Object -Skip 1 | Where-Object {
                             ($_ -isnot [int] -and $_ -isnot [long] -and $_ -isnot [double] -and $_ -isnot [decimal]) -or
                             ![double]::IsFinite([double]$_) -or $_ -lt 0 }).Count) {
