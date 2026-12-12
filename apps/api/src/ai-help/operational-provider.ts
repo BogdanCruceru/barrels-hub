@@ -128,14 +128,21 @@ const narrativeFormat = {
   }),
 };
 
+// Fact codes are categories, never data-derived labels or identifiers.
+const operationalFactCode = /^(?:(?:current_|previous_)?(?:tasks|requests|outstanding|overdue|blocked|unacknowledged|upcoming|resolved_tasks|closed_tasks|missing_due|missing_resolution|resolution_hours|problems|approvals|suggestions|pending_requests|resolved_requests|closed_requests|missing_category|recurring)|(?:delta_|percent_)(?:tasks|requests|resolution)|total|due_today|locations|divisions|inbox_actions|inbox_unread|request_status|workload_actions|workload_verification|workload_review)$/;
+const groupDimensionCodes = ["location", "division", "status", "approval", "fulfillment"];
+
 function projectedEvidence(read: OperationalRead, input: AiHelpQuestion) {
   const evidence = narrativeEvidence(read);
   const comparative = read.result.filters.view === "report" && read.result.periods.length === 2;
   const asksForDiagnostics = /\b(?:calitat\w*|lips\w*|recurent\w*|fara (?:termen|rezolvare|categorie))\b/.test(operationalIntent(input).text);
-  const facts = comparative && !asksForDiagnostics
-    ? evidence.facts.filter(fact => !/^(?:current|previous)_(?:missing_due|missing_resolution|missing_category|recurring)$/.test(fact.id))
-    : evidence.facts;
-  return { ...evidence, facts, references: [...facts.map(fact => fact.id), ...evidence.groups.map(group => group.id)] };
+  const facts = evidence.facts.filter(fact => operationalFactCode.test(fact.id) &&
+    (!comparative || asksForDiagnostics || !/^(?:current|previous)_(?:missing_due|missing_resolution|missing_category|recurring)$/.test(fact.id)));
+  const groups = evidence.groups.filter(group => (group.subject === "tasks" || group.subject === "requests") &&
+    groupDimensionCodes.includes(group.dimension) && group.count >= 3 && (group.prior === undefined || group.prior >= 3));
+  const signals = evidence.signals.slice(0, 6);
+  const references = [...facts.map(fact => fact.id), ...groups.map(group => group.id), ...signals.map(signal => signal.id)];
+  return { ...evidence, facts, groups, signals, references, directions: evidence.directions.filter(([id]) => references.includes(id)) };
 }
 
 export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, read: OperationalRead) {
@@ -155,14 +162,19 @@ export function synthesisPayload(input: AiHelpQuestion, local: LocalSelectors, r
       ...(unit === "count" && sample === undefined ? [] : [unit]), ...(sample === undefined ? [] : [sample])]),
     groups,
     directions: evidence.directions.map(([id, direction]) => [references.get(id), direction]),
-    actions: evidence.actions.map(({ action, facts }) => [action, facts.map(id => references.get(id))]),
-    periods: read.result.periods.map(({ from, until, observedUntil }) => [from, observedUntil ?? until]),
+    signals: evidence.signals.map(signal => [signal.kind, ...signal.values]),
+    actions: evidence.actions.flatMap(({ action, facts }) => {
+      const allowed = facts.flatMap(id => references.get(id) ?? []);
+      return allowed.length ? [[action, allowed]] : [];
+    }),
+    periods: read.result.periods.map(({ from, until, observedUntil }) =>
+      [Math.round((Date.parse(observedUntil ?? until) - Date.parse(from)) / 3_600_000), !!observedUntil]),
     source: read.result.filters.view,
   };
   return { ...base, max_output_tokens: synthesisOutputLimit, tool_choice: "none",
-    instructions: "Alege fapte relevante. Referințele numerice pornesc de la 1: întâi facts, apoi groups. Faptele indică indicatorul, valoarea, unitatea opțională și eșantionul. În groups, numără fiecare pereche de totaluri în ordinea domeniilor și dimensiunilor. Pentru comparații interpretează direcțiile oferite. Recomandă doar perechile acțiune–fapte permise.",
+    instructions: "Selectează în ordinea utilității pentru scop. Referințe de la 1: facts [indicator, valoare, unitate, eșantion], fiecare grup din groups, apoi signals. Signals descriu [termene depășite, blocaje, total] ori [ore curente, ore anterioare, eșantion curent, total curent, eșantion anterior, total anterior]. Separă riscul de volum. Folosește doar direcțiile și acțiunile susținute.",
     text: { format: narrativeFormat },
-    input: JSON.stringify({ signals: providerSignals(input, local), evidence: projected }),
+    input: JSON.stringify({ signals: providerSignals(input, local), previousGoal: operationalIntent(input).previousGoal ?? undefined, evidence: projected }),
   };
 }
 
@@ -189,7 +201,8 @@ export function readNarrativeOutcome(body: unknown, read: OperationalRead, input
       interpretations: resolveItems(content.interpretations, "fact"),
       recommendations: resolveItems(content.recommendations, "facts"),
     });
-    if (!decoded.success || read.result.periods.length === 2 && directions.length > 0 && !decoded.data.interpretations.length) {
+    if (!decoded.success || !decoded.data.observations.length && !decoded.data.interpretations.length && !decoded.data.recommendations.length ||
+        read.result.periods.length === 2 && directions.length > 0 && !decoded.data.interpretations.length) {
       return { validation: "schema" };
     }
     return { validation: "accepted", narrative: decoded.data };

@@ -188,7 +188,9 @@ describe("native help panel", () => {
       const calls = vi.mocked(askAiHelp).mock.calls;
       expect(calls.map(call => call[1].operational)).toEqual([true, true, true]);
       expect(calls[1]?.[1].operationalContext).toEqual(filters);
+      expect(calls[1]?.[1].operationalPreviousQuestion).toEqual(calls[0]?.[1].question);
       expect(calls[2]?.[1].operationalContext).toBeUndefined();
+      expect(calls[2]?.[1].operationalPreviousQuestion).toBeUndefined();
       expect(calls[2]?.[1].previousQuestions).toHaveLength(1);
     } finally { await mounted.unmount(); router.dispose(); }
   });

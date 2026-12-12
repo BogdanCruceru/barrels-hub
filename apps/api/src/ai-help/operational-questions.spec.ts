@@ -34,7 +34,7 @@ const result = finishOperationalRead({
 const observation = (message: object = { observations: [1], interpretations: [], recommendations: [{ action: "review_blocks", facts: [1] }] }) =>
   envelope([{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(message) }] }]);
 
-function setup(reports = false, routingOnly = false) {
+function setup(reports = false, routingOnly = false, evidence: { has(read: typeof result): boolean } | null = { has: () => true }) {
   const principal: AuthPrincipal = { userId: randomUUID(), displayName: "A", roles: ["STAFF"], locationIds: [randomUUID()] };
   const ctx = { version: "a".repeat(64), userId: principal.userId, reports,
     current: vi.fn<() => Promise<AuthPrincipal | null>>().mockResolvedValue(principal) };
@@ -72,7 +72,7 @@ function setup(reports = false, routingOnly = false) {
     },
   };
   const engine = new OperationalQuestions(budget as unknown as HelpBudget, simulated,
-    reader as unknown as OperationalData, reporting as unknown as OperationalReporting);
+    reader as unknown as OperationalData, reporting as unknown as OperationalReporting, evidence ?? undefined);
   const input: AiHelpQuestion = { requestId: randomUUID(), contextVersion: ctx.version, question: "Ce taskuri restante am?", screen: "tasks", operational: true };
   return { principal, ctx, budget, beforeReady, transport, reader, reporting, engine, input, ask: () => engine.ask(input, ctx, profile) };
 }
@@ -238,7 +238,12 @@ describe("Phase 3A stateless operational turn", () => {
     test.transport.operational.mockReset();
     if (synthesis) test.transport.operational.mockResolvedValueOnce(envelope([reason, call()]));
     test.transport.operational.mockRejectedValueOnce(new HelpTransportError("timeout"));
-    expect((await test.ask()).status).toBe("timeout");
+    const reply = await test.ask();
+    expect(reply.status).toBe(synthesis ? "incomplete" : "timeout");
+    if (synthesis) {
+      expect(reply.result?.facts).toEqual(result.result.facts);
+      expect(reply.result?.narrative).toBeUndefined();
+    }
     expect(test.transport.operational).toHaveBeenCalledTimes(synthesis ? 2 : 1);
     expect(test.budget.settleOperational).toHaveBeenLastCalledWith(test.input.requestId, "timeout", expect.any(Number), true);
   });
@@ -288,7 +293,7 @@ describe("Phase 3A stateless operational turn", () => {
       const wire = JSON.stringify(synthesis);
       expect(wire).not.toContain("Nord");
       expect(wire).not.toContain("Sud");
-      expect(JSON.parse(String(synthesis.input)).evidence.groups[0]).toEqual(["requests", "location", [[4], [1]]]);
+      expect(JSON.parse(String(synthesis.input)).evidence.groups[0]).toEqual(["requests", "location", [[4]]]);
     });
 
   it("uses a fresh, authorized attention overview after a filtered report", async () => {
@@ -405,10 +410,13 @@ describe("Phase 3A stateless operational turn", () => {
     expect(reply).toMatchObject({ status: "answered", result: { filters: previous, periods }, operationalProof: read.proof });
     // AiHelpService adds the signature before returning the wire response.
     expect(() => aiHelpReplySchema.parse({ ...reply, operationalProof: undefined })).not.toThrow();
-    expect(reply.text).toContain("7 taskuri cu termen depășit");
-    expect(reply.text).toContain("2 taskuri blocate");
-    expect(reply.result?.presentation?.conclusions.join(" ")).toContain("Intervalele comparate");
-    expect(reply.result?.presentation?.recommendations).toHaveLength(question.startsWith("De ce") ? 0 : 2);
+    const narrative = [reply.text, ...(reply.result?.presentation?.conclusions ?? [])].join(" ");
+    expect(narrative).toContain("7 taskuri cu termen depășit");
+    expect(narrative).toContain("2 taskuri blocate");
+    expect(narrative).toContain("Intervalele comparate");
+    expect(reply.result?.presentation?.recommendations).toHaveLength(
+      question.startsWith("De ce") ? 0 : question.startsWith("Ce recomandări") ? 1 : 2,
+    );
     expect(test.reader.read).not.toHaveBeenCalled();
     expect(test.reporting.read).toHaveBeenCalledTimes(2);
     expect(test.reporting.read).toHaveBeenCalledWith(test.principal, previous, expect.any(Date), new Date(anchor));
@@ -434,6 +442,108 @@ describe("Phase 3A stateless operational turn", () => {
     expect(test.reporting.read).not.toHaveBeenCalled();
     expect(readRoute(envelope([call({ arguments: JSON.stringify({ ...filters, goal: "choose_unverified_cause" }) })]).body, false)).toBeNull();
     expect(readRoute(envelope([call({ name: "read_report", arguments: JSON.stringify({ ...route, view: "report" }) })]).body, false)).toBeNull();
+  });
+
+  it.each([null, { has: () => false }])("uses only local evidence without certification, even with a synthesis-capable transport", async evidence => {
+    const test = setup(false, false, evidence);
+    const reply = await test.ask();
+    expect(reply).toMatchObject({ status: "answered", result: { facts: result.result.facts } });
+    expect(reply.result?.narrative).toBeUndefined();
+    expect(test.budget.claimOperationalStep.mock.calls.map(args => args[2])).toEqual(["route_count", "route"]);
+    for (const [payload, synthesis] of [...test.transport.countOperational.mock.calls, ...test.transport.operational.mock.calls]) {
+      expect(synthesis).toBe(false);
+      expect(JSON.parse(String(payload.input))).not.toHaveProperty("evidence");
+    }
+  });
+
+  it("uses the same certified minimized projection for counting and synthesis, keeping all labels and exact dates local", async () => {
+    const previous = { ...filters, view: "report", period: "last_30_days", group: "location", compare: true, reportDomain: "tasks",
+      location: null, assignee: null, state: null, reset: false } as const;
+    const anchor = "2026-01-05T15:00:00.000Z";
+    const periods = operationalPeriods(previous, new Date(anchor))!;
+    const secretLabel = "Nume privat numai local";
+    const read = finishOperationalRead({ ...result.result, filters: previous, periods, periodAsOf: anchor, locations: [secretLabel],
+      facts: [metric("current_tasks", secretLabel, 31), metric("previous_tasks", secretLabel, 28), metric("delta_tasks", secretLabel, 3),
+        metric("unexpected_private_code", secretLabel, 75555)],
+    }, "fixture", { delta_tasks: "increase" }, [{ subject: "tasks", dimension: "location", complete: false,
+      groups: [{ label: secretLabel, count: 25, prior: 22 }, { label: "Grup prea mic", count: 2, prior: 1 }] }],
+    undefined, undefined, { risks: [{ label: secretLabel, overdue: 6, blocked: 2, total: 25 }, { label: "Grup prea mic", overdue: 1, blocked: 0, total: 2 }],
+      resolution: [{ label: secretLabel, previousHours: 9, currentHours: 6, previousSample: 8, previousTotal: 22, currentSample: 7, currentTotal: 25 }] });
+    const admitted = new WeakSet([read]);
+    const test = setup(true, false, admitted);
+    test.principal.roles = ["EXECUTIVE_MANAGER"];
+    const previousQuestion = "Compară activitatea locațiilor, MARCAJ_QUESTION_LOCAL.";
+    Object.assign(test.input, { question: "De ce?", operationalContext: previous,
+      operationalPreviousQuestion: previousQuestion, operationalPeriodAsOf: anchor });
+    test.reporting.read.mockResolvedValue(read);
+    test.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ name: "read_report", arguments: JSON.stringify(previous) })]))
+      .mockResolvedValueOnce(observation({ observations: [5, 6], interpretations: [{ fact: 6, direction: "decrease" }],
+        recommendations: [{ action: "prioritize_deadlines", facts: [5] }] }));
+    const answer = aiHelpReplySchema.parse(await test.ask());
+    expect(answer.status).toBe("answered");
+    expect(answer.text).toContain("distribuie activitatea");
+    expect(answer.result?.narrative).toMatchObject({ observations: ["group_attention_0", "group_resolution_0"] });
+    expect(answer.result?.presentation?.conclusions.join(" ")).toContain("6 cu termen depășit");
+    const count = test.transport.countOperational.mock.calls[1]![0];
+    const generation = test.transport.operational.mock.calls[1]![0];
+    expect(count.input).toBe(generation.input);
+    expect(generation).toMatchObject({ store: false, service_tier: "default", reasoning: { effort: "high" } });
+    expect(JSON.parse(String(count.input))).toMatchObject({ previousGoal: "compare", evidence: {
+      signals: [["pressure", 6, 2, 25], ["resolution", 6, 9, 7, 25, 8, 22]],
+      groups: [["tasks", "location", [[25, 22]]]],
+    } });
+    for (const [payload] of [...test.transport.countOperational.mock.calls, ...test.transport.operational.mock.calls]) {
+      for (const value of [previousQuestion, "MARCAJ_QUESTION_LOCAL", anchor, secretLabel, "Grup prea mic", "unexpected_private_code",
+        "75555", test.principal.userId, test.principal.locationIds[0], periods[0]!.from]) {
+        expect(JSON.stringify(payload)).not.toContain(value);
+      }
+    }
+  });
+
+  it("withholds the synthesis generation when the exact certification is revoked after counting", async () => {
+    const admitted = new WeakSet([result]);
+    const test = setup(false, false, admitted);
+    test.transport.countOperational.mockResolvedValueOnce({ http: 200, body: { input_tokens: 300 } })
+      .mockImplementationOnce(async () => { admitted.delete(result); return { http: 200, body: { input_tokens: 300 } }; });
+    expect((await test.ask()).status).toBe("access_changed");
+    expect(test.transport.countOperational).toHaveBeenCalledTimes(2);
+    expect(test.transport.operational).toHaveBeenCalledOnce();
+  });
+
+  it("names the higher-risk group despite lower volume and separates explaining the basis from recommending an action", () => {
+    const read = finishOperationalRead({ ...result.result, filters: { ...filters, view: "report", group: "location" } },
+      "synthetic report", {}, undefined, undefined, undefined, { risks: [
+        { label: "Sud", total: 12, overdue: 5, blocked: 3 }, { label: "Nord", total: 34, overdue: 2, blocked: 1 },
+      ] });
+    const askAfter = (question: string, previous: string) => presentOperational(read, operationalIntent({
+      requestId: randomUUID(), screen: "home", contextVersion: "a".repeat(64), question,
+      operationalContext: read.result.filters, operationalPreviousQuestion: previous,
+    }));
+    expect(askAfter("Care necesită cea mai mare atenție?", "Compară activitatea locațiilor").text).toMatch(/Sud.*5 taskuri.*3 taskuri.*12 taskuri/);
+    expect(askAfter("Pe ce te bazezi?", "Care necesită cea mai mare atenție?").text).toContain("Termenele depășite");
+    expect(askAfter("Ce ai face mai întâi?", "Compară activitatea locațiilor").text).toContain("Aici aș verifica");
+    expect(askAfter("Ce îmi recomanzi?", "Care necesită cea mai mare atenție?").text).toContain("Aș începe cu Sud");
+  });
+
+  it("routes delays by division and frames unresolved reports as triage without asserting severity", async () => {
+    const test = setup(false, true);
+    test.input.question = "Ce divizie acumulează cele mai multe întârzieri?";
+    expect(operationalHints(test.input)).toMatchObject({ topic: "tasks", group: "division", state: "overdue", ranking: "highest" });
+    await test.ask();
+    expect(test.reader.read).toHaveBeenCalledWith(test.principal, expect.objectContaining({ view: "tasks", group: "division", state: "overdue" }),
+      expect.any(Date), expect.any(Date));
+
+    const issues = setup(false, true);
+    issues.input.question = "Care sunt principalele probleme și cum ar trebui prioritizate?";
+    const selection = { ...filters, view: "requests", requestKind: "PROBLEM_REPORT", state: "outstanding", assignee: null } as const;
+    issues.reader.read.mockResolvedValue(finishOperationalRead({ ...result.result, filters: selection, sources: ["requests"],
+      facts: [metric("pending_requests", "Sesizări deschise", 8)] }, "synthetic issues"));
+    issues.transport.operational.mockReset().mockResolvedValueOnce(envelope([call({ arguments: JSON.stringify({ ...filters, view: "requests" }) })]));
+    const reply = await issues.ask();
+    expect(reply.text).toMatch(/8 sesizări deschise.*opresc lucrul/);
+    expect(reply.result?.presentation?.conclusions).toContain("Numărul și vechimea orientează trierea. Impactul se verifică în fiecare sesizare.");
+    expect(issues.reader.read).toHaveBeenCalledWith(issues.principal,
+      expect.objectContaining({ requestKind: "PROBLEM_REPORT", state: "outstanding" }), expect.any(Date), expect.any(Date));
   });
 
   it("uses the requests reader and ranks only unresolved problem reports by location", async () => {

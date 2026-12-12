@@ -187,8 +187,8 @@ describe("ReportingRepository SQL filters", () => {
     const aggregates = await repository.summarize({ effectiveLocationIds: [locationA], filters: filters(), generatedAt },
       cohorts, ["location"], [], null, tx);
     expect(aggregates.map(row => row.groups)).toEqual([
-      [{ dimension: "location", key: locationA, total: 5, measured: 3, resolutionHours: 2 }],
-      [{ dimension: "location", key: locationA, total: 5, measured: 3, resolutionHours: 5 }],
+      [{ dimension: "location", key: locationA, total: 5, overdue: 0, blocked: 0, measured: 3, resolutionHours: 2 }],
+      [{ dimension: "location", key: locationA, total: 5, overdue: 0, blocked: 0, measured: 3, resolutionHours: 5 }],
     ]);
   });
 

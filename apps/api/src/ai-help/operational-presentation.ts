@@ -14,6 +14,31 @@ const actionFacts: Record<Action, readonly string[]> = {
   review_pending: ["pending_requests", "current_pending_requests"],
 };
 
+function orderedReportRisks(read: OperationalRead) {
+  const groups = read.analysis?.risks ?? [];
+  if (new Set(groups.map(group => group.label)).size !== groups.length) return [];
+  return groups.filter(group => group.overdue > 0 || group.blocked > 0)
+    .sort((a, b) => b.overdue - a.overdue || b.blocked - a.blocked || a.label.localeCompare(b.label, "ro"));
+}
+
+function synthesisGroupSignals(read: OperationalRead) {
+  const pressures = orderedReportRisks(read).filter(group => group.total >= 3).slice(0, 3)
+    .map(({ label, overdue, blocked, total }, index) => ({
+      id: "group_attention_" + index, kind: "pressure" as const, label, values: [overdue, blocked, total] as const,
+    }));
+  const medians = (read.analysis?.resolution ?? []).flatMap(group => {
+    const { currentHours, previousHours, currentSample, currentTotal, previousSample, previousTotal, label } = group;
+    if (currentHours === null || previousHours === null || currentSample < 3 || previousSample < 3) return [];
+    const delta = Math.round(currentHours * 100) - Math.round(previousHours * 100);
+    return [{ label, delta, values: [currentHours, previousHours, currentSample, currentTotal, previousSample, previousTotal] as const }];
+  }).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 3)
+    .map(({ label, delta, values }, index) => ({
+      id: "group_resolution_" + index, kind: "resolution" as const, label, values,
+      direction: (delta < 0 ? "decrease" : delta > 0 ? "increase" : "unchanged") as "decrease" | "increase" | "unchanged",
+    }));
+  return [...pressures, ...medians].filter(signal => signal.values.every(value => Number.isFinite(value) && value >= 0));
+}
+
 export function narrativeEvidence(read: OperationalRead) {
   const facts = read.result.facts.filter(fact => fact.value !== null);
   const groups = (read.breakdowns ?? []).slice(0, 4).flatMap((set, index) => set.groups.slice(0, 8)
@@ -21,11 +46,19 @@ export function narrativeEvidence(read: OperationalRead) {
       count: group.count, ...(group.prior === undefined ? {} : { prior: group.prior }) })));
   const positive = new Set(facts.filter(fact => fact.value! > 0).map(fact => fact.id));
   const factIds = new Set(facts.map(fact => fact.id));
-  const observations = new Set([...factIds, ...groups.map(group => group.id)]);
+  const signals = synthesisGroupSignals(read);
+  const observations = new Set([...factIds, ...groups.map(group => group.id), ...signals.map(signal => signal.id)]);
   const directions = Object.entries(read.directions).filter(([id]) => factIds.has(id));
-  const actions = aiOperationalActions.map(action => ({ action, facts: actionFacts[action].filter(id => positive.has(id)) }))
-    .filter(option => option.facts.length);
-  return { facts, groups, observations, directions, actions };
+  for (const signal of signals) {
+    if (signal.kind === "resolution") directions.push([signal.id, signal.direction]);
+  }
+  const actions = aiOperationalActions.map(action => ({
+    action,
+    facts: [...actionFacts[action].filter(id => positive.has(id)), ...signals.flatMap(signal =>
+      signal.kind === "pressure" && (action === "prioritize_deadlines" && signal.values[0] > 0 ||
+        action === "review_blocks" && signal.values[1] > 0) ? [signal.id] : [])],
+  })).filter(option => option.facts.length);
+  return { facts, groups, signals, observations, directions, actions };
 }
 
 export function operationalNarrativeReason(narrative: AiOperationalNarrative, read: OperationalRead): NarrativeValidation {
@@ -137,7 +170,7 @@ function compareGroups(read: OperationalRead, intent: OperationalIntent) {
     const words = set.subject === "requests" ? requestWords(read, isUnresolved(read)) : taskWords(read);
     const delta = high.count - low.count;
     const total = ordered.reduce((sum, group) => sum + group.count, 0);
-    const scope = !set.complete ? "Dintre grupurile afișate, " : ordered.length > 2 ? "Între extreme, " : "";
+    const scope = !set.complete || ordered.length > 2 ? "Dintre grupurile afișate, " : "";
     const highLabel = groupLabel(high.label);
     const lowLabel = groupLabel(low.label);
     if (highLabel === lowLabel) return [];
@@ -224,8 +257,40 @@ function measuredTrend(read: OperationalRead, intent: OperationalIntent): Manage
   };
 }
 
-function reportFollowUp(facts: ReadonlyMap<string, OperationalFact>, intent: OperationalIntent): ManagerialAnswer | undefined {
+function reportFollowUp(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>, intent: OperationalIntent): ManagerialAnswer | undefined {
   if (intent.goal !== "recommend" && intent.goal !== "prioritize" && !(intent.goal === "explain" && intent.contextualAnalysis && !intent.elaborate)) return;
+  if (intent.goal === "explain" && intent.previousGoal === "compare") {
+    return {
+      text: "Comparația arată cum se distribuie activitatea în perioada raportată. Pentru performanță merită verificate termenele, blocajele și timpii de rezolvare, cu baza fiecărui indicator.",
+      conclusions: ["Raportul numără elementele după data creării. Diferența dintre grupuri nu stabilește cauza ei."],
+    };
+  }
+  const risks = orderedReportRisks(read);
+  const first = risks[0];
+  if (first) {
+    const ties = risks.filter(group => group.overdue === first.overdue && group.blocked === first.blocked);
+    const group = groupLabel(first.label);
+    const names = ties.slice(0, 2).map(item => groupLabel(item.label)).join(", ");
+    const more = ties.length > 2 ? " și încă " + numeric(ties.length - 2) : "";
+    const affected = [
+      first.overdue > 0 ? amount(first.overdue, "task cu termen depășit", "taskuri cu termen depășit") : "",
+      first.blocked > 0 ? amount(first.blocked, "task blocat", "taskuri blocate") : "",
+    ].filter(Boolean).join(" și ");
+    const why = first.overdue ? "Termenele depășite stabilesc prima prioritate" : "Blocajele stabilesc prima prioritate";
+    const base = ties.length === 1 ? group + " are " + affected + ", din " + amount(first.total, "task", "taskuri") + " din raport."
+      : names + more + " au aceeași prioritate, fiecare cu " + affected + ".";
+    const scope = read.breakdowns?.some(item => item.subject === "tasks" && item.dimension === read.result.filters.group && item.complete)
+      ? "" : " dintre grupurile afișate";
+    const next = first.overdue ? "Ia termenul depășit cel mai vechi și confirmă cu executantul data următoarei livrări sau actualizări."
+      : "Cere pentru primul blocaj decizia necesară sau dependența de rezolvat și stabilește un termen de revenire.";
+    return {
+      text: intent.goal === "explain" ? why + scope + ". " + base
+        : intent.goal === "recommend" ? "Aș începe cu " + (ties.length === 1 ? group : names + more) + scope + ". " + next
+          : base + " Aici aș verifica prima dată situația" + scope + ".",
+      conclusions: intent.goal === "recommend" ? [base] : [],
+      recommendations: intent.goal === "prioritize" ? [{ text: next }] : [],
+    };
+  }
   const candidates = [
     ["current_overdue", "task cu termen depășit", "taskuri cu termen depășit", "Verifică cel mai vechi termen din selecția raportului și stabilește cu executantul o dată de actualizare."],
     ["current_blocked", "task blocat", "taskuri blocate", "Cere pentru fiecare blocaj decizia necesară sau dependența de rezolvat înainte de a realoca lucrări."],
@@ -235,14 +300,36 @@ function reportFollowUp(facts: ReadonlyMap<string, OperationalFact>, intent: Ope
     const value = facts.get(id)?.value;
     return value && value > 0 ? [{ id, label: amount(value, singular, plural), action }] : [];
   });
-  const conclusions = ["Indicatorii descriu starea observată a elementelor create în perioada selectată."];
   if (!signals.length) return {
-    text: "Raportul consultat nu identifică termene depășite, blocaje sau cereri nerezolvate pentru indicatorii disponibili.",
-    conclusions: [...conclusions, "Diferențele de volum pot orienta verificarea distribuției pe stări."],
+    text: "Din indicatorii disponibili nu reiese o urgență. Poți verifica starea lucrărilor și ponderea lor pe grup înainte de a stabili o intervenție.",
+    conclusions: [],
   };
-  const text = "În selecția raportului apar " + signals.map(signal => signal.label).join(", ") + ".";
-  return { text, conclusions, metrics: signals.map(signal => signal.id),
-    recommendations: intent.goal === "explain" ? [] : signals.map(signal => ({ text: signal.action })) };
+  const basis = signals.map(signal => signal.label).join(" și ");
+  const [firstAction, ...nextActions] = signals;
+  return { text: intent.goal === "recommend" ? firstAction!.action
+    : intent.goal === "explain" ? "Ordinea intervenției vine din starea lucrărilor. Raportul arată " + basis + "."
+      : "Începe cu " + firstAction!.label + ". Raportul arată " + basis + ".",
+    conclusions: intent.goal === "recommend" ? ["Propunerea se bazează pe " + basis + " din raport."] : [],
+    metrics: signals.map(signal => signal.id),
+    recommendations: intent.goal === "explain" ? [] : (intent.goal === "recommend" ? nextActions : signals).map(signal => ({ text: signal.action })) };
+}
+
+function selectedGroupFindings(read: OperationalRead, narrative?: AiOperationalNarrative) {
+  if (!narrative) return [];
+  const signals = new Map(synthesisGroupSignals(read).map(item => [item.id, item]));
+  const prioritized = new Set([...narrative.observations, ...narrative.interpretations.map(item => item.fact)]);
+  return [...prioritized].flatMap(id => {
+    const signal = signals.get(id);
+    if (!signal) return [];
+    const label = groupLabel(signal.label);
+    if (signal.kind === "pressure") {
+      const [overdue, blocked, total] = signal.values;
+      return [label + " · " + numeric(overdue) + " cu termen depășit și " + numeric(blocked) + " blocate din " + numeric(total) + " taskuri."];
+    }
+    const [current, previous, currentSample, currentTotal, previousSample, previousTotal] = signal.values;
+    return [label + " · mediana a fost " + numeric(current) + " h față de " + numeric(previous) +
+      " h, pe " + currentSample + " din " + currentTotal + " și, respectiv, " + previousSample + " din " + previousTotal + " taskuri."];
+  }).slice(0, 2);
 }
 
 function taskDetailConclusion(task: NonNullable<OperationalRead["taskDetails"]>[number]) {
@@ -262,8 +349,13 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const [proportion, ...otherProportions] = spatial?.proportions ?? [];
   const analysis = intent.goal === "trend" && view === "report" ? measuredTrend(read, intent)
     : view === "attention" && !intent.elaborate ? priorityByGroup(read)
-      : view === "report" ? reportFollowUp(facts, intent) : undefined;
-  const conclusions = [...(analysis?.conclusions ?? []), ...(ranked?.conclusions ?? []),
+      : view === "report" ? reportFollowUp(read, facts, intent) : undefined;
+  const modelFindings = selectedGroupFindings(read, narrative);
+  const contrast = !analysis && spatial && !intent.elaborate && !modelFindings.length ? orderedReportRisks(read)[0] : undefined;
+  const localFindings = contrast ? ["Pentru intervenție, " + groupLabel(contrast.label) + " are " +
+    amount(contrast.overdue, "task cu termen depășit", "taskuri cu termen depășit") + " și " +
+    amount(contrast.blocked, "blocaj", "blocaje") + " din " + amount(contrast.total, "task", "taskuri") + " din raport."] : [];
+  const conclusions = [...(analysis?.conclusions ?? []), ...modelFindings, ...localFindings, ...(ranked?.conclusions ?? []),
     ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
   const metrics = new Set<string>(analysis?.metrics);
   let text = analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
@@ -292,6 +384,13 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
       }
     }
   }
+  if (!text && view === "requests" && intent.goal === "prioritize" && result.filters.requestKind === "PROBLEM_REPORT") {
+    const pending = value("pending_requests") ?? 0;
+    text = pending ? "Ai " + amount(pending, "sesizare deschisă", "sesizări deschise") +
+      ". Începe cu cele care opresc lucrul sau afectează un termen. Poți verifica stadiul și vechimea în tabel."
+      : "În aria consultată nu apar sesizări deschise.";
+    if (pending) conclusions.push("Numărul și vechimea orientează trierea. Impactul se verifică în fiecare sesizare.");
+  }
   if (!text && view === "attention") {
     const urgent = [["overdue", ["lucrare cu termen depășit", "lucrări cu termen depășit"]],
       ["blocked", ["task blocat", "taskuri blocate"]], ["due_today", ["termen rămas astăzi", "termene rămase astăzi"]],
@@ -317,6 +416,8 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
         ". " + comparedLabel + " apar " + previous.join(" și ") + "." : ".") : "Selecția nu conține indicatori de raport.";
     } else if (selectedPeriod && comparedPeriod) {
       conclusions.push("Intervalele comparate sunt " + periodRange(selectedPeriod) + " și " + periodRange(comparedPeriod) + ".");
+    } else if (analysis && selectedPeriod && !spatial) {
+      conclusions.push("Raportul acoperă " + periodRange(selectedPeriod) + ".");
     }
     if (detailed) for (const [id] of items) {
       if (facts.has("current_" + id)) metrics.add("current_" + id);
@@ -378,6 +479,7 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
   const order: readonly Action[] = ["prioritize_deadlines", "review_blocks", "review_inbox", "check_assignments", "review_pending"];
   const options = narrativeEvidence(read).actions;
   const modelChoice = new Map(narrative?.recommendations.map(item => [item.action, item.facts]) ?? []);
+  const groupSignals = new Map(synthesisGroupSignals(read).map(signal => [signal.id, signal]));
   const attention = read.result.filters.view === "attention";
   const urgent = attention ? order.filter(action =>
     action === "prioritize_deadlines" && (facts.get("overdue")?.value ?? 0) > 0 ||
@@ -388,6 +490,14 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
     const available = options.find(option => option.action === action)?.facts ?? [];
     const matching = modelChoice.get(action)?.find(id => available.includes(id));
     const id = urgent.includes(action) ? available[0] : matching ?? available[0];
+    const group = matching ? groupSignals.get(matching) : undefined;
+    if (group?.kind === "pressure" && (action === "prioritize_deadlines" || action === "review_blocks")) {
+      const label = groupLabel(group.label);
+      const [overdue, blocked] = group.values;
+      return [{ text: action === "prioritize_deadlines"
+        ? "În " + label + ", confirmă termenul următoarei livrări pentru " + amount(overdue, "task întârziat", "taskuri întârziate") + ". Începe cu termenul cel mai vechi."
+        : "În " + label + ", cere o decizie sau o dată de revenire pentru " + amount(blocked, "blocaj", "blocaje") + "." }];
+    }
     const value = id ? facts.get(id)?.value : null;
     if (!id || !value) return [];
     const reference = read.references?.[id];

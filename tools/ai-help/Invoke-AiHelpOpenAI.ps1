@@ -98,10 +98,25 @@ try {
             $projection = ConvertFrom-Json -InputObject $argsBody.input -AsHashtable
             if ($projection -isnot [Collections.IDictionary] -or
                 $projection['signals'] -isnot [Collections.IDictionary] -or $projection['evidence'] -isnot [Collections.IDictionary] -or
-                @($projection.Keys | Where-Object { $_ -cnotin 'signals','evidence' }).Count -or
+                @($projection.Keys | Where-Object { $_ -cnotin 'signals','previousGoal','evidence' }).Count -or
+                ($projection.Contains('previousGoal') -and ($projection['previousGoal'] -isnot [string] -or
+                    $projection['previousGoal'] -cnotin 'enumerate','consult','compare','prioritize','explain','recommend','trend')) -or
                 @($projection['signals'].Keys | Where-Object { $_ -cnotin 'signals','selectors','previous' }).Count -or
-                @($projection['evidence'].Keys | Where-Object { $_ -cnotin 'facts','groups','directions','actions','periods','source' }).Count) {
+                @($projection['evidence'].Keys | Where-Object { $_ -cnotin 'facts','groups','signals','directions','actions','periods','source' }).Count) {
                 throw 'PHASE3_PROJECTION'
+            }
+            if ($projection['evidence'].Contains('signals')) {
+                $groupSignals = $projection['evidence']['signals']
+                if ($groupSignals -isnot [array] -or $groupSignals.Count -gt 6) { throw 'PHASE3_GROUP_SIGNALS' }
+                foreach ($entry in $groupSignals) {
+                    if ($entry -isnot [array] -or
+                        !($entry[0] -ceq 'pressure' -and $entry.Count -eq 4 -or $entry[0] -ceq 'resolution' -and $entry.Count -eq 7) -or
+                        @($entry | Select-Object -Skip 1 | Where-Object {
+                            ($_ -isnot [int] -and $_ -isnot [long] -and $_ -isnot [double] -and $_ -isnot [decimal]) -or
+                            ![double]::IsFinite([double]$_) -or $_ -lt 0 }).Count) {
+                        throw 'PHASE3_GROUP_SIGNALS'
+                    }
+                }
             }
         } else {
             $fields += 'tools'

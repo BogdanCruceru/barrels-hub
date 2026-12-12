@@ -50,6 +50,7 @@ export const aiHelpQuestionSchema = z.object({
   operational: z.literal(true).optional(),
   revalidation: z.literal(true).optional(),
   operationalContext: aiOperationalFiltersSchema.optional(),
+  operationalPreviousQuestion: z.string().trim().min(2).max(200).optional(),
   operationalPeriodAsOf: z.iso.datetime().optional(),
   previousQuestions: z.array(z.string().trim().min(2).max(200)).max(2).default([]),
 }).strict();

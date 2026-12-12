@@ -25,6 +25,10 @@ interface OperationalContext {
   activeUntil?: () => Promise<number | null>;
 }
 
+// Only a server-side authority for a verified synthetic source can admit the exact read.
+export const AI_HELP_SYNTHETIC_EVIDENCE = Symbol("AI_HELP_SYNTHETIC_EVIDENCE");
+type SyntheticEvidence = Pick<WeakSet<OperationalRead>, "has">;
+
 type Status = AiHelpReply["status"];
 const attentionFilters: AiOperationalFilters = {
   view: "attention", period: "today", reset: true, state: null, withinState: null, from: null, to: null,
@@ -66,6 +70,7 @@ export class OperationalQuestions {
     @Inject(AI_HELP_TRANSPORT) private readonly transport: OperationalTransport,
     private readonly data: OperationalData,
     @Optional() private readonly reporting?: OperationalReporting,
+    @Optional() @Inject(AI_HELP_SYNTHETIC_EVIDENCE) private readonly syntheticEvidence?: SyntheticEvidence,
   ) {}
 
   async currentProof(principal: AuthPrincipal, result: AiHelpRevalidation["results"][number], reports: boolean) {
@@ -134,7 +139,7 @@ export class OperationalQuestions {
       return response("clarify");
     }
     if (hints.topic === "requests" && /\b[A-Z]{2,6}-\d/.test(input.question) && !local.subject) return response("clarify");
-    const routingOnly = this.transport.routingOnly === true;
+    const routingOnly = this.transport.routingOnly === true || !this.syntheticEvidence;
     // An unqualified request for details keeps the previous selection, subject to the same canonical reads.
     const detailSelection = routingOnly && intent.bareElaboration && !local.location && !local.division && !local.subject &&
       !periodSelection ? previous : undefined;
@@ -286,6 +291,8 @@ export class OperationalQuestions {
         ...(hints.group ? { group: hints.group } : {}), ...(hints.state ? { state: hints.state } : {}),
         ...(rankingView === "requests" && hints.problems ? { requestKind: "PROBLEM_REPORT" as const } : {}),
       } : {};
+      const issuesScope = view === "requests" && hints.problems && intent.goal === "prioritize"
+        ? { requestKind: "PROBLEM_REPORT" as const, state: "outstanding" as const } : {};
       const trendScope = intent.goal === "trend" && !/\b(?:cerer\w*|sesizar\w*|problem\w*)\b/.test(intent.text)
         ? { reportDomain: "tasks" as const } : {};
       const comparisonScope = view === "report" && comparisonDimension
@@ -293,7 +300,7 @@ export class OperationalQuestions {
           ...(retained?.group !== comparisonDimension && !local.secondLocation && !local.secondDivision ? { compareWith: null } : {}) }
         : {};
       const filters = effectiveOperationalFilters(proposed, previous, clear, {
-        ...explicit, ...comparisonScope, ...rankingScope, ...trendScope,
+        ...explicit, ...comparisonScope, ...rankingScope, ...issuesScope, ...trendScope,
       });
       const asOf = new Date();
       const lastPeriodAsOf = input.operationalPeriodAsOf ? new Date(input.operationalPeriodAsOf) : null;
@@ -311,33 +318,45 @@ export class OperationalQuestions {
         try { return (await readForActor(current)).proof === read.proof && !!await context.current(); }
         catch { return false; }
       };
-      const present = (resultNarrative?: AiOperationalNarrative) => {
+      const certified = () => !routingOnly && this.syntheticEvidence?.has(read) === true;
+      const present = (resultNarrative?: AiOperationalNarrative, attempted = false) => {
         const { text, presentation, tables } = presentOperational(read,
           { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize" }, resultNarrative);
         const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
-        const reply = response(resultNarrative || routingOnly ? "answered" : "incomplete", text, data);
+        const reply = response(resultNarrative || !attempted ? "answered" : "incomplete", text, data);
         return input.revalidation ? { ...reply, operationalProof: read.proof } : reply;
       };
-      if (routingOnly) {
-        const settled = await finish(present());
+      const settleAndVerify = async (reply: AiHelpReply, uncertain = false) => {
+        const settled = await finish(reply, uncertain);
         return await stillReadable() ? settled : response("access_changed");
-      }
-      if (!await stillReadable()) return await finish(response("access_changed"));
+      };
+      if (!routePayload || !certified()) return await settleAndVerify(present());
+      const synthesisReadable = async () => certified() && await stillReadable() && certified();
+      if (!await synthesisReadable()) return await finish(response("access_changed"));
       const synthesis = synthesisPayload(input, local, read);
       if (Buffer.byteLength(JSON.stringify(synthesis)) > synthesisByteLimit ||
           Buffer.byteLength(JSON.stringify(operationalCountBody(synthesis))) > synthesisInputLimit - 256) {
-        const partial = await finish(present());
-        return await stillReadable() ? partial : response("access_changed");
+        return await settleAndVerify(present());
       }
-      const countedSynthesis = await call("synthesis_count", guard => this.transport.countOperational(synthesis, true, guard), synthesisInputLimit, stillReadable);
-      if (countedSynthesis.failure) return await finish(countedSynthesis.failure, countedSynthesis.uncertain);
-      if (!await stillReadable()) return await finish(response("access_changed"));
 
-      const synthesized = await call("synthesis", guard => this.transport.operational(synthesis, true, profile.timeoutMs, guard), synthesisInputLimit, stillReadable, read);
-      if (synthesized.failure) return await finish(synthesized.failure, synthesized.uncertain);
-      if (!await stillReadable()) return await finish(response("access_changed"));
-      const settled = await finish(present(narrative));
-      return await stillReadable() ? settled : response("access_changed");
+      const factualFallback = async (failure: AiHelpReply, uncertain: boolean) => {
+        if (failure.status === "access_changed" || failure.status === "disabled") return await finish(failure, uncertain);
+        await finish(failure, uncertain);
+        return await stillReadable() ? present(undefined, true) : response("access_changed");
+      };
+      try {
+        const counted = await call("synthesis_count", guard => this.transport.countOperational(synthesis, true, guard), synthesisInputLimit, synthesisReadable);
+        if (counted.failure) return await factualFallback(counted.failure, counted.uncertain);
+        if (!await synthesisReadable()) return await finish(response("access_changed"));
+        const synthesized = await call("synthesis", guard => this.transport.operational(synthesis, true, profile.timeoutMs, guard),
+          synthesisInputLimit, synthesisReadable, read);
+        if (synthesized.failure) return await factualFallback(synthesized.failure, synthesized.uncertain);
+      } catch (error) {
+        if (!(error instanceof HelpTransportError)) throw error;
+        return await factualFallback(response(error.code === "timeout" ? "timeout" : "unavailable"), inFlight);
+      }
+      if (!await synthesisReadable()) return await finish(response("access_changed"));
+      return await settleAndVerify(present(narrative, true));
     } catch (error) {
       let reply = response(error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable");
       if (error instanceof HelpDispatchRefused) reply = response(error.code);

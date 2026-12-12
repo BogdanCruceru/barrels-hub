@@ -71,6 +71,7 @@ type OperationalResolutionGroup = {
 export type OperationalAnalysis = {
   attention?: readonly OperationalAttentionGroup[];
   resolution?: readonly OperationalResolutionGroup[];
+  risks?: readonly { label: string; total: number; overdue: number; blocked: number }[];
 };
 export type OperationalRead = {
   result: AiOperationalResult;

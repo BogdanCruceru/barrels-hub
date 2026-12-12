@@ -135,8 +135,8 @@ export function AiHelpResult({ result, location, onNavigate, narrativeCharacters
     const fact = facts.get(id);
     return fact && <Fragment key={id}>{fact.label} <strong>{valueText(fact)}</strong></Fragment>;
   };
-  const tables = presentation?.detail === "point" && (result.filters.group || result.filters.view === "report")
-    ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
+  const tables = presentation?.detail === "point" && result.filters.view !== "attention" &&
+      (result.filters.group || result.filters.view === "report") ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
   const labels = [
     result.filters.state && result.filters.state !== "all" ? states[result.filters.state] : null,
     result.filters.withinState ? states[result.filters.withinState] : null,
@@ -159,7 +159,9 @@ export function AiHelpResult({ result, location, onNavigate, narrativeCharacters
     {!!recommendations.length && <>
       <h4>Recomandări</h4>
       <ol>{recommendations.map((item, index) => <li key={index}>
-        {item.text} {item.reference && <Link to={aiHelpResultDestination(item.reference.destination.route, item.reference.destination.id)}
+        {item.text}
+        {item.reference && <Link className="ai-help-recommendation-link"
+          to={aiHelpResultDestination(item.reference.destination.route, item.reference.destination.id)}
           state={appNavigationState(location)} onClick={closeOnNavigation}>{item.reference.label}</Link>}
       </li>)}</ol>
     </>}

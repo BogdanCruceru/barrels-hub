@@ -143,9 +143,18 @@ export class OperationalReporting {
         };
         include(taskRows, "Taskuri pe grupuri", "tasks", dimensions);
         include(requestRows, "Cereri pe grupuri", "requests", requestDimensions);
+        const labels = dimensions[0] === "location" ? scopedLabels
+          : new Map(catalog.divisions.map(item => [item.id, operationalLabel(item.name)]));
+        if (taskRows[0]) {
+          const risks = taskRows[0].groups.flatMap(group => {
+            const label = labels.get(group.key);
+            return label && group.overdue !== undefined && group.blocked !== undefined && group.dimension === dimensions[0]
+              ? [{ label, total: group.total, overdue: group.overdue, blocked: group.blocked }] : [];
+          });
+          analysis = { risks };
+        }
         if (comparable && taskRows[0] && taskRows[1]) {
           const previousGroups = new Map(taskRows[1].groups.map(group => [group.key, group]));
-          const labels = dimensions[0] === "location" ? scopedLabels : names;
           const resolution = taskRows[0].groups.flatMap(group => {
             const previous = previousGroups.get(group.key);
             const label = labels.get(group.key);
@@ -153,7 +162,7 @@ export class OperationalReporting {
             return [{ label, currentHours: group.resolutionHours ?? null, currentSample: group.measured, currentTotal: group.total,
               previousHours: previous.resolutionHours ?? null, previousSample: previous.measured ?? 0, previousTotal: previous.total }];
           });
-          analysis = { resolution };
+          analysis = { ...analysis, resolution };
         }
         result.limits.push("Se afișează maximum 10 grupuri pe dimensiune. Totalurile folosesc toate rândurile eligibile.");
       }

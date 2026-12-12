@@ -5,7 +5,8 @@ export interface ReportAggregate {
   cohort: number;
   total: number;
   statuses: Record<string, number>;
-  groups: Array<{ dimension: ReportDimension; key: string; total: number; measured?: number; resolutionHours?: number | null }>;
+  groups: Array<{ dimension: ReportDimension; key: string; total: number; overdue?: number; blocked?: number;
+    measured?: number; resolutionHours?: number | null }>;
 }
 
 export interface TaskReportAggregate extends ReportAggregate {
@@ -45,24 +46,28 @@ export function reportCohorts(parameter: string) {
 
 // Both repositories scope rows first. These projections use the same materialized
 // cohort as the summary and limit only the optional grouping display.
-export function reportDistributions(dimensions: string, values: string, cohortResolution = false) {
-  const measured = cohortResolution ? `,
+export function reportDistributions(dimensions: string, values: string, taskIndicators?: "signals" | "comparison") {
+  const signals = taskIndicators ? `,
+      count(*) FILTER (WHERE e.overdue)::int AS overdue,
+      count(*) FILTER (WHERE e.status='BLOCKED')::int AS blocked` : "";
+  const measured = taskIndicators === "comparison" ? `,
       count(e.duration) FILTER (WHERE e.resolved_in_cohort)::int AS measured,
       percentile_cont(0.5) WITHIN GROUP (ORDER BY e.duration) FILTER (WHERE e.resolved_in_cohort) AS resolution_hours` : "";
-  const fields = cohortResolution ? ", 'measured',coalesce(t.measured,0),'resolutionHours',t.resolution_hours" : "";
+  const signalFields = taskIndicators ? ", 'overdue',coalesce(t.overdue,0),'blocked',coalesce(t.blocked,0)" : "";
+  const measuredFields = taskIndicators === "comparison" ? ", 'measured',coalesce(t.measured,0),'resolutionHours',t.resolution_hours" : "";
   return `COALESCE((SELECT jsonb_object_agg(status, total) FROM (
     SELECT COALESCE(status, 'UNKNOWN') AS status, count(*)::int AS total
     FROM eligible WHERE cohort=c.cohort GROUP BY COALESCE(status, 'UNKNOWN')
   ) s), '{}'::jsonb) AS statuses,
   COALESCE((WITH totals AS (
-    SELECT cohort, dimension, COALESCE(key, 'unassigned') AS key, count(*)::int AS total${measured}
+    SELECT cohort, dimension, COALESCE(key, 'unassigned') AS key, count(*)::int AS total${signals}${measured}
     FROM eligible e CROSS JOIN LATERAL (VALUES ${values}) AS d(dimension,key)
     WHERE d.dimension = ANY(${dimensions}::text[])
     GROUP BY cohort, dimension, COALESCE(key, 'unassigned')
   ), ranked AS (
     SELECT dimension, key, row_number() OVER (PARTITION BY dimension ORDER BY sum(total) DESC, key) AS position
     FROM totals GROUP BY dimension,key
-  ) SELECT jsonb_agg(jsonb_build_object('dimension',r.dimension,'key',r.key,'total',coalesce(t.total,0)${fields}) ORDER BY r.dimension,r.position)
+  ) SELECT jsonb_agg(jsonb_build_object('dimension',r.dimension,'key',r.key,'total',coalesce(t.total,0)${signalFields}${measuredFields}) ORDER BY r.dimension,r.position)
     FROM ranked r LEFT JOIN totals t ON t.dimension=r.dimension AND t.key=r.key AND t.cohort=c.cohort
     WHERE r.position<=10), '[]'::jsonb) AS groups`;
 }

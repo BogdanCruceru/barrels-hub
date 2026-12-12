@@ -118,6 +118,7 @@
 .ai-help-result h4 { margin: .85rem 0 .4rem; font-size: .96rem; }
 .ai-help-result-context { color: var(--rt-text-muted, #4a5d50); font-size: .82rem; }
 .ai-help-result :is(ul, ol) { padding-inline-start: 1.25rem; }
+.ai-help-recommendation-link { display: block; inline-size: fit-content; max-inline-size: 100%; margin-block: .25rem .4rem; overflow-wrap: anywhere; }
 .ai-help-result-details { margin-block: .35rem; }
 .ai-help-table-controls { padding-inline: .6rem; }
 .ai-help-periods { margin-block: .55rem; }

@@ -291,7 +291,8 @@ export class ReportingRepository {
         count(*) FILTER (WHERE e.status IN ('RESOLVED','ADMIN_CLOSED') AND e.duration IS NULL)::int AS "missingResolution",
         count(e.duration)::int AS measured,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY e.duration) AS "resolutionHours",
-        ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)", groupedResolution)}
+        ${reportDistributions(group, "('location',e.location_id::text), ('division',e.responsible_division_id::text)",
+          groupedResolution ? "comparison" : dimensions.length ? "signals" : undefined)}
       FROM cohorts c LEFT JOIN eligible e ON e.cohort=c.cohort
       GROUP BY c.cohort ORDER BY c.cohort`, where.values);
     return rows;

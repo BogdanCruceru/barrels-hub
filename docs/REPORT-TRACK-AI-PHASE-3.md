@@ -2,6 +2,10 @@
 
 Baseline `0f34294`. Candidatul local implementează succesiv accesul operațional autorizat, rapoartele și prezentarea în panoul existent. Datele de lucru sunt sintetice și rămân în laboratorul PostgreSQL Docker. Înainte de orice utilizare a datelor reale se aprobă separat câmpurile, retenția și condițiile de confidențialitate. Responses păstrează `store=false`, iar jurnalele pentru monitorizarea abuzului pot fi păstrate implicit până la 30 de zile. Eligibilitatea și configurarea controalelor speciale de retenție se aprobă separat. [Controale de date OpenAI](https://developers.openai.com/api/docs/guides/your-data)
 
+## Sinteză suplimentară în calificarea de calitate
+
+Executorul [response-quality-evaluate](../tools/ai-help/response-quality-evaluate.cjs) creează cohortele integral sintetice într-un motor PostgreSQL în memorie. PostgreSQL Docker rămâne sursa registrului persistent Phase 3, iar transportul rămâne pe Windows cu cheia protejată prin DPAPI CurrentUser. `inspect` măsoară selecția și traseul local fără credențiale sau consum. `execute` cere dovada soldului DevTest din ziua curentă și cheamă backendul numai pentru citirile atestate de executor. Rezervă cel mult 0,2324 USD pentru două ture, în limita autorizată de 0,50 USD. O probă incertă oprește lotul, iar comutatorul local revine la OFF. În aplicația obișnuită, configurația locală și markerul Docker singure nu atestă proveniența.
+
 ## Jurnal local Phase 3
 
 Pentru a contabiliza separat cei 5 USD autorizați și până la patru pași externi într-o tură, schema locală adaugă `ai_help.phase3_attempts` în același volum persistent. Fiecare pas păstrează numai metadate de reconciliere. Cheltuiala zilnică și lunară a laboratorului include ambele tabele. Rezervarea Phase 3 nu se amestecă în plafonul sau rândurile Phase 2.

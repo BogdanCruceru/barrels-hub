@@ -271,9 +271,10 @@ export function AiHelpAssistant({ token }: { token: string }) {
     const previousQuestions = turns.filter(turn => turn.reply && !turn.reply.result && (turn.reply.status === "answered" ||
       turn.reply.status === "clarify" || (turn.reply.status === "guide" && turn.reply.sources.length > 0)))
       .slice(-2).map(turn => turn.question.slice(0, 200));
-    const mostRecentContext = [...turns].reverse().find(turn => turn.reply?.result || turn.reply?.sources.length)?.reply;
-    const operationalContext = visibleCatalog.operational ? mostRecentContext?.result?.filters : undefined;
-    const operationalPeriodAsOf = operationalContext ? mostRecentContext?.result?.periodAsOf : undefined;
+    const mostRecentTurn = [...turns].reverse().find(turn => turn.reply?.result || turn.reply?.sources.length);
+    const mostRecentContext = mostRecentTurn?.reply?.result;
+    const operationalContext = visibleCatalog.operational ? mostRecentContext?.filters : undefined;
+    const operationalPeriodAsOf = operationalContext ? mostRecentContext?.periodAsOf : undefined;
     pending.current = controller;
     questionToPosition.current = id;
     setRevealing(null);
@@ -286,7 +287,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
         ...(visibleCatalog.revalidation ? { revalidation: true as const } : {}),
         ...(visibleCatalog.operational ? { operational: true as const,
-          ...(operationalContext ? { operationalContext } : {}), ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
+          ...(operationalContext && mostRecentTurn ? { operationalContext, operationalPreviousQuestion: mostRecentTurn.question.slice(0, 200) } : {}),
+          ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
         } : {}),
       }, controller.signal);
       if (controller.signal.aborted) return;

@@ -64,9 +64,23 @@ describe("AI help result presentation", () => {
       expect(ui.container.querySelector("ol li")?.textContent?.trim()).toBe("Verifică");
       expect(ui.container.querySelector("a, table, dl")).toBeNull();
       await ui.rerender(render());
-      expect(ui.container.querySelector("ol a")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
+      expect(ui.container.querySelector("ol .ai-help-recommendation-link")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
       expect(ui.container.querySelector("table")).not.toBeNull();
       expect(ui.container.querySelector("dl")).not.toBeNull();
+    } finally { await ui.unmount(); }
+  });
+
+  it("shows grouped priority signals in a short answer without losing the recommendation link", async () => {
+    const priority = { ...result, filters: { ...result.filters, view: "attention" as const, compare: null, reportDomain: null },
+      sources: ["tasks" as const], presentation: { detail: "point" as const, conclusions: [], recommendations: [{
+        text: "Confirmă următoarea actualizare.", reference: { label: "Deschide taskul", destination: { route: "tasks" as const, id } },
+      }], metrics: [] },
+      tables: [{ title: "Semnale de atenție", columns: ["Locație", "Termen trecut", "Blocaje"], rows: [{ cells: ["Nord", "4", "2"] }] }] };
+    const ui = await mountReact(<MemoryRouter><AiHelpResult result={priority}
+      location={{ pathname: "/", key: "local", hash: "", search: "", state: null }} onNavigate={() => undefined} /></MemoryRouter>);
+    try {
+      expect(ui.container.querySelector("caption")?.textContent).toBe("Semnale de atenție");
+      expect(ui.container.querySelector(".ai-help-recommendation-link")?.textContent).toBe("Deschide taskul");
     } finally { await ui.unmount(); }
   });
 

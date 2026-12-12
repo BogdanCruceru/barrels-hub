@@ -57,14 +57,14 @@ function calendarSelection(question: string, text: string, previousComparison: b
 }
 
 
-export function operationalIntent(input: AiHelpQuestion) {
+function analyzeIntent(input: AiHelpQuestion) {
   const text = normalizeHelpText(input.question);
   const words = selectorWords(input.question).join(" ");
   const elaboration = /^(?:(?:dar|si|iar) +)?(?:(?:poti )?detalia(?:za)?|(?:poti )?da mai multe detalii|arata(?: mi)? detaliile|mai multe detalii)(?:$| (?:in|intr|din|la|pentru|despre|luna|saptamana|de|ce|cum|care|doar|numai)\b)/.exec(words);
   const elaborate = !!input.operationalContext && !!elaboration;
   const recommend = /\b(?:recoman(?:d|z)\w*|sfatur\w*|sugere\w*|ce masuri|ce sa fac|ce pot face)\b/.test(words);
   const prioritize = /\b(?:priorit\w*|atenti\w*|intervent\w*|urgent\w*|ar trebui sa|mai intai)\b/.test(words);
-  const explain = elaborate || /\b(?:de ce|explic\w*|justific\w*|motivele|pe ce date|ce dovezi|concluzi\w*|ce rezulta)\b/.test(words);
+  const explain = elaborate || /\b(?:de ce|explic\w*|justific\w*|motivele|pe ce date|pe ce (?:te )?baze\w*|ce dovezi|concluzi\w*|ce rezulta)\b/.test(words);
   const comparing = /\b(?:compar\w*|fata de|versus|vs)\b/.test(words);
   const dimension = /\blocati\w*\b/.test(text) ? "location" : /\bdivizi\w*\b/.test(text) ? "division" : null;
   const specific = /\b(?:task\w*|lucrar\w*|cerer\w*|sesizar\w*|problem\w*|aprobar\w*|inbox|workload|raport\w*)\b/.test(words);
@@ -112,6 +112,13 @@ export function operationalIntent(input: AiHelpQuestion) {
     ...calendar, unresolvedPeriod, comparePrior, comparing, comparisonDimension, temporalComparison, ranking, rankingDimension, detailed } as const;
 }
 
+export function operationalIntent(input: AiHelpQuestion) {
+  const intent = analyzeIntent(input);
+  const previousGoal = intent.continuation && input.operationalPreviousQuestion
+    ? analyzeIntent({ ...input, question: input.operationalPreviousQuestion }).goal : null;
+  return { ...intent, previousGoal };
+}
+
 export type OperationalIntent = ReturnType<typeof operationalIntent>;
 
 // These are the only question-derived fields allowed across the provider boundary.
@@ -125,7 +132,7 @@ export function operationalHints(input: AiHelpQuestion) {
     : /\b(?:inbox|notificar\w*)\b/.test(text) ? "inbox"
     : /\b(?:workload|incarcarea)\b/.test(text) ? "workload"
     : /\b(?:sesizar\w*|cerer\w*|sugestii|probleme)\b/.test(text) ? "requests"
-    : /\b(?:task\w*|lucrar\w*|activitat\w*|termen\w*|blocaj\w*)\b/.test(text) ? "tasks"
+    : /\b(?:task\w*|lucrar\w*|activitat\w*|termen\w*|blocaj\w*|intarzier\w*)\b/.test(text) ? "tasks"
     : intent.goal === "enumerate" || /\baria\b/.test(text) && intent.goal === "consult" ? "scopes" : null;
   const state = /\bbloc\w*\b/.test(intent.stateText) ? "blocked" : intent.pastDeadline || /\bintarzi\w*\b/.test(intent.stateText) ? "overdue"
     : /\b(?:neprelu\w*|neconfirm\w*)\b/.test(intent.stateText) ? "unacknowledged"
