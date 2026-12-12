@@ -66,9 +66,9 @@ export function AiHelpPreferencesControls({ token, accountId, preferences, onCha
             <option value="managerial">Sinteză managerială</option>
           </select>
         </label>
-        <label><input type="checkbox" checked={values.practicalRecommendations} onChange={event =>
+        <label className="ai-help-preference-check"><input type="checkbox" checked={values.practicalRecommendations} onChange={event =>
           setDraft({ ...values, practicalRecommendations: event.target.checked })} /> Recomandări practice</label>
-        <label><input type="checkbox" checked={values.adaptedSuggestions} onChange={event =>
+        <label className="ai-help-preference-check"><input type="checkbox" checked={values.adaptedSuggestions} onChange={event =>
           setDraft({ ...values, adaptedSuggestions: event.target.checked })} /> Sugestii adaptate responsabilităților</label>
         <div className="ai-help-preferences-actions">
           <button type="submit">Salvează preferințele</button>

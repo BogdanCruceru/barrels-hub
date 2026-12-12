@@ -448,23 +448,40 @@ function focusedAttention(read: OperationalRead, facets: AiAttentionFacet[]) {
   }
   const distinct = facts.get("attention_tasks")?.value;
   const grouping = priorityByGroup(read);
-  const text = [grouping?.text, summary.length ? "În aria consultată apar " + summary.join(", ") + "." : "",
-    unavailable.length ? "Nu am putut verifica " + unavailable.join(", ") + "." : ""].filter(Boolean).join(" ");
-  const recommendations = presentRecommendations(read, facts, undefined).map(renderedAdvice);
+  const sameTask = distinct === 1 && facts.get("overdue")?.value === 1 && facts.get("unacknowledged")?.value === 1;
+  const inbox = facts.get("request_actions")?.value ?? 0;
+  const finding = sameTask ? "Un singur task are termenul depășit și așteaptă preluarea." +
+      (inbox > 0 ? " În Inbox apar " + amount(inbox, attentionTerms.requests[0], attentionTerms.requests[1]) + "." : "")
+    : summary.length ? "În aria consultată apar " + summary.join(", ") + "." : "";
+  const text = [grouping?.text, finding, unavailable.length ? "Nu am putut verifica " + unavailable.join(", ") + "." : ""]
+    .filter(Boolean).join(" ");
+  const recommendations: Recommendation[] = sameTask ? [{
+    text: "Confirmă preluarea și stabilește când primești următoarea actualizare.",
+    reference: read.references?.overdue,
+  }] : presentRecommendations(read, facts, undefined).map(renderedAdvice);
   if ((facts.get("request_actions")?.value ?? 0) > 0) recommendations.push({
     text: "Verifică ce decizie sau acțiune îți revine pentru fiecare cerere din Inbox.",
     reference: { label: "Deschide Inbox", destination: { route: "inbox" } },
   });
   const presentation: AiOperationalPresentation = { detail: "point", metrics,
-    recommendations: (grouping?.recommendations?.length ? [...grouping.recommendations, ...recommendations] : recommendations).slice(0, 4), conclusions: typeof distinct === "number" && distinct > 0
-      ? ["Semnalele cerute privesc " + amount(distinct, "task distinct", "taskuri distincte") + "."] : [] };
+    recommendations: (!sameTask && grouping?.recommendations?.length ? [...grouping.recommendations, ...recommendations] : recommendations).slice(0, 4), conclusions: sameTask ? ["Confirmarea preluării clarifică de la cine poți primi o estimare de finalizare."]
+      : typeof distinct === "number" && distinct > 0 ? ["Semnalele cerute privesc " + amount(distinct, "task distinct", "taskuri distincte") + "."] : [] };
   return { text, tables: result.tables, presentation, basisFact: undefined };
 }
 
-function presentTaskSelection(read: OperationalRead, intent: OperationalIntent, criteria: readonly Exclude<AiAttentionFacet, "requests">[]) {
+function presentTaskSelection(read: OperationalRead, intent: OperationalIntent,
+  criteria: readonly Exclude<AiAttentionFacet, "requests">[], duration: boolean) {
   const tasks = read.taskDetails ?? [];
   const overdue = tasks.find(task => task.delay !== "—");
   const comparison = "Am verificat " + amount(tasks.length, "task", "taskuri") + " din selecția anterioară.";
+  if (duration && tasks.length === 1) {
+    const task = tasks[0]!;
+    const name = "„" + task.title + "” (" + task.code + ")";
+    const text = task.delay === "—" ? name + " nu figurează acum ca task activ cu termenul depășit."
+      : name + " are o întârziere de " + task.delay + " la momentul consultării.";
+    const presentation: AiOperationalPresentation = { detail: "point", conclusions: [], recommendations: [], metrics: [] };
+    return { text, presentation, tables: read.result.tables, basisFact: undefined };
+  }
   if (intent.goal === "consult") {
     const signals = criteria.map(facet => {
       const [singular, plural] = attentionTerms[facet];
@@ -476,7 +493,7 @@ function presentTaskSelection(read: OperationalRead, intent: OperationalIntent, 
     const presentation: AiOperationalPresentation = { detail: "point", conclusions: [], recommendations: [], metrics: ["total"] };
     return { text, presentation, tables: read.result.tables, basisFact: undefined };
   }
-  const text = overdue ? "Aș verifica mai întâi „" + overdue.title + "” (" + overdue.code + "). Are termenul cel mai vechi dintre taskurile active restante din selecție și o întârziere de " + overdue.delay + "."
+  const text = overdue ? (intent.goal === "recommend" ? "Verifică întâi „" : "Aș verifica mai întâi „") + overdue.title + "” (" + overdue.code + "). Are termenul cel mai vechi dintre taskurile active restante din selecție și o întârziere de " + overdue.delay + "."
     : comparison + " În datele actuale, niciunul dintre taskurile active din listă nu are termenul depășit.";
   const recommendations: Recommendation[] = overdue ? [{
     text: overdue.status === "BLOCKED" ? "Verifică ce este necesar pentru deblocare." : "Verifică stadiul și impactul înainte de a decide ordinea intervenției.",
@@ -491,9 +508,9 @@ function presentTaskSelection(read: OperationalRead, intent: OperationalIntent, 
 }
 
 export function presentOperational(read: OperationalRead, intent: OperationalIntent, narrative?: AiOperationalNarrative,
-  trustedFact?: string, criteria: readonly Exclude<AiAttentionFacet, "requests">[] = []) {
+  trustedFact?: string, criteria: readonly Exclude<AiAttentionFacet, "requests">[] = [], duration = false) {
   const { result } = read;
-  if (read.taskSelection) return presentTaskSelection(read, intent, criteria);
+  if (read.taskSelection) return presentTaskSelection(read, intent, criteria, duration);
   if (result.filters.attentionFacets) return focusedAttention(read, result.filters.attentionFacets);
   if (result.filters.activePastDeadline || result.filters.taskOrder) {
     const count = result.facts.find(fact => fact.id === "total")?.value ?? 0;

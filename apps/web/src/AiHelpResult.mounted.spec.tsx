@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { aiHelpReplySchema, type AiOperationalResult } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import { AiHelpMarkdown, AiHelpResult, aiHelpResultDestination } from "./AiHelpResult";
+import { AiHelpMarkdown, AiHelpResult, aiHelpResultDestination, aiHelpShortLead } from "./AiHelpResult";
 import { dispatchClick, mountReact } from "./test/mounted-react";
 
 const id = "a1f00300-0000-4000-8000-000000080001";
@@ -35,7 +35,8 @@ describe("AI help result presentation", () => {
     const ui = await mountReact(view("short", "managerial"));
     try {
       const headings = () => [...ui.container.querySelectorAll("h4")].map(heading => heading.textContent);
-      expect(headings()).toEqual(["Concluzii pentru decizie", "Elemente sursă", "Indicatori", "Surse", "Limite"]);
+      expect(headings()).toEqual(["Elemente sursă", "Indicatori", "Surse", "Limite"]);
+      expect(ui.container.querySelector("details:has(summary)")?.textContent).toContain("Explicația concluziei");
       expect(ui.container.textContent).toContain("Am verificat concluzia.");
       expect(ui.container.textContent).not.toContain("Acțiune opțională.");
       expect(ui.container.querySelector(".ai-help-recommendation-link")?.getAttribute("href")).toBe("/tasks?taskId=" + id);
@@ -51,6 +52,15 @@ describe("AI help result presentation", () => {
       expect(ui.container.textContent).toContain("Bază comparabilă.");
       expect(ui.container.textContent).toContain("Durată mediană");
     } finally { await ui.unmount(); }
+  });
+
+  it("keeps the two distinct signals for the same task while shortening the primary text", () => {
+    const attention = { ...result, filters: { ...result.filters, view: "attention" as const, group: null },
+      facts: ["attention_tasks", "overdue", "unacknowledged"].map(id => ({ id, label: id, value: 1, unit: "count" as const })) };
+    const text = "Un singur task are termenul depășit și așteaptă preluarea.";
+    const lead = aiHelpShortLead(text, attention);
+    expect(lead).toBe("Un task este întârziat și nepreluat.");
+    expect(lead.length).toBeLessThan(text.length * 0.7);
   });
 
   it("uses safe Markdown elements without interpreting links or HTML", async () => {

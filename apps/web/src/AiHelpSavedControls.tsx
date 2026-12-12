@@ -5,16 +5,16 @@ import { ApiError, deleteAiHelpSaved, listAiHelpSaved, openAiHelpSaved, putAiHel
 type Pane = { kind: "list" | "save" } | { kind: "rename" | "delete"; item: AiHelpSavedSummary } | null;
 type Props = {
   token: string; busy: boolean; item: AiHelpSavedSummary | null;
-  turns: readonly { id: string; capsule?: string }[]; omitted: number; withheld: number;
+  turns: readonly { id: string; capsule?: string; label: string }[]; omitted: number; withheld: number;
   identify(): string; onNew(): void; onOpen(result: AiHelpSavedOpen): void; onSaved(item: AiHelpSavedSummary): void;
-  onDeleted(id: string): void; onPending(pending: boolean): void; onSessionLost(): void;
+  onDeleted(id: string): void; onPending(pending: boolean): void; onManaging(managing: boolean): void; onSessionLost(): void;
 };
 
-const date = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "short" });
+const date = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "medium", timeStyle: "short" });
 const exchanges = (count: number) => count + (count === 1 ? " schimb" : " schimburi");
 
 export function AiHelpSavedControls({ token, busy, item, turns, omitted, withheld, identify, onNew, onOpen,
-  onSaved, onDeleted, onPending, onSessionLost }: Props) {
+  onSaved, onDeleted, onPending, onManaging, onSessionLost }: Props) {
   const [pane, setPane] = useState<Pane>(null);
   const [items, setItems] = useState<AiHelpSavedSummary[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -23,10 +23,18 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
   const [message, setMessage] = useState("");
   const [waiting, setWaiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const eligible = turns.flatMap((turn, index) => turn.capsule ? [{ id: turn.id, position: index + 1, capsule: turn.capsule }] : []);
+  const eligible = turns.flatMap((turn, index) => turn.capsule ? [{ id: turn.id, position: index + 1, label: turn.label, capsule: turn.capsule }] : []);
   const selectedCapsules = eligible.filter(turn => selected.includes(turn.id)).map(turn => turn.capsule);
   const tooLarge = selectedCapsules.reduce((size, value) => size + value.length, 0) > aiHelpSavedLimits.request;
   const disabled = busy || waiting;
+  const paneKind = pane?.kind;
+  const paneContent = useRef<HTMLDivElement | HTMLFormElement>(null);
+
+  useEffect(() => {
+    onManaging(!!paneKind);
+    if (paneKind) paneContent.current?.focus({ preventScroll: true });
+    return () => onManaging(false);
+  }, [paneKind, onManaging]);
 
   useEffect(() => () => {
     pending.current?.abort();
@@ -104,14 +112,19 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
     {item && <p className="ai-help-saved-date">{item.title} · salvare din {date.format(new Date(item.updatedAt))}</p>}
     {message && <p role="status">{message}</p>}
     {waiting && <p role="status">Se verifică salvarea…</p>}
-    {pane?.kind === "list" && <div className="ai-help-saved-panel">
+    {pane?.kind === "list" && <div className="ai-help-saved-panel" ref={element => { paneContent.current = element; }}
+      tabIndex={-1} aria-label="Conversații salvate">
       {items.length > 0 ? <ul className="ai-help-saved-list">
         {items.map(entry => <li key={entry.id}>
-          <strong>{entry.title}</strong> · {entry.expired ? "Salvare expirată" : date.format(new Date(entry.updatedAt))}
+          <div className="ai-help-saved-entry">
+            {entry.expired ? <strong>{entry.title}</strong> :
+              <button className="ai-help-saved-open" type="button" disabled={disabled} aria-label={"Deschide " + entry.title} onClick={() => {
+                void run(signal => openAiHelpSaved(token, entry.id, signal), result => { onOpen(result); setPane(null); });
+              }}>{entry.title}</button>}
+            <time dateTime={entry.updatedAt}>{date.format(new Date(entry.updatedAt))}</time>
+            {entry.expired && <small>Salvare expirată</small>}
+          </div>
           <div className="ai-help-saved-actions">
-            <button type="button" disabled={disabled || entry.expired} aria-label={"Deschide " + entry.title} onClick={() => {
-              void run(signal => openAiHelpSaved(token, entry.id, signal), result => { onOpen(result); setPane(null); });
-            }}>Deschide</button>
             <button type="button" disabled={disabled || entry.expired} aria-label={"Redenumește " + entry.title} onClick={() => {
               editTitle(entry.title); setMessage(""); setPane({ kind: "rename", item: entry });
             }}>Redenumește</button>
@@ -122,34 +135,35 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
         </li>)}
       </ul> : !waiting && !message && <p>Nu ai conversații salvate.</p>}
     </div>}
-    {(pane?.kind === "save" || pane?.kind === "rename") && <form className="ai-help-saved-panel" onSubmit={save}>
+    {(pane?.kind === "save" || pane?.kind === "rename") && <form className="ai-help-saved-panel" onSubmit={save}
+      ref={element => { paneContent.current = element; }} tabIndex={-1} aria-label={pane.kind === "save" ? "Salvează conversația" : "Redenumește conversația"}>
       {pane.kind === "save" && <>
-        <p>{exchanges(eligible.length)} {eligible.length === 1 ? "eligibil" : "eligibile"} din {turns.length} afișate.
-          {" "}Întrebările salvate folosesc etichete standard.</p>
-        {turns.length > eligible.length && <p>Selecția exclude {exchanges(turns.length - eligible.length)} fără dovadă eligibilă.</p>}
+        <p>Poți salva {exchanges(eligible.length)} din {turns.length} afișate. Întrebările sunt înlocuite cu etichete neutre.</p>
+        {turns.length > eligible.length && <p>Asistentul salvează doar analizele ale căror date și acces le poate verifica din nou. Ghidurile și clarificările sunt excluse.</p>}
         {omitted > 0 && <p>În afara ferestrei ultimelor 12: {exchanges(omitted)}.</p>}
         {withheld > 0 && <p>Ascunse la verificare: {exchanges(withheld)}.</p>}
         {item && <p>Actualizarea înlocuiește istoricul salvat cu schimburile selectate mai jos.</p>}
-        {eligible.length > 0 && turns.length > 1 && <fieldset disabled={disabled}>
+        {eligible.length > 0 && <fieldset className="ai-help-saved-turns" disabled={disabled}>
           <legend>Schimburile care intră în salvare</legend>
           {eligible.map(turn => <label key={turn.id}><input type="checkbox" checked={selected.includes(turn.id)}
             onChange={event => setSelected(value => event.target.checked ? [...value, turn.id] : value.filter(id => id !== turn.id))} />
-            Schimbul {turn.position}</label>)}
+            <span>{turn.label}<small>Schimbul {turn.position}</small></span></label>)}
         </fieldset>}
         {tooLarge && <p role="status">Selecția depășește limita de dimensiune. Debifează câteva schimburi.</p>}
       </>}
-      <label>Denumire <select value={label} disabled={disabled} onChange={event => setLabel(event.target.value)}>
+      <div className="ai-help-saved-fields"><label>Denumire <select value={label} disabled={disabled} onChange={event => setLabel(event.target.value)}>
         {aiHelpSavedLabels.map(value => <option key={value}>{value}</option>)}
       </select></label>
       <label>Număr opțional <input inputMode="numeric" pattern="[1-9][0-9]{0,2}" maxLength={3} value={number}
-        disabled={disabled} onChange={event => setNumber(event.target.value.replace(/\D/g, ""))} /></label>
-      <div className="ai-help-saved-actions">
+        disabled={disabled} onChange={event => setNumber(event.target.value.replace(/\D/g, ""))} /></label></div>
+      <div className="ai-help-saved-actions ai-help-saved-confirm">
         <button type="submit" disabled={disabled || pane.kind === "save" && (!selectedCapsules.length || tooLarge)}>
           {pane.kind === "rename" ? "Salvează denumirea" : "Salvează " + exchanges(selectedCapsules.length)}</button>
         <button type="button" disabled={disabled} onClick={() => setPane(pane.kind === "rename" ? { kind: "list" } : null)}>Anulează</button>
       </div>
     </form>}
-    {pane?.kind === "delete" && <div className="ai-help-saved-panel">
+    {pane?.kind === "delete" && <div className="ai-help-saved-panel" ref={element => { paneContent.current = element; }}
+      tabIndex={-1} aria-label="Confirmă ștergerea">
       <p>Ștergi salvarea „{pane.item.title}” din cont?</p>
       <div className="ai-help-saved-actions">
         <button type="button" disabled={disabled} onClick={() => {

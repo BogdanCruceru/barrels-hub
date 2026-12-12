@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { aiHelpGeneralGuides, splitAiHelpFormat, type AiHelpCatalog, type AiHelpPreferences, type AiHelpQuestion,
+import { aiHelpContextualPresentation, aiHelpGeneralGuides, splitAiHelpFormat, type AiHelpCatalog, type AiHelpPreferences, type AiHelpQuestion,
   type AiHelpReply, type AiHelpRevalidation, type AiHelpSavedOpen, type AiHelpSavedSnapshot, type AiHelpScreen, type AuthPrincipal } from "@barrels/contracts";
 import { ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
@@ -157,7 +157,7 @@ export class AiHelpService {
     if (preferences) {
       const { question } = splitAiHelpFormat(input.question);
       // A presentation directive cannot remove a refusal that applies to the actual input.
-      if (question !== input.question && !restrictedHelpInput(input.question) &&
+      if (question !== input.question && !aiHelpContextualPresentation(input.question) && !restrictedHelpInput(input.question) &&
           !unavailableAssistantCapability(input.question, operational)) input = { ...input, question };
     }
     const context = await this.context(principal, operational);

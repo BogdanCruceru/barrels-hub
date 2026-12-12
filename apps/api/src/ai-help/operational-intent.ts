@@ -218,7 +218,11 @@ export function operationalConversationIntent(input: AiHelpQuestion) {
     .split(/[,.?!:]|\b(?:pe care|care|ce|sunt|au|are|merita|necesita|este|e)\b/, 1)[0] ?? "";
   const qualifier = pastDeadline.test(descriptor) ? "overdue" : blocked.test(descriptor) ? "blocked"
     : unacknowledged.test(descriptor) ? "unacknowledged" : undefined;
-  const explicitReference = deictic || previousReference || taskView && !!qualifier || count !== undefined && !!correction;
+  const discussed = /\b(?:despre care (?:am|ai|ati|ati mai) (?:discutat|vorbit)|pe care (?:l am|l ai|ai|am) (?:discutat|mentionat|vazut|identificat))\b/.test(words);
+  const duration = /^(?:(?:si|dar|atunci) )?(?:(?:de )?cat timp|de cand|care (?:este|e) (?:durata|intarzierea))\b/.test(words);
+  const taskDuration = duration && mentions.overdue && (explicitTask || taskView) && (discussed || deictic || previousReference);
+  const explicitReference = discussed && (explicitTask || taskView) || deictic || previousReference ||
+    taskView && !!qualifier || count !== undefined && !!correction;
   const bareFollowUp = /^(?:(?:si|dar|atunci) )?(?:(?:de ce|cum asa|pe ce te bazezi)$|compara le\b|care (?:este |e )?(?:cel|cea) mai urgent\w*\b|(?:ce|cum) (?:imi |ne |ar trebui )?(?:recomanz\w*|sugerezi|sa fac\w*)\b)/.test(words);
   const reference = !startsFresh && !formalReport && (!mentions.requests || explicitTask) &&
     (explicitReference && (explicitTask || taskView || !input.operationalContext) || taskView && bareFollowUp && !timeNow && !authorized);
@@ -243,9 +247,10 @@ export function operationalConversationIntent(input: AiHelpQuestion) {
     scope: authorized ? "authorized" : reference ? "previous" : "current", scopeText, goal, group,
     facets: facets.length ? facets : [...aiAttentionFacets],
     active: /\b(?:activ\w*|deschis\w*|in lucru|nerezolvat\w*)\b/.test(words),
-    blocked: mentions.blocked, order,
+    blocked: mentions.blocked, order, taskDuration: reference && taskDuration,
     criteria: taskFacets.filter(facet => facet !== qualifier),
-    reference: { count, facet: qualifier, allowPrior: count !== undefined || previousReference || !!correction,
+    reference: { count, facet: qualifier,
+      allowPrior: !taskDuration && (count !== undefined || previousReference || !!correction),
       earlier: previousReference && (/\bnu (?:la|despre) +(?:acest\w*|acel\w*)\b/.test(question) || /\b(?:de dinainte|precedent\w*)\b/.test(words)) },
   } as const;
 }

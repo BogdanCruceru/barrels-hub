@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { aiHelpCatalogSchema, aiHelpQuestionSchema, aiHelpReplySchema, aiHelpRevalidationSchema,
+import { aiHelpCatalogSchema, aiHelpQuestionSchema, aiHelpReplySchema, aiHelpRevalidationSchema, splitAiHelpFormat,
   type AiHelpQuestion, type AiHelpReply, type AiOperationalFilters, type AuthPrincipal, type TaskDto } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { AttachmentsConfig } from "../attachments/attachments.config";
@@ -13,6 +13,7 @@ import type { WorkRequestsService } from "../work-requests/work-requests.service
 import type { OperationalTransport } from "./help-bridge";
 import type { HelpBudget } from "./help-budget";
 import { configuredHelpProfile } from "./help-provider";
+import { availableGuides, selectGuides } from "./help-guides";
 import { HelpQuestions } from "./help-questions";
 import { AiHelpService } from "./help.service";
 import { OperationalData } from "./operational-data";
@@ -136,6 +137,77 @@ describe("AI v1.2A · utilizare sintetică", () => {
     expect(f.route).not.toHaveBeenCalled();
     expect(f.count).not.toHaveBeenCalled();
     expect(f.guideTransport.count).not.toHaveBeenCalled();
+  });
+
+  it("AI-INT-01 protejează reformatarea contextuală din Web de rutarea spre ghiduri", async () => {
+    const f = await fixture();
+    const attention = await f.ask(tests[1]);
+    const urgent = await f.ask("Care dintre taskurile întârziate este cel mai urgent și de ce?", attention);
+    expect(urgent.status, urgent.text).toBe("answered");
+    const question = "Prezintă-mi aceleași informații pe scurt.";
+    const guides = availableGuides(["general", "location", "reports", "workload"], true, true);
+    for (const form of [question, splitAiHelpFormat(question).question]) {
+      expect(selectGuides(guides, "tasks", form)[0]?.id).toBe("product-overview");
+    }
+    const summary = await f.ask(question, urgent, attention);
+    expect(summary).toMatchObject({ status: "clarify", sources: [], text: expect.stringContaining("reformulez") });
+    await expect(f.revalidate(urgent)).resolves.toEqual({ visible: [urgent.requestId] });
+    expect(f.guideTransport.count).not.toHaveBeenCalled();
+  });
+
+  it("verifică durata curentă numai pentru un task identificat și refuză selecții retrase sau invalide", async () => {
+    const f = await fixture();
+    const question = "De cât timp este întârziat taskul despre care am discutat?";
+    const multiple = await f.ask(tests[5]);
+    expect(rowIds(multiple)).toHaveLength(3);
+    await expect(f.ask(question, multiple)).resolves.toMatchObject({ status: "clarify", text: expect.stringContaining("un singur task") });
+
+    const task = f.late[1]!;
+    for (const other of f.tasks.filter(item => item.id !== task.id)) f.unseen.add(other.id);
+    const single = await f.ask(tests[5]);
+    expect(rowIds(single)).toEqual([task.id]);
+    const receipt = single.operationalSelections![0]!;
+    const changed = receipt.slice(0, -1) + (receipt.endsWith("a") ? "b" : "a");
+    await expect(f.ask(question, single, multiple, { operationalSelections: { current: [changed], previous: [receipt] } }))
+      .resolves.toMatchObject({ status: "clarify", text: expect.stringContaining("Nu mai pot verifica integral") });
+    await expect(f.ask(question, single, multiple, {
+      operationalSelections: { current: [receipt, multiple.operationalSelections![0]!], previous: [] },
+    })).resolves.toMatchObject({ status: "clarify", text: expect.stringContaining("un singur task") });
+    const answer = await f.ask(question, single);
+    expect(rowIds(answer)).toEqual([task.id]);
+    expect(answer.text).toContain("are o întârziere de");
+    f.unseen.add(task.id);
+    const denied = await f.ask(question, single);
+    expect(denied).toMatchObject({ status: "clarify", text: expect.stringContaining("Nu mai pot verifica integral") });
+    expect(denied.result).toBeUndefined();
+    expect(denied.text).not.toContain(task.title);
+    expect(f.route).not.toHaveBeenCalled();
+    expect(f.guideTransport.count).not.toHaveBeenCalled();
+  });
+
+  it("recomandă o singură acțiune pentru același task întârziat și nepreluat", async () => {
+    const f = await fixture();
+    const task = f.late[1]!;
+    for (const other of f.tasks.filter(item => item.id !== task.id)) f.unseen.add(other.id);
+    const answer = await f.ask(tests[1]);
+    expect(answer.text).toContain("Un singur task are termenul depășit și așteaptă preluarea.");
+    expect(["attention_tasks", "overdue", "unacknowledged"].map(id => fact(answer, id))).toEqual([1, 1, 1]);
+    const taskActions = answer.result?.presentation?.recommendations.filter(item => item.reference?.destination.route === "tasks");
+    expect(taskActions).toHaveLength(1);
+    expect(taskActions?.[0]?.reference?.destination.id).toBe(task.id);
+    expect(f.route).not.toHaveBeenCalled();
+  });
+
+  it("păstrează ghidul și subiectul nou când utilizatorul le solicită explicit", async () => {
+    const f = await fixture();
+    const previous = await f.ask(tests[5]);
+    const guide = await f.ask("Altă întrebare: Cum folosesc aplicația ca să trimit o cerere?", previous);
+    expect(guide.result).toBeUndefined();
+    expect(guide.sources.map(item => item.id)).toContain("request-task-flow");
+    const fresh = await f.ask("Schimbă subiectul. Ce situații necesită atenția mea în acest moment?", previous);
+    expect(fresh.result?.filters.view).toBe("attention");
+    expect(fresh.operationalSelection).toBeUndefined();
+    expect(f.route).not.toHaveBeenCalled();
   });
 
   it("regăsește lista numită după o schimbare explicită și păstrează proiecția minimizată", async () => {

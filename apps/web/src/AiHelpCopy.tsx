@@ -2,10 +2,11 @@ import { useId, useRef, useState } from "react";
 
 const copyNotice = "Verifică informațiile și destinatarii înainte de a lipi în Informări.";
 
-export function AiHelpCopy({ fragments, total, conversation = false }: {
+export function AiHelpCopy({ fragments, total, conversation = false, wholeResponse = false }: {
   fragments: readonly string[];
   total?: number;
   conversation?: boolean;
+  wholeResponse?: boolean;
 }) {
   const id = useId();
   const [previewing, setPreviewing] = useState(false);
@@ -30,7 +31,7 @@ export function AiHelpCopy({ fragments, total, conversation = false }: {
         if (conversation) setPreviewing(value => !value);
         else void copy();
       }}>
-      {conversation ? "Copiază părțile eligibile" : "Copiază"}
+      {conversation ? "Copiază părțile eligibile" : wholeResponse ? "Copiază" : "Copiază fragmentul"}
     </button>
     <p id={id} className={conversation && !previewing ? "sr-only" : "ai-help-action-note"}>{copyNotice}</p>
     {conversation && previewing && <div className="ai-help-copy-preview">

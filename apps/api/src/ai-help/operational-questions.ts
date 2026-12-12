@@ -1,4 +1,4 @@
-import type { AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiOperationalFilters, AiOperationalNarrative, AuthPrincipal } from "@barrels/contracts";
+import { aiHelpContextualPresentation, type AiHelpQuestion, type AiHelpReply, type AiHelpRevalidation, type AiOperationalFilters, type AiOperationalNarrative, type AuthPrincipal } from "@barrels/contracts";
 import { Inject, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { AI_HELP_TRANSPORT, HelpDispatchRefused, HelpTransportError,
   operationalCountBody, type BeforeHelpDispatch, type HelpWireResult, type OperationalTransport } from "./help-bridge";
@@ -53,6 +53,7 @@ const attentionFilters: AiOperationalFilters = {
   reportDomain: null, compareWith: null,
 };
 const selectionMissing = "La ce listă te referi? Poți cere întâi o listă actualizată cu taskurile pe care vrei să le compari.";
+const taskSelectionMissing = "La ce task te referi? Nu pot identifica un singur task verificabil din conversație. Poți consulta din nou lista sau preciza taskul.";
 const selectionUnavailable = "Nu mai pot verifica integral selecția anterioară. Poți cere o listă actualizată cu taskurile dorite.";
 
 function findSelection(selections: OperationalContext["selections"],
@@ -128,12 +129,27 @@ export class OperationalQuestions {
     const unsupported = unavailableAssistantCapability(input.question, true);
     if (unsupported) return response("guide", unsupported);
     if (!profile || profile.model !== solModel || profile.effort !== solReasoning) return response("disabled");
+    // The Web client applies pure presentation changes to the exact reply after revalidation.
+    const presentation = aiHelpContextualPresentation(input.question);
+    if (presentation && presentation !== "recommendation") {
+      return response("clarify", "Deschide răspunsul pe care vrei să îl reformulez sau cere o analiză actualizată.");
+    }
     const intent = operationalIntent(input);
     const conversation = operationalConversationIntent(input);
     const operation = conversation?.operation;
     const followUp = conversation?.operation === "reference";
-    const anchored = followUp ? findSelection(context.selections, conversation.reference) : undefined;
-    if (followUp && !anchored) return response("clarify", selectionMissing);
+    const durationSelections = conversation?.taskDuration
+      ? conversation.reference.earlier ? context.selections?.previous : context.selections?.current : undefined;
+    const invalidDurationSelection = durationSelections?.some(item => !item);
+    const durationIds = new Set(durationSelections?.flatMap(item => item?.ids ?? []));
+    const anchored = followUp && !invalidDurationSelection
+      ? conversation.taskDuration ? (durationIds.size === 1 ? durationSelections?.[0] : undefined)
+        : findSelection(context.selections, conversation.reference)
+      : undefined;
+    if (followUp && !anchored) {
+      return response("clarify", invalidDurationSelection ? selectionUnavailable :
+        conversation.taskDuration ? taskSelectionMissing : selectionMissing);
+    }
     if (!context.reports && !followUp && (intent.goal === "trend" || requestsFormalReport(input, intent.continuation))) {
       return response("clarify", operationalError.unavailable);
     }
@@ -447,7 +463,8 @@ export class OperationalQuestions {
         const { text, presentation, tables, basisFact } = presentOperational(read,
           { ...intent, goal, advise: intent.advise || goal === "recommend" || goal === "prioritize",
             contextualAnalysis: intent.contextualAnalysis || selectionRefinement,
-            previousGoal: explains ?? intent.previousGoal }, resultNarrative, trustedFact, anchored ? conversation?.criteria : undefined);
+            previousGoal: explains ?? intent.previousGoal }, resultNarrative, trustedFact,
+          anchored ? conversation?.criteria : undefined, conversation?.taskDuration === true);
         const data = { ...read.result, tables, presentation, ...(resultNarrative ? { narrative: resultNarrative } : {}) };
         const { group, taskOrder, activePastDeadline } = data.filters;
         const groupedPoint = data.filters.view !== "attention" && group && group !== "none" &&

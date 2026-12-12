@@ -392,6 +392,42 @@ describe.skipIf(!target || !container)("Saved Conversations — PostgreSQL 17 in
     expect(noDispatch).not.toHaveBeenCalled();
   });
 
+  it("AI-INT-02 continuă dintr-o selecție redeschisă cu trei dintre cinci schimburi", async () => {
+    const questions = [
+      "Ce situații necesită atenția mea în acest moment?",
+      taskQuestion,
+      "Bună! Cu ce mă poți ajuta astăzi?",
+      taskQuestion,
+      "De ce?",
+    ];
+    const id = randomUUID();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 2 * 3_600_000);
+    try {
+      const turns: AiHelpReply[] = [];
+      for (const question of questions) turns.push(await primary.ask(question, turns.at(-1)));
+      const capsules = [turns[0]!, turns[1]!, turns[4]!].map(reply => reply.savedCapsule);
+      expect(capsules.every(Boolean)).toBe(true);
+      const written = await primary.http("/" + id, "PUT", { revision: 0, title: "Analiză 21", capsules });
+      expect(written.status, JSON.stringify(written.data)).toBe(200);
+    } finally { vi.useRealTimers(); }
+    const anotherDevice = await device();
+    const reopened = await anotherDevice.http("/" + id, "GET", undefined, "new-device");
+    expect(reopened.status).toBe(200);
+    const session = aiHelpSavedOpenSchema.parse(reopened.data);
+    expect(session.turns).toHaveLength(3);
+    const last = session.turns.at(-1)!.reply;
+    expect(last.operationalSelections?.length).toBeGreaterThan(0);
+    const reply = await anotherDevice.ask("De cât timp este întârziat taskul despre care am discutat?", last, "new-device");
+    expect(Date.parse(reply.result!.asOf) - Date.parse(last.result!.asOf)).toBeGreaterThan(3_600_000);
+    const delay = reply.result?.tables[0]?.rows[0]?.cells.at(-1);
+    expect(delay).toMatch(/^3 z 0 h$/);
+    expect(reply.text).toContain("întârziere de " + delay);
+    expect(reply.status).toBe("answered");
+    expect(reply.result?.tables[0]?.rows[0]?.destination?.id).toBe(analysisId);
+    expect(noDispatch).not.toHaveBeenCalled();
+  });
+
   it("respinge accesul între conturi, contul dezactivat și conținutul fără proveniență", async () => {
     const { answer, saved } = await make(primary, randomUUID(), "Urmărire 3");
     expect((await primary.http("", "GET", undefined, "executive")).data).toEqual([]);

@@ -89,6 +89,32 @@ export function splitAiHelpFormat(question: string) {
   return { question: content, format };
 }
 
+// Whole-turn presentation commands can reuse the previous answer. An added
+// subject or filter belongs to the normal question router.
+const previousAnswer = "(?:(?:aceleasi|aceste|acele) (?:informatii|date|rezultate)|(?:raspunsul|analiza|rezultatul|informatie) (?:anterior\\w*|precedent\\w*|de mai sus)|le)";
+const restate = "(?:prezinta|arata|reda|scrie|spune|formuleaza|reformuleaza|pune)(?: mi)?";
+const asTable = "(?:intr un tabel|in (?:format de )?tabel|sub forma de tabel)";
+const inDetail = "(?:mai detaliat|mai in detaliu|in detaliu|pe larg)";
+const presentationCommands = {
+  recommendation: /^(?:(?:si|atunci) )?(?:(?:ce|cum) (?:imi |ne )?(?:recomanzi|sugerezi)(?: concret)?|ce (?:ar trebui sa fac|sa facem) concret)$/,
+  table: new RegExp("^(?:" + restate + " " + previousAnswer + " )?" + asTable + "$"),
+  conclusion: /^(?:(?:spune|da|prezinta)(?: mi)? )?(?:doar |numai )?concluzia(?: principala)?$/,
+  simple: new RegExp("^(?:" + restate + "(?: " + previousAnswer + ")? )?mai simplu$"),
+  detailed: new RegExp("^(?:" + inDetail + "|(?:explica|dezvolta|detaliaza)(?: mi)?(?: " + previousAnswer + ")? " + inDetail +
+    "|(?:dezvolta|detaliaza)(?: mi)? " + previousAnswer + ")$"),
+  short: new RegExp("^(?:pe scurt|(?:rezuma|sintetizeaza)(?: mi)?(?: " + previousAnswer + ")?|" +
+    restate + " " + previousAnswer + " pe scurt)$"),
+};
+
+export type AiHelpContextualPresentation = keyof typeof presentationCommands;
+
+export function aiHelpContextualPresentation(question: string): AiHelpContextualPresentation | undefined {
+  const words = question.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[–—-]/g, " ").trim().replace(/[.!?]+$/, "").trim().replace(/\s+/g, " ");
+  return (Object.keys(presentationCommands) as AiHelpContextualPresentation[])
+    .find(kind => presentationCommands[kind].test(words));
+}
+
 export const aiHelpCatalogSchema = z.object({
   screen: aiHelpScreenSchema,
   version: z.string().min(1).max(50),

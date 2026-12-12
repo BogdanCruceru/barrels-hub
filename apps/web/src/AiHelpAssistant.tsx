@@ -1,5 +1,5 @@
-import { aiHelpDefaultPreferences, aiHelpGeneralGuides, aiHelpRoutes, splitAiHelpFormat, type AiHelpCatalog, type AiHelpGuide,
-  type AiHelpReply, type AiHelpSavedOpen, type AiHelpSavedSummary, type AiHelpScreen } from "@barrels/contracts";
+import { aiHelpContextualPresentation, aiHelpDefaultPreferences, aiHelpGeneralGuides, aiHelpRoutes, splitAiHelpFormat, type AiHelpCatalog, type AiHelpGuide,
+  type AiHelpReply, type AiHelpRevalidation, type AiHelpSavedOpen, type AiHelpSavedSummary, type AiHelpScreen } from "@barrels/contracts";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
@@ -8,7 +8,7 @@ import { AiHelpCopy } from "./AiHelpCopy";
 import { AiHelpFeedback, type FeedbackState } from "./AiHelpFeedback";
 import { AiHelpSavedControls } from "./AiHelpSavedControls";
 import { AiHelpPreferencesControls } from "./AiHelpPreferencesControls";
-import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult, type AiHelpAnswerFormat } from "./AiHelpResult";
+import { aiHelpShortLead, aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult, type AiHelpAnswerFormat } from "./AiHelpResult";
 import "./ai-help.css";
 
 type Turn = { id: string; question: string; reply?: AiHelpReply; feedback?: FeedbackState; format?: AiHelpAnswerFormat };
@@ -19,6 +19,30 @@ const revealInterval = 32;
 const maxRevealDuration = 1_280;
 const analysisDate = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "short", timeStyle: "short" });
 const revalidationUnavailable = "Conversația este ascunsă până când accesul poate fi verificat din nou.";
+
+function resultEvidence(turn: Turn): AiHelpRevalidation["results"][number] | undefined {
+  const { reply } = turn;
+  const data = reply?.result;
+  if (!data || !reply.operationalProof) return;
+  return { id: turn.id, filters: data.filters, asOf: data.asOf, periodAsOf: data.periodAsOf,
+    selection: reply.operationalSelection, checkedAt: reply.operationalCheckedAt, proof: reply.operationalProof };
+}
+
+function savedTurnLabel(turn: Turn) {
+  const view = turn.reply?.result?.filters.view;
+  const goal = turn.reply?.operationalObjective?.goal;
+  if (view === "tasks" && goal === "prioritize") return "Identificarea taskului prioritar";
+  switch (view) {
+    case "attention": return "Analiza priorităților operaționale";
+    case "tasks": return "Analiza taskurilor și termenelor";
+    case "request": return "Analiza unei cereri";
+    case "requests": return "Analiza cererilor";
+    case "inbox": case "decisions": return "Analiza situațiilor din Inbox";
+    case "workload": return "Analiza lucrărilor care cer intervenție";
+    case "report": return "Sinteză de activitate";
+    default: return "Analiză operațională";
+  }
+}
 
 function narrativeLength(reply: AiHelpReply) {
   const narrative = reply.result?.presentation;
@@ -48,12 +72,15 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
   const turnsRef = useRef(turns);
   useLayoutEffect(() => { turnsRef.current = turns; }, [turns]);
   const [question, setQuestion] = useState("");
-  const [working, setWorking] = useState(false);
+  const [pendingWork, setPendingWork] = useState<"response" | "presentation" | null>(null);
+  const working = pendingWork !== null;
   const [savedItem, setSavedItem] = useState<AiHelpSavedSummary | null>(null);
   const draftSavedId = useRef<string | null>(null);
   const [savingBusy, setSavingBusy] = useState(false);
+  const [managingSaved, setManagingSaved] = useState(false);
   const [omitted, setOmitted] = useState(0);
   const [withheld, setWithheld] = useState(0);
+  const [contextIncomplete, setContextIncomplete] = useState(false);
   const [revealing, setRevealing] = useState<string | null>(null);
   const [canJumpToEnd, setCanJumpToEnd] = useState(false);
   const [notice, setNotice] = useState("");
@@ -73,6 +100,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
   const jumpButton = useRef<HTMLButtonElement>(null);
   const questionToPosition = useRef<string | null>(null);
   const latestId = turns.at(-1)?.id;
+  const latestFormat = turns.at(-1)?.format;
   const hasConversation = latestId !== undefined;
 
   const updateJumpVisibility = useCallback(() => {
@@ -97,12 +125,14 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     pending.current?.abort();
     pending.current = null;
     questionToPosition.current = null;
-    setWorking(false);
+    setPendingWork(null);
     setRevealing(null);
     setSavedItem(null);
     setSavingBusy(false);
+    setManagingSaved(false);
     setOmitted(0);
     setWithheld(0);
+    setContextIncomplete(false);
     draftSavedId.current = null;
     setTurns([]);
     setQuestion("");
@@ -124,19 +154,14 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         setRevealing(null);
         setCatalogLoading(true);
       }
-      const candidates = turnsRef.current.flatMap(turn => {
-        const data = turn.reply?.result;
-        const proof = turn.reply?.operationalProof;
-        return data && proof ? [{ id: turn.id, filters: data.filters, asOf: data.asOf,
-          ...(data.periodAsOf ? { periodAsOf: data.periodAsOf } : {}),
-          ...(turn.reply?.operationalSelection ? { selection: turn.reply.operationalSelection } : {}),
-          ...(turn.reply?.operationalCheckedAt ? { checkedAt: turn.reply.operationalCheckedAt } : {}), proof }] : [];
-      });
+      const candidates = turnsRef.current.flatMap(turn => resultEvidence(turn) ?? []);
       const removeWithdrawn = (visible: readonly string[]) => {
         const currentProofs = new Map(turnsRef.current.map(turn => [turn.id, turn.reply?.operationalProof]));
         const revoked = new Set(candidates.filter(item => !visible.includes(item.id) && currentProofs.get(item.id) === item.proof)
           .map(item => item.id));
         if (!revoked.size) return;
+        const previous = turnsRef.current.findLast(turn => turn.reply?.result || turn.reply?.sources.length);
+        if (previous && revoked.has(previous.id)) setContextIncomplete(true);
         setRevealing(id => id && revoked.has(id) ? null : id);
         setTurns(items => items.filter(turn => !revoked.has(turn.id)));
         setWithheld(count => count + revoked.size);
@@ -250,7 +275,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     const hiddenQuestion = Math.max(0, bounds.height + replyRoom - view.clientHeight);
     view.scrollTop += bounds.top - view.getBoundingClientRect().top - 8 + hiddenQuestion;
     updateJumpVisibility();
-  }, [latestId, updateJumpVisibility]);
+  }, [latestId, latestFormat, updateJumpVisibility]);
 
   const visibleCatalog = !catalogLoading && catalog?.screen === screen ? catalog : null;
   const showingConversation = open && !!visibleCatalog && hasConversation;
@@ -291,8 +316,9 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
   function cancelWait() {
     pending.current?.abort();
     pending.current = null;
-    setWorking(false);
-    setNotice("Așteptarea a fost oprită. Cererea expediată poate fi facturată.");
+    setPendingWork(null);
+    setNotice(pendingWork === "presentation" ? "Reformatarea a fost oprită." :
+      "Așteptarea a fost oprită. Cererea expediată poate fi facturată.");
   }
 
   function newConversation() {
@@ -301,6 +327,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     setTurns([]);
     setSavedItem(null);
     setWithheld(0);
+    setContextIncomplete(false);
     setOmitted(0);
     draftSavedId.current = null;
     setQuestion("");
@@ -319,22 +346,76 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     setQuestion("");
     const { access, changed, unverified } = result.withheld;
     setWithheld(access + changed + unverified);
+    setContextIncomplete(access + changed + unverified > 0);
     const reasons = [access && access + " cu acces sau context schimbat", changed && changed + " cu date schimbate",
-      unverified && unverified + " fără proveniență verificabilă"].filter(Boolean);
+      unverified && unverified + " cu sursă care nu mai poate fi verificată"].filter(Boolean);
     setNotice(reasons.length ? "Schimburi ascunse la redeschidere: " + reasons.join(", ") + ". Poți continua cu o întrebare nouă." :
-      "Conversația salvată a fost redeschisă.");
+      loaded.length === 1 ? "Conversația a fost redeschisă. Este disponibil un schimb." :
+        "Conversația a fost redeschisă. Sunt disponibile " + loaded.length + " schimburi.");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = question.trim();
-    if (!canAsk || !visibleCatalog || next.length < 2 || pending.current || savingBusy) return;
+    if (!canAsk || !visibleCatalog || next.length < 2 || pending.current || savingBusy || managingSaved) return;
+    const previousAnswer = turns.findLast(turn => turn.reply?.result || turn.reply?.sources.length);
+    const presentation = visibleCatalog.operational && aiHelpContextualPresentation(next);
+    if (presentation) {
+      const evidence = previousAnswer && resultEvidence(previousAnswer);
+      if (!previousAnswer || contextIncomplete || !evidence || !visibleCatalog.revalidation) {
+        setNotice("Nu am un răspuns operațional verificabil de reformulat. Poți cere întâi o analiză actualizată.");
+        return;
+      }
+      const controller = new AbortController();
+      pending.current = controller;
+      setRevealing(null);
+      setPendingWork("presentation");
+      setNotice("");
+      try {
+        const checked = await revalidateAiHelp(token, {
+          contextVersion: visibleCatalog.contextVersion, results: [evidence],
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!checked.visible.includes(evidence.id)) {
+          setTurns(items => items.filter(turn => turn.id !== evidence.id));
+          setContextIncomplete(true);
+          setWithheld(count => count + 1);
+          setNotice("Răspunsul a fost ascuns deoarece nu mai poate fi verificat. Poți cere o analiză actualizată.");
+          return;
+        }
+        const base = previousAnswer.format ?? personalization?.preferences ?? aiHelpDefaultPreferences;
+        const format: AiHelpAnswerFormat = { ...base, presentation,
+          detail: presentation === "detailed" ? "detailed" : presentation === "table" ? "balanced" : "short",
+          style: presentation === "simple" ? "conversational" : base.style,
+          practicalRecommendations: presentation === "recommendation" || base.practicalRecommendations };
+        setTurns(items => items.map(turn => turn.id === evidence.id && turn.reply?.operationalProof === evidence.proof
+          ? { ...turn, format } : turn));
+        setQuestion("");
+        questionToPosition.current = evidence.id;
+        setNotice("Am actualizat formatul răspunsului anterior.");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          clearContext("Sesiunea sau accesul s-a schimbat.");
+        } else {
+          setCatalog(null);
+          setNotice(revalidationUnavailable);
+        }
+        setRefresh(previous => previous + 1);
+      } finally {
+        if (pending.current === controller) {
+          pending.current = null;
+          setPendingWork(null);
+        }
+      }
+      return;
+    }
     const id = crypto.randomUUID();
     const controller = new AbortController();
     const previousQuestions = turns.filter(turn => turn.reply && !turn.reply.result && (turn.reply.status === "answered" ||
       turn.reply.status === "clarify" || (turn.reply.status === "guide" && turn.reply.sources.length > 0)))
       .slice(-2).map(turn => turn.question.slice(0, 200));
-    const mostRecentTurn = [...turns].reverse().find(turn => turn.reply?.result || turn.reply?.sources.length);
+    const mostRecentTurn = contextIncomplete ? undefined : previousAnswer;
     const mostRecentContext = mostRecentTurn?.reply?.result;
     const operationalContext = visibleCatalog.operational ? mostRecentContext?.filters : undefined;
     const operationalPeriodAsOf = operationalContext ? mostRecentContext?.periodAsOf : undefined;
@@ -344,7 +425,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     pending.current = controller;
     questionToPosition.current = id;
     setRevealing(null);
-    setWorking(true);
+    setPendingWork("response");
     setNotice("");
     setQuestion("");
     if (turns.length >= 12) setOmitted(count => count + 1);
@@ -373,6 +454,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         clearContext(reply.text);
         setRefresh(previous => previous + 1);
       } else if (reply.requestId === id) {
+        if (reply.result) setContextIncomplete(false);
         if (panel.current?.open && !window.matchMedia(reducedMotion).matches && narrativeLength(reply) > firstReveal &&
           (reply.result || ["answered", "guide", "clarify"].includes(reply.status))) setRevealing(id);
         setTurns(items => items.map(turn => turn.id === id ? { ...turn, reply } : turn));
@@ -385,7 +467,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     } finally {
       if (pending.current === controller) {
         pending.current = null;
-        setWorking(false);
+        setPendingWork(null);
       }
     }
   }
@@ -396,8 +478,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
   const lastReply = turns.at(-1)?.reply;
   const selectionHint = canAsk && visibleCatalog?.operationalSelections && lastReply?.result &&
     lastReply.operationalProof && lastReply.operationalSelections?.length && !lastReply.operationalCheckedAt;
-  const suggestedQuestions = !savedPreferences ? baselineQuestions :
-    savedPreferences.adaptedSuggestions ? [
+  const suggestedQuestions = !savedPreferences ? baselineQuestions : savedPreferences.adaptedSuggestions ? [
       ...(selectionHint ? ["Care dintre acestea sunt blocate?"] : []), ...(personalization?.suggestions ?? baselineQuestions),
     ].slice(0, 4) : aiHelpGeneralGuides.map(guide => guide.title);
   const suggestionList = <div className="ai-help-guides">
@@ -439,8 +520,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         </header>
         <div className="ai-help-transcript">
           {visibleCatalog?.savedConversations && <AiHelpSavedControls token={token} busy={working || !!revealing}
-            item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule }))}
-            omitted={omitted} withheld={withheld} onPending={setSavingBusy}
+            item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule, label: savedTurnLabel(turn) }))}
+            omitted={omitted} withheld={withheld} onPending={setSavingBusy} onManaging={setManagingSaved}
             identify={() => draftSavedId.current ??= crypto.randomUUID()}
             onNew={newConversation} onOpen={loadSaved} onSaved={setSavedItem}
             onDeleted={id => {
@@ -451,8 +532,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
             tabIndex={0} onScroll={updateJumpVisibility}>
             <div ref={historyContent}>
               <p className="ai-help-intro">{visibleCatalog?.operational
-                ? "Întreabă despre aplicație, taskurile și cererile pe care ai acces să le vezi."
-                : "Întreabă cum folosești Report & Track. Folosește exemple fictive."}</p>
+                ? "Bună! Ce vrei să verificăm? Poți alege o sugestie sau scrie întrebarea ta."
+                : "Bună! Cu ce te pot ajuta în Report & Track? Pentru exemple, folosește date fictive."}</p>
               {personalization && <AiHelpPreferencesControls token={token} accountId={accountId} preferences={personalization.preferences}
                 onChange={preferences => {
                   preferenceWrites.current++;
@@ -489,12 +570,13 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
                           format={personalization && (turn.format ?? savedPreferences ?? undefined)}
                           location={location} onNavigate={close} onComplete={finishReveal} />}
                         {visibleCatalog.features?.copy && turn.reply && !turn.reply.result && turn.reply.copyText &&
-                          revealing !== turn.id && <AiHelpCopy fragments={[turn.reply.copyText]} />}
+                          revealing !== turn.id && <AiHelpCopy fragments={[turn.reply.copyText]} wholeResponse={turn.reply.copyText === turn.reply.text} />}
                         {visibleCatalog.features?.quality && turn.reply?.feedbackId && revealing !== turn.id &&
                           <AiHelpFeedback token={token} answerId={turn.reply.feedbackId} state={turn.feedback}
                             onChange={feedback => setTurns(items => items.map(item =>
                               item.id === turn.id ? { ...item, feedback } : item))} />}
-                        {isLatest && working && <p role="status" className="ai-help-progress">Se pregătește răspunsul…</p>}
+                        {isLatest && working && <p role="status" className="ai-help-progress">
+                          {pendingWork === "presentation" ? "Se verifică analiza…" : "Se pregătește răspunsul…"}</p>}
                         {isLatest && notice && <p role="status">{notice}</p>}
                       </div>
                     </div>
@@ -504,7 +586,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
               {(!visibleCatalog || !hasConversation) && notice && <p role="status">{notice}</p>}
             </div>
           </div>
-          {canJumpToEnd && showingConversation && <button type="button" className="ai-help-jump-end" ref={jumpButton}
+          {canJumpToEnd && showingConversation && !managingSaved && <button type="button" className="ai-help-jump-end" ref={jumpButton}
             aria-label="Mergi la finalul conversației" title="Mergi la finalul conversației" onClick={jumpToEnd}>
             <span aria-hidden="true">↓</span>
           </button>}
@@ -512,11 +594,11 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         {(canAsk || working) && <form className="ai-help-compose" onSubmit={submit}>
           <label className="sr-only" htmlFor={`${panelId}-question`}>Întrebarea ta</label>
           <textarea ref={input} id={`${panelId}-question`} rows={2} maxLength={600} placeholder="Cu ce te pot ajuta?"
-            value={question} onChange={event => setQuestion(event.target.value)} />
+            value={question} disabled={managingSaved} onChange={event => setQuestion(event.target.value)} />
           <div className="ai-help-compose-actions">
             {working && <button className="ai-help-stop" type="button" aria-label="Oprește așteptarea"
               title="Oprește așteptarea" onClick={cancelWait}><span aria-hidden="true">■</span></button>}
-            <button type="submit" disabled={working || savingBusy || !canAsk || question.trim().length < 2}>Trimite</button>
+            <button type="submit" disabled={working || savingBusy || managingSaved || !canAsk || question.trim().length < 2}>Trimite</button>
           </div>
         </form>}
       </>}
@@ -531,6 +613,8 @@ function AiHelpAnswer({ reply, revealing, format, location, onNavigate, onComple
   const [visible, setVisible] = useState(firstReveal);
   const total = narrativeLength(reply);
   const id = reply.requestId;
+  const lead = format?.detail === "short" && reply.result?.presentation ? aiHelpShortLead(reply.text, reply.result) : reply.text;
+  const leadRest = lead !== reply.text;
   useEffect(() => {
     if (!revealing) return;
     const media = window.matchMedia(reducedMotion);
@@ -565,11 +649,12 @@ function AiHelpAnswer({ reply, revealing, format, location, onNavigate, onComple
   const explicitAdvice = reply.operationalObjective?.goal === "recommend" || reply.operationalObjective?.goal === "prioritize";
   return <div className="ai-help-answer" aria-busy={revealing || undefined}>
     {heading && <h3 className="ai-help-answer-heading">{heading}</h3>}
-    {reply.result?.presentation ? <p className="ai-help-answer-direct">{aiHelpTextPrefix(reply.text, characters)}</p> :
+    {reply.result?.presentation ? <p className="ai-help-answer-direct">{aiHelpTextPrefix(lead, characters)}</p> :
       <AiHelpMarkdown text={reply.text} characters={characters} />}
-    {reply.result && (!revealing || reply.result.presentation && visible > reply.text.length) &&
+    {leadRest && !revealing && <details className="ai-help-result-details"><summary>Sinteza completă</summary><p>{reply.text}</p></details>}
+    {reply.result && (!revealing || reply.result.presentation && visible > lead.length) &&
       <AiHelpResult result={reply.result} location={location} onNavigate={onNavigate} format={format} explicitAdvice={explicitAdvice}
-        narrativeCharacters={revealing ? visible - reply.text.length : undefined} />}
+        narrativeCharacters={revealing ? visible - lead.length : undefined} />}
     {!revealing && reply.sources.length > 0 && <div className="ai-help-sources" aria-label="Surse">
       {reply.sources.map(guide => <details key={guide.id} open={format?.detail === "detailed" || undefined}><summary>{guide.title}</summary>
         <GuideDetails guide={guide} location={location} onNavigate={onNavigate} />

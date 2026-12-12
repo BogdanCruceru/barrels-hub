@@ -81,8 +81,8 @@ export class HelpQuestions {
       const sources = guideSuggestions(context.guides, input.screen).slice(0, 3);
       const examples = !context.useGreetingExamples || await context.useGreetingExamples();
       const suggestion = examples ? contextualHelpSuggestions(context.capabilities, input.screen)[0] : undefined;
-      const sample = suggestion ? " De exemplu, întreabă «" + suggestion + "»." : "";
-      return checkedReply(reply("guide", sources, "Te pot ghida în această secțiune și îți pot arăta situațiile pe care le poți consulta." + sample));
+      const sample = suggestion ? " Poți începe cu «" + suggestion + "»." : "";
+      return checkedReply(reply("guide", sources, "Bună! Spune-mi ce vrei să afli sau ce vrei să verificăm." + sample));
     }
     const selected = selectGuides(context.guides, input.screen, input.question, previous);
     const fallback = selected.slice(0, 3).map(guideView);

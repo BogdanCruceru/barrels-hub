@@ -1,6 +1,6 @@
 import {
   aiOperationalClearFields, aiOperationalDirections, aiOperationalGoals, aiOperationalGroups, aiOperationalKinds, aiOperationalRouteFiltersSchema,
-  aiOperationalActions, aiOperationalRoutingItemsSchema,
+  aiHelpContextualPresentation, aiOperationalActions, aiOperationalRoutingItemsSchema,
   aiOperationalModes, aiOperationalNarrativeSchema, aiOperationalPeriods, aiOperationalReportDomains, aiOperationalViews,
   type AiHelpQuestion, type AiOperationalNarrative,
 } from "@barrels/contracts";
@@ -47,7 +47,8 @@ export function isOperationalQuestion(input: AiHelpQuestion): boolean {
   const intent = operationalIntent(input);
   const text = intent.text.trim().replace(/^(?:schimba subiectul|alta intrebare|de la zero)\s*[,.:!?—-]+\s*/, "");
   if (/\b(?:cum|unde)\b.*\b(?:folosesc|trimit|atasez|raportez|preiau|accesez|navighez|filtrez|organizez|gestionez)\b/.test(text)) return false;
-  return !!operationalConversationIntent(input)?.operation || intent.continuation || intent.attention || intent.goal === "trend" ||
+  const presentation = aiHelpContextualPresentation(input.question);
+  return !!(presentation && presentation !== "recommendation") || !!operationalConversationIntent(input)?.operation || intent.continuation || intent.attention || intent.goal === "trend" ||
     /\b(?:compara|rezuma|cate|cati|situatii necesita|activitatea|ce se intampla cu|blocaj\w*|intarzier\w*)\b/.test(text) ||
     /\b(?:raport|rapoarte)\b.*\b(?:zile|activitate|luna|comparativ|perioada|inteligent\w*)\b/.test(text) ||
     /^(?:fa-mi|genereaza|pregateste|arata-mi)\b.*\braport\w*\b/.test(text) ||

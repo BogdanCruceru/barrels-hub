@@ -306,6 +306,77 @@ describe("native help panel", () => {
     } finally { await mounted.unmount(); router.dispose(); }
   });
 
+  it("reformulează exact analiza reverificată și răspunde la parafraze fără o nouă generare", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const proof = "a".repeat(64) + "." + "b".repeat(64);
+    const asOf = "2026-12-12T10:00:00.000Z";
+    const text = "În aria consultată apar 3 taskuri cu termenul depășit, 1 task blocat, 2 taskuri nepreluate și o cerere în Inbox.";
+    const filters: AiOperationalFilters = { view: "attention", state: null, withinState: null, period: null,
+      from: null, to: null, location: null, division: null, assignee: null, requestKind: null, subject: null, group: null,
+      compare: null, reportDomain: null, compareWith: null, reset: false };
+    const preferences = { detail: "balanced", style: "managerial", practicalRecommendations: false, adaptedSuggestions: true } as const;
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), operational: { reports: false },
+      revalidation: true, operationalSelections: true, personalization: { preferences, suggestions: [] } }));
+    vi.mocked(revalidateAiHelp).mockImplementation(async (_token, { results }) => ({ visible: results.map(item => item.id) }));
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text, sources: [], operationalProof: proof,
+      result: { title: "Priorități", asOf, timezone: "Europe/Bucharest", filters, periods: [], locations: [], tables: [],
+        facts: [{ id: "attention_tasks", label: "Taskuri distincte", value: 5, unit: "count" },
+          { id: "overdue", label: "Termene depășite", value: 3, unit: "count" }],
+        sources: ["tasks"], limits: ["Semnalele se pot suprapune."],
+        presentation: { detail: "point", conclusions: ["Am verificat starea și termenele."],
+          metrics: ["overdue"], recommendations: [{ text: "Confirmă următoarea actualizare." }] } },
+    }));
+    const router = fixture();
+    const ui = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(ui.container.querySelector(".ai-help-trigger")!);
+      const send = async (question: string) => {
+        const input = ui.container.querySelector<HTMLTextAreaElement>(".ai-help-compose textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, question);
+        await dispatchEventInAct(input, new Event("input", { bubbles: true }));
+        await dispatchEventInAct(input.form!, new Event("submit", { bubbles: true, cancelable: true }));
+      };
+      const answer = () => ui.container.querySelector(".ai-help-answer")!;
+      const lead = () => answer().querySelector(".ai-help-answer-direct")!.textContent ?? "";
+      await send("Ce situații necesită atenția mea?");
+      const requestId = vi.mocked(askAiHelp).mock.lastCall![1].requestId;
+      expect(lead()).toBe(text);
+      expect(answer().textContent).not.toContain("Confirmă următoarea actualizare.");
+      await send("Prezintă-mi aceleași informații pe scurt.");
+      expect(lead()).toBe("5 taskuri distincte necesită atenție.");
+      expect(answer().textContent).toContain(text);
+      expect(answer().querySelector(".ai-help-result-sources a")?.getAttribute("href")).toBe("/tasks");
+      expect(answer().textContent).toContain("Semnalele se pot suprapune.");
+      expect(vi.mocked(revalidateAiHelp).mock.lastCall![1].results).toEqual([{ id: requestId, filters, asOf,
+        proof, periodAsOf: undefined, selection: undefined, checkedAt: undefined }]);
+      await send("Rezumă răspunsul anterior.");
+      expect(lead().length).toBeLessThan(text.length / 2);
+      await send("Explică-mi mai detaliat.");
+      expect(lead()).toBe(text);
+      expect([...answer().querySelectorAll<HTMLDetailsElement>("details")].filter(item => item.open)).toHaveLength(2);
+      expect(answer().textContent).toContain("Am verificat starea și termenele.");
+      await send("Spune-mi doar concluzia.");
+      expect(answer().querySelector("summary")?.textContent).toBe("Sinteza completă");
+      expect([...answer().querySelectorAll("summary")].some(item => item.textContent === "Datele analizei")).toBe(true);
+      await send("Formulează mai simplu.");
+      expect(answer().querySelector("h3")).toBeNull();
+      await send("Prezintă aceste informații într-un tabel.");
+      expect(answer().querySelector("table")?.textContent).toContain("Termene depășite3");
+      await send("Ce îmi recomanzi concret?");
+      expect(answer().textContent).toContain("Confirmă următoarea actualizare.");
+      expect(ui.container.querySelectorAll(".ai-help-history article")).toHaveLength(1);
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+      expect(putAiHelpPreferences).not.toHaveBeenCalled();
+
+      vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: [] });
+      await send("Rezumă răspunsul anterior.");
+      expect(answer()).toBeNull();
+      expect(ui.container.textContent).toContain("Răspunsul a fost ascuns");
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+    } finally { await ui.unmount(); router.dispose(); }
+  });
+
   it("saves only the confirmed selection, starts a distinct draft and reopens without generating", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const router = fixture();
@@ -353,7 +424,9 @@ describe("native help panel", () => {
       await send();
       expect(putAiHelpSaved).not.toHaveBeenCalled();
       await dispatchClick(button("Salvează conversația"));
-      expect(panel.textContent).toContain("1 schimb eligibil din 2 afișate");
+      expect(panel.textContent).toContain("Poți salva 1 schimb din 2 afișate.");
+      expect(panel.querySelector(".ai-help-saved-turns label")?.textContent).toContain("Analiza taskurilor și termenelor");
+      expect(panel.querySelector(".ai-help-saved-turns label")?.textContent).not.toContain("Analiză sintetică");
       expect(putAiHelpSaved).not.toHaveBeenCalled();
       await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
       expect(vi.mocked(putAiHelpSaved).mock.calls[0]?.[2]).toEqual({ revision: 0, title: "Analiză", capsules: ["v1.receipt"] });
@@ -364,6 +437,7 @@ describe("native help panel", () => {
       await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
       expect(new Set(vi.mocked(putAiHelpSaved).mock.calls.map(call => call[1])).size).toBe(2);
       await dispatchClick(button("Conversații salvate"));
+      expect(panel.querySelector<HTMLTimeElement>(".ai-help-saved-list time")?.dateTime).toBe("2026-12-12T08:30:00.000Z");
       await dispatchClick(button("Redenumește Analiză"));
       const name = panel.querySelector("form.ai-help-saved-panel select") as HTMLSelectElement;
       name.value = "Urmărire";
@@ -376,7 +450,8 @@ describe("native help panel", () => {
       expect(panel.textContent).toContain("1 cu date schimbate");
       expect(askAiHelp).toHaveBeenCalledTimes(3);
       await send();
-      expect(vi.mocked(askAiHelp).mock.lastCall?.[1].operationalSelections?.current).toEqual(["selection." + "a".repeat(64)]);
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1].operationalSelections).toEqual({ current: [], previous: [] });
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1].operationalContext).toBeUndefined();
       await dispatchClick(button("Conversații salvate"));
       await dispatchClick(button("Șterge Urmărire"));
       expect(deleteAiHelpSaved).not.toHaveBeenCalled();
@@ -736,6 +811,8 @@ describe("native help panel", () => {
         .toBe("Text eligibil 1\n\nText eligibil 2");
       expect(mounted.container.querySelector(".ai-help-copy-preview label")?.textContent).toBe("Fragmentele eligibile ale conversației");
       expect(writeText).not.toHaveBeenCalled();
+      await dispatchClick(button("Copiază fragmentul"));
+      expect(writeText).toHaveBeenLastCalledWith("Text eligibil 1");
       await dispatchClick(button("Copiază selecția"));
       expect(writeText).toHaveBeenLastCalledWith("Text eligibil 1\n\nText eligibil 2");
       await dispatchClick(button("Închide"));
@@ -746,8 +823,9 @@ describe("native help panel", () => {
       expect(mounted.container.querySelector<HTMLTextAreaElement>(".ai-help-copy-preview textarea")?.value).not.toContain("Rezultat confidențial");
       writeText.mockRejectedValueOnce(new Error("synthetic clipboard denied"));
       await dispatchClick(button("Copiază selecția"));
-      expect(mounted.container.textContent).toContain("Clipboardul nu este disponibil");
-      expect(mounted.container.textContent).not.toContain("Textul eligibil a fost copiat");
+      const selection = mounted.container.querySelector(".ai-help-copy-preview")!.closest(".ai-help-copy")!;
+      expect(selection.textContent).toContain("Clipboardul nu este disponibil");
+      expect(selection.textContent).not.toContain("Textul eligibil a fost copiat");
       await dispatchClick(button("Schimbă contul"));
       expect(mounted.container.querySelector(".ai-help-copy-preview")).toBeNull();
     } finally {

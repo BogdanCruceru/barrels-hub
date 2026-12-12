@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## AI v2.1 local candidate · 12 December 2026
+
+The candidate corrects contextual presentation, continuation from a saved selection and the assistant and Analytics interfaces. The installed AI v2 release has a separate record. [Local scope, safety, verification and rollback](AI-ASSISTANT-V21-LOCAL.md) · [Development/Test release](AI-ASSISTANT-V2-DEVTEST-RELEASE.md)
+
 ## Local Release B · 30 November 2026
 
 The isolated v23 candidate adds participant-only general communications, private photos and original PDF downloads. [Release B architecture, local acceptance and recovery](RELEASE-B-INFORMARI-v23.md).
