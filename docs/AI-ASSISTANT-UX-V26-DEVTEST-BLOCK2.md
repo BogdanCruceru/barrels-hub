@@ -109,7 +109,7 @@ Verificarea focalizată a acoperit răspunsurile și continuitatea, ambele axe, 
 
 #### Dovada activării în Development/Test
 
-API Railway `d3d152dd-372c-4aba-8f57-685ffc28fc62` rulează commitul `6c6347d6e7770c50bb86ab582b3f84578f7f2dc5`, imagine `sha256:b30c1a2ef52971df0b875536242fd04ea78a629a09370c9f03d7fb38af12dac9`. Promovarea a fost fast-forward pe `codex/task-ux-chat`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` și buildul PWA `97a5953d-cf89-4918-87e4-1725f1934cda` sunt cele din `fdd4c4cf`. Readiness direct și prin Web au întors HTTP 200, iar catalogul anonim HTTP 401. Rolloutul a vizat API-ul și a reutilizat schema LEGACY v24, registrul și secretele existente.
+API Railway `d3d152dd-372c-4aba-8f57-685ffc28fc62` a rulat commitul `6c6347d6e7770c50bb86ab582b3f84578f7f2dc5`, imagine `sha256:b30c1a2ef52971df0b875536242fd04ea78a629a09370c9f03d7fb38af12dac9`. Promovarea a fost fast-forward pe `codex/task-ux-chat`. Web `baf40c1e-36e7-43ff-aabf-d7d5d80c64be` și buildul PWA `97a5953d-cf89-4918-87e4-1725f1934cda` sunt cele din `fdd4c4cf`. Readiness direct și prin Web au întors HTTP 200, iar catalogul anonim HTTP 401. Rolloutul a vizat API-ul și a reutilizat schema LEGACY v24, registrul și secretele existente.
 
 Review-ul independent a confirmat commitul instalat și frontiera datelor. Au trecut 64 de teste focalizate, TypeScript și buildul API. Comparațiile și cazurile de acces Executive au fost verificate pe fixture-uri sintetice. În Development/Test, contul sintetic a primit prioritățile în 1,480 s și o detaliere cu text diferit și o selecție identică în 1,163 s. Tabelul a conținut un task eligibil și câmpurile de detaliu. M1 a confirmat ambele răspunsuri în 0,778 s. Registrul a decontat ambele ture cu 0 USD, zero expediere OpenAI și zero rezervări nereconciliate la recitire. AI este ON pentru toate conturile active, cu plafoanele comune existente.
 
@@ -126,6 +126,16 @@ Prioritatea pe locații sau divizii folosește taskurile active vizibile. Ordine
 GPT-6.2 Sol High primește semnale și filtre categoriale pentru rutare în Development/Test. Dovada, cifrele, etichetele, perioadele exacte și legăturile concrete rămân în backend. În laboratorul sintetic Phase 3, pasul de sinteză a putut folosi o proiecție numerică. Pentru sinteză similară în DevTest ar fi necesară aprobarea explicită a unei proiecții cu grupuri anonime, intervale echivalente, numărători cu denominatori, mediane cu eșantionul și acoperirea lor, plus tipurile verificate de acțiuni. Pragurile pentru grupuri mici și verificarea concluziilor ar trebui stabilite odată cu proiecția.
 
 Controalele existente includ Executive-only pentru rapoarte, dovada M1 verificată pe sursele canonice, rezervarea înainte de expediere, Standard, `store=false`, registrul persistent și comutatorul central. API-ul de revenire este `6c6347d`, deployment `d3d152dd-372c-4aba-8f57-685ffc28fc62`. [Plan și verificare](../apps/api/src/ai-help/operational-questions.ts) · [Dovezi autorizate](../apps/api/src/ai-help/operational-data.ts) · [Comparația operațională](../apps/api/src/ai-help/operational-reporting.ts)
+
+#### Rollout managerial și retestare · 12 decembrie 2026
+
+API `57e2c9e0-a362-4ade-825f-2d2687f26bd9` servește commitul `6e59214b29a67168b3f9e8650f786aa1adb1efda`, imagine `sha256:1266af26c7d722519891159dfaef194595f5d4689031cd8b9d4bf5b642dc6796`. Branch-ul `codex/task-ux-chat` a avansat fast-forward de la `6c6347d`. Web servește `fdd4c4cf` din deploymentul `baf40c1e-36e7-43ff-aabf-d7d5d80c64be`. API-ul pornește în mod normal, cu verificarea schemei LEGACY v24. Fallbackul `6c6347d` este disponibil pentru rollback în Railway.
+
+Au trecut 96 de teste focalizate, verificarea TypeScript și buildul API. Review-ul a urmărit selecția canonică, restricția Executive, proiecția trimisă către model, validarea planului și dovada M1. Testele de analiză au folosit date sintetice și transport simulat. Readiness direct și prin proxy a returnat HTTP 200, iar catalogul anonim HTTP 401. Contul sintetic din setul Tehnic a confirmat autentificarea și catalogul cu HTTP 200, generarea și M1 active, rapoartele Executive indisponibile contului, apoi logout HTTP 204.
+
+Controlul a confirmat AI ON pentru toate conturile active. Plafoanele comune sunt 5 USD pe zi UTC și 20 USD pe lună UTC. Registrul avea 19 ture de utilizare normală și zero rezervări nereconciliate la recitire. Verificarea găzduită a costat 0 USD și s-a încheiat după citirea catalogului.
+
+Pentru retestarea Product Owner, începe cu „Care locație necesită cea mai mare atenție și de ce?” și verifică dovada din termene, blocaje și scadențe. În calitate de Executive, lansează „Compară activitatea locațiilor” și continuă în aceeași conversație cu „Ce recomandări ai pentru îmbunătățirea activității?”. Testează și „Unde s-a îmbunătățit activitatea?” pentru comparația dintre mediane, acoperire și intervale. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
 
 ### Deciziile Product Owner pentru release-urile următoare
 
