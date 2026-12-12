@@ -28,7 +28,8 @@ type CounterSlot = { inFlight: boolean; pending: boolean };
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
-  const adminWorkspace = adminCategories.some(({ path }) => path === location.pathname.replace(/\/$/, ""));
+  const adminPath = location.pathname.replace(/\/$/, "");
+  const adminWorkspace = adminPath === "/admin/ai-analytics" || adminCategories.some(({ path }) => path === adminPath);
   const chatDetail = /^\/communications\/(?!new\/?$)[^/]+\/?$/.test(location.pathname);
   const shell = useRef<HTMLDivElement>(null);
   const bottomNav = useRef<HTMLElement>(null);

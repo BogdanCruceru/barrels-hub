@@ -91,8 +91,7 @@ export class AiHelpService {
     basis = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
-    const profile = this.profile();
-    const generationEnabled = !!profile && await this.budget.enabled(profile).catch(() => false);
+    const generationEnabled = await this.generationAvailable();
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(operational && proof ? { revalidation: true as const } : {}),
@@ -102,6 +101,11 @@ export class AiHelpService {
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
     };
+  }
+
+  async generationAvailable() {
+    const profile = this.profile();
+    return !!profile && await this.budget.enabled(profile).catch(() => false);
   }
 
   private async dispatchDeadline(token: string, userId: string): Promise<number | null> {
@@ -118,7 +122,7 @@ export class AiHelpService {
     return family ? Math.min(family.until, tokenExpires) : null;
   }
 
-  async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string): Promise<AiHelpReply> {
+  async ask(input: AiHelpQuestion, principal: AuthPrincipal, token: string, onModelReply?: () => void): Promise<AiHelpReply> {
     const operational = this.operational(input.operational === true);
     const context = await this.context(principal, operational);
     const profile = this.profile();
@@ -141,7 +145,7 @@ export class AiHelpService {
       }
       return reply;
     }
-    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile);
+    return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile, onModelReply);
   }
 
   private signBasis(userId: string, contextVersion: string, filters: AiHelpQuestion["operationalContext"], encoded: string) {

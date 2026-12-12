@@ -1,5 +1,9 @@
 # Specificația ecranelor
 
+## AI v1.1 — candidat local
+
+Panoul AI oferă copierea textului eligibil pe răspuns și previzualizarea fragmentelor eligibile din conversația curentă. Evaluarea este voluntară. Administrare → Asistent AI afișează agregate pe 7 și 30 de zile. [Specificația de utilizare și confidențialitate](AI-ASSISTANT-V11-FEEDBACK-COPY.md)
+
 ## UX v25 local · Acasă și navigare
 
 Acasă prezintă patru acțiuni egale în ordinea **Raportează o problemă**, **Informări**, **Solicită o aprobare**, **Sugestii**. La 320–430 CSS px sunt afișate în două rânduri cu două coloane. La lățime suficientă se așază într-un singur rând în ambele profiluri. Badge-ul pentru Informări folosește contorul existent din bara comună.

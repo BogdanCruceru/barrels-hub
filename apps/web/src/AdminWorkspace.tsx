@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { ApiError, listAdminDivisions, listAdminLocationDivisions, listAdminLocations } from "./api";
+import { ApiError, getAiHelpCatalog, listAdminDivisions, listAdminLocationDivisions, listAdminLocations } from "./api";
 import { appNavigationState } from "./app-navigation";
 import { useAuth } from "./auth";
 import type { AccessCatalog } from "./admin-user-access-model";
@@ -71,9 +71,22 @@ export function useAdminCatalog() {
 
 export function AdminWorkspace() {
   const route = useLocation();
+  const { token } = useAuth();
+  const { context, begin } = useSessionRequestGuard("administration-ai");
+  const [aiAccess, setAiAccess] = useState<object | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    const current = begin();
+    const abort = new AbortController();
+    void getAiHelpCatalog(token, "other", abort.signal).then(result => {
+      if (current() && !abort.signal.aborted) setAiAccess(result.features?.quality ? context : null);
+    }).catch(() => undefined);
+    return () => abort.abort();
+  }, [begin, context, token]);
   return <AdminCatalogProvider>
     <nav className="admin-section-navigation" aria-label="Categorii de administrare">
       {adminCategories.map(({ path, label }) => <NavLink to={path} state={appNavigationState(route)} key={path}>{label}</NavLink>)}
+      {aiAccess === context && <NavLink to="/admin/ai-analytics" state={appNavigationState(route)}>Asistent AI</NavLink>}
     </nav>
     <Outlet />
   </AdminCatalogProvider>;

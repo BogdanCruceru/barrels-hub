@@ -195,6 +195,24 @@
   .admin-save-row:has([role="status"]) > span { flex-basis: 100%; }
   .admin-save-row:has([role="status"]) .action-row { margin-left: auto; }
 }
+.ai-analytics { display: grid; gap: 0.75rem; }
+.ai-analytics > h1, .ai-analytics > p { margin: 0; }
+.ai-analytics-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+}
+.ai-analytics dl { margin: 0; }
+.ai-analytics dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding-block: 0.25rem;
+}
+.ai-analytics dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 355px) {
   .administration-shell > .content { width: calc(100% - 20px); }
   .administration-shell .topbar { padding-inline: 8px; }

@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## AI v1.1 — local candidate
+
+The additive quality extension has its own migration and optional flags. A compatible AI v1 rollback keeps LEGACY v24, the financial revision and the private quality table. See the [migration and rollback gates](AI-ASSISTANT-V11-FEEDBACK-COPY.md#migrare-și-rollback).
+
 ## Administration UX · Slice 3B, compatibilitate locală
 
 Punctul de revenire Web/API este `fefb6a673523d2db937c74cacc7560bd9d204a62`. Acesta include verificarea de autorizare RESOLVE și modul `PROBLEM_TRIAGE_READ_ONLY=true`. Slice 3B și checkpointul folosesc LEGACY v24, ledger 1–24.

@@ -52,7 +52,8 @@ export class HelpQuestions {
     private readonly transport: HelpTransport,
   ) {}
 
-  async ask(input: AiHelpQuestion, context: HelpQuestionContext, profile: HelpModelProfile | null): Promise<AiHelpReply> {
+  async ask(input: AiHelpQuestion, context: HelpQuestionContext, profile: HelpModelProfile | null,
+    onModelReply?: () => void): Promise<AiHelpReply> {
     const reply = (status: ReplyStatus, sources: AiHelpGuide[] = [], text = messages[status]): AiHelpReply => ({
       requestId: input.requestId, status, text, sources,
     });
@@ -178,7 +179,9 @@ export class HelpQuestions {
       if (restrictedHelpInput(answer.text) || recommendsUnavailableSection(context.guides, answer.text)) {
         return await finish(reply("invalid", fallback));
       }
-      return await finish(reply(answer.kind, answerSources, answer.text));
+      const delivered = await finish(reply(answer.kind, answerSources, answer.text));
+      if (delivered.status === answer.kind) onModelReply?.();
+      return delivered;
     } catch (error) {
       const status = error instanceof HelpDispatchRefused ? error.code
         : error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";

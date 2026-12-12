@@ -1,7 +1,8 @@
 import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import {
-  aiHelpCatalogSchema, aiHelpReplySchema, aiHelpRevalidationResponseSchema, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen,
+  aiHelpAnalyticsSchema, aiHelpCatalogSchema, aiHelpFeedbackResponseSchema, aiHelpReplySchema, aiHelpRevalidationResponseSchema,
+  type AiHelpFeedbackUpdate, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen,
 } from "@barrels/contracts";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -295,15 +296,26 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
 }
 
 export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
-  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1&objectives=1&basis=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));
 }
 
-export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal) {
+export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal, v11 = false) {
   // AI questions have their own journal and never write operational data.
-  return performRequest("/help/questions", authorized(token, {
+  return performRequest(v11 ? "/help/questions?v11=1" : "/help/questions", authorized(token, {
     method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
   }), apiUrl, true, async response => aiHelpReplySchema.parse(await response.json()));
+}
+
+export function setAiHelpFeedback(token: string, id: string, input: AiHelpFeedbackUpdate, signal: AbortSignal) {
+  return request(`/help/answers/${encodeURIComponent(id)}/feedback`, authorized(token, {
+    method: "PUT", body: JSON.stringify(input), signal, cache: "no-store",
+  }), apiUrl, true, async response => aiHelpFeedbackResponseSchema.parse(await response.json()));
+}
+
+export function getAiHelpAnalytics(token: string, days: 7 | 30, signal: AbortSignal) {
+  return request(`/admin/ai-analytics?days=${days}`, authorized(token, { signal, cache: "no-store" }),
+    apiUrl, true, async response => aiHelpAnalyticsSchema.parse(await response.json()));
 }
 
 export function revalidateAiHelp(token: string, input: AiHelpRevalidation, signal: AbortSignal) {

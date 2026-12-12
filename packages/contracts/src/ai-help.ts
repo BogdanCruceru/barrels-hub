@@ -31,11 +31,17 @@ export const aiHelpGuideSchema = z.object({
 }).strict();
 export type AiHelpGuide = z.infer<typeof aiHelpGuideSchema>;
 
+const aiHelpFeaturesSchema = z.object({
+  copy: z.literal(true).optional(),
+  quality: z.literal(true).optional(),
+}).strict();
+
 export const aiHelpCatalogSchema = z.object({
   screen: aiHelpScreenSchema,
   version: z.string().min(1).max(50),
   contextVersion,
   generationEnabled: z.boolean(),
+  features: aiHelpFeaturesSchema.optional(),
   revalidation: z.literal(true).optional(),
   operationalObjectives: z.literal(true).optional(),
   operationalBasis: z.literal(true).optional(),
@@ -78,8 +84,78 @@ export const aiHelpReplySchema = z.object({
   operationalObjective: aiOperationalObjectiveSchema.optional(),
   operationalBasis: operationalBasisReceipt.optional(),
   operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
+  copyText: z.string().min(1).max(1_200).optional(),
+  feedbackId: z.uuid().optional(),
 }).strict();
 export type AiHelpReply = z.infer<typeof aiHelpReplySchema>;
+
+export const aiHelpFeedbackReasons = {
+  incorrect: "Informații incorecte",
+  incomplete: "Răspuns incomplet",
+  misunderstood: "Nu a înțeles întrebarea",
+  unnecessary_clarification: "Clarificare inutilă",
+  slow: "Răspuns prea lent",
+  other: "Alt motiv",
+} as const;
+const feedbackChoice = z.enum(["positive", "negative"]).nullable();
+const feedbackReason = z.enum(Object.keys(aiHelpFeedbackReasons) as (keyof typeof aiHelpFeedbackReasons)[]);
+
+const feedbackFields = {
+  vote: feedbackChoice,
+  reason: feedbackReason.nullable(),
+  revision: z.int().min(0).max(2_147_483_646),
+};
+export const aiHelpFeedbackUpdateSchema = z.object({ ...feedbackFields, reason: feedbackReason.nullable().default(null) }).strict()
+  .refine(({ vote, reason }) => vote === "negative" || reason === null);
+export const aiHelpFeedbackResponseSchema = z.object({ ...feedbackFields, applied: z.boolean() }).strict();
+export type AiHelpFeedbackUpdate = z.infer<typeof aiHelpFeedbackUpdateSchema>;
+export type AiHelpFeedbackResponse = z.infer<typeof aiHelpFeedbackResponseSchema>;
+
+export const aiHelpQualityCategories = {
+  app: "Utilizarea aplicației",
+  tasks: "Taskuri și termene",
+  attention: "Priorități și blocaje",
+  requests: "Cereri și decizii",
+  reports: "Rapoarte și comparații",
+  other: "Altele",
+} as const;
+export const aiHelpQualityOutcomes = {
+  complete: "Răspunsuri finalizate",
+  clarify: "Clarificări",
+  incomplete: "Răspunsuri incomplete",
+  error: "Erori",
+  limited: "Limitări",
+} as const;
+export const aiHelpQualityRoutes = {
+  local: "Local",
+  gpt: "GPT",
+  none: "Fără răspuns utilizabil",
+} as const;
+
+export const aiHelpAnalyticsDays = z.union([z.literal(7), z.literal(30)]);
+const count = z.int().nonnegative();
+const band = z.tuple([count, count]);
+const counts = z.record(z.string().regex(/^[a-z_]+$/), count).nullable();
+export const aiHelpAnalyticsSchema = z.object({
+  days: aiHelpAnalyticsDays,
+  cutoff: z.iso.date(),
+  generationEnabled: z.boolean(),
+  limits: z.object({ dayNanos: count, monthNanos: count }).strict(),
+  requests: count.nullable(),
+  feedback: z.object({ offered: band, positive: band, negative: band }).strict().nullable(),
+  reasons: z.partialRecord(feedbackReason, band).nullable(),
+  categories: counts,
+  outcomes: counts,
+  routes: counts,
+  latency: z.object({ sample: count, median: z.string(), p95: z.string() }).strict().nullable(),
+  consumption: z.object({
+    settledNanos: band.nullable(),
+    inputTokens: band.nullable(),
+    outputTokens: band.nullable(),
+    outstandingNanos: band.nullable(),
+  }).strict(),
+}).strict();
+export type AiHelpAnalytics = z.infer<typeof aiHelpAnalyticsSchema>;
 
 export const aiHelpRevalidationSchema = z.object({
   contextVersion,

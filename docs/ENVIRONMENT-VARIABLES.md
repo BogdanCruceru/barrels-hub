@@ -1,5 +1,7 @@
 # Environment-variable inventory (names only)
 
+AI v1.1 defines two opt-in flags, `AI_HELP_V11_COPY_ENABLED` and `AI_HELP_V11_QUALITY_ENABLED`. Both default off. See the [local candidate and activation gates](AI-ASSISTANT-V11-FEEDBACK-COPY.md#migrare-și-rollback).
+
 ## Release B · local v23
 
 The optional API runtime setting `COMMUNICATIONS_READ_ONLY=true` suspends general writes, general Push claims and media cleanup. Normal mode permits participant-authorized writes. [Readiness and rollback](RELEASE-B-INFORMARI-v23.md#migrare-rollback-și-recovery).

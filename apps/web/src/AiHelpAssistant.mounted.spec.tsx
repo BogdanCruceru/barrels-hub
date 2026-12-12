@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHelpGeneralGuides, type AiOperationalFilters } from "@barrels/contracts";
 import { AiHelpAssistant } from "./AiHelpAssistant";
-import { askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
+import { askAiHelp, getAiHelpCatalog, revalidateAiHelp, setAiHelpFeedback } from "./api";
 import { advanceTimers, dispatchClick, dispatchEventInAct, enableReactActEnvironment, mountReact, runInAct } from "./test/mounted-react";
 
 vi.mock("./api", async importOriginal => ({
@@ -12,6 +12,7 @@ vi.mock("./api", async importOriginal => ({
   askAiHelp: vi.fn(),
   getAiHelpCatalog: vi.fn(),
   revalidateAiHelp: vi.fn(),
+  setAiHelpFeedback: vi.fn(),
 }));
 
 function fixture(initialDraft = "") {
@@ -461,6 +462,93 @@ describe("native help panel", () => {
       } finally { await mounted.unmount(); router.dispose(); }
     },
   );
+
+  it("previews only eligible conversation fragments and reports denied clipboard writes without false success", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), features: { copy: true } }));
+    const router = fixture();
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    const button = (text: string) => Array.from(mounted.container.querySelectorAll("button")).find(item => item.textContent === text)!;
+    const submit = async () => {
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+    };
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Ghid sintetic", sources: [], copyText: "Text eligibil 1",
+    })).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Al doilea ghid", sources: [], copyText: "Text eligibil 2",
+    })).mockImplementationOnce(async (_token, sent) => ({
+      requestId: sent.requestId, status: "answered", text: "Rezultat confidențial", sources: [],
+    }));
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      await submit();
+      await submit();
+      await dispatchClick(button("Copiază părțile eligibile"));
+      expect(mounted.container.querySelector<HTMLTextAreaElement>(".ai-help-copy-preview textarea")?.value)
+        .toBe("Text eligibil 1\n\nText eligibil 2");
+      expect(mounted.container.querySelector(".ai-help-copy-preview label")?.textContent).toBe("Fragmentele eligibile ale conversației");
+      expect(writeText).not.toHaveBeenCalled();
+      await dispatchClick(button("Copiază selecția"));
+      expect(writeText).toHaveBeenLastCalledWith("Text eligibil 1\n\nText eligibil 2");
+      await dispatchClick(button("Închide"));
+      await submit();
+      expect(new Set(vi.mocked(askAiHelp).mock.calls.map(call => call[1].requestId)).size).toBe(3);
+      await dispatchClick(button("Copiază părțile eligibile"));
+      expect(mounted.container.querySelector(".ai-help-copy-preview label")?.textContent).toContain("Selecție parțială");
+      expect(mounted.container.querySelector<HTMLTextAreaElement>(".ai-help-copy-preview textarea")?.value).not.toContain("Rezultat confidențial");
+      writeText.mockRejectedValueOnce(new Error("synthetic clipboard denied"));
+      await dispatchClick(button("Copiază selecția"));
+      expect(mounted.container.textContent).toContain("Clipboardul nu este disponibil");
+      expect(mounted.container.textContent).not.toContain("Textul eligibil a fost copiat");
+      await dispatchClick(button("Schimbă contul"));
+      expect(mounted.container.querySelector(".ai-help-copy-preview")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      await mounted.unmount();
+      router.dispose();
+    }
+  });
+
+  it("reconciles an unconfirmed vote and keeps its revision for change and withdrawal", async () => {
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({ ...catalog(true), features: { quality: true } }));
+    const id = "90000000-0000-4000-8000-000000000001";
+    vi.mocked(askAiHelp).mockImplementationOnce(async (_token, input) => ({
+      requestId: input.requestId, status: "answered", text: "Răspuns sintetic", sources: [], feedbackId: id,
+    }));
+    vi.mocked(setAiHelpFeedback).mockRejectedValueOnce(new Error("synthetic response lost"))
+      .mockResolvedValueOnce({ vote: "negative", reason: null, revision: 1, applied: true })
+      .mockResolvedValueOnce({ vote: "negative", reason: "slow", revision: 2, applied: true })
+      .mockResolvedValueOnce({ vote: null, reason: null, revision: 3, applied: true });
+    const router = fixture();
+    const mounted = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      await dispatchClick(mounted.container.querySelector(".ai-help-suggestion")!);
+      await dispatchEventInAct(mounted.container.querySelector("dialog form")!, new Event("submit", { bubbles: true, cancelable: true }));
+      const down = () => mounted.container.querySelector("button[aria-label='Răspuns neutil']")!;
+      await dispatchClick(down());
+      expect(mounted.container.textContent).toContain("Rezultatul nu a putut fi confirmat");
+      await dispatchClick(Array.from(mounted.container.querySelectorAll("button")).find(item => item.textContent === "Verifică evaluarea")!);
+      expect(vi.mocked(setAiHelpFeedback).mock.calls[0]?.[2]).toEqual({ vote: "negative", reason: null, revision: 0 });
+      expect(vi.mocked(setAiHelpFeedback).mock.calls[1]?.[2]).toEqual(vi.mocked(setAiHelpFeedback).mock.calls[0]?.[2]);
+      expect(down().getAttribute("aria-pressed")).toBe("true");
+      const reason = mounted.container.querySelector<HTMLSelectElement>(".ai-help-feedback select")!;
+      reason.value = "slow";
+      await dispatchEventInAct(reason, new Event("change", { bubbles: true }));
+      expect(vi.mocked(setAiHelpFeedback).mock.calls[2]?.[2]).toEqual({ vote: "negative", reason: "slow", revision: 1 });
+      await dispatchClick(mounted.container.querySelector(".ai-help-close")!);
+      await dispatchClick(mounted.container.querySelector(".ai-help-trigger")!);
+      expect(down().getAttribute("aria-pressed")).toBe("true");
+      await dispatchClick(down());
+      expect(vi.mocked(setAiHelpFeedback).mock.calls[3]?.[2]).toEqual({ vote: null, reason: null, revision: 2 });
+      expect(down().getAttribute("aria-pressed")).toBe("false");
+      expect(mounted.container.querySelector(".ai-help-feedback select")).toBeNull();
+    } finally { await mounted.unmount(); router.dispose(); }
+  });
 
   it("cancels the browser wait and discards a late reply without resubmitting", async () => {
     const router = fixture();

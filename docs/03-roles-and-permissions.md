@@ -1,5 +1,9 @@
 # Roluri și permisiuni
 
+## AI v1.1 — candidat local
+
+Un cont activ poate evalua numai răspunsul eligibil emis pentru propria identitate. Administrare → Asistent AI cere rolul Executive Manager în API și afișează numai statistici publicabile. Copierea folosește proiecțiile aprobate de server. [Politica de acces și minimizare](AI-ASSISTANT-V11-FEEDBACK-COPY.md#autorizare-și-confidențialitate)
+
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
 ## 1. Model de autorizare

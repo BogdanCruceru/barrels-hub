@@ -3,10 +3,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
 import { appNavigationState } from "./app-navigation";
+import { AiHelpCopy } from "./AiHelpCopy";
+import { AiHelpFeedback, type FeedbackState } from "./AiHelpFeedback";
 import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult } from "./AiHelpResult";
 import "./ai-help.css";
 
-type Turn = { id: string; question: string; reply?: AiHelpReply };
+type Turn = { id: string; question: string; reply?: AiHelpReply; feedback?: FeedbackState };
 const mobileWidth = "(max-width: 719px)";
 const reducedMotion = "(prefers-reduced-motion: reduce)";
 const firstReveal = 40;
@@ -294,7 +296,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
             operationalObjective: mostRecentTurn?.reply?.operationalObjective ?? null,
           } : {}),
         } : {}),
-      }, controller.signal);
+      }, controller.signal, !!visibleCatalog.features);
       if (controller.signal.aborted) return;
       if (reply.status === "access_changed") {
         clearContext(reply.text);
@@ -376,6 +378,9 @@ export function AiHelpAssistant({ token }: { token: string }) {
                     <GuideDetails guide={guide} location={location} onNavigate={close} />
                   </details>)}
               </details>}
+              {visibleCatalog?.features?.copy && <AiHelpCopy conversation
+                fragments={turns.flatMap(turn => turn.reply && !turn.reply.result && turn.reply.copyText && turn.id !== revealing
+                  ? [turn.reply.copyText] : [])} total={turns.length} />}
               {visibleCatalog && <div className="ai-help-history" role="log" aria-label="Conversație">
                 {turns.map(turn => {
                   const isLatest = turn.id === latestId;
@@ -385,6 +390,12 @@ export function AiHelpAssistant({ token }: { token: string }) {
                       <div ref={isLatest ? latestReply : undefined}>
                         {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id}
                           location={location} onNavigate={close} onComplete={finishReveal} />}
+                        {visibleCatalog.features?.copy && turn.reply && !turn.reply.result && turn.reply.copyText &&
+                          revealing !== turn.id && <AiHelpCopy fragments={[turn.reply.copyText]} />}
+                        {visibleCatalog.features?.quality && turn.reply?.feedbackId && revealing !== turn.id &&
+                          <AiHelpFeedback token={token} answerId={turn.reply.feedbackId} state={turn.feedback}
+                            onChange={feedback => setTurns(items => items.map(item =>
+                              item.id === turn.id ? { ...item, feedback } : item))} />}
                         {isLatest && working && <p role="status" className="ai-help-progress">Se pregătește răspunsul…</p>}
                         {isLatest && notice && <p role="status">{notice}</p>}
                       </div>
