@@ -23,6 +23,11 @@ const guideId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const contextVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const operationalBasisReceipt = z.string().regex(/^[A-Za-z0-9_-]{1,500}\.[a-f0-9]{64}$/);
 const operationalSelectionReceipt = z.string().regex(/^[A-Za-z0-9_-]{1,900}\.[a-f0-9]{64}$/);
+export const aiHelpSavedLimits = { turns: 12, receipt: 32_768, request: 75_000, conversations: 30, retentionDays: 90 } as const;
+export const aiHelpSavedLabels = ["Analiză", "Priorități", "Urmărire", "Conversație"] as const;
+const aiHelpSavedTitleSchema = z.string().regex(/^(?:Analiză|Priorități|Urmărire|Conversație)(?: [1-9][0-9]{0,2})?$/);
+export const aiHelpSavedCapsuleSchema = z.string().max(aiHelpSavedLimits.receipt).regex(/^v1\.[A-Za-z0-9_-]+$/);
+const aiHelpSavedRevision = z.int().min(1).max(2_147_483_647);
 const route = z.enum(["home", "requests", "tasks", "inbox", "communications", "workload", "reports"]);
 export const aiHelpGuideSchema = z.object({
   id: guideId,
@@ -47,6 +52,7 @@ export const aiHelpCatalogSchema = z.object({
   operationalObjectives: z.literal(true).optional(),
   operationalBasis: z.literal(true).optional(),
   operationalSelections: z.literal(true).optional(),
+  savedConversations: z.literal(true).optional(),
   operational: z.object({ reports: z.boolean(), suggestions: z.array(z.string().min(2).max(120)).max(4).optional() }).strict().optional(),
   suggestions: z.array(aiHelpGuideSchema).max(4),
   guides: z.array(aiHelpGuideSchema).max(20),
@@ -65,6 +71,7 @@ export const aiHelpQuestionSchema = z.object({
   question: z.string().trim().min(2).max(600),
   operational: z.literal(true).optional(),
   revalidation: z.literal(true).optional(),
+  savedConversations: z.literal(true).optional(),
   operationalContext: aiOperationalFiltersSchema.optional(),
   operationalObjective: aiOperationalObjectiveSchema.nullable().optional(),
   operationalBasis: operationalBasisReceipt.nullable().optional(),
@@ -90,6 +97,8 @@ export const aiHelpReplySchema = z.object({
   operationalBasis: operationalBasisReceipt.optional(),
   operationalSelections: z.array(operationalSelectionReceipt).max(4).optional(),
   operationalSelection: operationalSelectionReceipt.optional(),
+  operationalCheckedAt: z.iso.datetime().optional(),
+  savedCapsule: aiHelpSavedCapsuleSchema.optional(),
   operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
   copyText: z.string().min(1).max(1_200).optional(),
   feedbackId: z.uuid().optional(),
@@ -169,8 +178,49 @@ export const aiHelpRevalidationSchema = z.object({
   results: z.array(z.object({
     id: z.uuid(), filters: aiOperationalFiltersSchema, asOf: z.iso.datetime(), periodAsOf: z.iso.datetime().optional(),
     selection: operationalSelectionReceipt.optional(),
+    checkedAt: z.iso.datetime().optional(),
     proof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/),
   }).strict()).max(12),
 }).strict();
 export type AiHelpRevalidation = z.infer<typeof aiHelpRevalidationSchema>;
 export const aiHelpRevalidationResponseSchema = z.object({ visible: z.array(z.uuid()).max(12) }).strict();
+
+export const aiHelpSavedSelectionSchema = z.object({
+  facet: z.enum(["tasks", "overdue", "blocked", "unacknowledged"]),
+  ids: z.array(z.uuid()).min(1).max(10).refine(ids => new Set(ids).size === ids.length),
+}).strict();
+
+// Versioned plaintext inside the server-sealed capsule. The API accepts only ciphertext.
+export const aiHelpSavedSnapshotSchema = z.object({
+  version: z.literal(1), issuedAt: z.iso.datetime(), contextVersion,
+  requestId: z.uuid(), question: z.enum(["Priorități operaționale", "Situația Workload", "Taskuri și termene", "Analiza selecției de taskuri"]),
+  text: z.string().min(1).max(1_200),
+  result: aiOperationalResultSchema.refine(result => !result.narrative && ["attention", "tasks", "workload"].includes(result.filters.view)),
+  objective: aiOperationalObjectiveSchema.optional(),
+  proof: z.string().regex(/^[a-f0-9]{64}$/),
+  selection: aiHelpSavedSelectionSchema.optional(), selections: z.array(aiHelpSavedSelectionSchema).max(4),
+}).strict();
+export type AiHelpSavedSnapshot = z.infer<typeof aiHelpSavedSnapshotSchema>;
+
+export const aiHelpSavedSummarySchema = z.object({
+  id: z.uuid(), title: aiHelpSavedTitleSchema, revision: aiHelpSavedRevision,
+  updatedAt: z.iso.datetime(), expiresAt: z.iso.datetime(), expired: z.boolean(),
+}).strict();
+export type AiHelpSavedSummary = z.infer<typeof aiHelpSavedSummarySchema>;
+export const aiHelpSavedListSchema = z.array(aiHelpSavedSummarySchema).max(aiHelpSavedLimits.conversations);
+
+export const aiHelpSavedWriteSchema = z.object({
+  revision: z.union([z.literal(0), aiHelpSavedRevision]), title: aiHelpSavedTitleSchema,
+  // Without capsules, an existing active record is renamed without rewriting its history.
+  capsules: z.array(aiHelpSavedCapsuleSchema).min(1).max(aiHelpSavedLimits.turns)
+    .refine(items => items.reduce((size, item) => size + item.length, 0) <= aiHelpSavedLimits.request).optional(),
+}).strict().refine(input => input.revision !== 0 || !!input.capsules);
+export type AiHelpSavedWrite = z.infer<typeof aiHelpSavedWriteSchema>;
+export const aiHelpSavedDeleteRevisionSchema = z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).pipe(aiHelpSavedRevision);
+
+export const aiHelpSavedOpenSchema = z.object({
+  item: aiHelpSavedSummarySchema,
+  turns: z.array(z.object({ question: aiHelpSavedSnapshotSchema.shape.question, reply: aiHelpReplySchema }).strict()).max(aiHelpSavedLimits.turns),
+  withheld: z.object({ access: z.int().min(0).max(12), changed: z.int().min(0).max(12), unverified: z.int().min(0).max(12) }).strict(),
+}).strict();
+export type AiHelpSavedOpen = z.infer<typeof aiHelpSavedOpenSchema>;

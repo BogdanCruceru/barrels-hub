@@ -1,10 +1,11 @@
-import { aiHelpGeneralGuides, aiHelpRoutes, type AiHelpCatalog, type AiHelpGuide, type AiHelpReply, type AiHelpScreen } from "@barrels/contracts";
+import { aiHelpGeneralGuides, aiHelpRoutes, type AiHelpCatalog, type AiHelpGuide, type AiHelpReply, type AiHelpSavedOpen, type AiHelpSavedSummary, type AiHelpScreen } from "@barrels/contracts";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
 import { appNavigationState } from "./app-navigation";
 import { AiHelpCopy } from "./AiHelpCopy";
 import { AiHelpFeedback, type FeedbackState } from "./AiHelpFeedback";
+import { AiHelpSavedControls } from "./AiHelpSavedControls";
 import { aiHelpTextPrefix, AiHelpMarkdown, AiHelpResult } from "./AiHelpResult";
 import "./ai-help.css";
 
@@ -14,6 +15,7 @@ const reducedMotion = "(prefers-reduced-motion: reduce)";
 const firstReveal = 40;
 const revealInterval = 32;
 const maxRevealDuration = 1_280;
+const analysisDate = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "short", timeStyle: "short" });
 const revalidationUnavailable = "Conversația este ascunsă până când accesul poate fi verificat din nou.";
 
 function narrativeLength(reply: AiHelpReply) {
@@ -45,6 +47,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
   useLayoutEffect(() => { turnsRef.current = turns; }, [turns]);
   const [question, setQuestion] = useState("");
   const [working, setWorking] = useState(false);
+  const [savedItem, setSavedItem] = useState<AiHelpSavedSummary | null>(null);
+  const draftSavedId = useRef<string | null>(null);
+  const [savingBusy, setSavingBusy] = useState(false);
+  const [omitted, setOmitted] = useState(0);
+  const [withheld, setWithheld] = useState(0);
   const [revealing, setRevealing] = useState<string | null>(null);
   const [canJumpToEnd, setCanJumpToEnd] = useState(false);
   const [notice, setNotice] = useState("");
@@ -89,6 +96,11 @@ export function AiHelpAssistant({ token }: { token: string }) {
     questionToPosition.current = null;
     setWorking(false);
     setRevealing(null);
+    setSavedItem(null);
+    setSavingBusy(false);
+    setOmitted(0);
+    setWithheld(0);
+    draftSavedId.current = null;
     setTurns([]);
     setQuestion("");
     setCatalog(null);
@@ -113,13 +125,17 @@ export function AiHelpAssistant({ token }: { token: string }) {
         const proof = turn.reply?.operationalProof;
         return data && proof ? [{ id: turn.id, filters: data.filters, asOf: data.asOf,
           ...(data.periodAsOf ? { periodAsOf: data.periodAsOf } : {}),
-          ...(turn.reply?.operationalSelection ? { selection: turn.reply.operationalSelection } : {}), proof }] : [];
+          ...(turn.reply?.operationalSelection ? { selection: turn.reply.operationalSelection } : {}),
+          ...(turn.reply?.operationalCheckedAt ? { checkedAt: turn.reply.operationalCheckedAt } : {}), proof }] : [];
       });
       const removeWithdrawn = (visible: readonly string[]) => {
-        const revoked = new Set(candidates.filter(item => !visible.includes(item.id)).map(item => item.id));
+        const currentProofs = new Map(turnsRef.current.map(turn => [turn.id, turn.reply?.operationalProof]));
+        const revoked = new Set(candidates.filter(item => !visible.includes(item.id) && currentProofs.get(item.id) === item.proof)
+          .map(item => item.id));
         if (!revoked.size) return;
         setRevealing(id => id && revoked.has(id) ? null : id);
         setTurns(items => items.filter(turn => !revoked.has(turn.id)));
+        setWithheld(count => count + revoked.size);
         setNotice("Rezultatele anterioare care nu mai pot fi verificate au fost retrase.");
       };
       const suspend = () => {
@@ -140,8 +156,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
         } else if (candidates.length) {
           if (!result.revalidation) { suspend(); return; }
-          const compatible = result.operationalSelections ? candidates : candidates.filter(item =>
-            !item.selection && !item.filters.attentionFacets && !item.filters.taskOrder && !item.filters.activePastDeadline);
+          const compatible = candidates.filter(item => (!item.checkedAt || result.savedConversations) &&
+            (result.operationalSelections || !item.selection && !item.filters.attentionFacets && !item.filters.taskOrder && !item.filters.activePastDeadline));
           const checked = compatible.length ? await revalidateAiHelp(token, {
             contextVersion: result.contextVersion, results: compatible,
           }, request.signal) : { visible: [] };
@@ -228,6 +244,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
 
   const visibleCatalog = !catalogLoading && catalog?.screen === screen ? catalog : null;
   const showingConversation = open && !!visibleCatalog && hasConversation;
+  useEffect(() => { if (!visibleCatalog?.savedConversations) setSavingBusy(false); }, [visibleCatalog?.savedConversations]);
   useLayoutEffect(() => {
     updateJumpVisibility();
     const view = historyView.current;
@@ -267,10 +284,40 @@ export function AiHelpAssistant({ token }: { token: string }) {
     setNotice("Așteptarea a fost oprită. Cererea expediată poate fi facturată.");
   }
 
+  function newConversation() {
+    questionToPosition.current = null;
+    setRevealing(null);
+    setTurns([]);
+    setSavedItem(null);
+    setWithheld(0);
+    setOmitted(0);
+    draftSavedId.current = null;
+    setQuestion("");
+    setNotice("");
+    input.current?.focus();
+  }
+
+  function loadSaved(result: AiHelpSavedOpen) {
+    const loaded = result.turns.map(turn => ({ id: turn.reply.requestId, ...turn }));
+    setRevealing(null);
+    setTurns(loaded);
+    setSavedItem(result.item);
+    setOmitted(0);
+    draftSavedId.current = result.item.id;
+    questionToPosition.current = loaded.at(-1)?.id ?? null;
+    setQuestion("");
+    const { access, changed, unverified } = result.withheld;
+    setWithheld(access + changed + unverified);
+    const reasons = [access && access + " cu acces sau context schimbat", changed && changed + " cu date schimbate",
+      unverified && unverified + " fără proveniență verificabilă"].filter(Boolean);
+    setNotice(reasons.length ? "Schimburi ascunse la redeschidere: " + reasons.join(", ") + ". Poți continua cu o întrebare nouă." :
+      "Conversația salvată a fost redeschisă.");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = question.trim();
-    if (!canAsk || !visibleCatalog || next.length < 2 || pending.current) return;
+    if (!canAsk || !visibleCatalog || next.length < 2 || pending.current || savingBusy) return;
     const id = crypto.randomUUID();
     const controller = new AbortController();
     const previousQuestions = turns.filter(turn => turn.reply && !turn.reply.result && (turn.reply.status === "answered" ||
@@ -289,11 +336,13 @@ export function AiHelpAssistant({ token }: { token: string }) {
     setWorking(true);
     setNotice("");
     setQuestion("");
+    if (turns.length >= 12) setOmitted(count => count + 1);
     setTurns(items => [...items.slice(-11), { id, question: next }]);
     try {
       const reply = await askAiHelp(token, {
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
         ...(visibleCatalog.revalidation ? { revalidation: true as const } : {}),
+        ...(visibleCatalog.savedConversations ? { savedConversations: true as const } : {}),
         ...(visibleCatalog.operational ? { operational: true as const,
           ...(operationalContext && mostRecentTurn ? { operationalContext, operationalPreviousQuestion: mostRecentTurn.question.slice(0, 200) } : {}),
           ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
@@ -368,6 +417,15 @@ export function AiHelpAssistant({ token }: { token: string }) {
           </div>
         </header>
         <div className="ai-help-transcript">
+          {visibleCatalog?.savedConversations && <AiHelpSavedControls token={token} busy={working || !!revealing}
+            item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule }))}
+            omitted={omitted} withheld={withheld} onPending={setSavingBusy}
+            identify={() => draftSavedId.current ??= crypto.randomUUID()}
+            onNew={newConversation} onOpen={loadSaved} onSaved={setSavedItem}
+            onDeleted={id => {
+              if (savedItem?.id === id) { setSavedItem(null); draftSavedId.current = null; }
+            }}
+            onSessionLost={() => { clearContext("Sesiunea sau accesul s-a schimbat."); setRefresh(value => value + 1); }} />}
           <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri"
             tabIndex={0} onScroll={updateJumpVisibility}>
             <div ref={historyContent}>
@@ -395,6 +453,8 @@ export function AiHelpAssistant({ token }: { token: string }) {
                   const isLatest = turn.id === latestId;
                   return <article key={turn.id}>
                     <p className="ai-help-question" ref={isLatest ? latestQuestion : undefined}>{turn.question}</p>
+                    {turn.reply?.operationalCheckedAt && turn.reply.result &&
+                      <small className="ai-help-saved-date">Analiză din {analysisDate.format(new Date(turn.reply.result.asOf))}</small>}
                     <div className={isLatest ? "ai-help-reply-space" : undefined}>
                       <div ref={isLatest ? latestReply : undefined}>
                         {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id}
@@ -427,7 +487,7 @@ export function AiHelpAssistant({ token }: { token: string }) {
           <div className="ai-help-compose-actions">
             {working && <button className="ai-help-stop" type="button" aria-label="Oprește așteptarea"
               title="Oprește așteptarea" onClick={cancelWait}><span aria-hidden="true">■</span></button>}
-            <button type="submit" disabled={working || !canAsk || question.trim().length < 2}>Trimite</button>
+            <button type="submit" disabled={working || savingBusy || !canAsk || question.trim().length < 2}>Trimite</button>
           </div>
         </form>}
       </>}

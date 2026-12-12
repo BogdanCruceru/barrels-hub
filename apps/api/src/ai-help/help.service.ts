@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
-import { Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import type { AiHelpCatalog, AiHelpQuestion, AiHelpReply, AiHelpRevalidation, AiHelpSavedOpen, AiHelpSavedSnapshot, AiHelpScreen, AuthPrincipal } from "@barrels/contracts";
+import { ConflictException, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
 import { AuthService } from "../auth/auth.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -13,6 +13,7 @@ import {
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
 import { HelpQuestions } from "./help-questions";
+import { AiHelpSavedStore } from "./help-saved-store";
 import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
 import { OperationalQuestions, type OperationalBasis, type VerifiedOperationalSelection } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
@@ -29,6 +30,7 @@ export class AiHelpService {
     private readonly budget: HelpBudget,
     private readonly questions: HelpQuestions,
     @Optional() private readonly operationalQuestions?: OperationalQuestions,
+    @Optional() private readonly saved?: AiHelpSavedStore,
   ) {}
 
   private async context(principal: AuthPrincipal, operational: boolean) {
@@ -88,7 +90,7 @@ export class AiHelpService {
   }
 
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false,
-    basis = false, selections = false): Promise<AiHelpCatalog> {
+    basis = false, selections = false, saved = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities } = await this.context(principal, operational);
     const generationEnabled = await this.generationAvailable();
@@ -98,6 +100,7 @@ export class AiHelpService {
       ...(operational && objectives ? { operationalObjectives: true as const } : {}),
       ...(operational && proof && basis ? { operationalBasis: true as const } : {}),
       ...(operational && proof && selections ? { operationalSelections: true as const } : {}),
+      ...(operational && proof && selections && saved && await this.saved?.available() ? { savedConversations: true as const } : {}),
       ...(operational ? { operational: { reports, suggestions: operationalSuggestions(capabilities) } } : {}),
       suggestions: guideSuggestions(guides, screen),
       guides: guides.map(guideView),
@@ -148,12 +151,94 @@ export class AiHelpService {
           ? this.issueBasis(principal.userId, context.version, reply.result, proof, basisFact) : undefined;
         const operationalSelections = selectionCandidates?.slice(0, 4).map(candidate =>
           this.issueSelection(principal.userId, context.version, reply.result!.asOf, candidate));
+        const savedCapsule = input.savedConversations && input.revalidation
+          ? this.makeSavedCapsule(principal.userId, context.version, reply, proof, selectionCandidates ?? []) : undefined;
         return { ...reply, operationalProof: proof + "." + signature, ...(operationalBasis ? { operationalBasis } : {}),
-          ...(operationalSelections?.length ? { operationalSelections } : {}) };
+          ...(operationalSelections?.length ? { operationalSelections } : {}), ...(savedCapsule ? { savedCapsule } : {}) };
       }
       return reply;
     }
     return this.questions.ask(input, { ...context, stillAllowed: async () => !!await current(), activeUntil }, profile, onModelReply);
+  }
+
+  private makeSavedCapsule(owner: string, version: string, reply: AiHelpReply, proof: string,
+    candidates: readonly OperationalTaskSelection[]) {
+    const result = reply.result;
+    const codec = this.saved?.proof;
+    if (!codec || reply.status !== "answered" || !result?.presentation || result.narrative ||
+        !["attention", "tasks", "workload"].includes(result.filters.view)) return;
+    const selected = reply.operationalSelection && this.readSelection(reply.operationalSelection, owner, version);
+    if (reply.operationalSelection && !selected) return;
+    const selection = selected ? { facet: selected.facet, ids: [...selected.ids] } : undefined;
+    const selections = selection ? [selection] : candidates.slice(0, 4).map(candidate => ({ facet: candidate.facet, ids: [...candidate.ids] }));
+    const question = selection ? "Analiza selecției de taskuri" : result.filters.view === "attention" ? "Priorități operaționale"
+      : result.filters.view === "workload" ? "Situația Workload" : "Taskuri și termene";
+    return codec.seal(owner, { version: 1, issuedAt: new Date().toISOString(), contextVersion: version,
+      requestId: reply.requestId, question, text: reply.text, result, objective: reply.operationalObjective,
+      proof, selection, selections });
+  }
+
+  async savedIdentity(principal: AuthPrincipal, token: string, expected?: string) {
+    const current = await this.auth.verify(token);
+    if (!current || current.userId !== principal.userId) throw new UnauthorizedException();
+    const context = await this.context(current, true);
+    if (expected !== undefined && expected !== context.version) throw new ConflictException({
+      error: "ai_help_saved_access_changed", message: "Accesul s-a schimbat în timpul verificării. Redeschide conversația.",
+    });
+    return { current, version: context.version, reports: context.reports };
+  }
+
+  async verifySavedTurns(principal: AuthPrincipal, token: string, capsules: readonly string[], reopen: boolean) {
+    const codec = this.saved?.proof;
+    const reader = this.operationalQuestions;
+    const unavailable = () => new ServiceUnavailableException({
+      error: "ai_help_saved_verification_unavailable", message: "Verificarea conversației este indisponibilă momentan.",
+    });
+    if (!codec || !reader) throw unavailable();
+    const { current, version, reports } = await this.savedIdentity(principal, token);
+    const started = Date.now();
+    const checkedAt = new Date(started).toISOString();
+    const withheld = { access: 0, changed: 0, unverified: 0 };
+    const turns: AiHelpSavedOpen["turns"] = [];
+    const seen = new Set<string>();
+    for (const capsule of capsules) {
+      if (Date.now() - started > 6_000) throw unavailable();
+      const snapshot = codec.open(principal.userId, capsule);
+      if (!snapshot || seen.has(snapshot.requestId) || !reopen &&
+          !(Date.parse(snapshot.issuedAt) <= started && started - Date.parse(snapshot.issuedAt) <= 3_600_000)) {
+        withheld.unverified++;
+        continue;
+      }
+      seen.add(snapshot.requestId);
+      if (snapshot.contextVersion !== version) { withheld.access++; continue; }
+      const { result, requestId, proof } = snapshot;
+      try {
+        const fresh = await reader.currentProof(current, { id: requestId, filters: result.filters,
+          asOf: result.asOf, periodAsOf: result.periodAsOf, proof }, reports, snapshot.selection);
+        if (!fresh) { withheld.unverified++; continue; }
+        if (fresh !== proof) { withheld.changed++; continue; }
+      } catch (error) {
+        if (!(error instanceof OperationalReadError)) throw unavailable();
+        if (error.reason === "unavailable") withheld.access++; else withheld.unverified++;
+        continue;
+      }
+      if (reopen) turns.push({ question: snapshot.question, reply: this.reopenSavedTurn(principal.userId, snapshot, checkedAt) });
+    }
+    if (Date.now() - started > 6_000) throw unavailable();
+    await this.savedIdentity(principal, token, version);
+    return { version, turns, withheld };
+  }
+
+  private reopenSavedTurn(owner: string, snapshot: AiHelpSavedSnapshot, checkedAt: string): AiHelpReply {
+    const { requestId, contextVersion, result, text, objective, proof } = snapshot;
+    const selection = snapshot.selection && this.issueSelection(owner, contextVersion, checkedAt, snapshot.selection);
+    const signature = this.sign(owner, contextVersion, { ...result, id: requestId, selection, checkedAt }, proof);
+    const savedCapsule = this.saved!.proof!.seal(owner, { ...snapshot, issuedAt: checkedAt });
+    const selections = selection ? [selection] : snapshot.selections.map(item => this.issueSelection(owner, contextVersion, checkedAt, item));
+    return { requestId, status: "answered", text, result, sources: [], operationalCheckedAt: checkedAt,
+      operationalProof: proof + "." + signature, operationalObjective: objective,
+      ...(selections.length ? { operationalSelections: selections } : {}),
+      ...(selection ? { operationalSelection: selection } : {}), ...(savedCapsule ? { savedCapsule } : {}) };
   }
 
   private signSelection(userId: string, version: string, encoded: string) {
@@ -214,6 +299,7 @@ export class AiHelpService {
     result: Omit<AiHelpRevalidation["results"][number], "proof">, proof: string) {
     return createHmac("sha256", this.receiptKey).update(JSON.stringify([
       "barrels-ai-operational-proof-v1", userId, contextVersion, result.id, result.filters, result.asOf, result.periodAsOf, proof,
+      ...(result.checkedAt ? [result.checkedAt, result.selection] : []),
     ])).digest("hex");
   }
 
@@ -224,8 +310,9 @@ export class AiHelpService {
     const now = Date.now();
     const candidates = input.results.filter(result => {
       const [proof, signature] = result.proof.split(".") as [string, string];
-      const issued = Date.parse(result.asOf);
-      if (issued > now || now - issued > 3_600_000) return false;
+      if (result.checkedAt && !this.saved?.proof) return false;
+      const issued = Date.parse(result.checkedAt ?? result.asOf);
+      if (issued < Date.parse(result.asOf) || issued > now || now - issued > 3_600_000) return false;
       return timingSafeEqual(Buffer.from(signature,"hex"), Buffer.from(this.sign(principal.userId, context.version, result, proof),"hex"));
     });
     const unavailable = () => new ServiceUnavailableException({ error: "ai_help_revalidation_unavailable" });

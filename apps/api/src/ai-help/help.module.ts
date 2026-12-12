@@ -20,12 +20,16 @@ import { HelpQuestions } from "./help-questions";
 import { AiHelpService } from "./help.service";
 import { AiHelpAnalyticsController } from "./help-analytics.controller";
 import { AiHelpQuality } from "./help-quality";
+import { AiHelpSavedController } from "./help-saved.controller";
+import { AiHelpSavedStore, savedConversationConfig } from "./help-saved-store";
 
 @Module({
   imports: [AuthModule, AuthorizationModule, DatabaseModule, AttachmentsModule, WorkRequestsModule, ReportingModule],
-  controllers: [AiHelpController, AiHelpAnalyticsController],
+  controllers: [AiHelpController, AiHelpAnalyticsController, AiHelpSavedController],
   providers: [
     AiHelpService, OperationalData, OperationalQuestions, OperationalReporting, HostedHelpLedger,
+    { provide: AiHelpSavedStore, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
+      new AiHelpSavedStore(savedConversationConfig(process.env, ledger.config)) },
     { provide: AiHelpQuality, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
       new AiHelpQuality(process.env.AI_HELP_V11_QUALITY_ENABLED === "true" ? ledger.config : null, process.env.JWT_SECRET) },
     { provide: AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>

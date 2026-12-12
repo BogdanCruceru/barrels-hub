@@ -97,3 +97,5 @@ Candidatul local pornește din checkpointul AI v1.1 `1883bcbd52d040a17572d82df94
 Validarea locală folosește cele șase formulări din diagnostic, corectarea exactă oferită de Product Owner, parafraze și date sintetice. Se verifică revalidarea selecțiilor, ambiguitatea, revocarea accesului, compatibilitatea Web și interogarea ACL canonică executată pe PGlite. Saluturile, prioritățile clare, comparațiile din lista semnată și sortarea clară nu au expediat apeluri GPT în laborator. Testele au folosit transport simulat. Latența la datele reale rămâne de măsurat la o calificare autorizată.
 
 AI v1.2A nu adaugă endpointuri, tabele, migrații sau stocare de conversații. Saved Conversations și Personalized Assistant rămân în afara acestei etape. Revenirea locală folosește `git revert <SHA-v1.2A>` pe ramura candidatului și buildurile Web/API ale sursei revenite. Registrul AI și schema existentă rămân aplicabile. Promovarea candidatului se face în release-ul consolidat, după aprobările separate pentru fiecare instanță.
+
+Continuarea locală pentru etapa următoare este documentată separat. [AI v1.2B · Saved Conversations](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md)
