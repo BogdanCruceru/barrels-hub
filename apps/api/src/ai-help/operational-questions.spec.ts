@@ -484,6 +484,9 @@ describe("Phase 3A stateless operational turn", () => {
     expect(answer.text).toContain("distribuie activitatea");
     expect(answer.result?.narrative).toMatchObject({ observations: ["group_attention_0", "group_resolution_0"] });
     expect(answer.result?.presentation?.conclusions.join(" ")).toContain("6 cu termen depășit");
+    const advice = presentOperational(read, operationalIntent({ ...test.input, question: "Ce îmi recomanzi?" }), answer.result?.narrative);
+    expect(advice.text).toContain("confirmă termenul următoarei livrări pentru 6 taskuri întârziate");
+    expect(advice.presentation.recommendations).toEqual([]);
     const count = test.transport.countOperational.mock.calls[1]![0];
     const generation = test.transport.operational.mock.calls[1]![0];
     expect(count.input).toBe(generation.input);

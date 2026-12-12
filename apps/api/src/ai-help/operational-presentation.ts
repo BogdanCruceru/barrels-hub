@@ -358,7 +358,10 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
   const conclusions = [...(analysis?.conclusions ?? []), ...modelFindings, ...localFindings, ...(ranked?.conclusions ?? []),
     ...(intent.elaborate ? otherProportions : spatial?.conclusions ?? [])];
   const metrics = new Set<string>(analysis?.metrics);
-  let text = analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
+  const modelActions = narrative && intent.goal === "recommend" ? presentRecommendations(read, facts, narrative, true) : [];
+  const [leadAction, ...otherActions] = modelActions;
+  const leadText = leadAction && !leadAction.reference ? leadAction.text : undefined;
+  let text = leadText ?? analysis?.text ?? ranked?.text ?? (intent.elaborate ? proportion : spatial?.text) ?? "";
   if (!text && !result.facts.length) text = "Selecția nu conține date operaționale pentru contul curent.";
   if (!text && (intent.elaborate || intent.contextualAnalysis && intent.goal === "explain")) {
     const example = read.taskDetails?.[0];
@@ -462,9 +465,13 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
     if (Object.values(read.directions).includes("insufficient")) conclusions.push("Eșantionul disponibil nu susține o concluzie de tendință.");
   }
 
-  const recommendations = analysis?.recommendations ?? (intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
-    ? presentRecommendations(read, facts, narrative) : []);
-  if (spatial?.recommendation && !intent.elaborate && (!analysis || intent.advise && !recommendations.length)) recommendations.unshift(spatial.recommendation);
+  const recommendations = leadAction
+    ? [...(leadAction.reference ? [leadAction] : []), ...otherActions]
+    : analysis?.recommendations ?? (intent.advise || !intent.elaborate && (detailed || view === "attention" || view === "workload")
+      ? presentRecommendations(read, facts, narrative) : []);
+  if (!leadAction && spatial?.recommendation && !intent.elaborate && (!analysis || intent.advise && !recommendations.length)) {
+    recommendations.unshift(spatial.recommendation);
+  }
   const presentation: AiOperationalPresentation = {
     detail: detailed || intent.elaborate ? "report" : "point", conclusions: conclusions.slice(0, 4),
     recommendations: recommendations.slice(0, 4), metrics: [...metrics].slice(0, 6),
@@ -475,7 +482,7 @@ export function presentOperational(read: OperationalRead, intent: OperationalInt
 }
 
 function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string, OperationalFact>,
-  narrative: AiOperationalNarrative | undefined): AiOperationalPresentation["recommendations"] {
+  narrative: AiOperationalNarrative | undefined, onlySelected = false): AiOperationalPresentation["recommendations"] {
   const order: readonly Action[] = ["prioritize_deadlines", "review_blocks", "review_inbox", "check_assignments", "review_pending"];
   const options = narrativeEvidence(read).actions;
   const modelChoice = new Map(narrative?.recommendations.map(item => [item.action, item.facts]) ?? []);
@@ -484,12 +491,13 @@ function presentRecommendations(read: OperationalRead, facts: ReadonlyMap<string
   const urgent = attention ? order.filter(action =>
     action === "prioritize_deadlines" && (facts.get("overdue")?.value ?? 0) > 0 ||
     action === "review_blocks" && (facts.get("blocked")?.value ?? 0) > 0) : [];
-  const selected = [...new Set([...urgent, ...modelChoice.keys(), ...order])];
+  const selected = onlySelected ? [...modelChoice.keys()] : [...new Set([...urgent, ...modelChoice.keys(), ...order])];
   const mentioned = new Set<string>();
   return selected.flatMap(action => {
     const available = options.find(option => option.action === action)?.facts ?? [];
     const matching = modelChoice.get(action)?.find(id => available.includes(id));
-    const id = urgent.includes(action) ? available[0] : matching ?? available[0];
+    if (onlySelected && !matching) return [];
+    const id = !onlySelected && urgent.includes(action) ? available[0] : matching ?? available[0];
     const group = matching ? groupSignals.get(matching) : undefined;
     if (group?.kind === "pressure" && (action === "prioritize_deadlines" || action === "review_blocks")) {
       const label = groupLabel(group.label);
