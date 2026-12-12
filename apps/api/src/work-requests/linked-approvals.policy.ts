@@ -2,12 +2,8 @@ import type { CreateLinkedApprovalInput, LinkedApprovalDto } from "@barrels/cont
 import { ConflictException } from "@nestjs/common";
 import type { DatabaseTransaction } from "../database/database.service";
 
-// One authoritative predicate for decisions, managerial Inbox and push selection/delivery.
-// No principal cache, location-wide fallback or membership-derived authority.
-export async function canDecideLinkedApproval(executor: DatabaseTransaction, approvalId: string, userId: string): Promise<boolean> {
-  const result = await executor.query<{ allowed: boolean }>(`SELECT EXISTS (
-    SELECT 1 FROM work_requests wr JOIN users u ON u.id=$2
-    WHERE wr.id=$1 AND wr.source_task_id IS NOT NULL AND wr.payload->>'kind'='APPROVAL_REQUEST'
+// The canonical decision predicate uses aliases wr (request) and u (current actor).
+export const LINKED_APPROVAL_DECISION_SQL = `wr.source_task_id IS NOT NULL AND wr.payload->>'kind'='APPROVAL_REQUEST'
       AND wr.reporter_id IS NOT NULL AND wr.reporter_id <> u.id
       AND u.active=true AND u.location_ids @> jsonb_build_array(wr.approval_location_id)
       AND ((wr.approval_authority_type='EXECUTIVE' AND u.roles @> '["EXECUTIVE_MANAGER"]'::jsonb)
@@ -17,7 +13,13 @@ export async function canDecideLinkedApproval(executor: DatabaseTransaction, app
             JOIN divisions d ON d.id=scope.division_id AND d.active=true
             JOIN location_divisions ld ON ld.location_id=l.id AND ld.division_id=d.id AND ld.active=true
             WHERE scope.user_id=u.id AND scope.active=true
-              AND scope.location_id=wr.approval_location_id AND scope.division_id=wr.approval_division_id)))
+              AND scope.location_id=wr.approval_location_id AND scope.division_id=wr.approval_division_id)))`;
+
+// No principal cache, location-wide fallback or membership-derived authority.
+export async function canDecideLinkedApproval(executor: DatabaseTransaction, approvalId: string, userId: string): Promise<boolean> {
+  const result = await executor.query<{ allowed: boolean }>(`SELECT EXISTS (
+    SELECT 1 FROM work_requests wr JOIN users u ON u.id=$2
+    WHERE wr.id=$1 AND ${LINKED_APPROVAL_DECISION_SQL}
     ) AS allowed`, [approvalId, userId]);
   return result.rows[0]?.allowed === true;
 }

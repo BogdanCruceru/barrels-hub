@@ -4,6 +4,7 @@ import { AdminOrganizationModule } from "./admin-organization/admin-organization
 import { AdminUserMembershipsModule } from "./admin-user-memberships/admin-user-memberships.module";
 import { AdminUserManagementScopesModule } from "./admin-user-management-scopes/admin-user-management-scopes.module";
 import { AdminUsersModule } from "./admin-users/admin-users.module";
+import { AiHelpModule } from "./ai-help/help.module";
 import { AttachmentsModule } from "./attachments/attachments.module";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
@@ -25,6 +26,7 @@ import { WorkRequestsModule } from "./work-requests/work-requests.module";
     AdminOrganizationModule,
     AttachmentsModule,
     AdminUsersModule,
+    AiHelpModule,
     AuditModule,
     AuthModule,
     AuthorizationModule,

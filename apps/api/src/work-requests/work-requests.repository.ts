@@ -20,7 +20,7 @@ import { operationalManagerRoles } from "../authorization/authorization.service"
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
-import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
+import { canReadMemoryTask, readableTaskIds, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import {
   INDEPENDENT_PROBLEM_DIVISION_SQL,
   INDEPENDENT_REQUEST_MANAGER_SQL,
@@ -38,12 +38,27 @@ import {
   type OutboxEvent,
 } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
-import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
+import { closedCohortWritersDrained } from "../reporting/report-analytics";
+import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied, LINKED_APPROVAL_DECISION_SQL } from "./linked-approvals.policy";
 
 const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('id',id,'reporterId',reporter_id)
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
     'reporterId', reporter_id, 'id', id) END AS payload`;
 
+export interface OperationalReadWindow {
+  locations: readonly string[];
+  from?: string;
+  until?: string;
+  dateField?: "due";
+  division?: string;
+  assignee?: string;
+  kind?: string;
+  subject?: string;
+  statuses?: readonly string[];
+  dueBefore?: string;
+  dueAfter?: string;
+  decisionsOnly?: boolean;
+}
 interface AuthorizedRequestListEntry {
   request: WorkRequestDto;
   canManageIndependent: boolean;
@@ -473,16 +488,60 @@ export class WorkRequestsRepository {
     });
   }
 
-  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
-    if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
+  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction, limit?: number,
+    window?: OperationalReadWindow): Promise<TaskDto[]> {
+    if (!this.database?.enabled) {
+      const tasks = await this.filterReadableTasks(principal, await this.listTasks());
+      return limit === undefined ? tasks : tasks.slice(0, limit);
+    }
     // Projection and authorization share one database snapshot.
-    const result = await (transaction ?? this.database).query<TaskRow>(
+    const due = "COALESCE(due_at, CASE WHEN pg_input_is_valid(payload->>'dueAt', 'timestamptz') THEN (payload->>'dueAt')::timestamptz END)";
+    const date = window?.dateField === "due" ? due : "created_at";
+    const filters = window ? `AND location_id=ANY($4::uuid[])
+      AND ($5::timestamptz IS NULL OR ${date} >= $5) AND ($6::timestamptz IS NULL OR ${date} < $6)
+      AND ($7::uuid IS NULL OR responsible_division_id=$7) AND ($8::uuid IS NULL OR assignee_id=$8)
+      AND ($9::text[] IS NULL OR payload->>'status'=ANY($9))
+      AND ($10::timestamptz IS NULL OR ${due} < $10) AND ($11::timestamptz IS NULL OR ${due} >= $11)` : "";
+    const parameters = [principal.userId, null, limit ?? null, ...(window ? [window.locations, window.from ?? null,
+      window.until ?? null, window.division ?? null, window.assignee ?? null, window.statuses ?? null,
+      window.dueBefore ?? null, window.dueAfter ?? null] : [])];
+    const read = (executor: DatabaseTransaction) => executor.query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}
-       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
-      [principal.userId, null],
-    );
+       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ${filters} ORDER BY created_at DESC, id LIMIT $3::int`,
+      parameters);
+    const result = window && !transaction ? await this.database.transaction(async tx => {
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      return read(tx);
+    }) : await read(transaction ?? this.database);
     return result.rows.map(taskFromRow);
+  }
+
+  async readAssistantTaskCohort(principal: AuthPrincipal, limit: number, window: OperationalReadWindow) {
+    if (!this.database?.enabled || !window.from || !window.until ||
+        !await closedCohortWritersDrained(this.database, window.until)) {
+      return { tasks: await this.listReadableTasks(principal, undefined, limit, window), complete: false };
+    }
+    return this.database.transaction(async tx => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      const tasks = await this.listReadableTasks(principal, tx, limit, window);
+      const locations = new Set(tasks.map(task => task.locationId));
+      if (tasks.length >= limit || locations.size !== 1) return { tasks, complete: false };
+      const [location] = locations;
+      // NULL division asks the canonical management predicate for whole-location
+      // authority. Personal and division-specific grants cannot prove that cohort.
+      const { rows } = await tx.query(`SELECT 1 FROM users u
+        JOIN locations l ON l.id=$2 AND l.active
+        CROSS JOIN LATERAL (SELECT l.id AS location_id, NULL::uuid AS responsible_division_id) t
+        WHERE u.id=$1 AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+          AND (${TASK_MANAGEMENT_READ_SQL})
+          AND NOT EXISTS (SELECT 1 FROM tasks snapshot
+            WHERE snapshot.location_id=l.id AND snapshot.created_at >= $3 AND snapshot.created_at < $4
+              AND (snapshot.updated_at < snapshot.created_at OR snapshot.updated_at >= $4))`,
+      [principal.userId, location, window.from, window.until]);
+      return { tasks, complete: rows.length === 1 };
+    });
   }
 
   async readTaskSummary(principal: AuthPrincipal, managerLocations: string[], now: string): Promise<TaskSummaryDto> {
@@ -509,13 +568,13 @@ export class WorkRequestsRepository {
     return rows[0]!;
   }
 
-  async listLatestManagerNotices(userId: string, locations: string[]) {
+  async listLatestManagerNotices(userId: string, locations: string[], limit?: number) {
     const result = await this.database!.query<TaskRow & { notice: ManagerNotificationRecord }>(`
       WITH latest AS (${latestManagerNotices})
       SELECT n.payload AS notice,tasks.payload,tasks.due_at,tasks.blocked_review_at,tasks.assignee_id,
         tasks.location_id,tasks.responsible_division_id,tasks.source_request_id,${taskDisplayProjection}
-      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC`,
-      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes]);
+      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC LIMIT $6::int`,
+      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes, limit ?? null]);
     return result.rows.map(row => ({ notice: row.notice, task: taskFromRow(row) }));
   }
 
@@ -672,11 +731,26 @@ export class WorkRequestsRepository {
     return id ? this.findById(id) : undefined;
   }
 
-  async listAuthorizedPostgres(userId: string, independentInbox = false): Promise<AuthorizedRequestListEntry[] | undefined> {
+  async listAuthorizedPostgres(userId: string, independentInbox = false, limit?: number, window?: OperationalReadWindow,
+    includeTriage = true): Promise<AuthorizedRequestListEntry[] | undefined> {
     if (!this.database?.enabled) return undefined;
     // Access and the latest audit event must describe the same statement snapshot.
     // Generic linked reads remain reporter-only and use the canonical approval location.
-    const result = await this.database.query<AuthorizedRequestListRow>(`
+    const scopedFilters = window ? `AND (CASE WHEN r.source_task_id IS NULL THEN r.payload->>'locationId' ELSE r.approval_location_id::text END)=ANY($4::text[])
+      AND ($5::timestamptz IS NULL OR r.created_at >= $5) AND ($6::timestamptz IS NULL OR r.created_at < $6)
+      AND ($7::text IS NULL OR r.payload->>'kind'=$7) AND ($8::text[] IS NULL OR r.payload->>'status'=ANY($8))
+      AND ($9::text IS NULL OR r.id::text=$9 OR upper(r.payload->>'code')=upper($9))` : "";
+    const candidateFilter = window && independentInbox ? window.decisionsOnly
+      ? "AND reporter_id<>$1 AND can_manage_independent AND payload->>'kind'='APPROVAL_REQUEST' AND payload->>'status'='SUBMITTED'"
+      : `AND ((reporter_id=$1 AND ((payload->>'kind'='APPROVAL_REQUEST' AND payload->>'status' IN ('APPROVED','REJECTED'))
+        OR (payload->>'kind'='SUGGESTION' AND payload->>'status' IN ('ACCEPTED','REJECTED')))) OR
+        ((can_manage_independent ${includeTriage ? "OR has_triage_division" : ""}) AND
+          ((payload->>'status'='SUBMITTED' AND (payload->>'kind'='SUGGESTION' OR (payload->>'kind'='APPROVAL_REQUEST' AND reporter_id<>$1)))
+          OR (payload->>'kind'='PROBLEM_REPORT' AND payload->>'assignedTaskId' IS NULL AND (payload->>'status'='AWAITING_TRIAGE'
+            OR (payload->>'status'='AWAITING_ASSIGNMENT_APPROVAL' AND payload->'assignmentProposal'->>'status'='PENDING'))))))` : "";
+    const parameters = [userId, independentInbox, limit ?? null, ...(window ? [window.locations, window.from ?? null,
+      window.until ?? null, window.kind ?? null, window.statuses ?? null, window.subject ?? null] : [])];
+    const read = (executor: DatabaseTransaction) => executor.query<AuthorizedRequestListRow>(`
       WITH scoped AS MATERIALIZED (
         SELECT r.id, r.source_task_id, r.approval_location_id, r.reporter_id, r.payload, r.created_at,
           CASE WHEN r.source_task_id IS NULL THEN ${INDEPENDENT_REQUEST_MANAGER_SQL} IS TRUE
@@ -688,10 +762,12 @@ export class WorkRequestsRepository {
             AND u.location_ids @> jsonb_build_array(r.approval_location_id::text)))
           AND (NOT $2::boolean OR (r.source_task_id IS NULL AND r.payload->>'status' IN (
             'SUBMITTED','APPROVED','REJECTED','ACCEPTED','AWAITING_TRIAGE','AWAITING_ASSIGNMENT_APPROVAL')))
+          ${scopedFilters}
       ), visible AS (
         SELECT id, source_task_id, created_at, can_manage_independent, has_triage_division, ${requestReadProjection}
         FROM scoped
-        WHERE reporter_id=$1 OR can_manage_independent OR has_triage_division
+        WHERE (reporter_id=$1 OR can_manage_independent OR has_triage_division) ${candidateFilter}
+        ORDER BY created_at DESC, id LIMIT $3::int
       )
       SELECT v.payload, v.can_manage_independent, v.has_triage_division, d.name AS triage_division_name, decision.actor_id AS decision_actor_id,
         decision.metadata->'decisionComment' AS decision_comment, decision.metadata->'decidedAt' AS decision_at
@@ -703,7 +779,11 @@ export class WorkRequestsRepository {
           AND ${approvalDecisionAuditMatch("v.id", "v.source_task_id")}
         ORDER BY a.occurred_at DESC, a.id DESC LIMIT 1
       ) decision ON true
-      ORDER BY v.created_at DESC`, [userId, independentInbox]);
+      ORDER BY v.created_at DESC, v.id`, parameters);
+    const result = window ? await this.database.transaction(async tx => {
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      return read(tx);
+    }) : await read(this.database);
     return result.rows.map(row => ({
       request: row.triage_division_name ? { ...row.payload, triageDivisionName: row.triage_division_name } : row.payload,
       canManageIndependent: row.can_manage_independent,
@@ -712,6 +792,38 @@ export class WorkRequestsRepository {
     }));
   }
 
+  async listLinkedInboxEntries(userId: string, limit: number, window: OperationalReadWindow) {
+    if (!this.database?.enabled) return [];
+    const result = await this.database.transaction(async tx => {
+      await tx.query("SET LOCAL statement_timeout = '4s'");
+      return tx.query<LinkedApprovalRow & Pick<AuthorizedRequestListRow, "decision_actor_id" | "decision_comment" | "decision_at">>(
+        `WITH eligible AS (
+          SELECT wr.id FROM work_requests wr JOIN users u ON u.id=$1 AND u.active=true
+          WHERE wr.source_task_id IS NOT NULL AND wr.approval_location_id=ANY($2::uuid[])
+            AND ($3::timestamptz IS NULL OR wr.created_at >= $3) AND ($4::timestamptz IS NULL OR wr.created_at < $4)
+            AND ($5::text IS NULL OR wr.payload->>'kind'=$5) AND ($6::text[] IS NULL OR wr.payload->>'status'=ANY($6))
+            AND ((NOT $7::boolean AND wr.reporter_id=u.id AND u.location_ids @> jsonb_build_array(wr.approval_location_id::text)
+              AND wr.payload->>'kind'='APPROVAL_REQUEST' AND wr.payload->>'status' IN ('APPROVED','REJECTED'))
+              OR (wr.payload->>'status' IN ('SUBMITTED','IN_REVIEW') AND ${LINKED_APPROVAL_DECISION_SQL}))
+          ORDER BY wr.created_at,wr.id LIMIT $8::int
+        ), details AS (${linkedApprovalProjection} JOIN eligible e ON e.id=wr.id)
+        SELECT d.*, decision.actor_id AS decision_actor_id, decision.metadata->'decisionComment' AS decision_comment,
+          decision.metadata->'decidedAt' AS decision_at
+        FROM details d LEFT JOIN LATERAL (
+          SELECT a.actor_id,a.metadata FROM audit_events a
+          WHERE d.payload->>'status' IN ('APPROVED','REJECTED') AND ${approvalDecisionAuditMatch("d.id","d.source_task_id")}
+          ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1
+        ) decision ON true ORDER BY d.created_at,d.id`,
+        [userId, window.locations, window.from ?? null, window.until ?? null, window.kind ?? null,
+          window.statuses ?? null, !!window.decisionsOnly, limit]);
+    });
+    return result.rows.map(row => ({
+      request: { ...row.payload, id: row.id, reporterId: row.reporter.id,
+        sourceTaskId: row.source_task_id, locationId: row.approval_location_id },
+      approval: linkedApprovalFromRow(row),
+      comment: readApprovalDecisionComment(row.decision_actor_id, row.decision_comment, row.decision_at),
+    }));
+  }
   async list(linkedOnly = false): Promise<WorkRequestDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
@@ -878,7 +990,8 @@ export class WorkRequestsRepository {
     if (!this.database?.enabled) return [...this.linkedApprovals.values()]
       .filter(a => a.sourceTaskId === taskId).map(a => this.currentMemoryApproval(a));
     const result = await (transaction ?? this.database).query<LinkedApprovalRow>(
-      `${linkedApprovalProjection} WHERE wr.source_task_id=$1 ORDER BY wr.created_at,wr.id`, [taskId]);
+      `${linkedApprovalProjection} WHERE wr.source_task_id=$1 ORDER BY wr.created_at,wr.id`,
+      [taskId]);
     return result.rows.map(linkedApprovalFromRow);
   }
 

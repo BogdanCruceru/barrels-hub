@@ -4,20 +4,28 @@
 
 :{$PORT:8080} {
   encode zstd gzip
+  root * /usr/share/caddy
 
   @api path /api /api/*
   handle @api {
     reverse_proxy {$API_PROXY_UPSTREAM}
   }
 
+  @static path /assets /assets/* *.js *.mjs *.css
+  handle @static {
+    @bundled {
+      path /assets/*
+      file
+    }
+    header @bundled Cache-Control "public, max-age=31536000, immutable"
+    @unversioned not path /assets/*
+    header @unversioned Cache-Control "no-cache, must-revalidate"
+    file_server
+  }
+
   handle {
-    root * /usr/share/caddy
-    # Revalidate the shell, worker and manifest. Content-hashed assets remain immutable.
-    @immutable path /assets/*
-    header @immutable Cache-Control "public, max-age=31536000, immutable"
+    header Cache-Control "no-cache, must-revalidate"
     try_files {path} /index.html
-    @revalidate not path /assets/*
-    header @revalidate Cache-Control "no-cache, must-revalidate"
     file_server
   }
 }

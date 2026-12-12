@@ -231,7 +231,7 @@ export class TaskJustificationsService {
     }
   }
 
-  private async inboxRows(tx: DatabaseTransaction, principal: AuthPrincipal, id?: string): Promise<TaskJustificationNotificationDto[]> {
+  private async inboxRows(tx: DatabaseTransaction, principal: AuthPrincipal, id?: string, limit?: number): Promise<TaskJustificationNotificationDto[]> {
     const rows = (await tx.query<{
       id: string; task_id: string; task_code: string; title: string; request_id: string; cycle_id: string;
       notification_type: TaskJustificationNotificationDto["type"]; state: TaskJustificationNotificationDto["state"];
@@ -267,14 +267,14 @@ export class TaskJustificationsService {
           AND t.assignee_id=u.id AND t.current_assignment_cycle_id=r.assignment_cycle_id)
         OR (e.kind='CLARIFICATION_RESPONDED' AND e.actor_id=r.recipient_user_id AND parent.kind='CLARIFICATION_REQUESTED'
           AND parent.actor_id=u.id AND (${TASK_MANAGEMENT_READ_SQL})))
-      ORDER BY n.created_at DESC,n.id`, [principal.userId, id ?? null, responseAction])).rows;
+      ORDER BY n.created_at DESC,n.id LIMIT $4::int`, [principal.userId, id ?? null, responseAction, limit ?? null])).rows;
     return rows.map(row => ({ id: row.id, taskId: row.task_id, taskCode: row.task_code, title: row.title,
       justificationRequestId: row.request_id, assignmentCycleId: row.cycle_id, type: row.notification_type,
       state: row.state, createdAt: iso(row.created_at)!, read: row.read, reason: row.reason, currentAssignment: row.current_assignment }));
   }
 
-  async inbox(principal: AuthPrincipal): Promise<TaskJustificationNotificationDto[]> {
-    return this.transaction(tx => this.inboxRows(tx, principal));
+  async inbox(principal: AuthPrincipal, limit?: number): Promise<TaskJustificationNotificationDto[]> {
+    return this.transaction(tx => this.inboxRows(tx, principal, undefined, limit === undefined ? undefined : limit + 1));
   }
 
   async markNotificationRead(id: string, principal: AuthPrincipal): Promise<TaskJustificationNotificationDto> {

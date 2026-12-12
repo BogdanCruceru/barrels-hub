@@ -24,7 +24,7 @@ import { TaskJustificationsService } from "./task-justifications.service";
   // Register literal requests/* controllers before WorkRequestsController's
   // requests/:id catch-all. Express resolves the first matching route.
   controllers: [TaskAttentionController, AdminTaskResponsibleDivisionController, LinkedApprovalsController, TaskJustificationsController, TaskJustificationNotificationsController, WorkRequestsController],
-  exports: [TaskOperationalEventsRepository, WorkRequestsRepository],
+  exports: [TaskOperationalEventsRepository, WorkRequestsRepository, WorkRequestsService, TaskAttentionService, AttentionOverviewService],
   imports: [AuthModule, OrganizationModule],
   providers: [
     TaskAttentionService,

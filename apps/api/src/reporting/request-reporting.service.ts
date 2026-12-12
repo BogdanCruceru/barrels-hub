@@ -17,6 +17,8 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
+import type { DatabaseTransaction } from "../database/database.service";
+import type { ReportCohort, ReportDimension } from "./report-analytics";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { ReportingRepository } from "./reporting.repository";
 import { TASK_REPORT_XLSX_MIME } from "./reporting-xlsx.service";
@@ -76,6 +78,13 @@ export class RequestReportingService {
       generatedAt,
       timezone: "Europe/Bucharest",
     };
+  }
+
+  async summarizeForAssistant(principal: AuthPrincipal, requestedLocationIds: readonly string[], cohorts: readonly ReportCohort[],
+    dimensions: readonly ReportDimension[], kind: string | null, states: readonly string[] | null,
+    divisionIds: readonly string[], transaction: DatabaseTransaction, includeContributions = false) {
+    const locationIds = this.authorization.getEffectiveReportLocationIds(principal, requestedLocationIds);
+    return this.repository.summarize(locationIds, cohorts, dimensions, kind, states, divisionIds, transaction, includeContributions);
   }
 
   async reporters(raw: unknown, principal: AuthPrincipal) {
