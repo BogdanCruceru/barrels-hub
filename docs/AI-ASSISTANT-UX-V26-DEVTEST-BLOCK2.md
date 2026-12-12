@@ -4,7 +4,7 @@ Documentul consemnează release-ul Development/Test, activarea utilizării norma
 
 ## Starea release-ului · 11 decembrie 2026
 
-**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** Secțiunea despre calitatea conversației include versiunea curentă și rezultatele rolloutului. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
+**Development/Test este disponibil cu AI ON pentru toate conturile active și autentificate.** [Dovada găzduită a sintezei operaționale](#dovada-găzduită-a-sintezei-operaționale) include versiunea curentă și rezultatele rolloutului. Tabelul păstrează dovezile instalării inițiale a Blocului 2.
 
 | Dovadă | Rezultat |
 | --- | --- |
@@ -299,3 +299,22 @@ Proiecția are o partiție fixă per domeniu, între taskuri rezolvate și restu
 Sinteza păstrează GPT-6.2 Sol High, Standard, `store=false`, numărarea înainte de expediere, registrul persistent și limitele de 5 USD/zi și 20 USD/lună. Configurația API Global folosește politica standard a furnizorului. `store=false` nu elimină jurnalizarea standard a abuzurilor de până la 30 de zile. DPA descrie condițiile aplicabile prelucrării datelor personale ale clientului și face parte din condițiile aplicabile conform acordului de servicii. Autorizația curentă privește agregările fictive DevTest. [Acordul de servicii OpenAI](https://openai.com/policies/services-agreement/) · [DPA OpenAI](https://openai.com/policies/data-processing-addendum/) · [Controalele datelor](https://developers.openai.com/api/docs/guides/your-data)
 
 O importare sau o rescriere administrativă a perioadelor istorice schimbă proveniența evaluată aici și necesită revalidarea mandatului sursei înainte de continuarea sintezei. [Proiecția](../apps/api/src/ai-help/operational-disclosure.ts) · [Citirea rapoartelor](../apps/api/src/ai-help/operational-reporting.ts) · [Validarea răspunsului](../apps/api/src/ai-help/operational-provider.ts)
+
+
+### Dovada găzduită a sintezei operaționale
+
+În 12 decembrie 2026, `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0` a avansat fast-forward `codex/task-ux-chat`. API `0c9fe887-965b-4a99-987a-29cbe7396540` și Web `d35cedd9-ee89-426a-a6e8-4f6716ef86be` rulează acest SHA în Development/Test. Readiness direct și prin proxy a returnat HTTP 200, catalogul anonim HTTP 401, iar fila autentificată a afișat PWA `fa843d15-604d-48d6-b478-19db7f810d88`. AI a rămas ON pentru conturile active. Schema, registrul și plafoanele comune de 5 USD/zi și 20 USD/lună au fost reutilizate.
+
+Contul obișnuit Product Owner a cerut recomandări pentru taskurile din octombrie 2026. GPT-6.2 Sol High a selectat analiza rezultatelor taskurilor rezolvate. În browser, răspunsul a început cu acea recomandare, a inclus indicatorul exact autorizat și a afișat perioada și dovezile raportului. Reproducerea locală a prezentatorului `94ab5f4` pe aceeași selecție a început cu mesajul generic despre absența urgenței. Prima expediere pe baseline a fost respinsă de verificarea automată înainte de trimitere. Registrul confirmă zero expediere și zero cost pentru acea tentativă.
+
+| Tură | Rezultat verificat în aplicație | Latență backend | Cost în registru |
+| --- | --- | ---: | ---: |
+| Recomandare pentru octombrie | Sinteză acceptată și recomandare bazată pe rezolvări | 9,468 s | 0,009189 USD |
+| Justificarea recomandării | Același indicator și aceeași perioadă, cu text nou | 0,511 s | 0 USD |
+| Schimbarea perioadei în noiembrie | Perioada nouă și obiectivul de recomandare păstrate | 0,543 s | 0 USD |
+
+Numărarea și generarea pentru rutare, respectiv pentru sinteză, au returnat HTTP 200. Rutarea a folosit 564 tokeni de intrare și 94 de ieșire. Sinteza a folosit 383 tokeni de intrare și 162 de ieșire, dintre care 106 de reasoning. H2 a acceptat sinteza. Referința cererii de sinteză este `req_bd9f06ddd4d14d9283924a834a680c82`. Cele două continuări nu au avut etape OpenAI. Citirea de la 11:06:44 UTC arată zero rezervări nereconciliate, 0,105656 USD decontați în ziua UTC și 1,21006210 USD în luna UTC.
+
+Review-ul independent a dat GO pentru controlul revizuit și cohorta matură probată. Au trecut 203 teste API focalizate, inclusiv 23 reverificate după ultimul control al tranzacțiilor, și 23 de teste Web. Două teste Web au fost omise de suita existentă. Buildurile API și Web au trecut. Acceptarea manuală este disponibilă în aplicație. [Deschide Development/Test](https://barrelsweb-production.up.railway.app/)
+
+Revenirea revine la `94ab5f4`, mai întâi cu Web `1e40ba80-7e6b-42a8-b14b-d3f8bdc103bc`, apoi cu API `3bc46ad4-d681-4848-ab19-0dc530b4efa5`. Același registru păstrează consumul și rezervările.
