@@ -1,4 +1,4 @@
-import { aiHelpRoutes, type AiOperationalNarrative, type AiOperationalResult } from "@barrels/contracts";
+import { aiHelpRoutes, type AiHelpContextualPresentation, type AiHelpPreferences, type AiOperationalNarrative, type AiOperationalResult } from "@barrels/contracts";
 import { Fragment, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, type Location } from "react-router-dom";
 import { appNavigationState } from "./app-navigation";
@@ -114,15 +114,48 @@ export function aiHelpResultDestination(route: AiOperationalResult["sources"][nu
   }
 }
 
-export function AiHelpResult({ result, location, onNavigate, narrativeCharacters }: {
+export type AiHelpAnswerFormat = Pick<AiHelpPreferences, "detail" | "style" | "practicalRecommendations"> & {
+  presentation?: AiHelpContextualPresentation;
+};
+
+const sentences = new Intl.Segmenter("ro-RO", { granularity: "sentence" });
+
+export function aiHelpShortLead(text: string, result: AiOperationalResult): string {
+  const parts = [...sentences.segment(text)].map(item => item.segment.trim());
+  let lead = parts[0];
+  let inbox = "";
+  const count = result.facts.find(fact => fact.id === "attention_tasks")?.value;
+  if (result.filters.view === "attention" && !result.filters.group && typeof count === "number" && count > 0) {
+    const overlap = count === 1 && result.facts.find(fact => fact.id === "overdue")?.value === 1 &&
+      result.facts.find(fact => fact.id === "unacknowledged")?.value === 1;
+    lead = overlap ? "Un task este întârziat și nepreluat." : count === 1 ? "Un task necesită atenție." :
+      formatMetric.format(count) + " taskuri distincte necesită atenție.";
+    const pending = result.facts.find(fact => fact.id === "request_actions")?.value;
+    if (pending) inbox = pending === 1 ? "O situație cere atenție în Inbox."
+      : formatMetric.format(pending) + " situații cer atenție în Inbox.";
+  }
+  const essential = parts.slice(1).filter(part => /^(?:Nu am putut|Nu pot|Urgența operațională|Eșantionul)|are termenul cel mai vechi/i.test(part));
+  return [lead, inbox, ...essential].filter(Boolean).join(" ") || text;
+}
+
+export function AiHelpResult({ result, location, onNavigate, narrativeCharacters, format, explicitAdvice }: {
   result: AiOperationalResult; location: Location; onNavigate(): void; narrativeCharacters?: number;
+  format?: AiHelpAnswerFormat; explicitAdvice?: boolean;
 }) {
   const presentation = result.presentation;
+  const showAdvice = explicitAdvice || format?.practicalRecommendations !== false;
+  const short = format?.detail === "short";
+  const detailed = format?.detail === "detailed";
+  const structured = format?.style === "structured";
+  const tableFirst = format?.presentation === "table";
+  const conclusionOnly = format?.presentation === "conclusion";
+  const adviceFirst = format?.presentation === "recommendation";
+  const managerial = format?.style === "managerial";
   const reveal = textReveal(narrativeCharacters);
   const conclusions = (presentation?.conclusions ?? []).map(reveal).filter(text => text.trim());
-  const recommendations = (presentation?.recommendations ?? []).flatMap(item => {
+  const recommendations = (presentation?.recommendations ?? []).filter(item => showAdvice || item.reference).flatMap(item => {
     const text = reveal(item.text);
-    return text.trim() ? [{ text, reference: text === item.text ? item.reference : undefined }] : [];
+    return text.trim() ? [{ text: showAdvice ? text : "", reference: text === item.text ? item.reference : undefined }] : [];
   });
   const complete = narrativeCharacters === undefined;
   if (!complete && !conclusions.length && !recommendations.length) return null;
@@ -137,7 +170,8 @@ export function AiHelpResult({ result, location, onNavigate, narrativeCharacters
     return fact && <Fragment key={id}>{fact.label} <strong>{valueText(fact)}</strong></Fragment>;
   };
   const tables = presentation?.detail === "point" && result.filters.view !== "attention" &&
-      (result.filters.group || result.filters.view === "report") ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
+      !result.filters.taskOrder && !result.filters.activePastDeadline &&
+      (result.filters.group && result.filters.group !== "none" || result.filters.view === "report") ? result.tables.filter(table => table.columns.includes("Grup")) : result.tables;
   const labels = [
     result.filters.state && result.filters.state !== "all" ? states[result.filters.state] : null,
     result.filters.withinState ? states[result.filters.withinState] : null,
@@ -148,52 +182,83 @@ export function AiHelpResult({ result, location, onNavigate, narrativeCharacters
   const closeOnNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onNavigate();
   };
-  return <section className="ai-help-result" aria-label={result.title}>
-    {!!conclusions.length && <>
-      <h4>Concluzii</h4>
-      <ul>{conclusions.map((text, index) => <li key={index}>{text}</li>)}</ul>
+  const secondary = other.length > 0 && (detailed || presentation?.detail !== "point");
+  const compact = short || managerial && !detailed;
+  const tabular = tables.map((table, index) => <ResultTable key={table.title + index} table={table} location={location}
+    onLink={closeOnNavigation} expanded={detailed || compact || tableFirst} />);
+  const tableMetrics = result.facts.length > 0 && <div className="ai-help-table" role="region" aria-label="Indicatori" tabIndex={0}><table>
+      <caption className="sr-only">Indicatori</caption>
+      <thead><tr><th scope="col">Indicator</th><th scope="col">Valoare</th></tr></thead>
+      <tbody>{result.facts.map(fact => <tr key={fact.id}>
+        <th scope="row">{fact.label}</th><td>{valueText(fact)}{fact.sample !== undefined && <> · Eșantion {fact.sample}</>}</td>
+      </tr>)}</tbody>
+    </table></div>;
+  const evidence = <>
+    {primary.length > 0 && <>
+      <h4>Indicatori</h4>
+      <dl className="ai-help-metrics">{primary.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
     </>}
+    {secondary && <details className="ai-help-result-details" open={detailed || undefined}>
+      <summary>Toți indicatorii</summary>
+      <dl className="ai-help-metrics">{other.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
+    </details>}
+    {!tableFirst && (compact && tabular.length > 0
+      ? <details className="ai-help-result-details"><summary>Tabelele analizei</summary>{tabular}</details> : tabular)}
+  </>;
+  const findings = conclusions.length > 0 && <ul>{conclusions.map((text, index) => <li key={index}>{text}</li>)}</ul>;
+  const advice = (items: typeof recommendations) => <ol>{items.map((item, index) => <li key={index}>
+    {item.text}
+    {item.reference && <Link className="ai-help-recommendation-link"
+      to={aiHelpResultDestination(item.reference.destination.route, item.reference.destination.id)}
+      state={appNavigationState(location)} onClick={closeOnNavigation}>{item.reference.label}</Link>}
+  </li>)}</ol>;
+  return <section className="ai-help-result" aria-label={result.title}>
+    {complete && tableFirst && <>{tabular}{tableMetrics}{!tableMetrics && !tabular.length && <p>Analiza nu are date tabulare.</p>}</>}
+    {complete && structured && !conclusionOnly && !adviceFirst && !tableFirst && evidence}
+    {!!findings && (short ? <details className="ai-help-result-details"><summary>Explicația concluziei</summary>{findings}</details> : <>
+      <h4>{managerial ? "Contextul deciziei" : "Concluzii"}</h4>
+      {findings}
+    </>)}
     {complete && !presentation && !!result.narrative?.interpretations.length && <>
       <h4>Interpretări</h4>
       <ul>{result.narrative.interpretations.map(item => <li key={item.fact}>{directions[item.direction]}. {cite(item.fact)}.</li>)}</ul>
     </>}
-    {!!recommendations.length && <>
-      <h4>Recomandări</h4>
-      <ol>{recommendations.map((item, index) => <li key={index}>
-        {item.text}
-        {item.reference && <Link className="ai-help-recommendation-link"
-          to={aiHelpResultDestination(item.reference.destination.route, item.reference.destination.id)}
-          state={appNavigationState(location)} onClick={closeOnNavigation}>{item.reference.label}</Link>}
-      </li>)}</ol>
-    </>}
-    {complete && !presentation && !!result.narrative?.recommendations.length && <>
+    {complete && adviceFirst && !recommendations.length && <p>Analiza anterioară nu susține o recomandare punctuală.</p>}
+    {!!recommendations.length && (conclusionOnly ? <details className="ai-help-result-details">
+      <summary>{showAdvice ? "Recomandări" : "Elemente sursă"}</summary>{advice(recommendations)}
+    </details> : <>
+      <h4>{showAdvice ? short ? "Ce poți face acum" : "Recomandări" : "Elemente sursă"}</h4>
+      {advice(short ? recommendations.slice(0, 1) : recommendations)}
+      {short && recommendations.length > 1 && <details className="ai-help-result-details"><summary>Alte recomandări și surse</summary>
+        {advice(recommendations.slice(1))}
+      </details>}
+    </>)}
+    {complete && showAdvice && !presentation && !!result.narrative?.recommendations.length && <>
       <h4>Recomandări</h4>
       <ol>{result.narrative.recommendations.map((item, index) => <li key={item.action + index}>
         {actions[item.action]}. {item.facts.map((id, position) => <Fragment key={id}>{position > 0 && " · "}{cite(id)}</Fragment>)}.
       </li>)}</ol>
     </>}
     {complete && <>
-      {primary.length > 0 && <>
-        <h4>Indicatori</h4>
-        <dl className="ai-help-metrics">{primary.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
-      </>}
-      {other.length > 0 && presentation?.detail !== "point" && <details className="ai-help-result-details">
-        <summary>Toți indicatorii</summary>
-        <dl className="ai-help-metrics">{other.map(fact => <Metric key={fact.id} fact={fact} />)}</dl>
-      </details>}
-      {tables.map((table, index) => <ResultTable key={table.title + index} table={table} location={location} onLink={closeOnNavigation} />)}
+      {conclusionOnly ? <details className="ai-help-result-details"><summary>Datele analizei</summary>{evidence}</details>
+        : !tableFirst && (!structured || adviceFirst) && evidence}
       <h4>Surse</h4>
       <ul className="ai-help-result-sources">{result.sources.map(route => <li key={route}>
         <Link to={aiHelpResultDestination(route)} state={appNavigationState(location)} onClick={closeOnNavigation}>{sourceTitles[route]}</Link>
       </li>)}</ul>
-      <details className="ai-help-result-details"><summary>Perioadă, definiții și limite</summary>
-        <ResultScope result={result} labels={labels.filter((label): label is string => !!label)} />
+      {short && result.limits.length > 0 && <>
+        <h4>Limite</h4>
+        <ul>{result.limits.map(limit => <li key={limit}>{limit}</li>)}</ul>
+      </>}
+      <details className="ai-help-result-details" open={detailed || undefined}>
+        <summary>{short ? "Perioadă și definiții" : "Perioadă, definiții și limite"}</summary>
+        <ResultScope result={result} labels={labels.filter((label): label is string => !!label)} showLimits={!short} />
       </details>
     </>}
   </section>;
 }
 
-function ResultScope({ result, labels }: { result: AiOperationalResult; labels: readonly string[] }) {
+function ResultScope({ result, labels, showLimits }: { result: AiOperationalResult; labels: readonly string[]; showLimits: boolean }) {
   const date = new Intl.DateTimeFormat("ro-RO", { dateStyle: "medium", timeZone: result.timezone });
   const dateAndTime = new Intl.DateTimeFormat("ro-RO", { dateStyle: "short", timeStyle: "short", timeZone: result.timezone });
   return <>
@@ -205,12 +270,12 @@ function ResultScope({ result, labels }: { result: AiOperationalResult; labels: 
     </ul>}
     {result.locations.length > 0 && <p>Locații {result.locations.join(", ")}</p>}
     {labels.length > 0 && <p>Filtre {labels.join(" · ")}</p>}
-    {result.limits.length > 0 && <ul>{result.limits.map(limit => <li key={limit}>{limit}</li>)}</ul>}
+    {showLimits && result.limits.length > 0 && <ul>{result.limits.map(limit => <li key={limit}>{limit}</li>)}</ul>}
   </>;
 }
 
-function ResultTable({ table, location, onLink }: {
-  table: AiOperationalResult["tables"][number]; location: Location; onLink(event: MouseEvent<HTMLAnchorElement>): void;
+function ResultTable({ table, location, onLink, expanded }: {
+  table: AiOperationalResult["tables"][number]; location: Location; onLink(event: MouseEvent<HTMLAnchorElement>): void; expanded: boolean;
 }) {
   const selectedColumn = table.columns.indexOf("Perioada selectată");
   const numericColumn = selectedColumn < 0 && table.columns.includes("Grup") ? table.columns.indexOf("Total") : selectedColumn;
@@ -219,7 +284,7 @@ function ResultTable({ table, location, onLink }: {
   const rows = showZeros ? table.rows : nonzero;
   const hidden = table.rows.length - nonzero.length;
   const hiddenRows = hidden === 1 ? "1 rând cu zero" : hidden + " rânduri cu zero";
-  return <details className="ai-help-result-details">
+  return <details className="ai-help-result-details" open={expanded || undefined}>
     <summary>{table.title}</summary>
     <div className="ai-help-table" role="region" aria-label={table.title} tabIndex={0}>
       <table>

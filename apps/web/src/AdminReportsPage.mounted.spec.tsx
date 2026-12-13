@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type {
+  AiHelpAnalytics,
   AdminDivisionDto,
   AdminLocationDto,
   AuthPrincipal,
@@ -26,6 +27,9 @@ import {
 const mocks = vi.hoisted(() => ({
   exportTaskReport: vi.fn(),
   getTaskReport: vi.fn(),
+  getAiHelpAnalytics: vi.fn(),
+  getAiHelpCatalog: vi.fn(),
+  listAdminLocationDivisions: vi.fn(),
   getTaskReportAssignees: vi.fn(),
   listAdminLocations: vi.fn(),
   listAdminDivisions: vi.fn(),
@@ -228,6 +232,8 @@ describe("AdminReportsPage", () => {
     authState.principal.roles = ["EXECUTIVE_MANAGER"];
     authState.token = "header.current.signature";
     for (const mock of Object.values(mocks)) mock.mockReset();
+    mocks.getAiHelpCatalog.mockResolvedValue({});
+    mocks.listAdminLocationDivisions.mockResolvedValue([]);
     mocks.listAdminLocations.mockResolvedValue(locations);
     mocks.listAdminDivisions.mockResolvedValue(divisions);
     mocks.getTaskReportAssignees.mockResolvedValue([
@@ -866,6 +872,69 @@ describe("AdminReportsPage", () => {
     await settle();
     expect(page.container.textContent).toContain("Exportul Excel nu a putut fi generat");
     expect(page.container.textContent).not.toContain("technical details");
+  });
+
+  it("opens the seven AI Analytics sections from both reports and separates masked from published values", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addListener() {}, removeListener() {},
+      addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false })));
+    mocks.getAiHelpCatalog.mockResolvedValue({
+      screen: "other", generationEnabled: true, suggestions: [], guides: [], version: "ro-test", contextVersion: "a".repeat(64),
+      features: { quality: true },
+    });
+    const masked: AiHelpAnalytics = {
+      days: 7, cutoff: "2026-12-12", generationEnabled: true, limits: { dayNanos: 5e9, monthNanos: 20e9 },
+      requests: null, feedback: null, reasons: null, categories: null, outcomes: null, routes: null, latency: null,
+      consumption: { settledNanos: null, outstandingNanos: null, inputTokens: null, outputTokens: null },
+    };
+    const published: AiHelpAnalytics = {
+      ...masked, days: 30, requests: 140,
+      feedback: { offered: [125, 149], positive: [50, 74], negative: [25, 49] },
+      reasons: { incorrect: [25, 49] }, categories: { app: 90, tasks: 50 }, outcomes: { complete: 120, clarify: 20 },
+      routes: { local: 125, gpt: 15 }, latency: { sample: 140, median: "0–2 s", p95: "5–10 s" },
+      consumption: { settledNanos: [4_000_000, 6_000_000], outstandingNanos: null,
+        inputTokens: [500_000, 500_999], outputTokens: [100_000, 100_999] },
+    };
+    mocks.getAiHelpAnalytics.mockImplementation(async (_token, days) => days === 30 ? published : masked);
+    mounted = await mountReact(
+      createElement(MemoryRouter, { initialEntries: ["/admin/reports"] }, createElement(App)),
+    );
+    await settle();
+    const link = () => [...mounted!.container.querySelectorAll("a")].find(item => item.textContent === "Statistici AI")!;
+    expect(link().getAttribute("href")).toBe("/admin/ai-analytics");
+    await dispatchClick(button(mounted.container, "Cereri"));
+    await settle();
+    expect(link().getAttribute("href")).toBe("/admin/ai-analytics");
+    await dispatchClick(link());
+    await settle();
+    const page = mounted.container.querySelector(".ai-analytics")!;
+    const cells = () => [...page.querySelectorAll("dd")].map(item => item.textContent);
+    expect(page.querySelectorAll(".ant-card")).toHaveLength(7);
+    expect(page.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-12T00:00:00Z");
+    expect(page.textContent).toMatch(/5\s*[-–—]\s*11 decembrie 2026/);
+    expect(page.textContent).toContain("regulile de confidențialitate");
+    expect(cells()).toContain("Date insuficiente");
+    expect(cells()).not.toContain("0");
+    await dispatchClick(page.querySelector('input[type="radio"][value="30"]')!);
+    await settle();
+    expect(mocks.getAiHelpAnalytics).toHaveBeenLastCalledWith(authState.token, 30, expect.any(AbortSignal));
+    expect(page.textContent).toContain("12 noiembrie");
+    expect(page.querySelectorAll(".ant-card")).toHaveLength(7);
+    expect(cells()).toEqual(expect.arrayContaining(["140", "Date insuficiente", "0–2 s", "5–10 s"]));
+    expect(page.textContent).toContain("Tokeni de intrare decontați");
+    expect(page.textContent).toContain("Tokeni de ieșire decontați");
+    expect(cells()).not.toContain("0");
+  });
+
+  it("keeps AI Analytics out of reach for direct non-Executive navigation", async () => {
+    authState.principal.roles = ["LOCATION_MANAGER"];
+    mounted = await mountReact(
+      createElement(MemoryRouter, { initialEntries: ["/admin/ai-analytics"] }, createElement(App)),
+    );
+    await settle();
+    expect(mounted.container.textContent).toContain("Home route marker");
+    expect(mounted.container.querySelector(".ai-analytics")).toBeNull();
+    expect(mocks.getAiHelpAnalytics).not.toHaveBeenCalled();
+    expect(mocks.getAiHelpCatalog).not.toHaveBeenCalled();
   });
 
   it("allows the Executive route and redirects direct non-Executive navigation through the current guard", async () => {

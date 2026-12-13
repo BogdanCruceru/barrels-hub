@@ -5,6 +5,7 @@ import { appNavigationState } from "./app-navigation";
 import { useAuth } from "./auth";
 import type { AccessCatalog } from "./admin-user-access-model";
 import { useSessionRequestGuard } from "./useSessionRequestGuard";
+import { useAiAnalyticsAccess } from "./useAiAnalyticsAccess";
 import "./admin-ux.css";
 
 export const adminCategories = [
@@ -71,9 +72,11 @@ export function useAdminCatalog() {
 
 export function AdminWorkspace() {
   const route = useLocation();
+  const aiAccess = useAiAnalyticsAccess();
   return <AdminCatalogProvider>
     <nav className="admin-section-navigation" aria-label="Categorii de administrare">
       {adminCategories.map(({ path, label }) => <NavLink to={path} state={appNavigationState(route)} key={path}>{label}</NavLink>)}
+      {aiAccess && <NavLink to="/admin/ai-analytics" state={appNavigationState(route)}>Asistent AI</NavLink>}
     </nav>
     <Outlet />
   </AdminCatalogProvider>;

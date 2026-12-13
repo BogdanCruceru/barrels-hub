@@ -11,8 +11,8 @@ import type {
   TaskStatus,
 } from "@barrels/contracts";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { BackButton } from "./app-navigation";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { appNavigationState, BackButton } from "./app-navigation";
 import {
   ApiError,
   exportTaskReport,
@@ -22,6 +22,7 @@ import {
   listAdminLocations,
 } from "./api";
 import { useAuth } from "./auth";
+import { useAiAnalyticsAccess } from "./useAiAnalyticsAccess";
 import { AdminRequestReportsPage } from "./AdminRequestReportsPage";
 import {
   reportManagerDecisionLabel,
@@ -278,6 +279,8 @@ function ReportMobileCards({ rows }: { rows: TaskReportRowDto[] }): React.JSX.El
 
 export function AdminReportsPage(): React.JSX.Element {
   const [params, setParams] = useSearchParams();
+  const route = useLocation();
+  const aiAccess = useAiAnalyticsAccess();
   const tab = params.get("tab") === "requests" ? "requests" : "tasks";
   function setTab(next: "tasks" | "requests") {
     if (next === tab) return;
@@ -306,11 +309,11 @@ export function AdminReportsPage(): React.JSX.Element {
       </button>
     </div>
   );
-  return tab === "tasks" ? (
-    <TaskReportsContent headerActions={switcher} />
-  ) : (
-    <AdminRequestReportsPage headerActions={switcher} />
-  );
+  const actions = <div className="report-ai-actions">
+    {switcher}
+    {aiAccess && <Link className="report-ai-link" to="/admin/ai-analytics" state={appNavigationState(route)}>Statistici AI</Link>}
+  </div>;
+  return tab === "tasks" ? <TaskReportsContent headerActions={actions} /> : <AdminRequestReportsPage headerActions={actions} />;
 }
 
 function TaskReportsContent({ headerActions }: { headerActions: ReactNode }): React.JSX.Element {

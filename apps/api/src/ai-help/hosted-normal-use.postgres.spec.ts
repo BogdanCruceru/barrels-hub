@@ -7,6 +7,7 @@ import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../tes
 import { HelpBudget } from "./help-budget";
 import type { HostedHelpBinding } from "./hosted-help-config";
 import { configuredHelpProfile } from "./help-provider";
+import { AiHelpQuality } from "./help-quality";
 
 const sourceConnectionString = process.env.BH103_AI_HELP_POSTGRES_URL;
 const harness = new PostgresTestHarness({ prefixRoot: "bh103_ai", sourceConnectionString, allowRemote: false });
@@ -36,6 +37,9 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
   let admin: Pool;
   let first: Pool;
   let second: Pool;
+  let quality: AiHelpQuality;
+  let qualityConfig: ConstructorParameters<typeof AiHelpQuality>[0];
+  const qualityKey = "isolated-ai-quality-test-key";
   const rolesCreated: string[] = [];
 
   beforeAll(async () => {
@@ -45,6 +49,7 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
       expect((await source.query("SELECT current_setting('bh103.disposable_cluster', true) AS disposable")).rows[0])
         .toEqual({ disposable: "on" });
     } finally { await source.end(); }
+    await harness.ensureDisposableClusterRoles();
     db = await harness.createDatabase("bh103_ai_normal");
     admin = new Pool({ connectionString: db.connectionString });
     for (const role of [owner, runtime, operator]) {
@@ -75,14 +80,28 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
       { enabled: false, normal_all_active: true, normal_user_ids: [], normal_context_versions: {},
         normal_baseline_month: inputs.baseline_month, normal_baseline_nanos: inputs.baseline_nanos },
     ]);
+    const tablesBefore = (await admin.query("SELECT relname FROM pg_class WHERE relnamespace='ai_help'::regnamespace AND relkind='r' ORDER BY relname")).rows;
+    await admin.query(migration("hosted-quality-v11.sql", inputs));
+    expect((await admin.query("SELECT relname FROM pg_class WHERE relnamespace='ai_help'::regnamespace AND relkind='r' ORDER BY relname")).rows)
+      .toEqual([...tablesBefore, { relname: "quality_turns" }].sort((a, b) => a.relname.localeCompare(b.relname)));
+    expect((await admin.query("SELECT version FROM ai_help.schema_revision")).rows).toEqual([{ version: 1 }]);
+    expect((await admin.query("SELECT budget_scope, charged_nanos FROM ai_help.phase3_attempts ORDER BY budget_scope")).rows)
+      .toEqual([{ budget_scope: "normal", charged_nanos: "87" }, { budget_scope: "qualification", charged_nanos: "99" }]);
+    expect((await admin.query("SELECT enabled, normal_all_active, normal_baseline_nanos FROM ai_help.control WHERE singleton")).rows)
+      .toEqual([{ enabled: false, normal_all_active: true, normal_baseline_nanos: inputs.baseline_nanos }]);
     first = new Pool({ connectionString: db.connectionString, options: "-c role=" + runtime });
     second = new Pool({ connectionString: db.connectionString, options: "-c role=" + runtime });
+    const runtimeUrl = new URL(db.connectionString);
+    runtimeUrl.searchParams.set("options", "-c role=" + runtime);
+    qualityConfig = { ledgerUrl: runtimeUrl.toString(), database: db.databaseName, instance: binding };
+    quality = new AiHelpQuality(qualityConfig, qualityKey);
+    expect(await quality.available()).toBe(true);
     expect((await first.query("SELECT current_user AS role")).rows).toEqual([{ role: runtime }]);
     expect(await ledger(first).enabled(profile)).toBe(false);
   }, 20_000);
 
   beforeEach(async () => {
-    await admin.query("TRUNCATE ai_help.reconciliation, ai_help.phase3_attempts, ai_help.attempts");
+    await admin.query("TRUNCATE ai_help.reconciliation, ai_help.phase3_attempts, ai_help.attempts, ai_help.quality_turns");
     await admin.query("UPDATE ai_help.control SET enabled=true, " +
       "normal_baseline_month=NULL, normal_baseline_nanos=0 WHERE singleton");
   });
@@ -90,8 +109,8 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
   afterAll(async () => {
     if (!db || !sourceConnectionString) return;
     try {
-      await harness.closeAndDrop(db, [first, second, admin].map(pool => pool &&
-        ({ onApplicationShutdown: () => pool.end() })));
+      await harness.closeAndDrop(db, [quality, ...[first, second, admin].map(pool => pool &&
+        ({ onApplicationShutdown: () => pool.end() }))]);
     } finally {
       const source = new Pool({ connectionString: sourceConnectionString });
       try { for (const role of rolesCreated.reverse()) await source.query("DROP ROLE " + postgresRole(role)); }
@@ -170,6 +189,116 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
       } finally {
         if (createdRole) await admin.query("DROP ROLE " + postgresRole(clientRuntime));
       }
+    }
+  });
+
+  it("stores only pseudonymous turn data and reconciles repeated or concurrent votes across connections", async () => {
+    const input = { requestId: randomUUID(), screen: "tasks" as const, contextVersion: "a".repeat(64), question: "fixture question" };
+    const reply = { requestId: input.requestId, status: "answered" as const, text: "fixture private text", sources: [] };
+    const id = await quality.capture(input, staff, reply, false, 201, true);
+    expect(id).toBeTruthy();
+    expect(await quality.capture(input, staff, reply, false, 201, true)).toBeUndefined();
+    const next = { ...input, requestId: randomUUID() };
+    expect(await quality.capture(next, staff, { ...reply, requestId: next.requestId }, true, 202, true)).not.toBe(id);
+    const persisted = await admin.query("SELECT * FROM ai_help.quality_turns ORDER BY duration_ms");
+    expect(persisted.rowCount).toBe(2);
+    expect(persisted.rows.map(row => row.output_route)).toEqual(["local", "gpt"]);
+    expect(JSON.stringify(persisted.rows)).not.toContain(staff);
+    expect(JSON.stringify(persisted.rows)).not.toContain(input.requestId);
+    expect(JSON.stringify(persisted.rows)).not.toContain("fixture");
+    expect((await first.query("SELECT id FROM ai_help.quality_turns")).rows).toEqual([]);
+    await expect(first.query("SELECT category FROM ai_help.quality_turns")).rejects.toMatchObject({ code: "42501" });
+    await expect(first.query("DELETE FROM ai_help.quality_turns")).rejects.toMatchObject({ code: "42501" });
+    const unauthorized = await admin.query("SELECT has_any_column_privilege('authenticated','ai_help.quality_turns','SELECT') AS read, " +
+      "has_function_privilege('anon','ai_help.quality_rollup(date,text)','EXECUTE') AS rollup");
+    expect(unauthorized.rows).toEqual([{ read: false, rollup: false }]);
+    await expect(quality.vote(outsider, id!, { vote: "positive", reason: null, revision: 0 })).rejects.toMatchObject({ status: 404 });
+
+    const noReason = { vote: "negative", reason: null, revision: 0 } as const;
+    expect(await quality.vote(staff, id!, noReason)).toEqual({ ...noReason, revision: 1, applied: true });
+    const secondAPI = new AiHelpQuality(qualityConfig, qualityKey);
+    try {
+      expect(await secondAPI.vote(staff, id!, noReason)).toEqual({ ...noReason, revision: 1, applied: true });
+      const outcomes = await Promise.all([
+        quality.vote(staff, id!, { vote: "positive", reason: null, revision: 1 }),
+        secondAPI.vote(staff, id!, { vote: "negative", reason: "slow", revision: 1 }),
+      ]);
+      expect(outcomes.map(outcome => outcome.applied).sort()).toEqual([false, true]);
+      expect(outcomes.every(outcome => outcome.revision === 2)).toBe(true);
+      expect(await quality.vote(staff, id!, { vote: null, reason: null, revision: 2 }))
+        .toEqual({ vote: null, reason: null, revision: 3, applied: true });
+    } finally { await secondAPI.onApplicationShutdown(); }
+
+    await admin.query("UPDATE ai_help.quality_turns SET created_at=now()-INTERVAL '91 days' WHERE id=$1", [id]);
+    await expect(quality.vote(staff, id!, noReason)).rejects.toMatchObject({ status: 404 });
+    expect((await admin.query("DELETE FROM ai_help.quality_turns WHERE created_at<now()-INTERVAL '90 days'")).rowCount).toBe(1);
+    expect((await admin.query("SELECT count(*)::int AS n FROM ai_help.quality_turns")).rows).toEqual([{ n: 1 }]);
+  });
+
+  it("leaves an unavailable quality write bounded and accepts a later independent turn", async () => {
+    const input = { requestId: randomUUID(), screen: "home" as const, contextVersion: "a".repeat(64), question: "fixture" };
+    const reply = { requestId: input.requestId, status: "answered" as const, text: "fixture", sources: [] };
+    const lock = await admin.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("LOCK TABLE ai_help.quality_turns IN ACCESS EXCLUSIVE MODE");
+      const started = performance.now();
+      expect(await quality.capture(input, staff, reply, false, 1, true)).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(1_750);
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+    }
+    const next = { ...input, requestId: randomUUID() };
+    expect(await quality.capture(next, staff, { ...reply, requestId: next.requestId }, false, 1, true)).toBeTruthy();
+    expect((await admin.query("SELECT count(*)::int AS n FROM ai_help.quality_turns")).rows).toEqual([{ n: 1 }]);
+    expect((await admin.query("SELECT count(*)::int AS n FROM ai_help.phase3_attempts")).rows).toEqual([{ n: 0 }]);
+  });
+
+  it("releases qualifying samples and keeps settled cost separate from reservations on the same ledger", async () => {
+    const input = { requestId: randomUUID(), screen: "home" as const, contextVersion: "a".repeat(64), question: "fixture" };
+    await quality.capture(input, staff, undefined, false, 1, false);
+    const tagged = await admin.query<{ identity_epoch: string }>("SELECT identity_epoch FROM ai_help.quality_turns");
+    const epoch = tagged.rows[0]!.identity_epoch;
+    await admin.query("TRUNCATE ai_help.quality_turns");
+    await admin.query(`
+      INSERT INTO ai_help.quality_turns(actor_tag,turn_tag,identity_epoch,created_at,category,outcome,output_route,duration_ms,feedback_offered,vote,reason)
+      SELECT encode(sha256(('actor:'||n)::bytea),'hex'), encode(sha256(n::text::bytea),'hex'), $1, '2026-04-04T12:00:00Z',
+        'tasks','complete','local',400,true,
+        CASE WHEN n<=12 THEN 'positive' WHEN n<=24 THEN 'negative' END,
+        CASE WHEN n>12 AND n<=24 THEN 'slow' END
+      FROM generate_series(1,36) n
+    `, [epoch]);
+    await admin.query(`
+      INSERT INTO ai_help.phase3_attempts(request_id,user_id,started_at,model,reasoning,state,reserved_nanos,
+        charged_nanos,input_tokens,output_tokens,budget_scope)
+      SELECT gen_random_uuid(),gen_random_uuid(),'2026-04-04T12:00:00Z','gpt-6.2-sol','high',
+        CASE WHEN n<=12 THEN 'settled' ELSE 'unknown' END, 15000000,
+        CASE WHEN n<=12 THEN 1200000 END, CASE WHEN n<=12 THEN 110 END, CASE WHEN n<=12 THEN 45 END, 'normal'
+      FROM generate_series(1,24) n`);
+    const value = await quality.analytics(7, true, new Date("2026-04-05T05:30:00Z"));
+    expect(value).toMatchObject({
+      requests: 36, categories: { tasks: 36 }, routes: { local: 36 }, latency: { sample: 36, median: "250 ms–1 s" },
+      consumption: { settledNanos: [10_000_000, 19_999_999], outstandingNanos: [180_000_000, 189_999_999],
+        inputTokens: [1_000, 1_999], outputTokens: [0, 999] },
+    });
+
+    // Reconciliation after the publication cutoff cannot reveal a change in the closed interval.
+    await admin.query(`
+      UPDATE ai_help.phase3_attempts SET state='settled',charged_nanos=14000000,finished_at='2026-04-05T05:10:00Z'
+      WHERE state='unknown'`);
+    expect((await quality.analytics(7, true, new Date("2026-04-05T10:00:00Z"))).consumption).toEqual(value.consumption);
+
+    await admin.query(`
+      INSERT INTO ai_help.quality_turns(actor_tag,turn_tag,identity_epoch,created_at,category,outcome,output_route,duration_ms,feedback_offered)
+      VALUES (repeat('f',64),repeat('c',64),repeat('e',64),'2026-03-20T12:00:00Z','reports','complete','gpt',10,false)`);
+    expect((await quality.analytics(30, true, new Date("2026-04-05T10:00:00Z"))).requests).toBe(36);
+    await admin.query(`
+      INSERT INTO ai_help.quality_turns(actor_tag,turn_tag,identity_epoch,created_at,category,outcome,output_route,duration_ms,feedback_offered)
+      VALUES (repeat('f',64),repeat('d',64),$1,'2026-03-20T12:00:00Z','reports','complete','gpt',10,false)`, [epoch]);
+    for (const days of [7, 30] as const) {
+      expect(await quality.analytics(days, true, new Date("2026-04-05T05:30:00Z")))
+        .toMatchObject({ requests: null, categories: null, routes: null, generationEnabled: true });
     }
   });
 

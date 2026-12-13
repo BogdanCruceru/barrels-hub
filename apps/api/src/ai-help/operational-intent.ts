@@ -1,4 +1,4 @@
-import type { AiHelpQuestion, AiOperationalGoal } from "@barrels/contracts";
+import { aiAttentionFacets, type AiHelpQuestion, type AiOperationalGoal } from "@barrels/contracts";
 import { normalizeHelpText } from "./help-guides";
 
 export function selectorWords(value: string) {
@@ -174,5 +174,83 @@ export function operationalHints(input: AiHelpQuestion) {
     ranking: intent.ranking, group: intent.rankingDimension, detail: intent.detailed,
     personal: /\b(?:mie|mele|mei|ale mele|imi revin|imi sunt atribuit\w*|mai am de|restant\w* am)\b/.test(text),
     problems: /\b(?:sesizar\w*|problem\w*)\b/.test(text), screen: input.screen,
+  } as const;
+}
+
+const authorizedLocations = /\b(?:(?:in|din|la|pentru) +)?(?:(?:toate|oricare dintre|fiecare dintre) +)?locatiil(?:e|or) +(?:(?:la|in|din) care (?:am|avem|pot avea) acces|pe care le pot consulta|(?:mele |noastre )?(?:autorizate|accesibile)|vizibile (?:pentru mine|in cont))\b/g;
+const allLocations = /\b(?:(?:in|din|la|pentru) +)?(?:toate locatiile|fiecare locatie)\b(?! +(?:cu|ale|din|unde)\b)/g;
+const currentTime = /\b(?:(?:in|la) (?:acest moment|momentul (?:de fata|curent|actual)|ora actuala|clipa aceasta)|la zi|in prezent)\b/g;
+const taskWords = /\b(?:task\w*|lucrar\w*|sarcin\w*)\b/;
+const requestWords = /\b(?:cerer\w*|decizi\w*|aprobar\w*|sesizar\w*|inbox)\b/;
+const pastDeadline = /\b(?:termen\w* (?:este |sunt )?(?:depasit\w*|trecut\w*)|intarziat\w*|intarzier\w*|depasi\w* termen\w*|peste termen|scadent\w* deja)\b/;
+const blocked = /\b(?:bloca\w*|blocaj\w*)\b/;
+const unacknowledged = /\b(?:neprelu\w*|neconfirm\w*|(?:fara |asteapta )(?:confirmarea )?preluar\w*|asteapta sa fie preluat\w*)\b/;
+const priority = /\b(?:priorit\w*|urgent\w*|atenti\w*|intervent\w*|mai intai|ar trebui sa)\b/;
+const comparison = /\b(?:compar\w*|fata de|versus|vs)\b/;
+const earlier = /\b(?:anterior|anterioar\w*|precedent\w*|de mai sus|de dinainte)\b/;
+const cardinal: Readonly<Record<string, number>> = {
+  un: 1, unu: 1, una: 1, doua: 2, doi: 2, trei: 3, patru: 4, cinci: 5,
+  sase: 6, sapte: 7, opt: 8, noua: 9, zece: 10,
+};
+
+export function operationalConversationIntent(input: AiHelpQuestion) {
+  if (!input.operational || !input.revalidation || input.operationalSelections === undefined) return;
+  const question = normalizeHelpText(input.question);
+  const startsFresh = /\b(?:in general|de la zero|alta intrebare|schimba subiectul|renunta la selectia)\b/.test(question);
+  const correction = /\b(?:ma refer(?:eam)?|vorbesc|vorbeam) +(?:la|despre) +|\bci +(?:la|despre) +/.exec(question);
+  const selectionText = correction ? question.slice(correction.index + correction[0].length) : question;
+  const words = selectorWords(selectionText).join(" ");
+  const timeNow = [...selectionText.matchAll(currentTime)].length > 0 || /\b(?:acum|astazi|azi|actual\w*|curent\w*)\b/.test(words);
+  const authorized = [...selectionText.matchAll(authorizedLocations)].length > 0 || [...selectionText.matchAll(allLocations)].length > 0;
+  const scopeText = selectionText.replace(currentTime, " ").replace(authorizedLocations, " ").replace(allLocations, " ")
+    .replace(/\bfara (?:confirmarea )?preluar\w*\b/g, " ");
+  const mentions = { overdue: pastDeadline.test(words), blocked: blocked.test(words), unacknowledged: unacknowledged.test(words), requests: requestWords.test(words) };
+  const facets = aiAttentionFacets.filter(facet => mentions[facet]);
+  const taskFacets = facets.filter(facet => facet !== "requests");
+  const taskView = ["attention", "tasks", "workload"].includes(input.operationalContext?.view ?? "");
+  const explicitTask = taskWords.test(words);
+  const formalReport = /\b(?:raport\w*|statistic\w*|tendint\w*|distribut\w*)\b/.test(words);
+  const countWord = words.match(/\b(?:cele|cei) (\w+)(?: (?:de )?(?:task\w*|lucrar\w*|sarcin\w*|rezultat\w*))?\b/)?.[1];
+  const count = countWord && /^\d+$/.test(countWord) ? Number(countWord) : countWord && Object.hasOwn(cardinal, countWord) ? cardinal[countWord] : undefined;
+  const deictic = /\b(?:dintre (?:ace(?:stea|stia|le|ia)|ele|ei|cele|cei)|din (?:cele de mai sus|selectia anterioara)|compara le|aceste(?:a)?|acel(?:ea)?|rezultatele de mai sus|selectia anterioara)\b/.test(words);
+  const previousReference = earlier.test(words) && /\b(?:rezultat\w*|selecti\w*|identifica\w*|afisa\w*|gasit\w*|prezentat\w*|task\w*|lucrar\w*)\b/.test(words);
+  const descriptor = (correction ? selectionText : selectionText.match(/\b(?:dintre|din) ((?:cele|cei|taskurile|lucrarile|sarcinile)\b[^,.?!:]*)/)?.[1] ?? "")
+    .split(/[,.?!:]|\b(?:pe care|care|ce|sunt|au|are|merita|necesita|este|e)\b/, 1)[0] ?? "";
+  const qualifier = pastDeadline.test(descriptor) ? "overdue" : blocked.test(descriptor) ? "blocked"
+    : unacknowledged.test(descriptor) ? "unacknowledged" : undefined;
+  const discussed = /\b(?:despre care (?:am|ai|ati|ati mai) (?:discutat|vorbit)|pe care (?:l am|l ai|ai|am) (?:discutat|mentionat|vazut|identificat))\b/.test(words);
+  const duration = /^(?:(?:si|dar|atunci) )?(?:(?:de )?cat timp|de cand|care (?:este|e) (?:durata|intarzierea))\b/.test(words);
+  const taskDuration = duration && mentions.overdue && (explicitTask || taskView) && (discussed || deictic || previousReference);
+  const explicitReference = discussed && (explicitTask || taskView) || deictic || previousReference ||
+    taskView && !!qualifier || count !== undefined && !!correction;
+  const bareFollowUp = /^(?:(?:si|dar|atunci) )?(?:(?:de ce|cum asa|pe ce te bazezi)$|compara le\b|care (?:este |e )?(?:cel|cea) mai urgent\w*\b|(?:ce|cum) (?:imi |ne |ar trebui )?(?:recomanz\w*|sugerezi|sa fac\w*)\b)/.test(words);
+  const reference = !startsFresh && !formalReport && (!mentions.requests || explicitTask) &&
+    (explicitReference && (explicitTask || taskView || !input.operationalContext) || taskView && bareFollowUp && !timeNow && !authorized);
+  const prefersPriority = priority.test(words);
+  const goal: AiOperationalGoal = prefersPriority ? "prioritize" : comparison.test(words) ? "compare"
+    : /\b(?:recoman\w*|sugere\w*|sa fac\w*)\b/.test(words) ? "recommend"
+    : /\b(?:de ce|explic\w*|pe ce te bazezi)\b/.test(words) ? "explain" : "consult";
+  const attentionQuestion = /\b(?:priorit\w*|atenti\w*|interv\w*)\b/.test(words) ||
+    /\b(?:situati\w*|activitate\w*) (?:operational\w*|curent\w*|actual\w*)\b/.test(words);
+  const directRead = /^(?:(?:si|iar|dar|te rog|poti|acum) )*(?:arata\w*|afiseaza|listeaza|enumera|da mi|consulta|ce|care|unde|cate|cati|verifica|analizeaza|identifica|vreau)\b/.test(words);
+  const attention = !formalReport && !comparison.test(words) && (
+    facets.length > 1 && (attentionQuestion || directRead) || attentionQuestion && !explicitTask && !mentions.requests && !taskFacets.length ||
+    attentionQuestion && /\b(?:situati\w*|activitate\w*) (?:operational\w*|curent\w*|actual\w*)\b/.test(words));
+  const order = /\b(?:ordon\w*|sort\w*|in ordinea|de la cea mai veche|cele mai vechi mai intai)\b/.test(words) &&
+    /\b(?:intarzier\w*|termen\w*|scaden\w*|vechime\w*|depasit\w*)\b/.test(words);
+  const deadline = directRead && !formalReport && !comparison.test(words) && mentions.overdue &&
+    (explicitTask || /\b(?:termen\w*|scaden\w*)\b/.test(words)) && (!mentions.requests || explicitTask) && !mentions.unacknowledged;
+  const group = /\b(?:pe (?:fiecare )?locati\w*|grupeaz\w* (?:dupa |pe )?locati\w*|(?:ce|care) (?:este |sunt )?locati\w*)\b/.test(words) ? "location"
+    : /\b(?:pe (?:fiecare )?divizi\w*|grupeaz\w* (?:dupa |pe )?divizi\w*|(?:ce|care) (?:este |sunt )?divizi\w*)\b/.test(words) ? "division" : null;
+  return {
+    operation: reference ? "reference" : attention ? "attention" : deadline ? "deadline" : null,
+    scope: authorized ? "authorized" : reference ? "previous" : "current", scopeText, goal, group,
+    facets: facets.length ? facets : [...aiAttentionFacets],
+    active: /\b(?:activ\w*|deschis\w*|in lucru|nerezolvat\w*)\b/.test(words),
+    blocked: mentions.blocked, order, taskDuration: reference && taskDuration,
+    criteria: taskFacets.filter(facet => facet !== qualifier),
+    reference: { count, facet: qualifier,
+      allowPrior: !taskDuration && (count !== undefined || previousReference || !!correction),
+      earlier: previousReference && (/\bnu (?:la|despre) +(?:acest\w*|acel\w*)\b/.test(question) || /\b(?:de dinainte|precedent\w*)\b/.test(words)) },
   } as const;
 }

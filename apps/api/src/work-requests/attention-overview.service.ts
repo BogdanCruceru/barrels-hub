@@ -16,7 +16,7 @@ import { enforceAttentionLimit, TaskAttentionService } from "./task-attention.se
 import { TaskConversationService } from "./task-conversation.service";
 import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsService } from "./work-requests.service";
-import { WorkRequestsRepository } from "./work-requests.repository";
+import { WorkRequestsRepository, type OperationalReadWindow } from "./work-requests.repository";
 
 type GeneralCounters = Pick<AttentionBadgeDto, "communicationUnread" | "communicationHiddenUnread" | "communicationSignal" | "communicationCheckedAt">;
 const generalCountersSql = `(${unreadThreadsSql}) AS "communicationUnread", (${latestSignalSql}) AS "communicationSignal",
@@ -45,13 +45,14 @@ export class AttentionOverviewService {
   async overview(
     actor: AuthPrincipal, includeConversation = false, includeAcknowledgements = false,
     includeTaskStarted = false, includeGeneral=false, includeTriage = true, maxVisible?: number,
+    requestWindow?: OperationalReadWindow,
   ): Promise<AttentionOverviewDto> {
     const manager = await this.requests.listManagerNotifications(actor, maxVisible);
     const [tasks, justifications, assignments, requests, conversationNotices, redirections] = await Promise.all([
       this.attention.states(actor, manager, maxVisible === undefined ? undefined : { maxVisible }),
       this.justifications.inbox(actor, maxVisible),
       this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted, maxVisible),
-      this.requests.listInbox(actor, includeTriage, maxVisible),
+      requestWindow ? this.requests.listInbox(actor, includeTriage, maxVisible, requestWindow) : this.requests.listInbox(actor, includeTriage, maxVisible),
       includeConversation ? this.conversation?.inbox(actor) : undefined,
       includeTriage ? this.audit?.reporterRedirectionNotices(actor.userId, maxVisible) : undefined,
     ]);

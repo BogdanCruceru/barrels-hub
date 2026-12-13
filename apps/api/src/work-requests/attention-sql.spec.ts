@@ -127,6 +127,25 @@ describe("attention state and read receipts on disposable local SQL", () => {
   afterAll(async () => {
     await pg.close();
   });
+  it("intersects an exact Task selection with current authorization before the read limit", async () => {
+    await pg.exec("ALTER TABLE tasks ADD COLUMN due_at timestamptz, ADD COLUMN blocked_review_at timestamptz," +
+      " ADD COLUMN predecessor_task_id uuid; ALTER TABLE locations ADD COLUMN code text, ADD COLUMN name text;" +
+      " ALTER TABLE divisions ADD COLUMN code text, ADD COLUMN name text;");
+    const canonical = new WorkRequestsRepository(database);
+    const principal = actor(manager, ["DIVISION_MANAGER"]);
+    const window = { locations: [location, otherLocation] };
+    const read = (ids: readonly string[]) => canonical.listReadableTasks(principal, undefined, 1, window, ids);
+    await expect(read([active])).resolves.toMatchObject([{ id: active }]);
+    await expect(read([hidden, active])).resolves.toMatchObject([{ id: active }]);
+    await expect(read([])).resolves.toEqual([]);
+    try {
+      await pg.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1", [manager]);
+      await expect(read([active])).resolves.toEqual([]);
+    } finally {
+      await pg.query("UPDATE user_management_scopes SET active=true WHERE user_id=$1", [manager]);
+    }
+  });
+
   it("uses canonical visibility and removes only obsolete PENDING attention on closed Tasks", async () => {
     const states = await attention.states(actor(manager, ["DIVISION_MANAGER"]));
     expect(states.map((s) => s.task.id).sort()).toEqual([closed, active].sort());
