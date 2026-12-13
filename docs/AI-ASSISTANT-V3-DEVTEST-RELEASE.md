@@ -2,7 +2,7 @@
 
 **AI v3 — INTELLIGENT DATABASE ASSISTANT — DEVELOPMENT/TEST DEPLOYED & TECHNICALLY VERIFIED — PRODUCT OWNER ACCEPTANCE PENDING.**
 
-Această pagină consemnează instalarea istorică și probele GPT sintetice. API-ul a primit ulterior codul pentru disponibilitate generală, cu transmiterea extinsă inactivă. [Starea curentă Development/Test](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md)
+Această pagină consemnează instalarea istorică și probele GPT sintetice. Disponibilitatea generală a fost activată și verificată tehnic ulterior pe API. [Starea curentă Development/Test](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md)
 
 ## Versiune și disponibilitate
 
