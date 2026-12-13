@@ -293,6 +293,25 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     expect(await budget.reserve(staff, randomUUID(), profile, "semantic")).toBe("disabled");
   });
 
+  it.each([
+    [{}, 20e9], [{ commercial: true }, 20e9], [{ clientProduction: true }, 50e9],
+  ] as const)("posts only billable usage under instance binding %j", async (bindingFlags, monthlyCap) => {
+    const budget = ledger(first, bindingFlags);
+    expect(budget.limits).toEqual({ dayNanos: 5e9, monthNanos: monthlyCap });
+    const id = randomUUID();
+    expect(await budget.reserve(staff, id, profile)).toBe("reserved");
+    expect(await budget.claimOperationalStep(id, profile, "guide_count")).toBe(true);
+    expect(await budget.admitDispatch(id, staff, profile, "guide_count", async () => true)).toBe("admitted");
+    await budget.recordOperationalStep(id, "guide_count", { http: 200, elapsedMs: 1, countedInput: 340 });
+    expect(await budget.claimOperationalStep(id, profile, "guide")).toBe(true);
+    expect(await budget.admitDispatch(id, staff, profile, "guide", async () => true)).toBe("admitted");
+    await budget.recordOperationalStep(id, "guide", { http: 200, elapsedMs: 2,
+      usage: { input: 350, output: 100, reasoning: 30, estimatedNanos: 1_700_000 } });
+    await budget.settleOperational(id, "answered", 4);
+    expect((await admin.query("SELECT charged_nanos,counted_input,input_tokens,output_tokens,response_nanos FROM ai_help.phase3_attempts WHERE request_id=$1", [id])).rows[0])
+      .toEqual({ charged_nanos: "1700000", counted_input: 340, input_tokens: 350, output_tokens: 100, response_nanos: "1700000" });
+  });
+
   it("counts reservations across users before either can exceed the shared UTC day", async () => {
     const settled = "INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos,started_at,finished_at) " +
       "VALUES($1,$2,'settled','gpt-6.2-sol','high',4900000000,4900000000,statement_timestamp()-interval '1 day',statement_timestamp())";

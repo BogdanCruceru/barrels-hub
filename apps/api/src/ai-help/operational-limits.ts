@@ -11,7 +11,7 @@ export const synthesisByteLimit = 16 * 1024;
 
 const conservativeInputNanos = 5_000;
 const outputNanos = 10_000;
-export const operationalCountAllowance = (count: number) => count * conservativeInputNanos;
+// Keep the journal reservation identifiers and conservative generation headroom across versions.
 export const operationalReservation = 2 * conservativeInputNanos * (routingInputLimit + synthesisInputLimit) +
   outputNanos * (routingOutputLimit + synthesisOutputLimit);
 

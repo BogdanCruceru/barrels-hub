@@ -1,13 +1,14 @@
 import type { DatabaseTransaction } from "../database/database.service";
 import type { HostedHelpBinding } from "./hosted-help-config";
+import type { HostedSemanticQualification } from "./hosted-semantic-qualification";
 import {
-  countAllowance, helpDayBudget, helpMonthBudget, helpReservation, helpUserDayLimit, localPhaseTwoBudget,
+  helpDayBudget, helpMonthBudget, helpReservation, helpUserDayLimit, localPhaseTwoBudget, maxHelpInputTokens,
   type HelpModelProfile, type HelpUsage,
 } from "./help-provider";
 
 import {
-  operationalCountAllowance, operationalReservation, operationalSteps, phaseThreeBudget, phaseThreeDayBudget, phaseThreeMonthBudget,
-  semanticLabBudget, semanticReservation, semanticSteps, type OperationalStep, type SemanticStep,
+  operationalReservation, operationalSteps, routingInputLimit, synthesisInputLimit, phaseThreeBudget, phaseThreeDayBudget, phaseThreeMonthBudget,
+  semanticLabBudget, semanticRounds, semanticReservation, semanticSteps, type OperationalStep, type SemanticStep,
 } from "./operational-limits";
 
 type HelpBudgetDatabase = DatabaseTransaction & {
@@ -22,10 +23,18 @@ const stepInfo = (step: JournalStep) => guideSteps.includes(step)
     ? { index: (semanticSteps as readonly JournalStep[]).indexOf(step), reservation: semanticReservation }
     : { index: (operationalSteps as readonly JournalStep[]).indexOf(step), reservation: operationalReservation };
 
+// A paid stage requires a successful, in-bounds measurement of its exact payload.
+const generationInputLimits: Partial<Record<JournalStep, number>> = {
+  guide: maxHelpInputTokens, route: routingInputLimit, synthesis: synthesisInputLimit,
+  ...Object.fromEntries(semanticRounds.map(round => [round.generate, round.input])),
+};
+const countStage = (step: JournalStep) => step.endsWith("_count") || step.startsWith("semantic_count_");
+
 type ReserveResult = "reserved" | "disabled" | "duplicate" | "busy" | "budget";
 export interface OperationalStepEvidence {
   narrativeValidation?: import("./operational-presentation").NarrativeValidation;
-  http: number;
+  http?: number;
+  failure?: string;
   elapsedMs: number;
   requestReference?: string;
   countedInput?: number;
@@ -71,10 +80,20 @@ function hostedFunds(additional: string, limits: { dayNanos: number; monthNanos:
 }
 
 const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nanos", "bh103.ai_help_phase3_cap_nanos");
+const semanticJournal = `EXISTS (
+  SELECT FROM pg_constraint WHERE conrelid = to_regclass('ai_help.phase3_attempts')
+    AND conname = 'ai_help_phase3_semantic_steps' AND convalidated
+) AND NOT EXISTS (
+  SELECT FROM pg_constraint WHERE conrelid = to_regclass('ai_help.phase3_attempts')
+    AND conname = 'phase3_attempts_steps_check'
+)`;
+const localSemanticScope = `current_database() = 'barrels_ai_help_devtest'
+  AND current_setting('bh103.disposable_cluster', true) = 'on'
+  AND current_setting('bh103.ai_help_v3_synthetic', true) = 'on'`;
 
 export class HelpBudget {
   constructor(private readonly database: HelpBudgetDatabase, readonly phase: 2 | 3 = 2,
-    private readonly hosted?: HostedHelpBinding) {}
+    private readonly hosted?: HostedHelpBinding, private readonly qualification?: HostedSemanticQualification | null) {}
 
   get limits() {
     return this.phase === 2 ? { dayNanos: helpDayBudget, monthNanos: helpMonthBudget }
@@ -86,13 +105,13 @@ export class HelpBudget {
   }
 
   private async semanticReadyOn(database: DatabaseTransaction) {
-    if (this.hosted || this.phase !== 3) return false;
-    const { rows } = await database.query<{ ready: boolean }>(`SELECT EXISTS (
-      SELECT FROM pg_constraint WHERE conrelid = to_regclass('ai_help.phase3_attempts')
-        AND conname = 'ai_help_phase3_semantic_steps' AND convalidated
-    ) AND current_database() = 'barrels_ai_help_devtest'
-      AND current_setting('bh103.disposable_cluster', true) = 'on'
-      AND current_setting('bh103.ai_help_v3_synthetic', true) = 'on' AS ready`);
+    if (this.phase !== 3 || (this.hosted && !this.qualification?.active())) return false;
+    const scope = this.hosted ? `current_database() = $1 AND EXISTS (
+      SELECT FROM ai_help.control WHERE singleton AND instance_binding = $2 AND runtime_role = current_user
+        AND normal_all_active
+    ) AND EXISTS (SELECT FROM ai_help.schema_revision WHERE version = 1)` : localSemanticScope;
+    const { rows } = await database.query<{ ready: boolean }>(`SELECT ${semanticJournal} AND ${scope}
+      AND NOT pg_is_in_recovery() AS ready`, this.hosted ? [this.hosted.database, this.hosted.instance] : undefined);
     return rows[0]?.ready === true;
   }
 
@@ -148,7 +167,7 @@ export class HelpBudget {
 
   reserve(userId: string, requestId: string, profile: HelpModelProfile, operational: boolean | "semantic" = false): Promise<ReserveResult> {
     const semantic = operational === "semantic";
-    if (operational && this.phase !== 3 || semantic && this.hosted) return Promise.resolve("disabled");
+    if (operational && this.phase !== 3 || semantic && this.hosted && !this.qualification?.active(userId)) return Promise.resolve("disabled");
     const reservation = semantic ? semanticReservation : operational ? operationalReservation : helpReservation;
     return this.database.transaction(async tx => {
       // A shared control lock serializes quota reservations and the independent dispatch stop.
@@ -202,6 +221,7 @@ export class HelpBudget {
   }
 
   claimGeneration(requestId: string, profile: HelpModelProfile, count: number): Promise<boolean> {
+    if (!Number.isSafeInteger(count) || count < 0 || count > maxHelpInputTokens) return Promise.resolve(false);
     return this.database.transaction(async tx => {
       const cap = await this.cap(tx, profile, true);
       if (cap === null || !await this.withinCap(tx, cap)) return false;
@@ -221,8 +241,9 @@ export class HelpBudget {
           steps = steps || jsonb_build_array(jsonb_build_object('step', $2::text, 'claimed', clock_timestamp()))
         WHERE request_id = $1 AND state IN ('counting', 'running') AND reserved_nanos = $4
           AND jsonb_array_length(steps) = $3::int
-          AND ($3::int = 0 OR (steps -> ($3::int - 1) ? 'finished' AND steps -> ($3::int - 1) ->> 'http' = '200'))`,
-      [requestId, step, index, reservation]);
+          AND ($3::int = 0 OR (steps -> ($3::int - 1) ? 'finished' AND steps -> ($3::int - 1) ->> 'http' = '200'))
+          AND ($5::int IS NULL OR (steps -> ($3::int - 1) ->> 'countedInput')::int BETWEEN 0 AND $5::int)`,
+      [requestId, step, index, reservation, generationInputLimits[step] ?? null]);
       return result.rowCount === 1;
     });
   }
@@ -281,7 +302,9 @@ export class HelpBudget {
     if (this.phase === 3) args.push(String(index));
     const normalAttempt = this.hosted ? ` AND budget_scope = 'normal' AND started_at >= ${utcDay}` : "";
     const funds = this.hosted ? `(${hostedFunds("0", this.limits)})` : "true";
-    const semanticScope = step.startsWith("semantic_") ? " AND current_setting('bh103.ai_help_v3_synthetic', true) = 'on'" : "";
+    const semantic = step.startsWith("semantic_");
+    if (semantic && this.hosted && !this.qualification?.active(userId)) return "disabled";
+    const semanticScope = semantic ? " AND " + semanticJournal + (this.hosted ? "" : " AND " + localSemanticScope) : "";
     const spent = this.hosted ? "'0'" : `(SELECT coalesce(sum(${commitment}),0)::text FROM ${this.ledger})`;
     const { rows: [at] } = await this.database.query<{
       snapshot: string; control_on: boolean; cap_nanos: string | null; spent: string; funded: boolean; dispatch_match: boolean;
@@ -297,6 +320,7 @@ export class HelpBudget {
     if (cap === null || at.funded !== true || BigInt(at.spent) > BigInt(cap)) return "disabled";
     // The final statement is the admission point. Both snapshots must expose the same commits,
     // including across the app and ledger pools. A concurrent write requires a fresh turn.
+    if (semantic && this.hosted && !this.qualification?.active(userId)) return "disabled";
     return at.snapshot === before.snapshot && expires > Date.now() ? "admitted" : "access_changed";
   }
 
@@ -312,13 +336,15 @@ export class HelpBudget {
   }
   async recordOperationalStep(requestId: string, step: JournalStep, evidence: OperationalStepEvidence): Promise<void> {
     const { index } = stepInfo(step);
-    const cost = evidence.usage?.estimatedNanos ?? operationalCountAllowance(evidence.countedInput ?? 0);
+    const free = countStage(step);
+    const usage = free ? undefined : evidence.usage;
+    const uncertain = !free && (evidence.uncertain || (!usage && (evidence.http === undefined || evidence.http === 200)));
     const update = {
-      ...(evidence.uncertain ? { observed: new Date().toISOString() } : { finished: new Date().toISOString() }),
-      dispatch: 'sent', http: evidence.http, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
-      requestReference: evidence.requestReference, countedInput: evidence.countedInput,
-      input: evidence.usage?.input, output: evidence.usage?.output, reasoning: evidence.usage?.reasoning,
-      responseNanos: evidence.usage?.estimatedNanos, nanos: cost,
+      ...(uncertain ? { observed: new Date().toISOString() } : { finished: new Date().toISOString() }),
+      dispatch: 'sent', http: evidence.http, failure: evidence.failure, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
+      requestReference: evidence.requestReference, countedInput: free ? evidence.countedInput : undefined,
+      input: usage?.input, output: usage?.output, reasoning: usage?.reasoning,
+      responseNanos: usage?.estimatedNanos, nanos: usage?.estimatedNanos ?? 0,
     };
     const result = await this.database.query(`UPDATE ai_help.phase3_attempts SET
         steps = jsonb_set(steps, ARRAY[$2::text], (steps -> $2::int) || $3::jsonb)
@@ -351,7 +377,7 @@ export class HelpBudget {
 
   async settle(requestId: string, evidence: Settlement, unknown = false): Promise<void> {
     const { count, usage, requestReference, durationMs, outcome } = evidence;
-    const nanos = (count === null ? 0 : countAllowance(count)) + (usage?.estimatedNanos ?? 0);
+    const nanos = usage?.estimatedNanos ?? 0;
     if (!unknown && nanos > helpReservation) throw new Error("AI help settlement exceeded its reservation");
     // Unknown outcomes keep the entire reservation and occupied slot. No result text goes to PostgreSQL.
     await this.database.query(`UPDATE ${this.ledger} SET state = $2, outcome = $3,

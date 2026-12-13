@@ -78,8 +78,8 @@ describe.skipIf(!sourceConnectionString)("AI help reservations on disposable Pos
     await one.settle(id, { outcome: "answered", count: 300, durationMs: 200, usage: {
       input: 300, output: 100, reasoning: 70, estimatedNanos: 1_600_000,
     } });
-    const row = (await second.query("SELECT state, charged_nanos, reasoning_tokens FROM ai_help.attempts WHERE request_id = $1", [id])).rows[0];
-    expect(row).toEqual({ state: "settled", charged_nanos: "3100000", reasoning_tokens: 70 });
+    const row = (await second.query("SELECT state, charged_nanos, counted_input, input_tokens, reasoning_tokens FROM ai_help.attempts WHERE request_id = $1", [id])).rows[0];
+    expect(row).toEqual({ state: "settled", charged_nanos: "1600000", counted_input: 300, input_tokens: 300, reasoning_tokens: 70 });
     expect(await two.reserve(user, id, profile)).toBe("duplicate");
     expect(await two.reserve(user, randomUUID(), profile)).toBe("reserved");
   });
@@ -188,7 +188,9 @@ describe.skipIf(!finalLaboratory)("final admission on the isolated Phase 3 Postg
       expect(await budget.claimOperationalStep(id, profile, step)).toBe(true);
       if (step === affected) break;
       expect(await budget.admitDispatch(id, actor, profile, step, allowed)).toBe("admitted");
-      await budget.recordOperationalStep(id, step, { http: 200, elapsedMs: 1, countedInput: 300 });
+      await budget.recordOperationalStep(id, step, { http: 200, elapsedMs: 1,
+        ...(step.includes("count") ? { countedInput: 300 } : { usage: { input: 300, output: 100, reasoning: 70, estimatedNanos: 1_600_000 } }),
+      });
     }
     return { actor, id, budget: ledger(journal, 3, beforeQuery), allowed };
   }
@@ -314,8 +316,9 @@ describe.skipIf(!semanticLab)("AI v3 six-stage journal on dedicated disposable P
     for (const step of semanticSteps.slice(1)) await complete(left, actor, id, step);
     await left.settleOperational(id, "answered", 123);
     const { rows: [row] } = await rightResult(id);
-    expect(row).toMatchObject({ state: "settled", charged_nanos: "20100000", counted_input: 1800, input_tokens: 1800, output_tokens: 750 });
-    expect(row.steps.map((item: { step: string }) => item.step)).toEqual(semanticSteps);
+    expect(row).toMatchObject({ state: "settled", charged_nanos: "11100000", counted_input: 1800, input_tokens: 1800, output_tokens: 750 });
+    expect(row.steps.map((item: { step: string; nanos: number }) => [item.step, item.nanos]))
+      .toEqual(semanticSteps.map(step => [step, step.includes("count") ? 0 : usage.estimatedNanos]));
     expect(await right.reserve(actor, id, profile, "semantic")).toBe("duplicate");
     expect(await right.reserve(actor, fallback, profile, true)).toBe("reserved");
     for (const step of operationalSteps) await complete(right, actor, fallback, step);
@@ -323,7 +326,20 @@ describe.skipIf(!semanticLab)("AI v3 six-stage journal on dedicated disposable P
       "UPDATE ai_help.phase3_attempts SET steps=steps || '[{}]'::jsonb WHERE request_id=$1", [fallback],
     )).rejects.toMatchObject({ code: "23514" });
     await right.settleOperational(fallback, "answered", 20);
-    expect((await rightResult(fallback)).rows[0]).toMatchObject({ state: "settled", charged_nanos: "13400000" });
+    expect((await rightResult(fallback)).rows[0]).toMatchObject({ state: "settled", charged_nanos: "7400000" });
+  });
+
+  it.each([undefined, 2501])("cannot generate without an in-bounds measurement (%s)", async countedInput => {
+    const actor = randomUUID(), id = randomUUID(), budget = ledger(first, 3);
+    expect(await budget.reserve(actor, id, profile, "semantic")).toBe("reserved");
+    expect(await budget.claimOperationalStep(id, profile, "semantic_count_1")).toBe(true);
+    expect(await budget.admitDispatch(id, actor, profile, "semantic_count_1", async () => true)).toBe("admitted");
+    await budget.recordOperationalStep(id, "semantic_count_1", { http: 200, elapsedMs: 1, countedInput });
+    expect(await budget.claimOperationalStep(id, profile, "semantic_1")).toBe(false);
+    await budget.settleOperational(id, "incomplete", 2);
+    expect((await rightResult(id)).rows[0]).toMatchObject({ state: "settled", charged_nanos: "0", counted_input: countedInput ?? null });
+    expect(await budget.reserve(actor, id, profile, "semantic")).toBe("duplicate");
+    expect(await budget.reserve(actor, randomUUID(), profile, "semantic")).toBe("reserved");
   });
 
   it.each(["semantic_count_2", "semantic_3"] as const)("rechecks authorization before sending %s", async affected => {

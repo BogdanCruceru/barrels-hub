@@ -1,12 +1,13 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import type { request } from "node:https";
 import type { RequestOptions } from "node:https";
 import { describe, expect, it, vi } from "vitest";
 import { HelpDispatchRefused } from "./help-bridge";
-import { hostedHelpConfig } from "./hosted-help-config";
+import { hostedHelpConfig, type HostedHelpConfig } from "./hosted-help-config";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { HostedSemanticQualification } from "./hosted-semantic-qualification";
 
 function environment(): NodeJS.ProcessEnv {
   const id = randomUUID();
@@ -19,7 +20,7 @@ function environment(): NodeJS.ProcessEnv {
     AI_HELP_OPENAI_PROJECT: "proj_synthetic_local_test", AI_HELP_OPENAI_ORGANIZATION: "org-synthetic-local-test" };
 }
 
-function simulation() {
+function simulation(config = hostedHelpConfig(environment(), "linux")!, qualification?: HostedSemanticQualification) {
   const socket = Object.assign(new EventEmitter(), { authorized: true });
   const outgoing = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
   let accept!: (response: IncomingMessage) => void;
@@ -27,7 +28,7 @@ function simulation() {
     accept = receive;
     return outgoing;
   });
-  const transport = new HostedHelpTransport(hostedHelpConfig(environment(), "linux")!, open as unknown as typeof request);
+  const transport = new HostedHelpTransport(config, open as unknown as typeof request, undefined, qualification);
   const establish = () => { outgoing.emit("socket", socket); socket.emit("secureConnect"); };
   function reply(statusCode: number, headers: Record<string, string>, ...chunks: string[]) {
     const stream = Object.assign(new EventEmitter(), { statusCode, headers, destroy: vi.fn() });
@@ -36,6 +37,31 @@ function simulation() {
     stream.emit("end");
   }
   return { transport, open, outgoing, socket, establish, reply };
+}
+
+function semanticFixture() {
+  const role = randomUUID();
+  const question = "Ce taskuri sintetice sunt în lucru?";
+  const env = {
+    ...environment(),
+    DATABASE_URL: "postgresql://postgres.ogjorcenpvkrknjvarve@aws-1-eu-west-1.pooler.supabase.com/postgres",
+    AI_HELP_LEDGER_DATABASE_URL: "postgresql://synthetic_ledger:" + randomBytes(15).toString("base64url") +
+      "@aws-1-eu-west-1.pooler.supabase.com/postgres",
+    AI_HELP_HOSTED_INSTANCE: "devtest-ogjorcenpvkrknjvarve",
+    AI_HELP_HOSTED_DATABASE: "postgres",
+    AI_HELP_HOSTED_ENVIRONMENT_ID: "d1e67287-4880-47c7-aae5-f98f48141298",
+    AI_HELP_OPENAI_PROJECT: "proj_OaLElekex5cQHcM4Op3Xg4jX",
+    AI_HELP_OPENAI_ORGANIZATION: "org-PoaPJV9I9P65dZ6W3Lri8w23",
+    RAILWAY_PROJECT_ID: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941",
+    RAILWAY_ENVIRONMENT_ID: "d1e67287-4880-47c7-aae5-f98f48141298",
+    RAILWAY_SERVICE_ID: "c1bb2912-88df-49d1-9d47-d8de2338050c",
+    AI_HELP_V3_ENABLED: "true",
+    AI_HELP_V3_SYNTHETIC_QUALIFICATION: JSON.stringify({
+      asOf: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      users: [role], questions: [createHash("sha256").update(question).digest("hex")], projections: ["a".repeat(64)],
+    }),
+  };
+  return { env, config: hostedHelpConfig(env, "linux")!, role, question };
 }
 
 describe("Linux hosted AI transport boundary", () => {
@@ -60,6 +86,46 @@ describe("Linux hosted AI transport boundary", () => {
     await expect(test.transport.operational(payload, true, 500, gate)).rejects.toMatchObject({ code: "disabled" });
     expect(test.open).not.toHaveBeenCalled();
     expect(gate).not.toHaveBeenCalled();
+  });
+
+  it("requires the exact DevTest binding, an explicit manifest and an approved synthetic actor and question", () => {
+    const { env, config, role, question } = semanticFixture();
+    const eligibility = HostedSemanticQualification.from(config, env, "linux")!;
+    expect(eligibility.permitsQuestion(role, question)).toBe(true);
+    expect(eligibility.permitsQuestion(randomUUID(), question)).toBe(false);
+    expect(eligibility.permitsQuestion(role, question + " alt text")).toBe(false);
+    for (const change of [
+      { AI_HELP_V3_ENABLED: "false" }, { AI_HELP_V3_SYNTHETIC_QUALIFICATION: undefined },
+      { AI_HELP_V3_SYNTHETIC_QUALIFICATION: "{}" }, { RAILWAY_SERVICE_ID: randomUUID() },
+      { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+    ]) expect(HostedSemanticQualification.from(config, { ...env, ...change }, "linux")).toBeNull();
+    for (const change of [{ commercial: true }, { clientProduction: true }, { project: "proj_other" }] as const) {
+      expect(HostedSemanticQualification.from({ ...config, ...change } satisfies HostedHelpConfig, env, "linux")).toBeNull();
+    }
+    expect(HostedSemanticQualification.from(config, env, "win32")).toBeNull();
+  });
+
+  it("refuses a changed packet before TLS and a previously sealed packet that expires during H1", async () => {
+    vi.useFakeTimers();
+    try {
+      const { env, config, role, question } = semanticFixture();
+      const qualification = HostedSemanticQualification.from(config, env, "linux")!;
+      const test = simulation(config, qualification);
+      const packet = { model: "gpt-6.2-sol", input: question, store: false };
+      const guard = vi.fn(async () => { vi.setSystemTime(Date.now() + 60_001); });
+      await expect(test.transport.semantic(packet, true, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+      expect(qualification.seal(role, question, [], packet)).toBe(true);
+      packet.input = "Modificat";
+      await expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+      expect(test.open).not.toHaveBeenCalled();
+      expect(guard).not.toHaveBeenCalled();
+      packet.input = question;
+      const expired = expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+      test.establish();
+      await expired;
+      expect(guard).toHaveBeenCalledOnce();
+      expect(test.outgoing.end).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it("writes exactly once to the fixed TLS endpoint only after transport readiness and authorization", async () => {

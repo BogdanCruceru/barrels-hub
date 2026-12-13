@@ -1,6 +1,7 @@
 import type { AiHelpQuestion, AiHelpReply, AiOperationalResult, AuthPrincipal } from "@barrels/contracts";
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { AI_HELP_TRANSPORT, HelpDispatchRefused, HelpTransportError, type AiHelpTransport, type HelpWireResult } from "./help-bridge";
+import { AI_HELP_SEMANTIC_QUALIFICATION, semanticPayloadBytes, type HostedSemanticQualification } from "./hosted-semantic-qualification";
 import { HelpBudget, type JournalStep } from "./help-budget";
 import { decodeHelpCount, decodeHelpUsage, localAiHelpEligible, type HelpModelProfile } from "./help-provider";
 import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
@@ -12,7 +13,6 @@ import { SemanticReads, semanticFilters, semanticText, type SemanticEvidence, ty
 
 export const semanticReceiptLifetimeMs = 3_600_000;
 const maxTurnMs = 35_000;
-const maxPayloadBytes = 48_000;
 const maxEvidence = 4;
 type Status = AiHelpReply["status"];
 export type SemanticProof = { plan: SemanticPlan; proof: string };
@@ -74,11 +74,13 @@ function statusForWire(http: number): Status {
 @Injectable()
 export class SemanticQuestions {
   constructor(private readonly budget: HelpBudget, private readonly reader: SemanticReads,
-    @Inject(AI_HELP_TRANSPORT) private readonly transport: AiHelpTransport) {}
+    @Inject(AI_HELP_TRANSPORT) private readonly transport: AiHelpTransport,
+    @Optional() @Inject(AI_HELP_SEMANTIC_QUALIFICATION) private readonly qualification?: HostedSemanticQualification | null) {}
 
-  async available(profile: HelpModelProfile | null) {
+  async available(profile: HelpModelProfile | null, userId?: string) {
+    const eligible = this.transport.routingOnly ? this.qualification?.active(userId) : localAiHelpEligible(process.env);
     return exactSemanticProfile(profile) && process.env.AI_HELP_V3_ENABLED === "true" &&
-      localAiHelpEligible(process.env) && !!this.transport.semantic && await this.budget.semanticReady().catch(() => false);
+      !!eligible && !!this.transport.semantic && await this.budget.semanticReady().catch(() => false);
   }
 
   async verified(previous: readonly SemanticProof[], actor: AuthPrincipal, reports: boolean) {
@@ -86,7 +88,7 @@ export class SemanticQuestions {
     for (const { plan, proof } of previous) {
       try {
         const current = await this.reader.read(actor, plan, reports);
-        if (current.proof !== proof) return null;
+        if (current.proof !== proof || (this.qualification && !this.qualification.permitsRead(current))) return null;
         reads.push(current);
       } catch (error) {
         if (error instanceof OperationalReadError || error instanceof NotFoundException || error instanceof ForbiddenException || error instanceof BadRequestException) return null;
@@ -128,7 +130,8 @@ export class SemanticQuestions {
 
   async ask(input: AiHelpQuestion, context: TurnContext, profile: HelpModelProfile): Promise<SemanticOutcome> {
     const started = Date.now();
-    const asOf = new Date(started).toISOString();
+    const qualification = this.qualification;
+    const asOf = qualification?.asOf ?? new Date(started).toISOString();
     const reads: SemanticEvidence[] = [];
     let priorCount = 0;
     const produce = (status: Status, text?: string, include = false, fromModel = false, cited?: ReadonlySet<number>): SemanticOutcome => {
@@ -143,6 +146,7 @@ export class SemanticQuestions {
       };
     };
     if (input.contextVersion !== context.version) return produce("access_changed");
+    if (this.transport.routingOnly && !qualification?.permitsQuestion(context.userId, input.question)) return produce("disabled");
 
     let reserved = false;
     let uncertain = false;
@@ -170,8 +174,11 @@ export class SemanticQuestions {
           sent = true;
         });
       } catch (error) {
+        if (error instanceof HelpDispatchRefused) sent = false;
         if (!sent) await this.budget.cancelUndispatched(input.requestId, step,
           error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable");
+        else if (count) await this.budget.recordOperationalStep(input.requestId, step, { elapsedMs: Date.now() - stageStart,
+          failure: error instanceof HelpTransportError ? error.code : "unavailable" });
         else uncertain = true;
         throw error;
       }
@@ -182,7 +189,7 @@ export class SemanticQuestions {
       uncertain = true; // Until the response metadata is durably journaled.
       const evidence = { http: wire.http, elapsedMs: Date.now() - stageStart, requestReference: wire.requestReference };
       if (wire.http === 200) return { wire, evidence, status: null };
-      const possiblyCharged = ![400, 401, 403, 404, 422, 429].includes(wire.http);
+      const possiblyCharged = !count && ![400, 401, 403, 404, 422, 429].includes(wire.http);
       await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, uncertain: possiblyCharged });
       uncertain = possiblyCharged;
       return { wire, evidence, status: statusForWire(wire.http) };
@@ -202,9 +209,10 @@ export class SemanticQuestions {
           reads.push(await this.reader.read(actor, plan, context.reports));
         }
       }
+      if (qualification && !reads.every(read => qualification.permitsRead(read))) return produce("access_changed");
       priorCount = reads.length;
       const previous = priorCount ? {
-        question: context.previous?.question.slice(0, 240),
+        question: qualification ? undefined : context.previous?.question.slice(0, 240),
         sources: reads.map((read, i) => semanticEvidencePayload(read, i + 1, true).output),
       } : undefined;
       const reservation = await this.budget.reserve(context.userId, input.requestId, profile, "semantic");
@@ -216,14 +224,17 @@ export class SemanticQuestions {
       for (const [index, round] of semanticRounds.entries()) {
         const last = index === semanticRounds.length - 1;
         const payload = semanticPayload(input, profile, round.output, previous, exchange, context.reports, last, asOf, context.presentation);
-        if (Buffer.byteLength(JSON.stringify(payload)) > maxPayloadBytes || Date.now() - started >= maxTurnMs) break;
+        if (Buffer.byteLength(JSON.stringify(payload)) > semanticPayloadBytes || Date.now() - started >= maxTurnMs) break;
+        if (qualification && !qualification.seal(context.userId, input.question, reads, payload)) {
+          return await finish(produce("disabled"));
+        }
         let remaining = maxTurnMs - (Date.now() - started);
         const count = await dispatch(round.count, payload, true, Math.max(1, Math.min(7_000, remaining)));
         if (count.status) return await finish(produce(reads.length > priorCount ? "incomplete" : count.status, undefined, true));
         const inputTokens = decodeHelpCount(count.wire.body);
         const countValid = inputTokens !== undefined && inputTokens <= round.input;
-        await this.budget.recordOperationalStep(input.requestId, round.count, { ...count.evidence, countedInput: inputTokens, uncertain: !countValid });
-        uncertain = !countValid;
+        await this.budget.recordOperationalStep(input.requestId, round.count, { ...count.evidence, countedInput: inputTokens });
+        uncertain = false;
         if (!countValid) return await finish(produce("incomplete", inputTokens === undefined ? "Serviciul de analiză nu a confirmat dimensiunea contextului." :
           "Contextul depășește limita de tokeni a consultării.", true));
 
@@ -265,6 +276,7 @@ export class SemanticQuestions {
           unavailable();
           continue;
         }
+        if (qualification && !qualification.permitsRead(read)) return await finish(produce("access_changed"));
         reads.push(read);
         exchange.push(...planCall.previous, { type: "function_call_output", call_id: planCall.callId,
           output: JSON.stringify(semanticEvidencePayload(read, reads.length).output) });

@@ -17,6 +17,7 @@ import { clientDisclosurePolicy, commercialDisclosurePolicy } from "./hosted-hel
 import { HostedHelpLedger } from "./hosted-help-ledger";
 import { HostedHelpTransport } from "./hosted-help-transport";
 import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, HostedSyntheticEvidence, hostedSyntheticScope } from "./hosted-synthetic-evidence";
+import { AI_HELP_SEMANTIC_QUALIFICATION, HostedSemanticQualification } from "./hosted-semantic-qualification";
 import { HelpBudget } from "./help-budget";
 import { AiHelpController } from "./help.controller";
 import { HelpQuestions } from "./help-questions";
@@ -43,14 +44,16 @@ import { AiHelpPreferencesStore, assistantPreferencesConfig } from "./help-prefe
       const approved = config?.clientProduction ? clientDisclosurePolicy : config?.commercial ? commercialDisclosurePolicy : undefined;
       return new HostedSyntheticEvidence(!!approved || hostedSyntheticScope(config ?? undefined, process.env), undefined, approved);
     } },
-    { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger, AI_HELP_HOSTED_SYNTHETIC_EVIDENCE],
-      useFactory: (ledger: HostedHelpLedger, evidence: HostedSyntheticEvidence) => {
+    { provide: AI_HELP_SEMANTIC_QUALIFICATION, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
+      HostedSemanticQualification.from(ledger.config, process.env) },
+    { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger, AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, AI_HELP_SEMANTIC_QUALIFICATION],
+      useFactory: (ledger: HostedHelpLedger, evidence: HostedSyntheticEvidence, qualification: HostedSemanticQualification | null) => {
         const hosted = ledger.config;
-        return hosted ? new HostedHelpTransport(hosted, undefined, evidence) : new WindowsHelpTransport();
+        return hosted ? new HostedHelpTransport(hosted, undefined, evidence, qualification) : new WindowsHelpTransport();
       } },
-    { provide: HelpBudget, inject: [DatabaseService, HostedHelpLedger],
-      useFactory: (database: DatabaseService, ledger: HostedHelpLedger) => ledger.config
-        ? new HelpBudget(ledger, 3, ledger.config)
+    { provide: HelpBudget, inject: [DatabaseService, HostedHelpLedger, AI_HELP_SEMANTIC_QUALIFICATION],
+      useFactory: (database: DatabaseService, ledger: HostedHelpLedger, qualification: HostedSemanticQualification | null) => ledger.config
+        ? new HelpBudget(ledger, 3, ledger.config, qualification)
         : new HelpBudget(database, phaseThreeLocal(process.env) ? 3 : 2) },
     { provide: HelpQuestions, inject: [HelpBudget, AI_HELP_TRANSPORT],
       useFactory: (budget: HelpBudget, transport: AiHelpTransport) => new HelpQuestions(budget, transport) },

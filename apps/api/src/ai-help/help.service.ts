@@ -115,7 +115,7 @@ export class AiHelpService {
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
       ...(semantic ? { limits: this.budgetLimits } : {}),
-      ...(semantic && operational && proof && generationEnabled && await this.semanticQuestions?.available(this.profile()) ? { semantic: true as const } : {}),
+      ...(semantic && operational && proof && generationEnabled && await this.semanticQuestions?.available(this.profile(), principal.userId) ? { semantic: true as const } : {}),
       ...(operational && proof ? { revalidation: true as const } : {}),
       ...(operational && objectives ? { operationalObjectives: true as const } : {}),
       ...(operational && proof && basis ? { operationalBasis: true as const } : {}),
@@ -187,7 +187,7 @@ export class AiHelpService {
     }
     if (input.semantic && !/^(?:salut|bun[aă](?: ziua| seara| diminea[tț]a)?|hei)[!. ]*$/i.test(input.question)) {
       const semantic = this.semanticQuestions;
-      if (!input.revalidation || !operational || !exactSemanticProfile(profile) || !semantic || !await semantic.available(profile)) {
+      if (!input.revalidation || !operational || !exactSemanticProfile(profile) || !semantic || !await semantic.available(profile, principal.userId)) {
         return { requestId: input.requestId, status: "access_changed", text: "Modul de analiză s-a schimbat. Actualizează conversația.", sources: [] };
       }
       const previous = input.semanticPrevious && this.readSemantic(input.semanticPrevious, principal.userId, context.version);
@@ -437,7 +437,7 @@ export class AiHelpService {
     const visible: string[] = [];
     const semanticResults = input.results.filter(result => result.semanticReceipt);
     const semantic = this.semanticQuestions;
-    if (semanticResults.length && semantic && await semantic.available(this.profile())) {
+    if (semanticResults.length && semantic && await semantic.available(this.profile(), principal.userId)) {
       for (const result of semanticResults) {
         if (Date.now() - now > 4_000) throw unavailable();
         const receipt = result.semanticReceipt!;

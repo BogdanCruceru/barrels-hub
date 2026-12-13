@@ -15,6 +15,10 @@ Din Galerie, WhatsApp sau Files, distribuie fotografiile sau documentele PDF că
 
 Când aplicația are deja o ciornă ori o operațiune în curs, notificarea locală de import așteaptă în acea fereastră. Poți salva sau închide formularul curent, apoi alege **Deschide importul**. Dacă închizi aplicația înainte să deschizi notificarea, redistribuie fișierele la nevoie. Un Task vizibil doar în istoric nu poate primi fișiere din import. În cazul în care se schimbă accesul, autorizarea existentă a destinației se aplică și la trimitere.
 
+## Candidat consolidat AI v3
+
+Calificarea Linux și financiară AI v3 păstrează codul Share Target, manifestul, service workerul, ruta `/share-target`, fluxurile pentru fotografii și PDF, protecția ciornelor și actualizarea PWA din checkpointul consolidat. Fișierele importate rămân în fluxul de atașamente. Calificarea păstrează cele 247 de teste Web și buildurile ambelor branduri. Acceptarea fizică a release-ului PWA urmează procesul separat. [Calificarea candidatului consolidat](AI-ASSISTANT-V3-LOCAL.md)
+
 ## Arhitectură și protecție
 
 - Generatorul central publică `share_target` în manifestul ambelor mărci. `id`, `scope`, `start_url` și pictogramele păstrează valorile existente. Workerul preia navigarea multipart `POST /share-target` de la aceeași origine. Caddy folosește proxy-ul API numai pentru `/api` și `/api/*`. Proba locală cu workerul absent a returnat HTTP 405 pe Web.
