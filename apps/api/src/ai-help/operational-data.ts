@@ -1,5 +1,5 @@
 import {
-  aiOperationalResultSchema, workRequestStatuses, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
+  aiOperationalResultSchema, workRequestStatuses, type AiAttentionFacet, type AiOperationalClearField, type AiOperationalFilters, type AiOperationalNarrative, type AiOperationalPresentation, type AiOperationalResult,
   type AuthPrincipal, type ManagerialWorkloadItemDto, type TaskDto, type WorkRequestDto,
 } from "@barrels/contracts";
 import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
@@ -43,13 +43,19 @@ export type OperationalBreakdown = {
   complete: boolean;
 };
 export type OperationalReferences = Readonly<Record<string, NonNullable<AiOperationalPresentation["recommendations"][number]["reference"]>>>;
+export type OperationalTaskSelection = {
+  facet: "tasks" | Exclude<AiAttentionFacet, "requests">;
+  ids: readonly string[];
+};
 export type OperationalTaskDetail = {
   id: string;
   code: string;
   title: string;
   status: TaskDto["status"];
   location: string;
+  locationId: string;
   division: string;
+  divisionId?: string | null;
   due: string;
   assignee: string;
   delay: string;
@@ -83,6 +89,8 @@ export type OperationalRead = {
   taskDetails?: readonly OperationalTaskDetail[];
   analysis?: OperationalAnalysis;
   disclosure?: OperationalDisclosure;
+  taskSelection?: OperationalTaskSelection;
+  selections?: readonly OperationalTaskSelection[];
   proof: string;
 };
 
@@ -246,8 +254,13 @@ function groupAttention(tasks: readonly TaskDto[], group: "location" | "division
     .map(([, { label, pastDue, blocked, dueToday, reference }]) => ({ label, pastDue, blocked, dueToday, reference }));
 }
 
+function deadlineTime(dueAt: string | undefined) {
+  const time = Date.parse(dueAt ?? "");
+  return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
+}
+
 function taskDeadlineOrder(a: TaskDto, b: TaskDto) {
-  return (a.dueAt ?? "~").localeCompare(b.dueAt ?? "~") || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  return deadlineTime(a.dueAt) - deadlineTime(b.dueAt) || a.id.localeCompare(b.id);
 }
 
 function taskDetail(task: TaskDto, asOf: number, location: string, division: string): OperationalTaskDetail {
@@ -260,7 +273,8 @@ function taskDetail(task: TaskDto, asOf: number, location: string, division: str
     : minutes ? minutes + " min" : "Sub 1 min";
   return {
     id: task.id, code: code(task.code), title: operationalLabel(task.title ?? "") || "Titlu indisponibil",
-    status: task.status, location, division, due: dateCell(task.dueAt),
+    status: task.status, location, locationId: task.locationId, division, divisionId: task.responsibleDivisionId,
+    due: dateCell(task.dueAt),
     assignee: operationalLabel(task.assigneeName ?? "") || "Indisponibil", delay,
   };
 }
@@ -285,14 +299,14 @@ function recommendTasks(tasks: readonly TaskDto[], asOf: number, locationName: (
 
 type NamedScope = { start: number; end: number };
 const areaIntroducers = new Set(["in", "intr", "din", "dintr", "la", "pentru", "intre"]);
-const scopeBoundary = /^(?:si|sau|cu|versus|vs|fata|in|intr|din|dintr|la|pe|pentru|intre|dupa|pana|ultim\w*|astazi|azi|luna|saptamana|care|unde|cate|cati|ce|sunt|este|raportul|rezultatele)$/;
+const scopeBoundary = /^(?:si|sau|cu|versus|vs|fata|in|intr|din|dintr|la|pe|pentru|intre|dupa|pana|ultim\w*|astazi|azi|luna|saptamana|care|unde|cate|cati|ce|sunt|este|raportul|rezultatele|compar\w*|prioritiz\w*|ordone\w*|sorteaz\w*|arata\w*|spune\w*)$/;
 const neutralTargets = new Set([
   "aceeasi", "aceleasi", "acelasi", "acel", "acele", "aceste", "acestea", "cele", "cei", "cel", "toate", "tuturor",
   "fiecare", "mine", "mie", "mea", "noi", "noastra", "ce", "care", "cate", "cati", "cum", "unde", "cine", "cand",
   "ele", "general", "total", "prezent", "lucru", "asteptare", "derulare", "curs", "timp", "termen", "nivel", "scopul",
-  "favoarea", "mai", "a", "vedea",
+  "favoarea", "mai", "a", "vedea", "unul", "una", "doi", "doua", "trei", "ordinea",
 ]);
-const nonScopeTopic = /^(?:sarcin\w*|task\w*|cerer\w*|sesizar\w*|aprobar?\w*|problem\w*|decizi\w*|sugesti\w*|raport\w*|stadi\w*|rezultat\w*|detali\w*|prioritat\w*|imbunatat\w*|amelior\w*|bloc\w*|inchis\w*|restant\w*|rezolvat\w*|filtr\w*|selecti\w*|activitat\w*)$/;
+const nonScopeTopic = /^(?:inbox|workload|sarcin\w*|task\w*|cerer\w*|sesizar\w*|aprobar?\w*|problem\w*|decizi\w*|sugesti\w*|raport\w*|stadi\w*|rezultat\w*|detali\w*|prioritat\w*|imbunatat\w*|amelior\w*|bloc\w*|inchis\w*|restant\w*|rezolvat\w*|filtr\w*|selecti\w*|activitat\w*)$/;
 const calendarTarget = /^(?:\d+|luna|saptamana|anul|intervalul|perioada|trimestrul|semestrul|ultim\w*|urmator\w*|astazi|azi|ieri|maine)$/;
 
 function unresolvedArea(text: string, names: readonly NamedScope[], continuation: boolean) {
@@ -345,7 +359,7 @@ export class OperationalData {
     @Optional() @Inject(AI_HELP_HOSTED_OPERATIONAL_EVIDENCE) private readonly hostedEvidence?: HostedOperationalEvidence,
   ) {}
 
-  async selectLocal(principal: AuthPrincipal, question: string, continuation = false) {
+  async selectLocal(principal: AuthPrincipal, question: string, continuation = false, taskReference = false) {
     const words = (value: string) => selectorWords(value).join(" ");
     const text = " " + words(question) + " ";
     const catalog = await this.repository.listTaskFilterCatalog(principal.userId);
@@ -402,16 +416,22 @@ export class OperationalData {
     }) && dates[0]! <= dates[1]!;
     const tooMany = locations.values.length === 2 && divisions.values.length === 2 ||
       [locations.values, divisions.values].some(values => values.length > 2 ||
-        values.length === 2 && !/\b(?:compar\w*|vs|versus|fata de)\b/.test(text));
+        values.length === 2 && !taskReference && !/\b(?:compar\w*|vs|versus|fata de)\b/.test(text));
     const scopeLabels = [...locations.values, ...divisions.values].map(item => item.name);
+    const scopeUnresolved = locations.unresolved || divisions.unresolved || conflictingName || unresolvedScope || tooMany;
     return { location: locations.values[0]?.id ?? null, division: divisions.values[0]?.id ?? null,
       ...(scopeLabels.length ? { scopeLabels } : {}),
       secondLocation: locations.values[1]?.id ?? null, secondDivision: divisions.values[1]?.id ?? null,
-      needsClarification: namesPerson || locations.unresolved || divisions.unresolved || conflictingName || unresolvedScope || tooMany ||
+      ...(scopeUnresolved ? { scopeUnresolved } : {}),
+      needsClarification: namesPerson || scopeUnresolved ||
         references.length > 1 || namedReference && !subject || !referenceVisible || dates.length !== 0 && !validDates,
       subject, from: validDates ? dates[0]! : null, to: validDates ? dates[1]! : null };
   }
-  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf): Promise<OperationalRead> {
+  async read(principal: AuthPrincipal, filters: AiOperationalFilters, asOf: Date, periodAsOf = asOf,
+    taskSelection?: OperationalTaskSelection): Promise<OperationalRead> {
+    if (taskSelection && (filters.view !== "tasks" || !taskSelection.ids.length || taskSelection.ids.length > previewLimit)) {
+      throw new OperationalReadError("unsupported");
+    }
     if (filters.compare || filters.compareWith || filters.reportDomain || filters.view === "report") throw new OperationalReadError("unsupported");
     const periods = operationalPeriods(filters, periodAsOf);
     if (!periods) throw new OperationalReadError("unsupported");
@@ -437,7 +457,9 @@ export class OperationalData {
       if (filters.assignee && filters.assignee !== "me" || filters.subject || filters.requestKind && filters.requestKind !== "all" ||
           filters.state && filters.state !== "all" || filters.withinState || filters.group && filters.group !== "none" && !group ||
           filters.period && !["today", "any"].includes(filters.period)) throw new OperationalReadError("unsupported");
+      const focused = filters.attentionFacets;
       const scopedTasks = !!(group || location || division || filters.assignee);
+      const taskFacets = focused?.filter(facet => facet !== "requests") ?? [];
       const data = result("Priorități operaționale", "tasks");
       data.periods = []; // Current conditions and today's due dates, rather than a creation-date cohort.
       delete data.periodAsOf;
@@ -447,21 +469,33 @@ export class OperationalData {
       }
       const manager = principal.roles.some(role => workManagers.some(allowed => allowed === role));
       const personal = !manager || filters.assignee === "me";
-      const [rawTasks, rawRequests, overview, workload] = await Promise.all([
-        this.repository.listReadableTasks(principal, undefined, readLimit + 1, { ...locationWindow,
-          ...(division ? { division } : {}), ...(personal ? { assignee: principal.userId } : {}), statuses: [...taskOpen] }),
-        scopedTasks ? Promise.resolve([]) : this.requests.list(principal, readLimit + 1, { ...locationWindow, statuses: unresolvedRequests }),
-        scopedTasks ? Promise.resolve(null) : this.inbox.overview(principal, false, false, false, false, true, readLimit),
-        manager && !scopedTasks ? this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime() }) : Promise.resolve([]),
-      ]);
-      const tasks = limited(rawTasks).filter(task => locationLabels.has(task.locationId) && (!location || task.locationId === location) &&
+      const assignee = personal ? principal.userId : undefined;
+      const taskWindow = { ...locationWindow, ...(division ? { division } : {}), ...(assignee ? { assignee } : {}) };
+      // A focused summary can mark one source unavailable and still verify the others.
+      const allowPartial = <T>(read: Promise<T>) => focused ? read.catch(() => null) : read;
+      const taskRows = !focused || taskFacets.length ? allowPartial(this.repository.listReadableTasks(principal,
+        undefined, readLimit + 1, { ...taskWindow, statuses: [...taskOpen] }).then(limited)) : null;
+      const requestRows = focused || scopedTasks ? [] :
+        this.requests.list(principal, readLimit + 1, { ...locationWindow, statuses: unresolvedRequests });
+      const needsInbox = focused ? focused.includes("requests") && !division : !scopedTasks;
+      const inboxRead = needsInbox ? allowPartial(focused
+        ? this.inbox.overview(principal, false, false, false, false, true, readLimit, locationWindow)
+        : this.inbox.overview(principal, false, false, false, false, true, readLimit)) : null;
+      const needsWorkload = manager && (focused ? taskFacets.length > 0 : !scopedTasks);
+      const workloadRead = needsWorkload ? allowPartial(this.attention.workload(principal, {
+        maxVisible: readLimit, time: asOf.getTime(), ...(focused ? { window: taskWindow } : {}),
+      }).then(limited)) : [];
+      const [rawTasks, rawRequests, overview, workload] = await Promise.all([taskRows, requestRows, inboxRead, workloadRead]);
+      const tasks = limited(rawTasks ?? []).filter(task => locationLabels.has(task.locationId) && (!location || task.locationId === location) &&
         (!division || task.responsibleDivisionId === division) && (!personal || task.assigneeId === principal.userId) &&
         taskOpen.has(task.status));
       const requests = limited(rawRequests).filter(item => locationLabels.has(item.locationId) && requestOperationalFlags(item).unresolved);
       const time = asOf.getTime();
       const today = operationalPeriods({ ...filters, period: "today" }, asOf)![0]!;
       const dueToday = tasks.filter(task => taskOperationalFlags(task, time).upcoming && inOperationalPeriod(task.dueAt, today));
-      const workloadVisible = limited(workload).filter(item => locationLabels.has(item.task.locationId));
+      const workloadVisible = limited(workload ?? []).filter(item => locationLabels.has(item.task.locationId) &&
+        (!location || item.task.locationId === location) && (!division || item.task.responsibleDivisionId === division) &&
+        (!personal || item.task.assigneeId === principal.userId));
       const todayIds = new Set(dueToday.map(task => task.id));
       const analysis = group ? { attention: groupAttention(tasks, group, group === "location" ? locationLabels : divisionLabels,
         locationName, time, todayIds) } : undefined;
@@ -473,6 +507,43 @@ export class OperationalData {
           })),
         });
         if (analysis.attention.length > previewLimit) data.limits.push("Tabelul afișează primele 10 grupuri după semnalele de atenție.");
+      }
+      if (focused) {
+        const selections: OperationalTaskSelection[] = [];
+        const details = (task: TaskDto) => taskDetail(task, time, locationName(task.locationId), divisionName(task.responsibleDivisionId));
+        const titles = { overdue: "Taskuri cu termen depășit", blocked: "Taskuri blocate", unacknowledged: "Taskuri nepreluate" };
+        const involved = new Set<string>();
+        for (const facet of taskFacets) {
+          const matches = tasks.filter(task => taskOperationalFlags(task, time)[facet]).sort(taskDeadlineOrder);
+          data.facts.push(metric(facet, titles[facet], rawTasks ? matches.length : null));
+          for (const task of matches) involved.add(task.id);
+          const visible = matches.slice(0, previewLimit);
+          if (visible.length) {
+            data.tables.push(taskTable(titles[facet], visible.map(details)));
+            selections.push({ facet, ids: visible.map(task => task.id) });
+          }
+          if (matches.length > previewLimit) data.limits.push(titles[facet] + " · sunt afișate " + previewLimit + " din " + matches.length + ".");
+        }
+        if (taskFacets.length > 1) data.facts.push(metric("attention_tasks", "Taskuri distincte cu semnalele cerute", rawTasks ? involved.size : null));
+        const actions = new Set(overview?.entries.filter(entry => entry.kind === "decision" && entry.action).map(entry => entry.id));
+        if (focused.includes("requests")) {
+          data.facts.push(metric("request_actions", "Cereri și decizii care necesită acțiune în Inbox", overview ? actions.size : null));
+          if (overview) data.sources.push("inbox");
+          else if (division) data.limits.push("Cererile și deciziile din Inbox nu au putut fi verificate pentru o singură divizie.");
+        }
+        if (manager && taskFacets.length) {
+          data.facts.push(metric("workload_actions", "Taskuri distincte cu semnale Workload", workload ?
+            new Set(workloadVisible.map(item => item.task.id)).size : null));
+          if (workload) data.sources.push("workload");
+          else data.limits.push("Semnalele Workload nu au putut fi verificate.");
+        }
+        if (taskFacets.length) data.limits.push("Indicatorul Termen depășit privește taskurile active neblocate. Un task blocat poate avea și un termen în trecut.");
+        if (taskFacets.length > 1) data.limits.push("Fiecare task este numărat o singură dată în totalul distinct al semnalelor cerute.");
+        const references = recommendTasks(tasks, time, locationName);
+        return { ...finishOperationalRead(data, [
+          tasks.map(task => [task.id, task.status, task.dueAt, task.acknowledgedAt]).sort(),
+          [...actions].sort(), workloadVisible.map(item => [item.task.id, item.reasons]).sort(),
+        ], {}, undefined, references, undefined, analysis), selections };
       }
       const priority = (task: TaskDto) => taskOperationalFlags(task, time).pastDeadline || task.status === "BLOCKED" ? 0
         : todayIds.has(task.id) ? 1 : task.status === "ASSIGNED" ? 2 : 3;
@@ -539,34 +610,44 @@ export class OperationalData {
       if (workloadView && !principal.roles.some(role => workManagers.some(manager => manager === role))) {
         throw new OperationalReadError("unavailable");
       }
-      const byDue = filters.state === "upcoming" || filters.state === "overdue";
+      const byDue = filters.state === "upcoming" || filters.state === "overdue" || filters.activePastDeadline === true;
       const blockedPastDeadline = filtersBlockedPastDeadline(filters);
-      const selection = taskStatusSelection(filters.state, filters.withinState, blockedPastDeadline);
+      const selection = filters.activePastDeadline ? [...taskOpen] : taskStatusSelection(filters.state, filters.withinState, blockedPastDeadline);
       const window: OperationalReadWindow = { ...locationWindow, ...periodWindow,
         ...(byDue ? { dateField: "due" as const } : {}), ...(division ? { division } : {}),
         ...(filters.assignee === "me" ? { assignee: principal.userId } : {}),
         ...(selection ? { statuses: selection } : {}),
-        ...(blockedPastDeadline || filters.state === "overdue" || filters.withinState === "overdue" ? { dueBefore: asOf.toISOString() } : {}),
+        ...(filters.activePastDeadline || blockedPastDeadline || filters.state === "overdue" || filters.withinState === "overdue" ? { dueBefore: asOf.toISOString() } : {}),
         ...(filters.state === "upcoming" || filters.withinState === "upcoming" ? { dueAfter: asOf.toISOString() } : {}),
       };
       const workload = workloadView ? limited(await this.attention.workload(principal, { maxVisible: readLimit, time: asOf.getTime(), window })) : null;
       const reasons = new Map(workload?.map(item => [item.task.id, item.reasons]));
-      const cohort = !workloadView && this.hostedEvidence?.needsOperationalCohort(filters, periods, asOf)
+      const cohort = !taskSelection && !workloadView && this.hostedEvidence?.needsOperationalCohort(filters, periods, asOf)
         ? await this.repository.readAssistantTaskCohort(principal, readLimit + 1, window) : undefined;
       const readable = workload?.map(item => item.task) ?? limited(cohort?.tasks ??
-        await this.repository.listReadableTasks(principal, undefined, readLimit + 1, window));
+        await (taskSelection ? this.repository.listReadableTasks(principal, undefined, taskSelection.ids.length, window, taskSelection.ids)
+          : this.repository.listReadableTasks(principal, undefined, readLimit + 1, window)));
       const rows = readable.filter(task => locationLabels.has(task.locationId));
       const visibleAssignees = [...new Map(rows.map(task => [task.assigneeId, { id: task.assigneeId, name: task.assigneeName }])).values()];
       const assignee = filters.assignee === "me" ? principal.userId : selected(visibleAssignees, filters.assignee);
       const limitedRows = filterColumns(rows, location, period, byDue ? row => row.dueAt : undefined);
-      const found = recentFirst(limitedRows.filter(task => {
+      const fixedIds = taskSelection && new Set(taskSelection.ids);
+      const matches = limitedRows.filter(task => {
         if (division && task.responsibleDivisionId !== division || assignee && task.assigneeId !== assignee) return false;
+        if (fixedIds) return fixedIds.has(task.id);
         const flags = taskOperationalFlags(task, asOf.getTime());
+        if (filters.activePastDeadline) return flags.outstanding && flags.pastDeadline;
         // The compound selection checks the elapsed deadline on blocked tasks; the overdue metric keeps its definition.
         return blockedPastDeadline ? flags.blocked && flags.pastDeadline :
           withState(filters.state, flags) && withState(filters.withinState, flags);
-      }));
+      });
+      if (fixedIds && new Set(matches.map(task => task.id)).size !== fixedIds.size) throw new OperationalReadError("unavailable");
+      const found = filters.taskOrder || taskSelection ? matches.sort(taskDeadlineOrder) : recentFirst(matches);
       const data = result(workloadView ? "Workload · situații care necesită intervenție" : "Taskuri", workloadView ? "workload" : "tasks");
+      if (taskSelection) {
+        data.title = "Taskuri din selecția anterioară";
+        data.locations = [...new Set(found.map(task => locationName(task.locationId)))];
+      }
       data.facts.push(metric("total", workloadView ? "Taskuri distincte cu semnale Workload" : "Taskuri selectate", found.length),
         ...taskFacts(found, asOf.getTime(), reasons));
       if (cohort?.complete) data.facts.push(metric("resolved_tasks", "Taskuri rezolvate",
@@ -598,8 +679,9 @@ export class OperationalData {
           analysis = { risks: [...totals.values()] };
         }
       }
-      data.limits.push(blockedPastDeadline
-        ? "Selecția include taskurile blocate cu termen strict anterior consultării. Indicatorul general «Termen depășit» numără taskurile active neblocate."
+      data.limits.push(filters.activePastDeadline
+        ? "Selecția include taskuri active cu termen în trecut, inclusiv blocaje. Indicatorul Termen depășit numără taskurile active neblocate."
+        : blockedPastDeadline ? "Selecția include taskurile blocate cu termen strict anterior consultării. Indicatorul general «Termen depășit» numără taskurile active neblocate."
         : "Termenul depășit privește taskurile active neblocate. Un blocaj poate avea și un termen în trecut.");
       if (workloadView) data.limits.push("Motivele Workload se pot suprapune. Fiecare task contribuie o singură dată la total.");
       if (period) data.limits.push(byDue ? "Axa perioadei este termenul taskului." : "Axa perioadei este data creării.");
@@ -608,6 +690,13 @@ export class OperationalData {
       const read = finishOperationalRead(data, found.map(task => [task.id, task.status, task.dueAt, task.assigneeId,
         task.locationId, task.responsibleDivisionId, reasons.get(task.id)]), {}, breakdown && [breakdown],
         recommendTasks(found, asOf.getTime(), locationName), taskDetails, analysis);
+      if (taskSelection) return { ...read, taskSelection };
+      if (taskDetails.length) {
+        const facet = filters.state === "blocked" && !blockedPastDeadline ? "blocked"
+          : filters.state === "unacknowledged" ? "unacknowledged"
+          : byDue && filters.state !== "upcoming" || blockedPastDeadline ? "overdue" : "tasks";
+        read.selections = [{ facet, ids: taskDetails.map(task => task.id) }];
+      }
       if (!cohort?.complete || found.length !== cohort.tasks.length) return read;
       return this.hostedEvidence?.admitOperationalRead(read, [{
         subject: "tasks", complete: true, cohorts: [found.map(task => ({

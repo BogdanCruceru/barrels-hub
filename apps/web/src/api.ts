@@ -1,7 +1,10 @@
 import { attachmentUploadReceipt, pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import {
-  aiHelpCatalogSchema, aiHelpReplySchema, aiHelpRevalidationResponseSchema, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen,
+  aiHelpAnalyticsSchema, aiHelpCatalogSchema, aiHelpFeedbackResponseSchema, aiHelpPreferencesUpdateSchema,
+  aiHelpReplySchema, aiHelpRevalidationResponseSchema,
+  aiHelpSavedListSchema, aiHelpSavedOpenSchema, aiHelpSavedSummarySchema,
+  type AiHelpFeedbackUpdate, type AiHelpPreferences, type AiHelpQuestion, type AiHelpRevalidation, type AiHelpScreen, type AiHelpSavedWrite,
 } from "@barrels/contracts";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -294,16 +297,73 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
   return request<T>("/communications"+path,{...authorized(token,{method:body===undefined?"GET":"POST",body:body===undefined?undefined:JSON.stringify(body),signal}),pwaReceipt:receipt});
 }
 
-export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal) {
-  return performRequest(`/help/catalog?screen=${screen}&operational=1&proof=1&objectives=1&basis=1`, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal, personalize = false) {
+  const query = `screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1&selections=1&saved=1` +
+    (personalize ? "&personalization=1" : "");
+  return performRequest("/help/catalog?" + query, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));
 }
 
-export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal) {
+export function putAiHelpPreferences(token: string, accountId: string, preferences: AiHelpPreferences | null, signal: AbortSignal) {
+  return request("/help/preferences", {
+    ...authorized(token, { method: "PUT", body: JSON.stringify({ preferences }), signal, cache: "no-store" }),
+    pwaReceipt: "ai-help-preferences/" + accountId,
+  }, apiUrl, true, async response => aiHelpPreferencesUpdateSchema.parse(await response.json()));
+}
+
+export function askAiHelp(token: string, input: AiHelpQuestion, signal: AbortSignal, v11 = false, personalize = false) {
   // AI questions have their own journal and never write operational data.
-  return performRequest("/help/questions", authorized(token, {
+  const query = new URLSearchParams();
+  if (v11) query.set("v11", "1");
+  if (personalize) query.set("personalization", "1");
+  return performRequest("/help/questions" + (query.size ? "?" + query.toString() : ""), authorized(token, {
     method: "POST", body: JSON.stringify(input), signal, cache: "no-store",
   }), apiUrl, true, async response => aiHelpReplySchema.parse(await response.json()));
+}
+
+export function listAiHelpSaved(token: string, signal: AbortSignal) {
+  return performRequest("/help/saved", authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+    async response => aiHelpSavedListSchema.parse(await response.json()));
+}
+
+export function openAiHelpSaved(token: string, id: string, signal: AbortSignal) {
+  return performRequest("/help/saved/" + encodeURIComponent(id), authorized(token, { signal, cache: "no-store" }), apiUrl, true,
+    async response => aiHelpSavedOpenSchema.parse(await response.json()));
+}
+
+function writeAiHelpSaved<T>(token: string, id: string, search: string, options: RequestInit, decode: (response: Response) => Promise<T>) {
+  const pwaReceipt = "ai-help-saved/" + id;
+  const previouslyUncertain = pwaOperations.isUncertain(pwaReceipt);
+  return request("/help/saved/" + encodeURIComponent(id) + search, {
+    ...authorized(token, { ...options, cache: "no-store" }), pwaReceipt,
+  }, apiUrl, true, decode).catch((error: unknown) => {
+    if (error instanceof ApiError && error.stableCode) {
+      const rowVerdict = ["ai_help_saved_revision", "ai_help_saved_expired", "ai_help_saved_missing"].includes(error.stableCode);
+      const refusedBeforeWrite = ["ai_help_saved_limit", "ai_help_saved_turn_withheld", "ai_help_saved_access_changed"].includes(error.stableCode);
+      if (rowVerdict || refusedBeforeWrite && !previouslyUncertain) pwaOperations.confirm(pwaReceipt);
+    }
+    throw error;
+  });
+}
+
+export function putAiHelpSaved(token: string, id: string, input: AiHelpSavedWrite, signal: AbortSignal) {
+  return writeAiHelpSaved(token, id, "", { method: "PUT", body: JSON.stringify(input), signal },
+    async response => aiHelpSavedSummarySchema.parse(await response.json()));
+}
+
+export function deleteAiHelpSaved(token: string, id: string, revision: number, signal: AbortSignal) {
+  return writeAiHelpSaved(token, id, "?revision=" + revision, { method: "DELETE", signal }, async () => undefined);
+}
+
+export function setAiHelpFeedback(token: string, id: string, input: AiHelpFeedbackUpdate, signal: AbortSignal) {
+  return request(`/help/answers/${encodeURIComponent(id)}/feedback`, authorized(token, {
+    method: "PUT", body: JSON.stringify(input), signal, cache: "no-store",
+  }), apiUrl, true, async response => aiHelpFeedbackResponseSchema.parse(await response.json()));
+}
+
+export function getAiHelpAnalytics(token: string, days: 7 | 30, signal: AbortSignal) {
+  return request(`/admin/ai-analytics?days=${days}`, authorized(token, { signal, cache: "no-store" }),
+    apiUrl, true, async response => aiHelpAnalyticsSchema.parse(await response.json()));
 }
 
 export function revalidateAiHelp(token: string, input: AiHelpRevalidation, signal: AbortSignal) {

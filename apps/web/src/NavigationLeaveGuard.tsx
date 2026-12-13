@@ -4,8 +4,8 @@ import { pwaOperations } from "./pwa-update-safety";
 
 export type NavigationBlock = { message: string; pending?: true };
 
-export function confirmDiscardDraft(): boolean {
-  return window.confirm("Renunți la modificările nesalvate?");
+export function confirmDiscardDraft(message = "Renunți la modificările nesalvate?"): boolean {
+  return window.confirm(message);
 }
 
 export function managedNavigationBlocker(): NavigationBlock | null {

@@ -6,6 +6,7 @@ import { AdminOrganizationPage } from "./AdminOrganizationPage";
 import { AdminReportsPage } from "./AdminReportsPage";
 import { AdminUsersPage } from "./AdminUsersPage";
 import { AdminWorkspace } from "./AdminWorkspace";
+import { AdminAiAnalyticsPage } from "./AdminAiAnalyticsPage";
 import { AppShell } from "./AppShell";
 import { useAuth } from "./auth";
 import { CreateRequestPage } from "./CreateRequestPage";
@@ -103,6 +104,7 @@ function ApplicationRoutes():React.JSX.Element {
         <Route element={<TasksPage />} path="tasks" />
         <Route element={<ManagerialWorkloadPage />} path="workload" />
         <Route path="admin" element={<ExecutiveOnly><AdminWorkspace /></ExecutiveOnly>}>
+          <Route path="ai-analytics" element={<AdminAiAnalyticsPage />} />
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="locations" element={<AdminOrganizationPage group="locations" />} />
           <Route path="divisions" element={<AdminOrganizationPage group="divisions" />} />

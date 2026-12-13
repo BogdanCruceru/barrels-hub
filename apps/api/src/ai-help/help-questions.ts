@@ -2,7 +2,8 @@ import type { AiHelpGuide, AiHelpQuestion, AiHelpReply } from "@barrels/contract
 import type { GuideStep, HelpBudget, OperationalStepEvidence } from "./help-budget";
 import { HelpDispatchRefused, HelpTransportError, type BeforeHelpDispatch, type HelpTransport, type HelpWireResult } from "./help-bridge";
 import {
-  guideView, operationalLookup, recommendsUnavailableSection, restrictedHelpInput, selectGuides, unavailableAssistantCapability,
+  contextualHelpSuggestions, guideSuggestions, guideView, normalizeHelpText, operationalLookup, recommendsUnavailableSection,
+  restrictedHelpInput, selectGuides, unavailableAssistantCapability,
   unavailableHelpTopic, type HelpCapability, type HelpGuide,
 } from "./help-guides";
 import {
@@ -41,6 +42,7 @@ interface HelpQuestionContext {
   capabilities: readonly HelpCapability[];
   userId: string;
   operational?: boolean;
+  useGreetingExamples?(): Promise<boolean>;
   stillAllowed(): Promise<boolean>;
   activeUntil?: () => Promise<number | null>;
 }
@@ -52,7 +54,8 @@ export class HelpQuestions {
     private readonly transport: HelpTransport,
   ) {}
 
-  async ask(input: AiHelpQuestion, context: HelpQuestionContext, profile: HelpModelProfile | null): Promise<AiHelpReply> {
+  async ask(input: AiHelpQuestion, context: HelpQuestionContext, profile: HelpModelProfile | null,
+    onModelReply?: () => void): Promise<AiHelpReply> {
     const reply = (status: ReplyStatus, sources: AiHelpGuide[] = [], text = messages[status]): AiHelpReply => ({
       requestId: input.requestId, status, text, sources,
     });
@@ -71,6 +74,15 @@ export class HelpQuestions {
     }
     if (unavailableHelpTopic(context.guides, input.question)) {
       return checkedReply(reply("guide", [], "Ghidul pentru această funcție nu este disponibil în contextul tău. Îți pot explica secțiunile afișate în aplicație."));
+    }
+    const greeting = normalizeHelpText(input.question).replace(/^(?:buna(?: ziua| dimineata| seara)?|salut(?:are)?|hei)\b[ !,.?-]*/, "").trim();
+    if (context.operational && input.operationalSelections !== undefined &&
+        (!greeting || /^(?:(?:cu ce|cum) ma poti (?:ajuta|sprijini)|ce (?:poti face|imi poti arata|te pot intreba))(?: (?:pentru mine|aici|azi|astazi|in aplicatie))*[?.! ]*$/.test(greeting))) {
+      const sources = guideSuggestions(context.guides, input.screen).slice(0, 3);
+      const examples = !context.useGreetingExamples || await context.useGreetingExamples();
+      const suggestion = examples ? contextualHelpSuggestions(context.capabilities, input.screen)[0] : undefined;
+      const sample = suggestion ? " Poți începe cu «" + suggestion + "»." : "";
+      return checkedReply(reply("guide", sources, "Bună! Spune-mi ce vrei să afli sau ce vrei să verificăm." + sample));
     }
     const selected = selectGuides(context.guides, input.screen, input.question, previous);
     const fallback = selected.slice(0, 3).map(guideView);
@@ -178,7 +190,9 @@ export class HelpQuestions {
       if (restrictedHelpInput(answer.text) || recommendsUnavailableSection(context.guides, answer.text)) {
         return await finish(reply("invalid", fallback));
       }
-      return await finish(reply(answer.kind, answerSources, answer.text));
+      const delivered = await finish(reply(answer.kind, answerSources, answer.text));
+      if (delivered.status === answer.kind) onModelReply?.();
+      return delivered;
     } catch (error) {
       const status = error instanceof HelpDispatchRefused ? error.code
         : error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";
