@@ -2,7 +2,7 @@
 
 ## AI v3 Intelligent Database Assistant · candidat local · 13 decembrie 2026
 
-AI v3 folosește GPT cu maximum două consultări canonice și revalidare compusă. Candidatul local păstrează Unified Chat, conversațiile AI v2.2 și separarea instanțelor. Ledgerul extins este calificat numai în laboratorul sintetic. Cele trei profiluri folosesc aceeași sursă pentru aplicarea plafoanelor, catalog și Analytics. [Calificare, controale și revenire AI v3](AI-ASSISTANT-V3-LOCAL.md)
+AI v3 folosește GPT cu maximum două consultări canonice și revalidare compusă. Candidatul local păstrează Unified Chat, conversațiile AI v2.2 și separarea instanțelor. Ledgerul extins este calificat numai în laboratorul sintetic. Cele trei profiluri folosesc aceeași sursă pentru aplicarea plafoanelor, catalog și Analytics. Candidatul local consolidat include Share Target v1 din release-ul Development/Test Web. [Calificare, controale și revenire AI v3](AI-ASSISTANT-V3-LOCAL.md)
 
 AI v2.2 este baseline-ul acceptat cu 59/59 verificări fizice. Development/Test are 33/33, Commercial 12/12 și Client Production 14/14 în limitele Rule 14. Închiderea documentară a fost aprobată în PR #21, cu commitul documentar `fb38d5bb2f53199c22e17f4267506cc5068a6731`.
 
@@ -16,7 +16,7 @@ Commercial runs consolidated AI v2.2 at `af43899aeb066eb1ed80b80a25079cea1309e5d
 
 ## AI v2.2 Development/Test Web release · 13 December 2026
 
-Development/Test serves the approved compact chat at Web SHA `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` against its existing AI v2.1 API. Hosted technical verification passed. The Product Owner accepted all 16 physical AI v2.2 checks (8 Android and 8 iPhone), bringing cumulative AI v2.1 and AI v2.2 acceptance to 33/33. [Release, evidence and Web rollback](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Design and local verification](AI-ASSISTANT-V22-LOCAL.md)
+The Development/Test AI v2.2 rollout installed the approved compact chat at Web SHA `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` against its existing AI v2.1 API. Hosted technical verification passed. The Product Owner accepted all 16 physical AI v2.2 checks (8 Android and 8 iPhone), bringing cumulative AI v2.1 and AI v2.2 acceptance to 33/33. The later Share Target v1 Web release keeps this chat and runs at `ef2600ea9b32bb5b6f8315ee70763953b6873b42`. [Share Target release and acceptance status](PWA-SHARE-TARGET.md) · [AI v2.2 release, evidence and Web rollback](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Design and local verification](AI-ASSISTANT-V22-LOCAL.md)
 
 ## AI v2.1 Development/Test release · 13 December 2026
 

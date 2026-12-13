@@ -12,7 +12,7 @@ Ramura `codex/ai-v3-intelligent-database` pornește din `e9aded80399fea62ba23bd1
 | Commercial | `af43899aeb066eb1ed80b80a25079cea1309e5db` | același SHA | 5 USD/zi, 20 USD/lună |
 | Client Production | `74ae849eee68e1a1eb57ec143ea40371fa6209f5` | același SHA | 5 USD/zi, 50 USD/lună |
 
-Toate cele trei instanțe rămân pe AI v2.2. AI v3 se activează local cu `AI_HELP_V3_ENABLED=true`, profilul Windows Development/Test, PostgreSQL loopback cu marker sintetic și constrângerea de registru validată. Transportul hosted păstrează politica AI v2.2. Rule 14 și izolarea instanțelor rămân obligatorii. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+Toate cele trei instanțe rămân pe AI v2.2. Release-ul Web ulterior din Development/Test a adăugat Share Target v1 la `ef2600ea9b32bb5b6f8315ee70763953b6873b42`. AI v3 se activează local cu `AI_HELP_V3_ENABLED=true`, profilul Windows Development/Test, PostgreSQL loopback cu marker sintetic și constrângerea de registru validată. Transportul hosted păstrează politica AI v2.2. Rule 14 și izolarea instanțelor rămân obligatorii. FINAL-05 rămâne CLOSED — NON-BLOCKING.
 
 ## Citiri și răspunsuri
 
@@ -66,6 +66,14 @@ Defectul anterior provenea din 20 USD fixați în proiecția Analytics, în timp
 - Typecheck Contracts/API/Web, build API, pornire NestJS în memorie și builduri Web/PWA PASS pentru Barrel Hub și Report & Track. Browserul fizic și serviciile hosted aparțin calificărilor ulterioare aprobate.
 
 Revenirea locală pornește din capabilitatea semantică dezactivată, cu fallback AI v2.2 pe API și Web. Rândurile financiare, feedback-ul, preferințele și conversațiile salvate se păstrează. Constrângerea extinsă este compatibilă cu scrierile în patru etape. O etapă incertă rămâne angajată până la reconciliere. O problemă Web se tratează prin revenirea perechii compatibile și păstrarea bazei de date.
+
+## Consolidare locală cu PWA Share Target v1
+
+Candidatul consolidat în worktree-ul AI v3 păstrează commitul AI `5578cce3c586e04531613e462570945e29f9efab` și preia prin cherry-pick exact patchul PWA publicat la `ef2600ea9b32bb5b6f8315ee70763953b6873b42`. Comparația Git a confirmat identitatea celor 34 de fișiere imediat după integrare. Ulterior, documentația din candidatul AI consemnează calificarea PWA. Codul API, contractele și instrumentele de migrare sunt cele ale checkpointului AI v3.
+
+Candidatul combinat a trecut 247 de teste Web focalizate din 16 fișiere, cu două teste omise din lipsa fixture-urilor istorice. Au fost verificate asistentul, rezultatele, sesiunile, recepția Share Target, încărcarea, Push și protecția actualizării PWA. Typecheck-ul Contracts/Web și buildurile Barrels Hub și Report & Track au trecut. Manifestul și workerul generate în ambele builduri includ recepția Share Target. Calificarea API și GPT anterioară se aplică checkpointului AI păstrat în candidat.
+
+Acceptarea fizică Share Target este în așteptare. Orice promovare AI v3 cere aprobarea explicită a candidatului consolidat și reverificarea baseline-ului efectiv Development/Test. Calificarea activării semantice pe Linux cere separat un laborator cu date sintetice verificate. [Starea release-ului PWA Share Target](PWA-SHARE-TARGET.md)
 
 ## Autorizare înainte de date reale
 
