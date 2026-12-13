@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## AI v2.2 Client Production · revenire protejată pe AI v1
+
+Perechea de fallback folosește SHA `a4e7e53c471e34fec3e0076456bf1365f1176f6e`, API `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5` și Web `9d87d78b-3770-4477-994c-ac3386e9c81d`. Ambele artefacte sunt disponibile. API-ul AI v1 a pornit pe schema extinsă. Folosește revenirea de cod pentru o problemă de release. Păstrează cele trei extensii, datele și registrul financiar, apoi verifică readiness, AI ON și PWA sub Rule 14. Orice restore al datelor necesită mandat separat și blocarea Saved Conversations până la reconcilierea ștergerilor. [Dovezile release-ului Client](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
+
 ## AI v2.2 Commercial · revenire pe AI v1
 
 Fallback-ul Commercial folosește SHA `afbeb9be99d7f1d6b6909ca6af6f001c5a161ebd`, API `74b2a7b4-ee7c-49c7-8311-0f5fac4891e7` și Web `e5f61990-9477-4ad3-8dcf-020963b5d1fb`. Pentru o problemă Web, revino doar pe Web. Pentru revenirea perechii, confirmă ținta și artefactele înainte de operațiunea autorizată. Păstrează cele trei extensii, datele și registrul financiar. Verifică readiness direct și prin proxy, AI ON și starea PWA. Un restore de date are mandat separat și impune blocarea Saved Conversations până la reconcilierea ștergerilor. [Dovezile release-ului Commercial](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)

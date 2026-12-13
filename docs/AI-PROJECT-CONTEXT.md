@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## AI v2.2 Client Production protected release · 13 December 2026
+
+Client Production runs consolidated AI v2.2 at `74ae849eee68e1a1eb57ec143ea40371fa6209f5` on API and Web. AI is ON with common caps of 5 USD/day and 50 USD/month UTC. The three private extensions, protected checkpoint and exact AI v1 fallback were verified. Product Owner confirmed the retention, processing authority and user notice. Technical verification complied with Rule 14. Operational acceptance is pending. [Client release and evidence](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
+
 ## AI v2.2 Commercial consolidated release · 13 December 2026
 
 Commercial runs consolidated AI v2.2 at `af43899aeb066eb1ed80b80a25079cea1309e5db` on API and Web. AI is ON. The three private extensions are installed alongside LEGACY v24 and financial revision 1. The pre-release archive was independently downloaded and restored. The previous AI v1 pair was verified on the extended schema. The Product Owner accepted all 12 physical checks, split 6/6 Android and 6/6 iPhone. The cumulative total with Development/Test is 45/45. [Commercial release, verification and rollback](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
