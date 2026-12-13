@@ -26,6 +26,7 @@ import {
   createAttachmentUploadConcurrencyCoordinator,
   declaredMimeTypeForFile,
   isHeicOrHeif,
+  isPdfSelection,
   isTaskUploadPolicyError,
   type LocalUploadItem,
   localStateForAttachment,
@@ -57,6 +58,7 @@ interface AttachmentUploaderBaseProps {
   attachments: readonly AttachmentDto[];
   concurrencyCoordinator?: AttachmentUploadConcurrencyCoordinator;
   contextualAttachments?: readonly AttachmentDto[];
+  initialFiles?: readonly File[];
   onTaskPolicyError?: () => Promise<void>;
   onLocalItemsChange?: (items: readonly LocalUploadItem[]) => void;
   peerLocalItems?: readonly LocalUploadItem[];
@@ -136,6 +138,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     attachments,
     concurrencyCoordinator: sharedConcurrencyCoordinator,
     contextualAttachments = [],
+    initialFiles,
     onLocalItemsChange,
     onTaskPolicyError,
     peerLocalItems = [],
@@ -576,12 +579,13 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   }, [attachments, retainTerminalItems, revokePreview]);
 
   const documents = useSyncExternalStore(subscribeReleaseCompatibility, supportsAttachmentDocuments);
+  const initialSelectionApplied = useRef(false);
 
-  const selectFiles = (files: FileList | null, pdf = false): void => {
+  const selectFiles = (files: FileList | readonly File[] | null, mode: "photo" | "pdf" | "shared" = "photo"): void => {
     const featureAvailable =
       availability === "enabled" ||
       (allowUnknownAvailability && availability === "unknown");
-    if (!files || !allowNewSelection || !featureAvailable || (pdf && !documents)) return;
+    if (!files || !allowNewSelection || !featureAvailable || (mode === "pdf" && !documents)) return;
     setSelectionError("");
     const capacity = requestAttachmentCapacity(attachments, [
       ...itemsRef.current,
@@ -599,6 +603,11 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     }
     const next: LocalUploadItem[] = [];
     for (const file of accepted) {
+      const pdf = mode === "pdf" || (mode === "shared" && isPdfSelection(file));
+      if (pdf && !documents) {
+        setSelectionError("Documentele PDF nu sunt disponibile pentru această destinație.");
+        continue;
+      }
       const validationError = validateSelectedFile(file, pdf);
       if (validationError) {
         setSelectionError(validationError.message);
@@ -622,6 +631,19 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     }
     if (next.length > 0) setItems((current) => [...current, ...next]);
   };
+
+  useEffect(() => {
+    if (!initialFiles?.length || initialSelectionApplied.current || !allowNewSelection ||
+        (availability !== "enabled" && !(allowUnknownAvailability && availability === "unknown"))) return;
+    // Let the uploader's lifecycle settle before assigning each import its generation.
+    let active = true;
+    queueMicrotask(() => {
+      if (!active || !mountedRef.current || initialSelectionApplied.current) return;
+      initialSelectionApplied.current = true;
+      selectFiles(initialFiles, "shared");
+    });
+    return () => { active = false; };
+  });
 
   const retry = (item: LocalUploadItem): void => {
     const featureAvailable =
@@ -759,7 +781,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
               disabled={capacity === 0}
               multiple
               onChange={(event) => {
-                selectFiles(event.currentTarget.files, true);
+                selectFiles(event.currentTarget.files, "pdf");
                 event.currentTarget.value = "";
               }}
               type="file"
