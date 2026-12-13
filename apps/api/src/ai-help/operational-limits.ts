@@ -18,15 +18,17 @@ export const operationalReservation = 2 * conservativeInputNanos * (routingInput
 export const operationalSteps = ["route_count", "route", "synthesis_count", "synthesis"] as const;
 export type OperationalStep = (typeof operationalSteps)[number];
 
+// Each round can use input left unspent by earlier rounds in the same reservation.
+const semanticTurnInputLimit = 10_000;
 export const semanticRounds = [
-  { count: "semantic_count_1", generate: "semantic_1", input: 2_500, output: 1_024 },
-  { count: "semantic_count_2", generate: "semantic_2", input: 3_500, output: 3_072 },
-  { count: "semantic_count_3", generate: "semantic_3", input: 4_000, output: 4_096 },
+  { count: "semantic_count_1", generate: "semantic_1", cumulativeInput: 2_500, output: 1_024 },
+  { count: "semantic_count_2", generate: "semantic_2", cumulativeInput: 6_000, output: 3_072 },
+  { count: "semantic_count_3", generate: "semantic_3", cumulativeInput: semanticTurnInputLimit, output: 4_096 },
 ] as const;
 export type SemanticStep = (typeof semanticRounds)[number]["count" | "generate"];
 export const semanticSteps = semanticRounds.flatMap(round => [round.count, round.generate]);
-export const semanticReservation = semanticRounds.reduce((total, round) =>
-  total + 2 * conservativeInputNanos * round.input + outputNanos * round.output, 0);
+export const semanticReservation = 2 * conservativeInputNanos * semanticTurnInputLimit +
+  outputNanos * semanticRounds.reduce((total, round) => total + round.output, 0);
 export const semanticLabBudget = 1_100_000_000;
 
 export function phaseThreeLocal(env: NodeJS.ProcessEnv): boolean {

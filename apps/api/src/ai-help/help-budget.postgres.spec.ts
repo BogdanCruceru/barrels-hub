@@ -342,6 +342,32 @@ describe.skipIf(!semanticLab)("AI v3 six-stage journal on dedicated disposable P
     expect(await budget.reserve(actor, randomUUID(), profile, "semantic")).toBe("reserved");
   });
 
+  it.each([4360, 5870, 5871])("applies the cumulative journal guard to a final count of %s", async finalCount => {
+    const id = randomUUID(), actor = randomUUID(), budget = ledger(first, 3);
+    expect(await budget.reserve(actor, id, profile, "semantic")).toBe("reserved");
+    const counts = [1433, 2697, finalCount];
+    for (const [index, step] of semanticSteps.slice(0, 5).entries()) {
+      expect(await budget.claimOperationalStep(id, profile, step)).toBe(true);
+      expect(await budget.admitDispatch(id, actor, profile, step, async () => true)).toBe("admitted");
+      const input = counts[Math.floor(index / 2)]!;
+      await budget.recordOperationalStep(id, step, { http: 200, elapsedMs: 1,
+        ...(index % 2 ? { usage: { ...usage, input } } : { countedInput: input }) });
+    }
+    const permitted = finalCount <= 5870;
+    expect(await budget.claimOperationalStep(id, profile, "semantic_3")).toBe(permitted);
+    if (permitted) {
+      expect(await budget.admitDispatch(id, actor, profile, "semantic_3", async () => true)).toBe("admitted");
+      await budget.recordOperationalStep(id, "semantic_3", { http: 200, elapsedMs: 1,
+        usage: { ...usage, input: finalCount } });
+    }
+    await budget.settleOperational(id, permitted ? "answered" : "incomplete", 20);
+    const { rows: [row] } = await rightResult(id);
+    expect(row).toMatchObject({ state: "settled", reserved_nanos: String(semanticReservation),
+      input_tokens: 4130 + (permitted ? finalCount : 0), charged_nanos: permitted ? "11100000" : "7400000" });
+    expect(row.steps.filter((step: { step: string }) => step.step.startsWith("semantic_count_"))
+      .every((step: { nanos: number }) => step.nanos === 0)).toBe(true);
+  });
+
   it.each(["semantic_count_2", "semantic_3"] as const)("rechecks authorization before sending %s", async affected => {
     const actor = randomUUID(), id = randomUUID();
     const authority = ledger(first, 3), gate = barrier();

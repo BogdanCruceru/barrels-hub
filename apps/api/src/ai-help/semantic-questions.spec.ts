@@ -23,9 +23,9 @@ import { OperationalData } from "./operational-data";
 import { semanticSteps } from "./operational-limits";
 import { OperationalQuestions } from "./operational-questions";
 import type { OperationalReporting } from "./operational-reporting";
-import { semanticAnswer, semanticWireCall } from "./semantic-provider";
+import { decodeSemanticAnswer, semanticAnswer, semanticEvidencePayload, semanticWireCall } from "./semantic-provider";
 import { SemanticQuestions } from "./semantic-questions";
-import { SemanticReads, semanticText } from "./semantic-reads";
+import { semanticFilters, SemanticReads, semanticText, type SemanticEvidence } from "./semantic-reads";
 
 const profile = configuredHelpProfile({})!;
 type SemanticTransport = NonNullable<AiHelpTransport["semantic"]>;
@@ -328,6 +328,112 @@ describe("AI v3 semantic questions with canonical scope and bounded wire", () =>
     expect(result.status).toBe("answered");
     expect(f.writes).toHaveLength(4);
     expect(f.writes.every(write => !write.data.includes("martor"))).toBe(true);
+  });
+
+
+  it("uses the last reserved stage to synthesize again from the sources when a measurement fails", async () => {
+    const f = await fixture();
+    f.programs.push(() => list({ state: "overdue" }),
+      () => answer("Am verificat termenele.", finding("44 taskuri depășite.", ["S1F3"])),
+      payload => {
+        expect(payload.tool_choice).toBe("none");
+        expect(inputs(payload)[0]!.content).toContain("Finalizează răspunsul din sursele deja consultate");
+        expect(lastRead(payload).facts).toEqual(expect.arrayContaining([expect.objectContaining({ ref: "S1F3", value: 4 })]));
+        expect(JSON.stringify(payload)).not.toContain("44 taskuri");
+        return answer("Am verificat termenele.", finding("4 taskuri depășite.", ["S1F3"]));
+      });
+    const reply = await f.ask("Analizează termenele din aria mea.");
+    expect(reply).toMatchObject({ status: "answered", text: expect.stringContaining("4 taskuri depășite.") });
+    expect(f.reserve).toHaveBeenCalledTimes(1);
+    expect(f.record.mock.calls.map(call => call[1])).toEqual(semanticSteps);
+    expect(f.record.mock.calls[3]![2]).toMatchObject({ providerStatus: "completed", semanticValidation: "measure", uncertain: false });
+    expect(f.record.mock.calls[5]![2]).toMatchObject({ providerStatus: "completed", semanticValidation: "accepted" });
+  });
+
+  it.each([
+    { reason: "max_output_tokens", status: "answered", steps: 6 },
+    { reason: "content_filter", status: "incomplete", steps: 4 },
+  ])("honors incomplete HTTP 200 ($reason) while journaling known usage", async ({ reason, status, steps }) => {
+    const f = await fixture();
+    f.programs.push(() => list({ state: "overdue" }),
+      () => answer("Text parțial."), () => answer("Termene verificate.", finding("4 taskuri depășite.", ["S1F3"])));
+    const mock = f.semantic.getMockImplementation()!;
+    let generations = 0;
+    f.semantic.mockImplementation(async (...args) => {
+      const result = await mock(...args);
+      if (args[1] || ++generations !== 2) return result;
+      return { ...result, body: { ...result.body as object, status: "incomplete", incomplete_details: { reason } } };
+    });
+    const reply = await f.ask("Analizează termenele din aria mea.");
+    expect(reply.status).toBe(status);
+    expect(reply.text).not.toContain("Text parțial.");
+    expect(f.record).toHaveBeenCalledTimes(steps);
+    expect(f.record.mock.calls[3]![2]).toMatchObject({ providerStatus: "incomplete", incompleteReason: reason,
+      usage: { input: 300, output: 40 }, uncertain: false });
+  });
+
+  it.each([
+    { item: tool("read_unknown", {}), validation: "tool_structure", status: "answered", steps: 6 },
+    { item: { type: "message", role: "assistant", content: [{ type: "refusal", refusal: "Refuz sintetic." }] },
+      validation: "refusal", status: "incomplete", steps: 4 },
+  ])("diagnoses $validation without replaying the rejected wire content", async ({ item, validation, status, steps }) => {
+    const f = await fixture();
+    f.programs.push(() => list({ state: "overdue" }), () => item, payload => {
+      expect(payload.tool_choice).toBe("none");
+      expect(JSON.stringify(payload)).not.toContain("read_unknown");
+      return answer("Termene verificate.", finding("4 taskuri depășite.", ["S1F3"]));
+    });
+    const reply = await f.ask("Analizează termenele din aria mea.");
+    expect(reply.status).toBe(status);
+    expect(f.record).toHaveBeenCalledTimes(steps);
+    expect(f.record.mock.calls[3]![2]).toMatchObject({ providerStatus: "completed", semanticValidation: validation, uncertain: false });
+  });
+
+  it("keeps all validated findings when display labels push a valid response over the contract length", () => {
+    const sources = [{ ref: "S1F1", evidence: { value: 2700 } }];
+    const summary = "Rezumat al recomandărilor confirmate pentru aria de lucru.".padEnd(97, ".");
+    const findings = Array.from({ length: 8 }, (_, index) =>
+      finding(("Recomandare sintetică " + (index + 1) + " în aria canonică verificată.").padEnd(125, "."), ["S1F1"], "recommendation"));
+    const decoded = decodeSemanticAnswer([answer(summary, ...findings)], sources);
+    expect(decoded.validation).toBe("accepted");
+    expect(decoded.answer?.text.length).toBeLessThanOrEqual(1_200);
+    for (const item of findings) expect(decoded.answer?.text).toContain(item.text);
+  });
+
+  it("checks quantities written with Romanian thousands separators against the cited values", () => {
+    const sources = [{ ref: "S1F1", evidence: { value: 2700, hours: 12.5 } }];
+    for (const count of ["2.700", "2\u202f700", "2 700", "2700"]) {
+      const valid = answer("Volum autorizat.", finding(count + " de taskuri în 12,5 ore.", ["S1F1"]));
+      expect(decodeSemanticAnswer([valid], sources).validation).toBe("accepted");
+    }
+    const invalid = answer("Volum autorizat.", finding("2.701 de taskuri.", ["S1F1"]));
+    expect(decodeSemanticAnswer([invalid], sources).validation).toBe("measure");
+  });
+
+  it("reuses a report interval as inclusive civil dates accepted by Function Calling", () => {
+    const asOf = "2026-12-13T21:05:00.000Z";
+    const filters = semanticFilters({ view: "report", period: "last_30_days" });
+    const read: SemanticEvidence = {
+      plan: { kind: "read", asOf, filters }, proof: "synthetic-proof", locations: [], selections: [], rows: [],
+      result: { title: "Raport sintetic", asOf, timezone: "Europe/Bucharest", filters, locations: [], facts: [], tables: [],
+        sources: ["reports"], limits: [], periods: [{ label: "Perioada selectată", from: "2026-11-13T22:00:00.000Z",
+          until: "2026-12-13T22:00:00.000Z", observedUntil: asOf }] },
+    };
+    const previous = semanticEvidencePayload(read, 1, true).output;
+    const { from, to } = previous.periods![0]!;
+    expect([from, to]).toEqual(["2026-11-14", "2026-12-13"]);
+    const call = semanticWireCall([tool("read_formal_report", { period: "custom", from, to, location: null,
+      division: null, group: "location", reportDomain: "tasks", compare: false })], true);
+    expect(call?.call).toMatchObject({ kind: "read", filters: { view: "report", period: "custom", from, to } });
+  });
+
+  it("validates the period of a report against its canonical window without authorizing other claims", () => {
+    const sources = [{ ref: "S1G1", evidence: { count: 1500 }, periodDays: [30] }];
+    const valid = answer("Volum în ultimele 30 de zile.", finding("1500 de taskuri în ultimele 30 de zile.", ["S1G1"]));
+    expect(decodeSemanticAnswer([valid], sources).validation).toBe("accepted");
+    for (const summary of ["Volum în ultimele 31 de zile.", "30 de taskuri în total.", "Întârziere de 30 de zile."]) {
+      expect(decodeSemanticAnswer([answer(summary, finding("1500 de taskuri.", ["S1G1"]))], sources).validation).toBe("measure");
+    }
   });
 
   it("rejects foreign tools, unsupported units and fabricated exact identifiers", () => {
