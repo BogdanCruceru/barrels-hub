@@ -1,3 +1,20 @@
+# Common engineering rules · Rule 15 · 13 December 2026
+
+## Rule 15 — No unauthorized restrictions
+
+Product Owner policy for all instances, project conversations and future Report & Track / Barrels Hub development. Deliver maximum authorized functionality within its permissions and safeguards.
+
+- **Authority.** An additional functional restriction requires demonstrated technical justification and explicit Product Owner approval. Indispensable security controls and applicable legal obligations are exceptions, limited to what is necessary. Stay within the authorization for the exact operation and target.
+- **Product scope.** Apply this approval rule to artificial usage limits, restrictions by account or user, mandatory pilot accounts, preapproved questions or wording, artificial feature expiry, arbitrary caps, limits on AI access to otherwise authorized operational information, added approval mechanisms, redundant confirmations, administrative release blocks and unjustified deactivation of existing features.
+- **Qualification.** Keep test and laboratory safeguards scoped to the authorized qualification. Prepare technically qualified features for general availability under the Product Owner's requirements and existing permissions. Retain the approved scope of a live instance until activation is authorized.
+- **Releases.** Maintain legal and administrative documentation separately from technical qualification and installation. If an applicable legal obligation is indispensable before activating a specific processing operation, state the condition and hold only that operation. Proceed with unaffected authorized release work when the separation is technically safe. Reuse approvals already granted for the same scope.
+- **Required safeguards.** Preserve authentication, authorization, individual permissions, Management Scopes, instance isolation, protection of credentials and secrets, data integrity, backup and rollback, approved financial caps, Rule 14 and applicable legal obligations.
+- **Restriction proposal.** Present the demonstrated risk, why the restriction is necessary, its impact on users, the less restrictive alternative and a recommendation for the Product Owner's decision. Prefer the least restrictive safe option.
+
+Read earlier laboratory and release records within the scope of their dated operation. [Canonical Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
+
+## Prior cumulative engineering record
+
 # Common engineering rules · AI v2.2 · 13 December 2026
 
 ## Current Rule 13 — Time estimation and progress

@@ -1,3 +1,11 @@
+# Common AI project context · Rule 15 · 13 December 2026
+
+Rule 15 applies to every instance, project conversation and future AI development. Keep qualified features available within authorized user permissions. Scope synthetic accounts, preapproved questions, fixtures and test expiry to the qualification they support. Any added product restriction follows the demonstrated-risk and Product Owner decision procedure in the canonical rule. Keep AI data protection and other mandatory safeguards applicable to each operation. [Canonical Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
+
+Technical installation and activation of legally scoped processing are separate decisions. Apply the smallest necessary gate to the affected processing and preserve authorized functionality elsewhere. [Release and recovery procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#instalare-tehnică-și-activarea-prelucrării)
+
+## Prior cumulative AI context
+
 # Common AI project context · AI v2.2 · 13 December 2026
 
 All three assistants are ON. Development/Test passed 33/33, Commercial 12/12 and Client Production 14/14, for 59/59 total. Client acceptance covers the interface and navigation under Rule 14. Persistent and operational Client scenarios and ineligible Commercial scenarios remain NOT TESTED. [Current baseline](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Checkpoint history and Continuous Improvement](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)
