@@ -1,6 +1,7 @@
 import type { DatabaseTransaction } from "../database/database.service";
 import type { HostedHelpBinding } from "./hosted-help-config";
 import type { HostedSemanticQualification } from "./hosted-semantic-qualification";
+import type { SemanticProviderStatus, SemanticIncompleteReason, SemanticValidation } from "./semantic-provider";
 import {
   helpDayBudget, helpMonthBudget, helpReservation, helpUserDayLimit, localPhaseTwoBudget, maxHelpInputTokens,
   type HelpModelProfile, type HelpUsage,
@@ -26,8 +27,9 @@ const stepInfo = (step: JournalStep) => guideSteps.includes(step)
 // A paid stage requires a successful, in-bounds measurement of its exact payload.
 const generationInputLimits: Partial<Record<JournalStep, number>> = {
   guide: maxHelpInputTokens, route: routingInputLimit, synthesis: synthesisInputLimit,
-  ...Object.fromEntries(semanticRounds.map(round => [round.generate, round.input])),
+  ...Object.fromEntries(semanticRounds.map(round => [round.generate, round.cumulativeInput])),
 };
+const paidSemanticSteps = semanticRounds.map(round => round.generate);
 const countStage = (step: JournalStep) => step.endsWith("_count") || step.startsWith("semantic_count_");
 
 type ReserveResult = "reserved" | "disabled" | "duplicate" | "busy" | "budget";
@@ -40,6 +42,9 @@ export interface OperationalStepEvidence {
   countedInput?: number;
   uncertain?: boolean;
   providerModel?: string;
+  providerStatus?: SemanticProviderStatus;
+  incompleteReason?: SemanticIncompleteReason;
+  semanticValidation?: SemanticValidation;
   usage?: HelpUsage;
 }
 
@@ -244,8 +249,12 @@ export class HelpBudget {
         WHERE request_id = $1 AND state IN ('counting', 'running') AND reserved_nanos = $4
           AND jsonb_array_length(steps) = $3::int
           AND ($3::int = 0 OR (steps -> ($3::int - 1) ? 'finished' AND steps -> ($3::int - 1) ->> 'http' = '200'))
-          AND ($5::int IS NULL OR (steps -> ($3::int - 1) ->> 'countedInput')::int BETWEEN 0 AND $5::int)`,
-      [requestId, step, index, reservation, generationInputLimits[step] ?? null]);
+          AND ($5::int IS NULL OR (steps -> ($3::int - 1) ->> 'countedInput')::int BETWEEN 0 AND
+            $5::int - (SELECT coalesce(sum((prior ->> 'input')::int), 0)
+              FROM jsonb_array_elements(steps) AS prior
+              WHERE prior ->> 'step' = ANY($6::text[]) AND prior ? 'finished'))`,
+      [requestId, step, index, reservation, generationInputLimits[step] ?? null,
+        step.startsWith("semantic_") ? paidSemanticSteps : []]);
       return result.rowCount === 1;
     });
   }
@@ -344,6 +353,7 @@ export class HelpBudget {
     const update = {
       ...(uncertain ? { observed: new Date().toISOString() } : { finished: new Date().toISOString() }),
       dispatch: 'sent', http: evidence.http, failure: evidence.failure, durationMs: evidence.elapsedMs, model: evidence.providerModel, narrativeValidation: evidence.narrativeValidation,
+      providerStatus: evidence.providerStatus, incompleteReason: evidence.incompleteReason, semanticValidation: evidence.semanticValidation,
       requestReference: evidence.requestReference, countedInput: free ? evidence.countedInput : undefined,
       input: usage?.input, output: usage?.output, reasoning: usage?.reasoning,
       responseNanos: usage?.estimatedNanos, nanos: usage?.estimatedNanos ?? 0,

@@ -6,7 +6,7 @@ import { HelpBudget, type JournalStep } from "./help-budget";
 import { decodeHelpCount, decodeHelpUsage, localAiHelpEligible, type HelpModelProfile } from "./help-provider";
 import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
 import { semanticRounds } from "./operational-limits";
-import { exactSemanticProfile, semanticAnswer, semanticEvidencePayload, semanticPayload, semanticWireBody,
+import { decodeSemanticAnswer, exactSemanticProfile, semanticEvidencePayload, semanticPayload, semanticWireBody,
   semanticWireCall, type SemanticCall, type SemanticFormat, type SemanticRoundItem } from "./semantic-provider";
 import { SemanticReads, semanticFilters, semanticText, type SemanticEvidence, type SemanticPlan,
   type SemanticTarget } from "./semantic-reads";
@@ -103,7 +103,8 @@ export class SemanticQuestions {
       if (call.taskCode) return { kind: "details", asOf, targets: [], taskCode: call.taskCode, detail: call.detail };
       const byRef = new Map<string, SemanticTarget>();
       for (const [i, read] of reads.entries()) {
-        for (const row of read.rows) if (row.target) byRef.set("S" + (i + 1) + row.ref, row.target);
+        const rows = i < previousCount ? read.rows : read.projectionRows ?? read.rows;
+        for (const row of rows) if (row.target) byRef.set("S" + (i + 1) + row.ref, row.target);
       }
       const targets = call.refs.flatMap(ref => {
         const target = byRef.get(ref);
@@ -220,16 +221,20 @@ export class SemanticQuestions {
 
       const exchange: SemanticRoundItem[] = [];
       const currentPlans = new Set(reads.map(read => JSON.stringify(read.plan)));
+      let usedInput = 0;
+      let repair = false;
       for (const [index, round] of semanticRounds.entries()) {
-        const last = index === semanticRounds.length - 1;
-        const payload = semanticPayload(input, profile, round.output, previous, exchange, context.reports, last, asOf, context.presentation);
+        const synthesisOnly = index === semanticRounds.length - 1 || repair;
+        const payload = semanticPayload(input, profile, round.output, previous, exchange, context.reports,
+          synthesisOnly, asOf, context.presentation, repair);
         if (Buffer.byteLength(JSON.stringify(payload)) > semanticPayloadBytes || Date.now() - started >= maxTurnMs) break;
         qualification?.seal(payload);
         let remaining = maxTurnMs - (Date.now() - started);
         const count = await dispatch(round.count, payload, true, Math.max(1, Math.min(7_000, remaining)));
         if (count.status) return await finish(produce(reads.length > priorCount ? "incomplete" : count.status, undefined, true));
+        const inputLimit = round.cumulativeInput - usedInput;
         const inputTokens = decodeHelpCount(count.wire.body);
-        const countValid = inputTokens !== undefined && inputTokens <= round.input;
+        const countValid = inputTokens !== undefined && inputTokens <= inputLimit;
         await this.budget.recordOperationalStep(input.requestId, round.count, { ...count.evidence, countedInput: inputTokens });
         uncertain = false;
         if (!countValid) return await finish(produce("incomplete", inputTokens === undefined ? "Serviciul de analiză nu a confirmat dimensiunea contextului." :
@@ -240,18 +245,37 @@ export class SemanticQuestions {
         const generated = await dispatch(round.generate, payload, false, Math.min(20_000, remaining));
         if (generated.status) return await finish(produce(reads.length > priorCount ? "incomplete" : generated.status, undefined, true));
         const body = semanticWireBody(generated.wire.body);
-        const usage = body && decodeHelpUsage(body.usage, round.input, round.output);
-        await this.budget.recordOperationalStep(input.requestId, round.generate, {
-          ...generated.evidence, usage: usage ?? undefined, providerModel: body?.model, uncertain: !usage,
-        });
-        uncertain = !usage;
-        if (!body || !usage || body.status !== "completed") break;
-
-        const sources = reads.flatMap((read, i) => semanticEvidencePayload(read, i + 1, i < priorCount).sources);
-        const answer = semanticAnswer(body.output, sources);
+        const usage = body && decodeHelpUsage(body.usage, inputLimit, round.output);
+        let analysis: ReturnType<typeof decodeSemanticAnswer> | undefined;
+        let planCall: ReturnType<typeof semanticWireCall> | undefined;
+        try {
+          if (body && usage && body.status === "completed") {
+            const sources = reads.flatMap((read, i) => semanticEvidencePayload(read, i + 1, i < priorCount).sources);
+            analysis = decodeSemanticAnswer(body.output, sources);
+            if (analysis.validation === "tool_structure" && !synthesisOnly) planCall = semanticWireCall(body.output, context.reports);
+          }
+        } finally {
+          // Usage is journaled even if finalization fails after the provider has generated.
+          await this.budget.recordOperationalStep(input.requestId, round.generate, {
+            ...generated.evidence, usage: usage ?? undefined, providerModel: body?.model,
+            providerStatus: body?.status, incompleteReason: body?.incompleteReason,
+            semanticValidation: !body ? "envelope" : !usage ? "usage" : planCall ? "tool" : analysis?.validation,
+            uncertain: !usage,
+          });
+          uncertain = !usage;
+        }
+        if (!body || !usage) break;
+        usedInput += usage.input;
+        const answer = analysis?.answer;
         if (answer) return await finish(produce(answer.grounded ? "answered" : "clarify", answer.text, true, true, answer.cited));
-        const planCall = !last && semanticWireCall(body.output, context.reports);
-        if (!planCall || reads.length >= maxEvidence) break;
+        if (!planCall) {
+          const fixable = body.incompleteReason === "max_output_tokens" || (analysis && analysis.validation !== "refusal");
+          if (synthesisOnly || reads.length === priorCount || !fixable) break;
+          // Use only the remaining reserved stage and freshly verified sources, never the rejected answer.
+          repair = true;
+          continue;
+        }
+        if (reads.length >= maxEvidence) break;
         const plan = this.plan(planCall.call, asOf, reads, priorCount);
         const unavailable = () => exchange.push(...planCall.previous, { type: "function_call_output", call_id: planCall.callId,
           output: JSON.stringify({ available: false, message: "Selecția nu poate fi verificată. Folosește o selecție disponibilă sau cere o precizare." }) });
