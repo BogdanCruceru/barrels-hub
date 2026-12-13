@@ -1,3 +1,11 @@
+# Common release and recovery · AI v2.2 · 13 December 2026
+
+Independent encrypted Drive readback and isolated restore matched 73/73 datasets and 4/4 private objects for Commercial and 74/74 and 49/49 for Client Production. Client key recovery used a separate DPAPI custody record. Fallbacks afbeb9be and a4e7e53c were verified on the extended schema. The consolidated Development/Test AI checkpoint retains its local recovery proof and external-copy limit.
+
+A code rollback retains data, extensions and finance. Keep Saved Conversations off after restore until deletions have been independently reconciled. Preserve exact-target authority and Rule 14. [Backup evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#checkpointurile-ai-v22--13-decembrie-2026) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#ai-v22--revenire-de-cod)
+
+## Prior cumulative release and recovery record
+
 # Common release and recovery — UX v26 · 10 December 2026
 
 LEGACY v24, ledger 1–24, stayed unchanged. Prepare online and confirm the exact target. Publish controlled sources, capture one coherent instance checkpoint, verify encrypted independent download and restore in isolation, confirm compatible fallback, then promote API, pass its gate and promote Web. Verify the served build and collect physical acceptance. Development/Test and eligible Commercial do not require a formal maintenance window. Client Production uses risk-proportionate protection and rule 14.

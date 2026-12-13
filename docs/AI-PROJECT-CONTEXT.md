@@ -1,10 +1,53 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## Commercial AI Assistant
+## AI v2.2 acceptat pe toate cele trei instanțe · 13 decembrie 2026
+
+Product Owner a confirmat **59/59 verificări fizice**. Development/Test are 33/33, dintre care 17/17 AI v2.1 și 16/16 AI v2.2. Commercial are 12/12, 6/6 Android și 6/6 iPhone. Client Production are 14/14, 7/7 Android și 7/7 iPhone. Ultimele verificări Client acoperă interfața și navigarea conform Rule 14.
+
+Punctul de plecare este perechea API/Web instalată în instanța exactă. Aplicația păstrează o singură bază de cod, cu deployment, PostgreSQL, Storage, secrete, domenii și plafoane separate. [Registrul instanțelor](INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Starea operațională](PROJECT-CURRENT-STATE.md#ai-v22-acceptat-pe-toate-cele-trei-instanțe--13-decembrie-2026)
+
+### Trasabilitate AI v1.1–v2.2
+
+| Checkpoint | SHA | Rezultat |
+| --- | --- | --- |
+| AI v1.1 | `1883bcbd52d040a17572d82df94f90335aa7b019` | [Feedback, Quality Analytics și Copy eligibil](AI-ASSISTANT-V11-FEEDBACK-COPY.md) |
+| AI v1.2A | `86e046357eb92e4799065b886c79da4b28689dcd` | [Conversation Intelligence cu selecții autorizate și revalidate](REPORT-TRACK-AI-PHASE-3.md#ai-v12a--continuitate-operațională-locală--12-decembrie-2026) |
+| AI v1.2B | `62e3ad24bcd5f03556bc68f9a4122725bfcf09d3` | [Saved Conversations private](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md) |
+| AI v2 | `d631f995969b33861a2f3c2634da986f72c0f8ca` | [Preferințe persistente și prezentare adaptată](AI-ASSISTANT-V2-PERSONALIZATION.md) |
+| AI v2.1 | `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` | [19 corecții de conversație și UX](AI-ASSISTANT-V21-DEVTEST-RELEASE.md) |
+| AI v2.2 | `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` | [Unified Chat și interfață mobilă compactă](AI-ASSISTANT-V22-LOCAL.md) |
+
+Înregistrările documentare sunt `afe020657bfa351860d8307f7f4f5bd2820d18e4` pentru release-ul consolidat Development/Test, `09c3c3d` pentru AI v2.1, `ac79d694` pentru AI v2.2 Web, `79fab808` pentru Commercial și `e9aded80` pentru Client Production.
+
+### Rule 13 — durate efective AI
+
+| Operațiune | Durata raportată |
+| --- | --- |
+| AI v1.1 | 39 min |
+| AI v1.2A | 33 min |
+| AI v1.2B | 36 min |
+| AI v2 local | 25 min |
+| Release consolidat Development/Test | 44 min |
+| AI v2.1 local | 28 min |
+| Release AI v2.1 | 27 min |
+| AI v2.2 local | aprox. 27 min |
+| Release Web AI v2.2 | aprox. 22 min |
+| Commercial AI v2.2 consolidat | 47 min 22 s |
+| Client Production AI v2.2 protejat | 27 min 39 s |
+
+Totalul istoric este de aproximativ **5 h 56 min**. Duratele sunt repere pentru execuția agentului. Separă etapele și dependențele externe când măsori sau faci o estimare nouă. [Rule 13](../AGENTS.md#simplicity-first--proportionate-risk)
+
+### Continuous Improvement
+
+Folosește indicatorii disponibili în limitele de confidențialitate pentru a prioritiza propozițiile neclare, răspunsurile nefinalizate și întârzierile observate. Păstrează o bază de comparație și folosește probe sintetice focalizate în Development/Test pentru orice candidat viitor. Urmărește acoperirea celor două fixture-uri lipsă, recuperarea externă Development/Test și handoff-ul PWA într-o filă veche când există dovezi eligibile. Validarea pe date reale rămâne un pas distinct sub autoritatea și regulile fiecărei instanțe.
+
+Rămân consemnate cele două fixture-uri Web lipsă, copia externă independentă neconfirmată pentru checkpointul AI consolidat Development/Test și actualizarea automată neobservată într-o filă rămasă deschisă pe buildul anterior. Comercialul fără date eligibile și Client Production sub Rule 14 au scenarii rămase NOT TESTED. Acceptarea interfeței Client este distinctă de utilizarea operațională pe date reale. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+
+## Historical Commercial AI v1 · 12 December 2026
 
 Commercial enabled the assistant on 12 December 2026 at `afbeb9be` with common 5 USD/day and 20 USD/month caps. GPT-6.2 Sol High uses Standard and `store=false`. Backend authorization and the qualified banded policy apply, with formal reports reserved for Executive. Data approval and user notice are required before real customer onboarding. [Commercial AI release](AI-ASSISTANT-COMMERCIAL-20261212.md)
 
-## AI Assistant in Client Production
+## Historical Client Production AI v1 · 12 December 2026
 
 The assistant is active in Client Production from 12 December 2026 at `a4e7e53c`. Active accounts inherit canonical backend permissions, with formal reports reserved for Executive. The dedicated OpenAI project uses GPT-6.2 Sol High, Standard and `store=false` with common caps of 5 USD/day and 50 USD/month. Client Rule 14 applies to further verification. Development/Test and Commercial have their own baselines. [Current AI release record](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
 

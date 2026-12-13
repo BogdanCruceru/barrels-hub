@@ -1,5 +1,7 @@
 # Report & Track AI Assistant in Commercial
 
+This record preserves the AI v1 release and its own recovery evidence. See the [subsequent AI v2.2 release](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md) for the installed baseline and current fallback.
+
 Report & Track Commercial enabled the assistant on **12 December 2026 at 20:05:06 EET**. It is available to active, authenticated accounts within their canonical permissions. Formal reports require the Executive role. [Open Report & Track](https://report-track-web-production.up.railway.app/)
 
 ## Installed versions

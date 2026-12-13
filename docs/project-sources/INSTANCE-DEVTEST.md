@@ -1,3 +1,18 @@
+# Development/Test · AI v2.2 · 13 December 2026
+
+AI is ON on Barrels Hub with common UTC caps of 5 USD/day and 20 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.
+
+| Service | Installed SHA | Deployment |
+| --- | --- | --- |
+| API | `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` | `3b5682f6-1b70-45bd-a5b4-1535360a04d2` |
+| Web | `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` | `e85ee759-46e1-412f-a030-babffe249a12` |
+
+**Physical acceptance** 33/33 cumulative (17/17 AI v2.1 and 16/16 AI v2.2). Two historical Web fixtures are missing. The external independent copy for the consolidated Development/Test AI checkpoint is unverified. Automatic PWA handoff in an already-open older tab was not observed.
+
+Feedback and quality metadata have a 90-day term. Saved Conversations expire 90 days after the last explicit save, with 30 conversations per user and 12 turns per save. Web AI v2.1, deployment dda35e8d-0ed0-4543-8799-98eaf1606c9a at 8c9bd36c. The tested Web rollback retains its current API and data. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md)
+
+## Prior cumulative instance record
+
 # Development/Test · AI Assistant baseline · 12 December 2026
 
 The accepted AI baseline used for Client Production promotion is API `ee4f75b850b8c0df4c96537578f05cf700e8ecb7` and Web `d7cfc3282c395a68d73ae43dab97ac7a4714b0e0`. Shared AI caps are 5 USD/day and 20 USD/month. DevTest acceptance and data authorization apply to its own instance. [Exact deployment IDs and promotion record](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)

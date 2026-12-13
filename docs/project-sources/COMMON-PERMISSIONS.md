@@ -1,3 +1,9 @@
+# Common permissions · AI v2.2 · 13 December 2026
+
+Formal reports and AI Analytics remain Executive-only. Saved Conversations and preferences belong to the active account. Revalidate access and hide protected content when authorization cannot be confirmed. H1, H2, M1, provider minimization, analytics thresholds, eligible manual Copy and Rule 14 stay in force. [Canonical permission and retention policy](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#autorizare-și-confidențialitate-ai-v22)
+
+## Prior cumulative permissions
+
 # Common permissions — UX v26 · 10 December 2026
 
 **`Role != Location access != Membership != Management Scope`**. Check exact active grants and explicit location access at each backend operation. EM and LM directly assign problems where their authority and eligible assignees apply. DM can opt out of the selected-by-default direct assignment within an exact location–division grant. Without a confirmed eligible assignee the reporting path stays available. A routed report can be triaged by the relevant division manager, with destination eligibility and authority checked again after redirection.

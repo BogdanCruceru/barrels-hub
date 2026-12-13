@@ -1,3 +1,23 @@
+# Barrel Hub Instructor · AI v2.2 · 13 December 2026
+
+The Product Owner accepted 59/59 physical checks. Development/Test contributed 33/33, Commercial 12/12 and Client Production 14/14. Client acceptance covers interface and navigation under Rule 14. The canonical registry identifies installed SHAs separately from documentation commits. [Current registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Close-out and timing evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)
+
+| Current source | AI v2.2 scope |
+| --- | --- |
+| COMMON-AGENTS.md | Permanent Rule 13 calibration, proportionate risk and Rule 14 |
+| COMMON-AI-PROJECT-CONTEXT.md | Features, baselines, acceptances, checkpoint history and Continuous Improvement |
+| COMMON-ARCHITECTURE.md | Unified Chat, privacy and optional SQL extensions |
+| COMMON-PERMISSIONS.md | Canonical authorization, confidentiality and retention |
+| COMMON-RELEASE-RECOVERY.md | Recovery, custody and rollback boundaries |
+| INSTANCE-DEVTEST.md | Active Development/Test pair and 33/33 acceptance |
+| INSTANCE-COMMERCIAL.md | Active Commercial pair and 12/12 acceptance |
+| INSTANCE-CLIENT-PRODUCTION.md | Active Client pair and 14/14 acceptance under Rule 14 |
+| BACKUP-RESTORE.md | Independent restore evidence and exact cutoff limitations |
+
+Apply the established cumulative replacement process to these nine sources and update this index after verified readback of the replacements. Keep the historical inventory below and retain originals before removing replaced versions.
+
+## Prior cumulative indices and retained inventory
+
 # Barrel Hub Instructor · AI releases · 12 December 2026
 
 ## Commercial AI release · 12 December 2026

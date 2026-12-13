@@ -1,3 +1,13 @@
+# Common engineering rules · AI v2.2 · 13 December 2026
+
+## Current Rule 13 — Time estimation and progress
+
+Estimate the AI agent’s effective execution time from measured, comparable operations and the concrete complexity of the current task. Separate analysis, implementation, testing, release and external dependencies. State ranges where uncertainty matters, report the maximum time budget and progress, and recalibrate using actual results. Avoid universal reduction factors and artificial waiting. Keep mandatory authorization, security, recovery and system gates enforceable even when the forecast changes. Use the historical AI timing evidence for comparable work and preserve SIMPLICITY FIRST — PROPORTIONATE RISK, ONE OBJECTIVE — ONE EXECUTOR and minimum Product Owner intervention.
+
+Give the start time in Europe/Bucharest, stage estimates, a total range, expected completion, maximum budget and any downtime. Report elapsed time and changes during the work. Compare actual stage durations at completion. The new Rule 13 applies where earlier estimates below differ. [Canonical AGENTS.md](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk) · [Measured AI stages](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md#rule-13--durate-efective-ai)
+
+## Prior cumulative engineering record
+
 # Common engineering rules — UX v26 · 10 December 2026
 
 The permanent Commercial clean policy is **TEST → ACCEPTANCE → CLEANUP → CLEAN STATE VERIFIED**. Inventory authorized fixtures and dependencies. Keep a verified checkpoint, separate destructive-operation authority, exact identities and counts, and protection for permanent accounts, security controls and audit. Record approved historical exceptions explicitly. Rule 14 stays mandatory for Client Production. Use the actual target and a proportionate recovery plan.
