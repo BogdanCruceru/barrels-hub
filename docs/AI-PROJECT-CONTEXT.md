@@ -1,8 +1,8 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## AI v2.1 local candidate · 12 December 2026
+## AI v2.1 Development/Test release · 13 December 2026
 
-The candidate corrects contextual presentation, continuation from a saved selection and the assistant and Analytics interfaces. The installed AI v2 release has a separate record. [Local scope, safety, verification and rollback](AI-ASSISTANT-V21-LOCAL.md) · [Development/Test release](AI-ASSISTANT-V2-DEVTEST-RELEASE.md)
+The approved candidate is deployed and technically verified in Development/Test. Product Owner acceptance on physical devices is pending. [Release, evidence and rollback](AI-ASSISTANT-V21-DEVTEST-RELEASE.md) · [Local candidate and observations](AI-ASSISTANT-V21-LOCAL.md)
 
 ## Local Release B · 30 November 2026
 

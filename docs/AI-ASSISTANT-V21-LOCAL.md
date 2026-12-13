@@ -1,5 +1,7 @@
 # AI v2.1 — Conversation Intelligence & UX Refinements
 
+[Release Development/Test din 13 decembrie 2026](AI-ASSISTANT-V21-DEVTEST-RELEASE.md)
+
 Candidat local din 12 decembrie 2026 pe `codex/ai-v21-conversation-ux`. Baza documentară este `afe020657bfa351860d8307f7f4f5bd2820d18e4`, iar baza de aplicație Development/Test consemnată în release este `d631f995969b33861a2f3c2634da986f72c0f8ca`. [Release-ul instalat și checkpointul](AI-ASSISTANT-V2-DEVTEST-RELEASE.md)
 
 ## Diagnostic și remediere

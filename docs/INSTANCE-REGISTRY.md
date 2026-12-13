@@ -1,5 +1,9 @@
 # Instance registry
 
+## Development/Test AI v2.1 · 2026-12-13
+
+API `3b5682f6-1b70-45bd-a5b4-1535360a04d2` și Web `dda35e8d-0ed0-4543-8799-98eaf1606c9a` servesc `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` în `talented-wisdom`. AI este ON. Sursa Railway rămâne `codex/task-ux-chat`. Schema LEGACY v24, ledger 1–24 și revizia financiară 1 au fost verificate. Fallback-ul folosește perechea `d631f995`. [Rezultate A–D, dovezi și acceptare](AI-ASSISTANT-V21-DEVTEST-RELEASE.md)
+
 ## Development/Test AI Assistant · Calitatea răspunsurilor · 2026-12-12
 
 API `531b7708-298d-47ad-b6f5-d88a99ba9121` și Web `f3f3fa15-c3a6-415e-a0ac-07c5d2f09b8b` servesc commitul `6be896513cdf04f87d531fb61d17c21b2e7fe911` în `talented-wisdom`. PWA `a5b9277a-005f-4506-8a78-2d504bacce7d` este servită împreună cu CSS-ul recomandărilor. Supabase `ogjorcenpvkrknjvarve` folosește LEGACY v24 și registrul AI persistent.
