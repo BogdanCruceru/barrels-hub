@@ -1,12 +1,12 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## AI v2.2 local Web candidate · 13 December 2026
+## AI v2.2 Development/Test Web release · 13 December 2026
 
-The local candidate adopts the Informări chat layout and keeps new, save or update, and history visible in the compact header. The scope is Web only. [Design, local verification and Web rollback](AI-ASSISTANT-V22-LOCAL.md)
+Development/Test serves the approved compact chat at Web SHA `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` against its existing AI v2.1 API. Hosted technical verification passed. AI v2.2 physical acceptance is pending. [Release, evidence and Web rollback](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Design and local verification](AI-ASSISTANT-V22-LOCAL.md)
 
 ## AI v2.1 Development/Test release · 13 December 2026
 
-The installed Development/Test release was verified technically. The Product Owner subsequently reported 17/17 functional checks passed. [Release, evidence and rollback](AI-ASSISTANT-V21-DEVTEST-RELEASE.md) · [Local candidate and observations](AI-ASSISTANT-V21-LOCAL.md)
+The Product Owner accepted the Development/Test AI v2.1 baseline on physical devices with 17/17 checks passed. Its Web deployment remains the AI v2.2 fallback. [Release, evidence and rollback](AI-ASSISTANT-V21-DEVTEST-RELEASE.md) · [Local candidate and observations](AI-ASSISTANT-V21-LOCAL.md)
 
 ## Local Release B · 30 November 2026
 

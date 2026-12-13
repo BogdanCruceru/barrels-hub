@@ -1,5 +1,9 @@
 # Instance registry
 
+## Development/Test AI v2.2 Web · 2026-12-13
+
+Web `e85ee759-46e1-412f-a030-babffe249a12` servește `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` în `talented-wisdom`. API `3b5682f6-1b70-45bd-a5b4-1535360a04d2` servește în continuare AI v2.1 `8c9bd36c82d02d5880ef53a95f651d493c5fa90a`. AI este ON. Fallback-ul exclusiv Web este deploymentul v2.1 `dda35e8d-0ed0-4543-8799-98eaf1606c9a`. Acceptarea fizică AI v2.2 rămâne deschisă. [Release și dovezi](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md)
+
 ## Development/Test AI v2.1 · 2026-12-13
 
 API `3b5682f6-1b70-45bd-a5b4-1535360a04d2` și Web `dda35e8d-0ed0-4543-8799-98eaf1606c9a` servesc `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` în `talented-wisdom`. AI este ON. Sursa Railway rămâne `codex/task-ux-chat`. Schema LEGACY v24, ledger 1–24 și revizia financiară 1 au fost verificate. Fallback-ul folosește perechea `d631f995`. [Rezultate A–D, dovezi și acceptare](AI-ASSISTANT-V21-DEVTEST-RELEASE.md)

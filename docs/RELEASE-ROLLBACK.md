@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## AI v2.2 Development/Test · revenire Web
+
+Fallback-ul disponibil în `talented-wisdom` este deploymentul Web `dda35e8d-0ed0-4543-8799-98eaf1606c9a` la `8c9bd36c82d02d5880ef53a95f651d493c5fa90a`. O revenire autorizată înlocuiește doar Web `e85ee759-46e1-412f-a030-babffe249a12`. Păstrează API `3b5682f6-1b70-45bd-a5b4-1535360a04d2`, schema LEGACY v24 și datele. Verifică readiness, AI ON și activarea workerului după revenire. [Dovezile release-ului și limitele de recuperare](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md#revenire-și-limite)
+
 ## AI v1.1 — local candidate
 
 The additive quality extension has its own migration and optional flags. A compatible AI v1 rollback keeps LEGACY v24, the financial revision and the private quality table. See the [migration and rollback gates](AI-ASSISTANT-V11-FEEDBACK-COPY.md#migrare-și-rollback).
