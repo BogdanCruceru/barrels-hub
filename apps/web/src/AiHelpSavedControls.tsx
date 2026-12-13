@@ -7,7 +7,7 @@ import { ApiError, deleteAiHelpSaved, listAiHelpSaved, openAiHelpSaved, putAiHel
 type Pane = { kind: "list" | "save" } | { kind: "rename" | "delete"; item: AiHelpSavedSummary } | null;
 type Props = {
   token: string; toolbar: HTMLDivElement; busy: boolean; item: AiHelpSavedSummary | null;
-  turns: readonly { id: string; capsule?: string; label: string }[]; omitted: number; withheld: number;
+  turns: readonly { id: string; capsule?: string; label: string; temporary?: boolean }[]; omitted: number; withheld: number;
   identify(): string; canReplaceConversation(): boolean; onNew(): void; onOpen(result: AiHelpSavedOpen): void;
   onSaved(item: AiHelpSavedSummary, turnIds?: string[]): void;
   onDeleted(id: string): void; onPending(pending: boolean): void; onManaging(managing: boolean): void; onSessionLost(): void;
@@ -159,6 +159,7 @@ export function AiHelpSavedControls({ token, toolbar, busy, item, turns, omitted
       {pane.kind === "save" && <>
         {item && <p className="ai-help-saved-date">{item.title} · salvare din {date.format(new Date(item.updatedAt))}</p>}
         <p>Poți salva {exchanges(eligible.length)} din {turns.length} afișate. Întrebările sunt înlocuite cu etichete neutre.</p>
+        {turns.some(turn => turn.temporary) && <p>Analizele AI noi rămân temporare. Salvarea include schimburile eligibile selectate mai jos.</p>}
         {turns.length > eligible.length && <p>Asistentul salvează doar analizele ale căror date și acces le poate verifica din nou. Ghidurile și clarificările sunt excluse.</p>}
         {omitted > 0 && <p>În afara ferestrei ultimelor 12: {exchanges(omitted)}.</p>}
         {withheld > 0 && <p>Ascunse la verificare: {exchanges(withheld)}.</p>}

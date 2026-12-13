@@ -25,6 +25,8 @@ const apiMocks = vi.hoisted(() => ({
   cancelAttachment: vi.fn(),
   finalizeAttachment: vi.fn(),
   initiateRequestAttachment: vi.fn(),
+  initiateTaskAttachment: vi.fn(),
+  supportsAttachmentDocuments: vi.fn(() => false),
 }));
 const uploadMocks = vi.hoisted(() => ({ uploadFileToSignedUrl: vi.fn() }));
 
@@ -33,6 +35,8 @@ vi.mock("../api", async (importOriginal) => ({
   cancelAttachment: apiMocks.cancelAttachment,
   finalizeAttachment: apiMocks.finalizeAttachment,
   initiateRequestAttachment: apiMocks.initiateRequestAttachment,
+  initiateTaskAttachment: apiMocks.initiateTaskAttachment,
+  supportsAttachmentDocuments: apiMocks.supportsAttachmentDocuments,
 }));
 vi.mock("./attachment-upload", () => ({
   uploadFileToSignedUrl: uploadMocks.uploadFileToSignedUrl,
@@ -191,6 +195,32 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     expect(
       apiMocks.initiateRequestAttachment.mock.calls.map((call) => call[2].idempotencyKey),
     ).toEqual(["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]);
+  });
+
+  it.each(["request", "task"] as const)("stages mixed photo/PDF intake in a %s uploader until authorized", async (target) => {
+    apiMocks.supportsAttachmentDocuments.mockReturnValue(true);
+    const initiate = target === "request" ? apiMocks.initiateRequestAttachment : apiMocks.initiateTaskAttachment;
+    initiate.mockReturnValue(new Promise(() => undefined));
+    const initialFiles = [
+      new File(["photo"], "image.jpg", { type: "image/jpeg" }),
+      new File(["%PDF"], "manual.pdf", { type: "application/pdf" }),
+    ];
+    const refreshAttachments = vi.fn().mockResolvedValue(undefined);
+    const targetProps = target === "request" ? { requestId } : { taskId: requestId, attachmentRole: "CONVERSATION" as const };
+    const element = (startUploads: boolean) => createElement(StrictMode, null, createElement(AttachmentUploader, {
+      ...targetProps, attachments: [], initialFiles, refreshAttachments, token: "test-token", startUploads, visible: true,
+    }));
+    const mounted = await mount(element(false));
+    expect(mounted.container.querySelectorAll(".attachment-upload-item")).toHaveLength(2);
+    expect(mounted.container.textContent).toContain("manual.pdf");
+    expect(initiate).not.toHaveBeenCalled();
+    await mounted.rerender(element(true));
+    expect(initiate).toHaveBeenCalledTimes(2);
+    expect(initiate.mock.calls.map(call => call[2])).toEqual(expect.arrayContaining([
+      expect.objectContaining({ declaredMimeType: "image/jpeg" }),
+      expect.objectContaining({ declaredMimeType: "application/pdf", pdfFilename: "manual.pdf" }),
+    ]));
+    expect(new Set(initiate.mock.calls.map(call => call[2].idempotencyKey)).size).toBe(2);
   });
 
   it("runs JPEG initiate, isolated PUT, finalize, progress, and server refresh", async () => {

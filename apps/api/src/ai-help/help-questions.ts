@@ -101,6 +101,7 @@ export class HelpQuestions {
     const started = Date.now();
     let reserved = false;
     let dispatched = false;
+    let paid = false;
     let count: number | null = null;
     let usage: HelpUsage | undefined;
     let requestReference: string | undefined;
@@ -120,9 +121,11 @@ export class HelpQuestions {
       return checkedReply(result);
     };
     const reject = async (step: GuideStep, wire: HelpWireResult, elapsedMs: number) => {
-      const { status, unknown } = providerRejection(wire.http);
+      const { status, unknown: potentiallyBillable } = providerRejection(wire.http);
+      const unknown = step === "guide" && potentiallyBillable;
       await record(step, { http: wire.http, requestReference: wire.requestReference, elapsedMs, uncertain: unknown });
-      return finish(reply(status, fallback), unknown);
+      return finish(reply(status, fallback, status === "timeout" && step === "guide_count"
+        ? "Numărarea tokenilor a depășit timpul disponibil." : undefined), unknown);
     };
     const call = async (step: GuideStep, perform: (guard: BeforeHelpDispatch) => Promise<HelpWireResult>) => {
       const claimed = phased ? await this.budget.claimOperationalStep(input.requestId, profile, step)
@@ -130,6 +133,8 @@ export class HelpQuestions {
           : await this.budget.claimGeneration(input.requestId, profile, count!);
       if (!claimed) throw new HelpDispatchRefused("disabled");
       dispatched = false;
+      paid = step === "guide";
+      const callStarted = Date.now();
       try {
         const wire = await perform(async () => {
           const admission = await this.budget.admitDispatch(input.requestId, context.userId, profile, step,
@@ -141,10 +146,9 @@ export class HelpQuestions {
         return wire;
       } catch (error) {
         if (error instanceof HelpDispatchRefused) dispatched = false;
-        if (!dispatched && phased) {
-          const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
-          await this.budget.cancelUndispatched(input.requestId, step, reason);
-        }
+        const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
+        if (!dispatched && phased) await this.budget.cancelUndispatched(input.requestId, step, reason);
+        else if (!paid) await record(step, { elapsedMs: Date.now() - callStarted, failure: reason });
         throw error;
       }
     };
@@ -162,12 +166,12 @@ export class HelpQuestions {
       if (measured.http !== 200) return await reject("guide_count", measured, countDurationMs ?? 0);
       const inputTokens = decodeHelpCount(measured.body);
       await record("guide_count", { http: measured.http, requestReference: measured.requestReference, elapsedMs: countDurationMs ?? 0,
-        countedInput: inputTokens, uncertain: inputTokens === undefined || inputTokens > maxHelpInputTokens });
-      if (inputTokens === undefined) return await finish(reply("invalid", fallback), true);
+        countedInput: inputTokens });
+      if (inputTokens === undefined) return await finish(reply("invalid", fallback));
       count = inputTokens;
       dispatched = false;
       if (count > maxHelpInputTokens) {
-        return await finish(reply("clarify", fallback, "Poți reformula întrebarea mai scurt? A depășit limita de context."), true);
+        return await finish(reply("clarify", fallback, "Poți reformula întrebarea mai scurt? A depășit limita de context."));
       }
       if (!await context.stillAllowed()) return await finish(reply("access_changed"));
       requestReference = undefined;
@@ -197,7 +201,8 @@ export class HelpQuestions {
       const status = error instanceof HelpDispatchRefused ? error.code
         : error instanceof HelpTransportError && error.code === "timeout" ? "timeout" : "unavailable";
       if (reserved) {
-        try { return await finish(reply(status, status === "access_changed" ? [] : fallback), dispatched && !usage,
+        try { return await finish(reply(status, status === "access_changed" ? [] : fallback, status === "timeout" && !paid
+          ? "Numărarea tokenilor a depășit timpul disponibil." : undefined), dispatched && paid && !usage,
           dispatched ? status : status + "_not_dispatched"); }
         catch { /* The database keeps the reservation if settlement is unavailable. */ }
       }

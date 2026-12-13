@@ -115,12 +115,17 @@ export function aiHelpContextualPresentation(question: string): AiHelpContextual
     .find(kind => presentationCommands[kind].test(words));
 }
 
+const semanticReceipt = z.string().regex(/^[A-Za-z0-9_-]{1,7900}\.[a-f0-9]{64}$/);
+const aiHelpLimits = z.object({ dayNanos: z.int().nonnegative(), monthNanos: z.int().nonnegative() }).strict();
+
 export const aiHelpCatalogSchema = z.object({
   screen: aiHelpScreenSchema,
   version: z.string().min(1).max(50),
   contextVersion,
   generationEnabled: z.boolean(),
   features: aiHelpFeaturesSchema.optional(),
+  semantic: z.literal(true).optional(),
+  limits: aiHelpLimits.optional(),
   revalidation: z.literal(true).optional(),
   operationalObjectives: z.literal(true).optional(),
   operationalBasis: z.literal(true).optional(),
@@ -146,6 +151,8 @@ export const aiHelpQuestionSchema = z.object({
   contextVersion,
   screen: aiHelpScreenSchema,
   question: z.string().trim().min(2).max(600),
+  semantic: z.literal(true).optional(),
+  semanticPrevious: semanticReceipt.optional(),
   operational: z.literal(true).optional(),
   revalidation: z.literal(true).optional(),
   savedConversations: z.literal(true).optional(),
@@ -176,6 +183,7 @@ export const aiHelpReplySchema = z.object({
   operationalSelection: operationalSelectionReceipt.optional(),
   operationalCheckedAt: z.iso.datetime().optional(),
   savedCapsule: aiHelpSavedCapsuleSchema.optional(),
+  semanticReceipt: semanticReceipt.optional(),
   operationalProof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/).optional(),
   copyText: z.string().min(1).max(1_200).optional(),
   feedbackId: z.uuid().optional(),
@@ -233,7 +241,7 @@ export const aiHelpAnalyticsSchema = z.object({
   days: aiHelpAnalyticsDays,
   cutoff: z.iso.date(),
   generationEnabled: z.boolean(),
-  limits: z.object({ dayNanos: count, monthNanos: count }).strict(),
+  limits: aiHelpLimits,
   requests: count.nullable(),
   feedback: z.object({ offered: band, positive: band, negative: band }).strict().nullable(),
   reasons: z.partialRecord(feedbackReason, band).nullable(),
@@ -256,6 +264,7 @@ export const aiHelpRevalidationSchema = z.object({
     id: z.uuid(), filters: aiOperationalFiltersSchema, asOf: z.iso.datetime(), periodAsOf: z.iso.datetime().optional(),
     selection: operationalSelectionReceipt.optional(),
     checkedAt: z.iso.datetime().optional(),
+    semanticReceipt: semanticReceipt.optional(),
     proof: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}$/),
   }).strict()).max(12),
 }).strict();

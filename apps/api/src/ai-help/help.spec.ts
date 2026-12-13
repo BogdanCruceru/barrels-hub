@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HelpTransportError, type HelpWireResult } from "./help-bridge";
 import { availableGuides, guideSuggestions, helpContextVersion, selectGuides } from "./help-guides";
 import {
-  configuredHelpProfile, countAllowance, decodeHelpGeneration, decodeHelpUsage, helpReservation, localAiHelpEligible,
+  configuredHelpProfile, decodeHelpGeneration, decodeHelpUsage, helpReservation, localAiHelpEligible,
   makeHelpPayload, maxHelpInputTokens, payloadGuideIds,
 } from "./help-provider";
 import type { HelpBudget } from "./help-budget";
@@ -71,7 +71,6 @@ describe("AI help catalog and pricing", () => {
 
   it("counts reasoning only once and holds conservative cached input and count allowances", () => {
     expect(helpReservation).toBe(65_960_000);
-    expect(countAllowance(300)).toBe(1_500_000);
     expect(decodeHelpUsage(baseUsage)).toEqual({ input: 300, output: 120, reasoning: 80, estimatedNanos: 1_762_000 });
     expect(decodeHelpUsage({ ...baseUsage, output_tokens_details: { reasoning_tokens: 121 } })).toBeNull();
     expect(decodeHelpUsage({ ...baseUsage, input_tokens: 2_501 })).toBeNull();
@@ -156,7 +155,16 @@ describe("AI help guarded question without paid calls", () => {
     transport.count.mockResolvedValueOnce({ http: 200, body: { input_tokens: maxHelpInputTokens + 1 } });
     expect((await service.ask(question, context, profile)).status).toBe("clarify");
     expect(transport.generate).not.toHaveBeenCalled();
-    expect(budget.settle).toHaveBeenCalledWith(question.requestId, expect.anything(), true);
+    expect(budget.settle).toHaveBeenCalledWith(question.requestId, expect.objectContaining({ count: maxHelpInputTokens + 1 }), false);
+  });
+
+  it("releases a reservation after an indeterminate free measurement and allows a new turn", async () => {
+    const { service, question, context, budget, transport } = fixture();
+    transport.count.mockRejectedValueOnce(new HelpTransportError("timeout"));
+    expect((await service.ask(question, context, profile)).status).toBe("timeout");
+    expect(transport.generate).not.toHaveBeenCalled();
+    expect(budget.settle).toHaveBeenCalledWith(question.requestId, expect.objectContaining({ count: null }), false);
+    expect((await service.ask({ ...question, requestId: randomUUID() }, context, profile)).status).toBe("answered");
   });
 
   it("drops the completed response on revocation and still accounts for spend", async () => {

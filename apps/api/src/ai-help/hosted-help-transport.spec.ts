@@ -1,12 +1,16 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { commercialAiEnvironment as environment } from "../../test/commercial-ai-environment";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import type { request } from "node:https";
 import type { RequestOptions } from "node:https";
 import { describe, expect, it, vi } from "vitest";
 import { HelpDispatchRefused } from "./help-bridge";
-import { hostedHelpConfig } from "./hosted-help-config";
+import { commercialSemanticDataPolicy, hostedHelpConfig, type HostedHelpConfig } from "./hosted-help-config";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { configuredHelpProfile } from "./help-provider";
+import { HostedSemanticQualification } from "./hosted-semantic-qualification";
+import { semanticPayload } from "./semantic-provider";
 import { assertApprovedProductionCa } from "../database/migration-connection";
 
 vi.mock("../database/migration-connection", async importOriginal => {
@@ -14,27 +18,12 @@ vi.mock("../database/migration-connection", async importOriginal => {
   return { ...actual, assertApprovedProductionCa: vi.fn(actual.assertApprovedProductionCa) };
 });
 
-function environment(): NodeJS.ProcessEnv {
-  const databaseProject = "iejwixsxkesqyfrwscdr";
-  const host = "aws-0-eu-central-1.pooler.supabase.com";
-  const environment = "05f0f479-ad4a-4594-a747-465f008784bb";
-  return {
-    NODE_ENV: "production", DATA_STORE: "postgres", API_SCHEMA_POLICY: "verify",
-    COMMERCIAL_STARTUP_MODE: "verify-legacy-v24", DATABASE_TLS_MODE: "verify-full",
-    DATABASE_TLS_CA_PEM: "Commercial test CA",
-    AI_HELP_HOSTED_COMMERCIAL: "true", AI_HELP_COMMERCIAL_DISCLOSURE_POLICY: "commercial-operational-bands-v1",
-    RAILWAY_PROJECT_ID: "e46cb947-e96d-4fbe-8812-cefb98b64425",
-    RAILWAY_ENVIRONMENT_ID: environment, AI_HELP_HOSTED_ENVIRONMENT_ID: environment,
-    RAILWAY_SERVICE_ID: "bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d",
-    AI_HELP_HOSTED_DATABASE: "postgres", AI_HELP_HOSTED_INSTANCE: "commercial-" + databaseProject,
-    DATABASE_URL: `postgresql://postgres.${databaseProject}:${randomUUID()}@${host}/postgres`,
-    AI_HELP_LEDGER_DATABASE_URL: `postgresql://ai_help_runtime.${databaseProject}:${randomUUID()}@${host}/postgres?sslmode=verify-full`,
-    AI_HELP_OPENAI_API_KEY: ["sk", "proj", randomBytes(24).toString("base64url")].join("-"),
-    AI_HELP_OPENAI_PROJECT: "proj_EtIFDxHFrgxu0ClK1FIJ8zbn", AI_HELP_OPENAI_ORGANIZATION: "org-PoaPJV9I9P65dZ6W3Lri8w23",
-  };
+function testConfig(env: NodeJS.ProcessEnv) {
+  vi.mocked(assertApprovedProductionCa).mockImplementationOnce(() => undefined);
+  return hostedHelpConfig(env, "linux")!;
 }
 
-function simulation() {
+function simulation(config = testConfig(environment()), qualification?: HostedSemanticQualification) {
   const socket = Object.assign(new EventEmitter(), { authorized: true });
   const outgoing = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
   let accept!: (response: IncomingMessage) => void;
@@ -42,8 +31,7 @@ function simulation() {
     accept = receive;
     return outgoing;
   });
-  vi.mocked(assertApprovedProductionCa).mockImplementationOnce(() => undefined);
-  const transport = new HostedHelpTransport(hostedHelpConfig(environment(), "linux")!, open as unknown as typeof request);
+  const transport = new HostedHelpTransport(config, open as unknown as typeof request, undefined, qualification);
   const establish = () => { outgoing.emit("socket", socket); socket.emit("secureConnect"); };
   function reply(statusCode: number, headers: Record<string, string>, ...chunks: string[]) {
     const stream = Object.assign(new EventEmitter(), { statusCode, headers, destroy: vi.fn() });
@@ -52,6 +40,11 @@ function simulation() {
     stream.emit("end");
   }
   return { transport, open, outgoing, socket, establish, reply };
+}
+
+function semanticFixture() {
+  const env: NodeJS.ProcessEnv = { ...environment(), AI_HELP_V3_ENABLED: "true", AI_HELP_V3_DATA_POLICY: commercialSemanticDataPolicy };
+  return { env, config: testConfig(env) };
 }
 
 describe("Linux hosted AI transport boundary", () => {
@@ -92,6 +85,80 @@ describe("Linux hosted AI transport boundary", () => {
     await expect(test.transport.operational(payload, true, 500, gate)).rejects.toMatchObject({ code: "disabled" });
     expect(test.open).not.toHaveBeenCalled();
     expect(gate).not.toHaveBeenCalled();
+  });
+
+  it("enables general availability only for the exact Commercial profile and explicit policy", () => {
+    const { env, config } = semanticFixture();
+    expect(HostedSemanticQualification.from(config, env, "linux")).not.toBeNull();
+    for (const change of [
+      { AI_HELP_V3_ENABLED: "false" }, { AI_HELP_V3_DATA_POLICY: undefined },
+      { AI_HELP_V3_DATA_POLICY: "devtest-operational-v1" }, { AI_HELP_V3_DATA_POLICY: "true" },
+      { RAILWAY_PROJECT_ID: randomUUID() }, { RAILWAY_ENVIRONMENT_ID: randomUUID() },
+      { RAILWAY_SERVICE_ID: randomUUID() }, { AI_HELP_HOSTED_CLIENT_PRODUCTION: "true" },
+      { DATABASE_URL: env.DATABASE_URL!.replace("iejwixsxkesqyfrwscdr", "another-project") },
+      { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+    ]) expect(HostedSemanticQualification.from(config, { ...env, ...change }, "linux")).toBeNull();
+    for (const change of [{ commercial: undefined }, { clientProduction: true }, { project: "proj_other" },
+      { organization: "org-other" }] as const) {
+      expect(HostedSemanticQualification.from({ ...config, ...change }, env, "linux")).toBeNull();
+    }
+    expect(HostedSemanticQualification.from(config, env, "win32")).toBeNull();
+  });
+
+  it("sends a sealed operational request only after H1 and keeps the model request stateless", async () => {
+    const { env, config } = semanticFixture();
+    const policy = HostedSemanticQualification.from(config, env, "linux")!;
+    const test = simulation(config, policy);
+    const question = 'Care este termenul? {"password":"fictiv de probă"}';
+    const input = { requestId: randomUUID(), screen: "tasks", contextVersion: "test", question } as const;
+    const packet = semanticPayload(input, configuredHelpProfile({})!, 1_024, undefined, [], false, false, new Date().toISOString());
+    const guard = vi.fn(async () => undefined);
+    await expect(test.transport.semantic(packet, true, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    policy.seal(packet);
+    const counted = test.transport.semantic(packet, true, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(1));
+    expect(test.open.mock.calls[0]?.[0].path).toBe("/v1/responses/input_tokens");
+    const countBody = JSON.parse((test.outgoing.end.mock.calls[0]?.[0] as Buffer).toString("utf8"));
+    expect(countBody.input[1].content).toContain("[secret omis]");
+    expect(countBody.input[1].content).not.toContain("fictiv de probă");
+    test.reply(200, {}, '{"input_tokens":300}');
+    await expect(counted).resolves.toMatchObject({ body: { input_tokens: 300 } });
+
+    const failed = test.transport.semantic(packet, false, 500, async () => { throw new HelpDispatchRefused("access_changed"); });
+    const blocked = expect(failed).rejects.toMatchObject({ code: "access_changed" });
+    test.establish();
+    await blocked;
+    expect(test.outgoing.end).toHaveBeenCalledTimes(1);
+
+    const generation = test.transport.semantic(packet, false, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(2));
+    expect(test.open.mock.calls[2]?.[0].path).toBe("/v1/responses");
+    const generationBody = JSON.parse((test.outgoing.end.mock.calls[1]?.[0] as Buffer).toString("utf8"));
+    expect(generationBody).toMatchObject({ store: false, input: countBody.input });
+    expect(generationBody.tools.map((tool: { name: string }) => tool.name)).toEqual(["read_operational", "read_operational_details"]);
+    test.reply(200, {}, '{}');
+    await expect(generation).resolves.toMatchObject({ http: 200 });
+  });
+
+  it("refuses a changed packet before TLS and after H1", async () => {
+    const { env, config } = semanticFixture();
+    const qualification = HostedSemanticQualification.from(config, env, "linux")!;
+    const test = simulation(config, qualification);
+    const packet = { model: "gpt-6.2-sol", input: "Care lucrări așteaptă verificarea?", store: false };
+    qualification.seal(packet);
+    packet.input = "Modificat";
+    const guard = vi.fn(async () => { packet.input = "Modificat după TLS"; });
+    await expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    packet.input = "Care lucrări așteaptă verificarea?";
+    const rejected = expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    test.establish();
+    await rejected;
+    expect(guard).toHaveBeenCalledOnce();
+    expect(test.outgoing.end).not.toHaveBeenCalled();
   });
 
   it("writes exactly once to the fixed TLS endpoint only after transport readiness and authorization", async () => {

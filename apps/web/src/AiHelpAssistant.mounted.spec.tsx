@@ -377,6 +377,64 @@ describe("native help panel", () => {
     } finally { await ui.unmount(); router.dispose(); }
   });
 
+  it("revalidates semantic turns before a local summary, negotiates deeper explanations, and excludes them from saved history", async () => {
+    const receipt = "syntheticReceipt." + "b".repeat(64);
+    const proof = "a".repeat(64) + "." + "b".repeat(64);
+    const asOf = "2026-12-13T10:00:00.000Z";
+    const filters: AiOperationalFilters = { view: "tasks", state: "overdue", withinState: null, period: null,
+      from: null, to: null, location: null, division: null, assignee: null, requestKind: null, subject: null, group: null,
+      compare: null, reportDomain: null, compareWith: null, reset: false };
+    let negotiated = true;
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(getAiHelpCatalog).mockImplementation(async () => ({
+      ...catalog(true), operational: { reports: false }, revalidation: true,
+      ...(negotiated ? { semantic: true as const } : {}), savedConversations: true,
+    }));
+    vi.mocked(revalidateAiHelp).mockImplementation(async (_token, { results }) => ({ visible: results.map(item => item.id) }));
+    vi.mocked(askAiHelp).mockImplementation(async (_token, sent) => sent.semantic ? {
+      requestId: sent.requestId, status: "answered", sources: [], operationalProof: proof, semanticReceipt: receipt,
+      text: "Rezumat verificat.\n\nFapt — Detaliu operațional sintetic.",
+      result: { title: "Analiză", asOf, timezone: "Europe/Bucharest", filters, periods: [], locations: [], tables: [],
+        facts: [{ id: "overdue", label: "Termene depășite", value: 4, unit: "count" }], sources: ["tasks"], limits: [] },
+    } : { requestId: sent.requestId, status: "guide", sources: [], text: "Ghid disponibil." });
+    const router = fixture();
+    const ui = await mountReact(<RouterProvider router={router} />);
+    try {
+      await dispatchClick(ui.container.querySelector(".ai-help-trigger")!);
+      async function send(question: string) {
+        const input = ui.container.querySelector<HTMLTextAreaElement>(".ai-help-compose textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, question);
+        await dispatchEventInAct(input, new Event("input", { bubbles: true }));
+        await dispatchEventInAct(input.form!, new Event("submit", { bubbles: true, cancelable: true }));
+      }
+      await send("Care dintre lucrări cere atenție imediată?");
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1]).toMatchObject({ semantic: true, revalidation: true });
+      const requestId = vi.mocked(askAiHelp).mock.lastCall![1].requestId;
+      await send("Prezintă-mi aceleași informații pe scurt.");
+      expect(askAiHelp).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(revalidateAiHelp).mock.lastCall?.[1].results[0]).toMatchObject({ id: requestId, semanticReceipt: receipt, proof });
+      expect(ui.container.querySelector(".ai-help-answer > .ai-help-markdown")?.textContent).toBe("Rezumat verificat.");
+      expect(ui.container.querySelector(".ai-help-answer details")?.textContent).toContain("Detaliu operațional sintetic.");
+
+      await send("Explică-mi mai detaliat.");
+      expect(askAiHelp).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1]).toMatchObject({ semantic: true, semanticPrevious: receipt });
+      await dispatchClick(ui.container.querySelector('[aria-label="Salvează conversația"]')!);
+      const save = ui.container.querySelector<HTMLFormElement>("form.ai-help-saved-panel")!;
+      expect(save.textContent).toContain("Analizele AI noi rămân temporare.");
+      expect(save.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
+      expect(putAiHelpSaved).not.toHaveBeenCalled();
+      await dispatchClick([...save.querySelectorAll("button")].find(button => button.textContent === "Anulează")!);
+
+      negotiated = false;
+      await dispatchEventInAct(window, new Event("focus"));
+      expect(ui.container.textContent).not.toContain("Rezumat verificat.");
+      await send("Cum deschid lista de taskuri?");
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1]).not.toHaveProperty("semantic");
+      expect(vi.mocked(askAiHelp).mock.lastCall?.[1]).not.toHaveProperty("semanticPrevious");
+    } finally { await ui.unmount(); router.dispose(); }
+  });
+
   it("protects unsaved drafts and turns, saves only the confirmed selection and reopens without generating", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const discard = vi.spyOn(window, "confirm").mockReturnValue(false);

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial AI v3 și PWA Share Target · candidat local · 13 decembrie 2026
+
+Un candidat consolidat a fost calificat local peste baseline-ul Commercial. Promovarea așteaptă aprobarea SHA-ului exact. [Calificare, control financiar și revenire](COMMERCIAL-AI-V3-PWA-QUALIFICATION.md)
+
 - Context status: MAINTAINED
 - Last context review: 2026-11-19 (Commercial v20 hosted readback and isolated consolidated v21 preparation)
 - Repository source of truth: YES

@@ -11,11 +11,12 @@ import { createElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
-import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
+import { ATTACHMENT_POLL_INTERVAL_MS, requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { CreateRequestPage } from "./CreateRequestPage";
 import {
+  advanceTimers,
   dispatchClick,
   dispatchEventInAct,
   enableReactActEnvironment,
@@ -593,5 +594,36 @@ describe("CreateRequestPage initial photo orchestration", () => {
     expect(apiMocks.createRequest).toHaveBeenCalledTimes(1);
     expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(3);
     expect(mounted.container.querySelector('[data-testid="requests-destination"]')).not.toBeNull();
+  });
+
+  it("keeps checking the confirmed request when the first attachment poll still reports processing", async () => {
+    vi.useFakeTimers();
+    try {
+      const upload = initiated();
+      const waiting = attachment(upload.attachment.id, "UPLOADED");
+      apiMocks.createRequest.mockResolvedValue(createdRequest("PROBLEM_REPORT"));
+      apiMocks.initiateRequestAttachment.mockResolvedValue(upload);
+      apiMocks.finalizeAttachment.mockResolvedValue(waiting);
+      apiMocks.listRequestAttachments.mockResolvedValue([waiting]);
+      const mounted = await mountPage("PROBLEM_REPORT");
+      await fillValidForm(mounted.container, "PROBLEM_REPORT");
+      await selectFiles(mounted.container, [new File(["photo"], "sample.jpg", { type: "image/jpeg" })]);
+      await dispatchClick(button(mounted.container, "Raportează problema"));
+      await settleReact(12);
+
+      const reads = apiMocks.listRequestAttachments.mock.calls.length;
+      await advanceTimers(ATTACHMENT_POLL_INTERVAL_MS);
+      expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(reads + 1);
+      expect(mounted.container.textContent).toContain("Se încarcă fotografiile");
+
+      apiMocks.listRequestAttachments.mockResolvedValue([attachment(upload.attachment.id, "AVAILABLE")]);
+      await advanceTimers(ATTACHMENT_POLL_INTERVAL_MS);
+      await settleReact(12);
+      expect(mounted.container.querySelector('[data-testid="requests-destination"]')).not.toBeNull();
+      expect(apiMocks.createRequest).toHaveBeenCalledOnce();
+      expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -20,6 +20,7 @@ const input: AiHelpQuestion = {
   requestId: randomUUID(), contextVersion: "a".repeat(64), question: "fixture question", screen: "home",
 };
 const guide = aiHelpGeneralGuides[0]!;
+const limits = { dayNanos: 5_000_000_000, monthNanos: 20_000_000_000 };
 const reply: AiHelpReply = { requestId: input.requestId, status: "answered", text: "Synthetic private text", sources: [guide] };
 
 describe("AI v1.1 permitted projections and analytics", () => {
@@ -57,7 +58,7 @@ describe("AI v1.1 permitted projections and analytics", () => {
     for (const days of [7, 30] as const) {
       const result = qualityDashboard(days, "2026-04-04", true, cells, [
         { age_days: 1, item: "settled", actors: 1, total: "10000000" },
-      ]);
+      ], limits);
       expect(result).toMatchObject({ requests: 35, feedback: { offered: [25, 49], positive: [0, 24], negative: [0, 24] },
         reasons: null, routes: null, categories: null, consumption: { settledNanos: null } });
     }
@@ -73,6 +74,7 @@ const help = {
   catalog: vi.fn(async () => catalog),
   ask: vi.fn(async () => reply),
   generationAvailable: vi.fn(async () => true),
+  budgetLimits: limits,
 };
 const quality = {
   enabled: true,
@@ -107,7 +109,7 @@ describe("AI v1.1 HTTP contract", () => {
     vi.stubEnv("AI_HELP_V11_COPY_ENABLED", "true");
     quality.capture.mockImplementation(async (...args) => args[5] ? answerId : undefined);
     quality.vote.mockResolvedValue({ vote: "negative", reason: null, revision: 1, applied: true });
-    quality.analytics.mockResolvedValue(qualityDashboard(7, "2026-04-04", true, [], []));
+    quality.analytics.mockResolvedValue(qualityDashboard(7, "2026-04-04", true, [], [], limits));
     quality.enabled = true;
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -149,7 +151,7 @@ describe("AI v1.1 HTTP contract", () => {
     const dashboard = await request("/admin/ai-analytics?days=7", "executive");
     expect(dashboard.status).toBe(200);
     expect(await dashboard.json()).toMatchObject({ generationEnabled: true, days: 7, requests: null });
-    expect(quality.analytics).toHaveBeenCalledExactlyOnceWith(7, true);
+    expect(quality.analytics).toHaveBeenCalledExactlyOnceWith(7, true, limits);
     quality.enabled = false;
     expect((await request("/admin/ai-analytics?days=7", "executive")).status).toBe(404);
   });

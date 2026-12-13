@@ -53,14 +53,16 @@ function TimelineEntry({item,token}: {item:TaskTimelineEntryDto;token:string}) {
   </article>;
 }
 
-export function TaskTimeline({ task, token, actorId, open, correction, expectedVersion, onOpen, onClose, onNormal, onCorrection, onUpdated }: {
+export function TaskTimeline({ task, token, actorId, open, correction, expectedVersion, initialFiles, onOpen, onClose, onNormal, onCorrection, onUpdated }: {
   task: TaskDto; token: string; actorId?:string; open: boolean; correction: boolean; expectedVersion: string | null;
+  initialFiles?: readonly File[];
   onOpen(): void; onClose(): void; onNormal(): void; onCorrection(version: string): void; onUpdated(task: TaskDto): void;
 }): React.JSX.Element {
   const {page, busy, error, denied, moreNew, load} = useTaskTimeline(task.id, token, open);
   const [draft, setDraft] = useState("");
   const [photos,setPhotos]=useState<PhotoSelection>({ids:[],pending:false});
   const [composerVersion,setComposerVersion]=useState(0);
+  const stagedFiles = !correction && composerVersion === 0 ? initialFiles : undefined;
   const [reuse, setReuse] = useState(false);
   const [selected, setSelected] = useState("");
   const [sending, setSending] = useState(false);
@@ -249,7 +251,7 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
   const style = height ? {"--task-chat-viewport":height + "px"} as CSSProperties : undefined;
   return <section className="task-conversation" aria-label={heading}
     data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || photos.autoIds?.length || uncertain || sending || recovery)}
-    data-navigation-pending={sending || photos.pending}
+    data-navigation-pending={sending || (photos.pending && !photos.waitingForUpload)}
     data-navigation-uncertain={Boolean(uncertain || recovery)}>
     {page ? <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
       <span className="task-conversation-heading"><strong>{heading}</strong>
@@ -289,7 +291,9 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
               onChange={event => setDraft(event.target.value)}/></label>)}
           {open && page?.photoUploadEnabled && (!correction || (current && !reuse)) && <ConversationPhotoComposer
             key={composerVersion+"-"+correction} token={token} taskId={task.id} disabled={sending || retry}
-            direct={!correction} published={publishedAttachments} onChange={setPhotos} />}
+            initialFiles={stagedFiles} direct={!correction && !stagedFiles?.length} published={publishedAttachments} onChange={setPhotos} />}
+          {stagedFiles?.length && page && !page.photoUploadEnabled
+            ? <p role="status">Atașamentele nu sunt disponibile în această conversație.</p> : null}
           {recovery && <div role="status">{recovery.state==="missing" ? (page?.photoUploadEnabled ? "Trimiterea anterioară nu este înregistrată. Poți relua același tip de trimitere cu fotografiile din draft." : "Trimiterea anterioară nu este înregistrată. Încărcările foto sunt oprite.") : recovery.state==="unavailable" ? "Rezultatul trimiterii nu a putut fi verificat." : "Se verifică trimiterea anterioară."}
             <button type="button" onClick={()=>{checkedReceipt.current=undefined;setReceiptCheck(v=>v+1);}}>Verifică rezultatul</button>
             {recovery.state==="missing" && <button type="button" onClick={()=>{clearPhotoReceipt(receiptSlot,recovery.mode+"/"+recovery.key);setRecovery(undefined);}}>Renunță la trimiterea anterioară</button>}</div>}

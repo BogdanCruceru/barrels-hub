@@ -28,6 +28,8 @@ import {
 } from "./auth-session";
 import { unsubscribePushOnExplicitLogout } from "./push-notifications";
 import { RenewableAuthClient } from "./renewable-auth-client";
+import { type ShareOwner } from "./share-target/inbox";
+import { observeShareOwner, syncShareOwner } from "./share-target/session";
 
 interface AuthContextValue {
   login(input: LoginInput): Promise<void>;
@@ -61,6 +63,7 @@ export function AuthProvider({
   const sessionRevision = useRef(0);
   const restorePromise = useRef<Promise<void> | null>(null);
   const renewableClient = useRef(new RenewableAuthClient());
+  const shareOwner = useRef<Promise<ShareOwner | undefined> | null>(null);
 
   const transitionStatus = useCallback((nextStatus: AuthStatus): void => {
     statusRef.current = nextStatus;
@@ -69,6 +72,10 @@ export function AuthProvider({
 
   const clearSession = useCallback(() => {
     sessionRevision.current += 1;
+    void shareOwner.current?.then(owner => {
+      if (owner?.userId) return syncShareOwner(null, owner);
+    });
+    shareOwner.current = null;
     renewableClient.current.clear();
     clearStoredAuthSession(localStorage);
     tokenRef.current = null;
@@ -125,6 +132,7 @@ export function AuthProvider({
     const verification = async (): Promise<void> => {
       const verificationRevision = sessionRevision.current;
       const current = () => mounted.current && sessionRevision.current === verificationRevision;
+      const previousShareOwner = observeShareOwner();
       const storage = {
         getItem: (key: string) => localStorage.getItem(key),
         setItem: (key: string, value: string) => { if (current()) localStorage.setItem(key, value); },
@@ -151,6 +159,11 @@ export function AuthProvider({
         if (!current()) {
           if (preserveAuthenticated) throw new Error("Sesiunea s-a schimbat în timpul verificării.");
           return;
+        }
+        if (restoration.status !== "temporarily_unavailable") {
+          const userId = restoration.status === "authenticated" ? restoration.session.principal.userId : null;
+          shareOwner.current = previousShareOwner.then(owner =>
+            current() && owner !== undefined ? syncShareOwner(userId, owner) : undefined);
         }
         if (preserveAuthenticated && restoration.status !== "authenticated") {
           if (restoration.status === "unauthenticated") applyRestoration(restoration);
@@ -271,6 +284,7 @@ export function AuthProvider({
         const result =
           mode === "renewable" ? await renewableClient.current.login(input) : await apiLogin(input);
         sessionRevision.current += 1;
+        shareOwner.current = syncShareOwner(result.principal.userId);
         if (mode === "renewable") {
           clearStoredAuthSession(localStorage);
         } else {

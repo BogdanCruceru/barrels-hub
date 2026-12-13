@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import type { HelpModelProfile, HelpProviderPayload } from "./help-provider";
+import { localAiHelpEligible, type HelpModelProfile, type HelpProviderPayload } from "./help-provider";
 
 export type HelpWireResult = { http: number; body: unknown; requestReference?: string };
 export type BeforeHelpDispatch = () => Promise<void>;
@@ -17,7 +17,9 @@ export interface OperationalTransport {
   operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch): Promise<HelpWireResult>;
 }
 
-export type AiHelpTransport = HelpTransport & OperationalTransport;
+export type AiHelpTransport = HelpTransport & OperationalTransport & {
+  semantic?(payload: Record<string, unknown>, count: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch): Promise<HelpWireResult>;
+};
 
 export class HelpTransportError extends Error {
   constructor(readonly code: "timeout" | "unavailable") { super(code); }
@@ -40,7 +42,7 @@ export function helpRequestReference(value: unknown): string | undefined {
   return typeof value === "string" && /^req_[a-zA-Z0-9]{8,100}$/.test(value) ? value : undefined;
 }
 
-type Operation = "Count" | "Generate" | "Models" | "CountRoute" | "Route" | "CountSynthesis" | "Synthesize";
+type Operation = "Count" | "Generate" | "Models" | "CountRoute" | "Route" | "CountSynthesis" | "Synthesize" | "CountSemantic" | "GenerateSemantic";
 
 export class WindowsHelpTransport implements AiHelpTransport {
   private readonly script = join(__dirname, "../../../../tools/ai-help/Invoke-AiHelpOpenAI.ps1");
@@ -59,6 +61,13 @@ export class WindowsHelpTransport implements AiHelpTransport {
 
   operational(payload: Record<string, unknown>, synthesis: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
     return this.invoke(synthesis ? "Synthesize" : "Route", payload, timeoutMs, beforeDispatch);
+  }
+
+  semantic(payload: Record<string, unknown>, count: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
+    if (!localAiHelpEligible(process.env) || process.env.AI_HELP_V3_ENABLED !== "true") {
+      return Promise.reject(new HelpDispatchRefused("disabled"));
+    }
+    return this.invoke(count ? "CountSemantic" : "GenerateSemantic", count ? operationalCountBody(payload) : payload, timeoutMs, beforeDispatch);
   }
 
   models(profile: HelpModelProfile) {
@@ -83,7 +92,7 @@ export class WindowsHelpTransport implements AiHelpTransport {
         reject(error);
         child.kill();
       };
-      const deadline = setTimeout(() => fail(new HelpTransportError("timeout")), timeoutMs + 4_000);
+      const deadline = setTimeout(() => fail(new HelpTransportError("timeout")), timeoutMs + (operation.endsWith("Semantic") ? 0 : 4_000));
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (part: string) => {
         if (closed) return;

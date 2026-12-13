@@ -11,12 +11,23 @@ export const synthesisByteLimit = 16 * 1024;
 
 const conservativeInputNanos = 5_000;
 const outputNanos = 10_000;
-export const operationalCountAllowance = (count: number) => count * conservativeInputNanos;
+// Keep the journal reservation identifiers and conservative generation headroom across versions.
 export const operationalReservation = 2 * conservativeInputNanos * (routingInputLimit + synthesisInputLimit) +
   outputNanos * (routingOutputLimit + synthesisOutputLimit);
 
 export const operationalSteps = ["route_count", "route", "synthesis_count", "synthesis"] as const;
 export type OperationalStep = (typeof operationalSteps)[number];
+
+export const semanticRounds = [
+  { count: "semantic_count_1", generate: "semantic_1", input: 2_500, output: 1_024 },
+  { count: "semantic_count_2", generate: "semantic_2", input: 3_500, output: 3_072 },
+  { count: "semantic_count_3", generate: "semantic_3", input: 4_000, output: 4_096 },
+] as const;
+export type SemanticStep = (typeof semanticRounds)[number]["count" | "generate"];
+export const semanticSteps = semanticRounds.flatMap(round => [round.count, round.generate]);
+export const semanticReservation = semanticRounds.reduce((total, round) =>
+  total + 2 * conservativeInputNanos * round.input + outputNanos * round.output, 0);
+export const semanticLabBudget = 1_100_000_000;
 
 export function phaseThreeLocal(env: NodeJS.ProcessEnv): boolean {
   return env.AI_HELP_PHASE3_LOCAL === "true" && env.AI_HELP_EXPECTED_PHASE3_CAP_NANOS === String(phaseThreeBudget);

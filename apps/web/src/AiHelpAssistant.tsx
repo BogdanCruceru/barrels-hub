@@ -27,7 +27,8 @@ function resultEvidence(turn: Turn): AiHelpRevalidation["results"][number] | und
   const data = reply?.result;
   if (!data || !reply.operationalProof) return;
   return { id: turn.id, filters: data.filters, asOf: data.asOf, periodAsOf: data.periodAsOf,
-    selection: reply.operationalSelection, checkedAt: reply.operationalCheckedAt, proof: reply.operationalProof };
+    selection: reply.operationalSelection, checkedAt: reply.operationalCheckedAt, proof: reply.operationalProof,
+    ...(reply.semanticReceipt ? { semanticReceipt: reply.semanticReceipt } : {}) };
 }
 
 function savedTurnLabel(turn: Turn) {
@@ -190,7 +191,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
           clearContext("Accesul s-a schimbat. Conversația a fost închisă.");
         } else if (candidates.length) {
           if (!result.revalidation) { suspend(); return; }
-          const compatible = candidates.filter(item => (!item.checkedAt || result.savedConversations) &&
+          const compatible = candidates.filter(item => (!item.semanticReceipt || result.semantic) && (!item.checkedAt || result.savedConversations) &&
             (result.operationalSelections || !item.selection && !item.filters.attentionFacets && !item.filters.taskOrder && !item.filters.activePastDeadline));
           const checked = compatible.length ? await revalidateAiHelp(token, {
             contextVersion: result.contextVersion, results: compatible,
@@ -372,7 +373,9 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     if (!canAsk || !visibleCatalog || next.length < 2 || pending.current || savingBusy || managingSaved) return;
     const previousAnswer = turns.findLast(turn => turn.reply?.result || turn.reply?.sources.length);
     const presentation = visibleCatalog.operational && aiHelpContextualPresentation(next);
-    if (presentation) {
+    const needsSemanticSynthesis = !!previousAnswer?.reply?.semanticReceipt &&
+      (presentation === "detailed" || presentation === "recommendation");
+    if (presentation && !needsSemanticSynthesis) {
       const evidence = previousAnswer && resultEvidence(previousAnswer);
       if (!previousAnswer || contextIncomplete || !evidence || !visibleCatalog.revalidation) {
         setNotice("Nu am un răspuns operațional verificabil de reformulat. Poți cere întâi o analiză actualizată.");
@@ -449,6 +452,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         requestId: id, contextVersion: visibleCatalog.contextVersion, screen, question: next, previousQuestions,
         ...(visibleCatalog.revalidation ? { revalidation: true as const } : {}),
         ...(visibleCatalog.savedConversations ? { savedConversations: true as const } : {}),
+        ...(visibleCatalog.semantic ? { semantic: true as const,
+          semanticPrevious: mostRecentTurn?.reply?.semanticReceipt } : {}),
         ...(visibleCatalog.operational ? { operational: true as const,
           ...(operationalContext && mostRecentTurn ? { operationalContext, operationalPreviousQuestion: mostRecentTurn.question.slice(0, 200) } : {}),
           ...(operationalPeriodAsOf ? { operationalPeriodAsOf } : {}),
@@ -534,7 +539,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         <div className="ai-help-transcript">
           {visibleCatalog?.savedConversations && savedToolbar && <AiHelpSavedControls toolbar={savedToolbar}
             token={token} busy={working || !!revealing}
-            item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule, label: savedTurnLabel(turn) }))}
+            item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule, label: savedTurnLabel(turn),
+              temporary: !!turn.reply?.semanticReceipt }))}
             omitted={omitted} withheld={withheld} onPending={setSavingBusy} onManaging={setManagingSaved}
             identify={() => draftSavedId.current ??= crypto.randomUUID()}
             canReplaceConversation={canReplaceConversation} onNew={newConversation} onOpen={loadSaved}
@@ -588,7 +594,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
                     <div className={isLatest ? "ai-help-reply-space" : undefined}>
                       <div ref={isLatest ? latestReply : undefined}>
                         {turn.reply && <AiHelpAnswer reply={turn.reply} revealing={revealing === turn.id}
-                          format={personalization && (turn.format ?? savedPreferences ?? undefined)}
+                          format={turn.format ?? savedPreferences ?? undefined}
                           location={location} onNavigate={close} onComplete={finishReveal} />}
                         {visibleCatalog.features?.copy && turn.reply && !turn.reply.result && turn.reply.copyText &&
                           revealing !== turn.id && <AiHelpCopy fragments={[turn.reply.copyText]} wholeResponse={turn.reply.copyText === turn.reply.text} />}
@@ -640,7 +646,9 @@ function AiHelpAnswer({ reply, revealing, format, location, onNavigate, onComple
   const [visible, setVisible] = useState(firstReveal);
   const total = narrativeLength(reply);
   const id = reply.requestId;
-  const lead = format?.detail === "short" && reply.result?.presentation ? aiHelpShortLead(reply.text, reply.result) : reply.text;
+  const short = format?.detail === "short" || format?.presentation === "conclusion";
+  const lead = short && reply.semanticReceipt ? reply.text.split("\n\n")[0]! :
+    short && reply.result?.presentation ? aiHelpShortLead(reply.text, reply.result) : reply.text;
   const leadRest = lead !== reply.text;
   useEffect(() => {
     if (!revealing) return;
@@ -676,9 +684,11 @@ function AiHelpAnswer({ reply, revealing, format, location, onNavigate, onComple
   const explicitAdvice = reply.operationalObjective?.goal === "recommend" || reply.operationalObjective?.goal === "prioritize";
   return <div className="ai-help-answer" aria-busy={revealing || undefined}>
     {heading && <h3 className="ai-help-answer-heading">{heading}</h3>}
-    {reply.result?.presentation ? <p className="ai-help-answer-direct">{aiHelpTextPrefix(lead, characters)}</p> :
-      <AiHelpMarkdown text={reply.text} characters={characters} />}
-    {leadRest && !revealing && <details className="ai-help-result-details"><summary>Sinteza completă</summary><p>{reply.text}</p></details>}
+    {reply.result?.presentation && !reply.semanticReceipt ? <p className="ai-help-answer-direct">{aiHelpTextPrefix(lead, characters)}</p> :
+      <AiHelpMarkdown text={lead} characters={characters} />}
+    {leadRest && !revealing && <details className="ai-help-result-details"><summary>Sinteza completă</summary>
+      {reply.semanticReceipt ? <AiHelpMarkdown text={reply.text} /> : <p>{reply.text}</p>}
+    </details>}
     {reply.result && (!revealing || reply.result.presentation && visible > lead.length) &&
       <AiHelpResult result={reply.result} location={location} onNavigate={onNavigate} format={format} explicitAdvice={explicitAdvice}
         narrativeCharacters={revealing ? visible - lead.length : undefined} />}
