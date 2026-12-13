@@ -1,5 +1,9 @@
 # Specificația ecranelor
 
+## Importă fișiere · PWA Share Target v1
+
+În PWA Android compatibilă, **Distribuie** deschide un ecran cu marca aplicației, totalul, eliminarea individuală și **Anulează**. Alege o sesizare, o Informare nouă, un răspuns într-o Informare existentă sau un Task eligibil. Fișierele apar preselectate, iar publicarea cere confirmarea din formular. În Task folosește **Încarcă fișierele**, apoi **Trimite**. Un import primit în timpul unei ciorne așteaptă în interfață până termini lucrul curent. [Flux, platforme și verificări](PWA-SHARE-TARGET.md)
+
 ## UX v26 — Manager Authority & Administration
 
 Home păstrează cele patru acțiuni. Formularul „Raportează o problemă” afișează modul autorizat pentru locația selectată. Atribuirea directă pentru Division Manager este bifată implicit în fiecare formular nou eligibil și se poate debifa. Pentru Executive și Location Manager cu autoritate și executanți eligibili, formularul intră direct în atribuire. Dacă backendul confirmă lipsa eligibililor sau actorul poate doar raporta, folosește raportarea obișnuită. În acest mod, „Divizia responsabilă (opțional)” pornește goală și listează doar asocierile active. În modul direct, divizia este obligatorie, se preselectează când este unică, iar executantul rămâne o alegere explicită. Termenul folosește `TaskDeadlinePicker`. Descrierea și atașamentele rămân când se schimbă modul. Formularul nou folosește identitate, ciornă și selecții proprii.

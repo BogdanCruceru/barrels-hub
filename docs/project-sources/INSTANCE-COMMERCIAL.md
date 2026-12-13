@@ -1,3 +1,9 @@
+# Commercial · AI v3.1 and Share Target · 13 December 2026
+
+API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059`. Web `09784bc4a9beb73e12a7e8ac5c094b9e483bb748` · `60b3b484-ef9c-40fc-9285-0d238cd76510`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 20 USD/month. The Web build is `c27ffd2b-afbc-40d8-acf8-9e8c5b75f7f3`. The previous consolidated pair has a separate reported 5/5 physical acceptance. The API hotfix passed technical checks, and Product Owner acceptance of that hotfix remains pending. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
+
+## Prior instance record
+
 # Commercial · AI v2.2 · 13 December 2026
 
 AI is ON on Report & Track with common UTC caps of 5 USD/day and 20 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.

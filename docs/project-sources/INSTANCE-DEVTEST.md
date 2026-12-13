@@ -1,3 +1,9 @@
+# Development/Test · AI v3.1 and Share Target · 13 December 2026
+
+API `2e0a47da8849cd07a2f1415a9368b4d47400aebf` · `b4d993e0-f98c-422d-9f55-58ca8c5fa914`. Web `c9927d79e4215616d2983e845c68196ecde9c445` · `30e89bef-ebac-4529-b417-913c189af754`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 20 USD/month. The Web build is `af3c1f59-33db-4935-8bd7-e58e72e19ee0`. Product Owner confirmed Android Share Target. Physical cases without explicit results remain NOT TESTED. The v3.1 synthetic qualification passed four real GPT scenarios. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
+
+## Prior instance record
+
 # Development/Test · AI v2.2 · 13 December 2026
 
 AI is ON on Barrels Hub with common UTC caps of 5 USD/day and 20 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.

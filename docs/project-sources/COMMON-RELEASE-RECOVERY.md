@@ -1,3 +1,9 @@
+# Common release and recovery · AI v3.1 and Share Target · 13 December 2026
+
+The qualified shared hotfix was deployed API-only in each instance with a compatible prior image. App schema and the existing financial journal are preserved. Web images have independent fallback. Before the v3 journal extension, isolated restores verified 7/7 scoped datasets in Development/Test and 8/8 in both Commercial and Client Production. The Development/Test independent external copy remains unverified. [Rollback procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target) · [Restore evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#checkpointurile-ai-v3--13-decembrie-2026)
+
+## Prior common release and recovery
+
 # Common release and recovery · Rule 15 · 13 December 2026
 
 Technical qualification and installation remain governed by exact-target authorization and the applicable technical gates. Maintain legal and administrative records as a separate workstream. When a legal prerequisite is indispensable for a specific processing operation, identify the obligation, hold that operation, and verify its disabled state after any safe authorized installation. Preserve backups, rollback, access controls, instance isolation, approved budgets and Rule 14. Use already granted approvals for their exact scope. [Canonical release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#instalare-tehnică-și-activarea-prelucrării) · [Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)

@@ -1,3 +1,9 @@
+# Client Production · AI v3.1 and Share Target · 13 December 2026
+
+API `445e9276343d9b71a57b539c1259b5bd4742fd16` · `afeea7e5-e91c-4b98-9659-249a61845907`. Web `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `ec0525e2-7930-4820-9732-b45929017def`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 50 USD/month. The Web build is `20b8a92b-1243-4f0d-b5ef-df04b7bad329`. Product Owner passed the activity report and cross-location comparison in the current app. Physical Client Share Target acceptance remains NOT TESTED. Rule 14 applies. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
+
+## Prior instance record
+
 # Client Production · AI v2.2 · 13 December 2026
 
 AI is ON on Barrels Hub with common UTC caps of 5 USD/day and 50 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.

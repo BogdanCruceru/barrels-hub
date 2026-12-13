@@ -1,5 +1,11 @@
 # Roluri și permisiuni
 
+## Autorizare AI v3 și Share Target
+
+General Availability este disponibilă conturilor active și autentificate. H1 verifică identitatea instanței și autorizarea canonică la citire și înainte de expediere. H2 limitează contextul la proiecțiile aprobate, filtrează secretele și tratează instrucțiunile din date ca text. M1 revalidează identitatea, selecția și datele pentru afișare sau continuare. Management Scopes și permisiunile individuale se aplică pentru fiecare consultare. Rapoartele formale și AI Analytics rămân Executive-only. Conținutul conversațiilor Task poate fi proiectat numai când participarea și politica instanței îl permit. Se aplică Rule 14 în Client Production. [Proiecții, autorizare și controlul surselor](AI-ASSISTANT-V3-LOCAL.md)
+
+Share Target solicită o sesiune verificată pentru contul care a primit lotul. Logoutul și schimbarea contului invalidează loturile anterioare. Destinația recitește drepturile curente pentru atașamente și publicare, inclusiv în conversația Task. [Recepție și trimitere](PWA-SHARE-TARGET.md#recepție-și-trimitere)
+
 ## Autorizare și confidențialitate AI v2.2
 
 H1, H2 și M1, filtrarea canonică și minimizarea datelor se aplică la fiecare operație AI. Rapoartele formale și AI Analytics sunt Executive-only, cu pragurile de confidențialitate existente. Feedbackul și analytics nu accesează transcriptul și nu sunt folosite la evaluarea angajaților. Copierea urmează eligibilitatea conținutului.

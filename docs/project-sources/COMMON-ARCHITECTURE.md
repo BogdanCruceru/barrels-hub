@@ -1,3 +1,9 @@
+# Common architecture · AI v3.1 and Share Target · 13 December 2026
+
+The semantic API negotiates read-only Function Calling, canonical projections, evidence validation and authorized contextual continuation. Input capacity is cumulative at 2,500 / 6,000 / 10,000 tokens. The final round has no tools and can reuse an existing reserved round for corrected synthesis. Token measurement costs zero in the ledger. Runtime diagnostics retain technical states and measurements. Share Target stages account-bound files temporarily in the PWA and hands them to the normal uploader. [Architecture](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#asistentul-ai-v3-și-v31) · [Share Target](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PWA-SHARE-TARGET.md)
+
+## Prior common architecture
+
 # Common architecture · AI v2.2 · 13 December 2026
 
 Unified Chat uses capability negotiation, current canonical authorization and signed local selection context. The three private tables are `ai_help.quality_turns`, `ai_help.saved_conversations` and `ai_help.assistant_preferences`. RLS and limited grants keep metadata, encrypted user-owned conversations and private preferences separate. LEGACY v24 ledger 1–24 and financial revision 1 are retained across isolated instances. [Canonical design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#asistentul-ai-v22)
