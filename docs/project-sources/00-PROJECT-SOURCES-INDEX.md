@@ -1,3 +1,11 @@
+# Barrel Hub Instructor · Rule 15 · 13 December 2026
+
+Rule 15 — No unauthorized restrictions applies permanently to Report & Track / Barrels Hub. It preserves existing mandatory safeguards and separates temporary qualification constraints from product operation. The release guidance distinguishes authorization to install from requirements applicable to activating a specific processing operation. [Canonical Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
+
+This revision updates the existing `COMMON-AGENTS.md`, `COMMON-AI-PROJECT-CONTEXT.md`, `COMMON-RELEASE-RECOVERY.md` and this index. The earlier inventory and its historical records follow in full. Use the reviewed published revision for replacement and verify each downloaded copy before retiring its superseded attachment. Update this index last.
+
+## Prior index and inventory
+
 # Barrel Hub Instructor · AI v2.2 · 13 December 2026
 
 The Product Owner accepted 59/59 physical checks. Development/Test contributed 33/33, Commercial 12/12 and Client Production 14/14. Client acceptance covers interface and navigation under Rule 14. The canonical registry identifies installed SHAs separately from documentation commits. [Current registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Close-out and timing evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)

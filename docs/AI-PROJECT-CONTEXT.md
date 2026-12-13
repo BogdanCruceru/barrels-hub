@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Rule 15 — No unauthorized restrictions · 13 decembrie 2026
+
+Păstrează disponibilă funcționalitatea autorizată în limitele permisiunilor existente. O restricție nouă cere un risc demonstrat și aprobarea explicită a Product Owner, cu excepția controalelor indispensabile de securitate sau a obligațiilor legale aplicabile. Califică folosind restricții de laborator limitate la test și pregătește disponibilitatea generală conform mandatului. Într-un release, limitează la operațiunea afectată orice condiție juridică indispensabilă pentru activare și continuă în siguranță lucrările tehnice autorizate. [Regula canonică](../AGENTS.md#simplicity-first--proportionate-risk) · [Procedura de release](RELEASE-ROLLBACK.md#instalare-tehnică-și-activarea-prelucrării)
+
 ## AI v2.2 acceptat pe toate cele trei instanțe · 13 decembrie 2026
 
 Product Owner a confirmat **59/59 verificări fizice**. Development/Test are 33/33, dintre care 17/17 AI v2.1 și 16/16 AI v2.2. Commercial are 12/12, 6/6 Android și 6/6 iPhone. Client Production are 14/14, 7/7 Android și 7/7 iPhone. Ultimele verificări Client acoperă interfața și navigarea conform Rule 14.

@@ -1,3 +1,9 @@
+# Common release and recovery · Rule 15 · 13 December 2026
+
+Technical qualification and installation remain governed by exact-target authorization and the applicable technical gates. Maintain legal and administrative records as a separate workstream. When a legal prerequisite is indispensable for a specific processing operation, identify the obligation, hold that operation, and verify its disabled state after any safe authorized installation. Preserve backups, rollback, access controls, instance isolation, approved budgets and Rule 14. Use already granted approvals for their exact scope. [Canonical release procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#instalare-tehnică-și-activarea-prelucrării) · [Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
+
+## Prior cumulative release and recovery record
+
 # Common release and recovery · AI v2.2 · 13 December 2026
 
 Independent encrypted Drive readback and isolated restore matched 73/73 datasets and 4/4 private objects for Commercial and 74/74 and 49/49 for Client Production. Client key recovery used a separate DPAPI custody record. Fallbacks afbeb9be and a4e7e53c were verified on the extended schema. The consolidated Development/Test AI checkpoint retains its local recovery proof and external-copy limit.

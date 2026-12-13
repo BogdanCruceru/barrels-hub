@@ -1,5 +1,11 @@
 # Controlled release and rollback
 
+## Instalare tehnică și activarea prelucrării
+
+Aplică autorizarea pentru ținta și candidatul exact, controalele tehnice și verificările de recuperare. Gestionează documentele juridice și administrative separat. Dacă o obligație legală este indispensabilă pentru activarea unei prelucrări, identifică obligația și operațiunea afectată. Continuă lucrările autorizate care pot fi executate în siguranță cu acea operațiune inactivă și verifică starea după instalare.
+
+Refolosește aprobările acordate pentru același mandat. Menține autentificarea, autorizarea, permisiunile individuale, Management Scopes, izolarea instanțelor, protecția secretelor, integritatea datelor, backupul, rollbackul, plafoanele financiare aprobate și Rule 14. [Rule 15](../AGENTS.md#simplicity-first--proportionate-risk)
+
 ## AI v2.2 — revenire de cod
 
 | Instanță | Fallback verificat | Servicii |
