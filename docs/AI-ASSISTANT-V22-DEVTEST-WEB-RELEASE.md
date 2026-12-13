@@ -1,6 +1,10 @@
 # AI v2.2 — Development/Test Web Release · 13 decembrie 2026
 
-**Instalat și verificat tehnic. Acceptarea fizică rămâne în așteptare.** Instructor Review a aprobat vizual cele 24 de capturi pentru Barrels Hub și Report & Track. Baseline-ul AI v2.1 a fost acceptat fizic de Product Owner cu 17/17 verificări trecute. [Calificarea locală](AI-ASSISTANT-V22-LOCAL.md) · [Baseline AI v2.1](AI-ASSISTANT-V21-DEVTEST-RELEASE.md)
+**Instalat, verificat tehnic și acceptat fizic de Product Owner.** Instructor Review a aprobat vizual cele 24 de capturi pentru Barrels Hub și Report & Track. Baseline-ul AI v2.1 a fost acceptat fizic de Product Owner cu 17/17 verificări trecute. [Calificarea locală](AI-ASSISTANT-V22-LOCAL.md) · [Baseline AI v2.1](AI-ASSISTANT-V21-DEVTEST-RELEASE.md)
+
+## Acceptare Product Owner
+
+AI v2.2 Unified Chat a trecut 8/8 verificări pe Android și 8/8 pe iPhone, fără observații raportate. Împreună cu cele 17 verificări AI v2.1 (8/8 Android, 8/8 iPhone și 1/1 cross-device), totalul cumulativ este **33/33 PASS**. Acceptarea privește perechea API/Web indicată mai jos.
 
 ## Candidat și țintă
 
@@ -36,4 +40,4 @@ Fallback-ul este exclusiv Web, deployment `dda35e8d-0ed0-4543-8799-98eaf1606c9a`
 
 Dovada checkpointului existent, restaurat anterior într-un container separat cu opt seturi de amprente verificate, a fost reutilizată proporțional. Copia independentă externă rămâne neverificată. FINAL-05 rămâne CLOSED — NON-BLOCKING. [Limitele istorice de recuperare](AI-ASSISTANT-V21-DEVTEST-RELEASE.md#securitate-cost-și-revenire)
 
-**AI v2.2 — DEVELOPMENT/TEST WEB RELEASE — DEPLOYED & TECHNICALLY VERIFIED — PHYSICAL ACCEPTANCE PENDING.**
+**AI v2.2 — DEVELOPMENT/TEST WEB RELEASE — PHYSICALLY ACCEPTED.**

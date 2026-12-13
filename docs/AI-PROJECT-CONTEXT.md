@@ -1,8 +1,12 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## AI v2.2 Commercial consolidated release · 13 December 2026
+
+Commercial runs consolidated AI v2.2 at `af43899aeb066eb1ed80b80a25079cea1309e5db` on API and Web. AI is ON. The three private extensions are installed alongside LEGACY v24 and financial revision 1. The pre-release archive was independently downloaded and restored. The previous AI v1 pair was verified on the extended schema. Technical verification passed and Product Owner acceptance is pending. [Commercial release, verification and rollback](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
+
 ## AI v2.2 Development/Test Web release · 13 December 2026
 
-Development/Test serves the approved compact chat at Web SHA `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` against its existing AI v2.1 API. Hosted technical verification passed. AI v2.2 physical acceptance is pending. [Release, evidence and Web rollback](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Design and local verification](AI-ASSISTANT-V22-LOCAL.md)
+Development/Test serves the approved compact chat at Web SHA `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c` against its existing AI v2.1 API. Hosted technical verification passed. The Product Owner accepted all 16 physical AI v2.2 checks (8 Android and 8 iPhone), bringing cumulative AI v2.1 and AI v2.2 acceptance to 33/33. [Release, evidence and Web rollback](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Design and local verification](AI-ASSISTANT-V22-LOCAL.md)
 
 ## AI v2.1 Development/Test release · 13 December 2026
 

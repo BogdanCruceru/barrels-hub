@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## AI v2.2 Commercial · revenire pe AI v1
+
+Fallback-ul Commercial folosește SHA `afbeb9be99d7f1d6b6909ca6af6f001c5a161ebd`, API `74b2a7b4-ee7c-49c7-8311-0f5fac4891e7` și Web `e5f61990-9477-4ad3-8dcf-020963b5d1fb`. Pentru o problemă Web, revino doar pe Web. Pentru revenirea perechii, confirmă ținta și artefactele înainte de operațiunea autorizată. Păstrează cele trei extensii, datele și registrul financiar. Verifică readiness direct și prin proxy, AI ON și starea PWA. Un restore de date are mandat separat și impune blocarea Saved Conversations până la reconcilierea ștergerilor. [Dovezile release-ului Commercial](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
+
 ## AI v2.2 Development/Test · revenire Web
 
 Fallback-ul disponibil în `talented-wisdom` este deploymentul Web `dda35e8d-0ed0-4543-8799-98eaf1606c9a` la `8c9bd36c82d02d5880ef53a95f651d493c5fa90a`. O revenire autorizată înlocuiește doar Web `e85ee759-46e1-412f-a030-babffe249a12`. Păstrează API `3b5682f6-1b70-45bd-a5b4-1535360a04d2`, schema LEGACY v24 și datele. Verifică readiness, AI ON și activarea workerului după revenire. [Dovezile release-ului și limitele de recuperare](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md#revenire-și-limite)
