@@ -1,3 +1,18 @@
+# Commercial · AI v2.2 · 13 December 2026
+
+AI is ON on Report & Track with common UTC caps of 5 USD/day and 20 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.
+
+| Service | Installed SHA | Deployment |
+| --- | --- | --- |
+| API | `af43899aeb066eb1ed80b80a25079cea1309e5db` | `92919f48-aabf-47ed-baa4-51d1c061cc8e` |
+| Web | `af43899aeb066eb1ed80b80a25079cea1309e5db` | `411ed1bc-bf3b-434c-b4f3-0aed5a82cef7` |
+
+**Physical acceptance** 12/12 (6/6 Android and 6/6 iPhone), no observations. Scenarios without eligible operational data remain NOT TESTED. Before processing real customer data, confirm authority, permitted disclosure, DPA, transfers, retention and notice.
+
+Feedback and quality metadata have a 90-day term. Saved Conversations expire 90 days after the last explicit save, with 30 conversations per user and 12 turns per save. AI v1 afbeb9be is qualified on the extended schema. The isolated restore from an independent encrypted Drive readback matched 73/73 datasets and 4/4 private objects. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
+
+## Prior cumulative instance record
+
 # Report & Track Commercial
 
 ## Commercial AI release · 12 December 2026

@@ -1,5 +1,13 @@
 # Roluri și permisiuni
 
+## Autorizare și confidențialitate AI v2.2
+
+H1, H2 și M1, filtrarea canonică și minimizarea datelor se aplică la fiecare operație AI. Rapoartele formale și AI Analytics sunt Executive-only, cu pragurile de confidențialitate existente. Feedbackul și analytics nu accesează transcriptul și nu sunt folosite la evaluarea angajaților. Copierea urmează eligibilitatea conținutului.
+
+Numai proprietarul activ poate lista, deschide, actualiza sau șterge salvările proprii. Revalidează accesul și ascunde conținutul care nu poate fi confirmat. Preferințele sunt private. Un cont dezactivat pierde accesul prin autorizarea canonică. Rule 14 guvernează verificările Client Production.
+
+Feedbackul și metadatele de calitate au o retenție de 90 de zile. Saved Conversations expiră la 90 de zile de la ultima salvare explicită, cu maximum 30 de conversații per cont și 12 schimburi per salvare. Product Owner a confirmat pentru Client Production autoritatea de prelucrare, informarea utilizatorilor și păstrarea preferințelor până la resetare sau închiderea definitivă a contului. Commercial cere confirmarea autorității, DPA, transferurilor, retenției, informării și limitelor de divulgare înaintea prelucrării datelor reale ale viitorilor clienți. [Procedurile de retenție și restore](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md#retenție-restore-și-rollback)
+
 ## UX v26 — Autoritate managerială
 
 Verificarea backend se face pentru operația curentă și ținta exactă. **`Role != Location access != Membership != Management Scope`**. Rolul permite tipul autorității. Accesul explicit delimitează locațiile. Membership stabilește eligibilitatea de a primi lucrări, iar management scope stabilește aria managerială. Accesul gol nu acordă acces global.

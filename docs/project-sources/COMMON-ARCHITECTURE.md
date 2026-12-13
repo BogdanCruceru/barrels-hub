@@ -1,3 +1,9 @@
+# Common architecture · AI v2.2 · 13 December 2026
+
+Unified Chat uses capability negotiation, current canonical authorization and signed local selection context. The three private tables are `ai_help.quality_turns`, `ai_help.saved_conversations` and `ai_help.assistant_preferences`. RLS and limited grants keep metadata, encrypted user-owned conversations and private preferences separate. LEGACY v24 ledger 1–24 and financial revision 1 are retained across isolated instances. [Canonical design](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#asistentul-ai-v22)
+
+## Prior cumulative architecture
+
 # Common architecture — UX v26 · 10 December 2026
 
 UX v26 uses one product model across three isolated deployments. Direct assignment persists Request and Task together. Optional routing uses `triageDivisionId` for independent problems. Triaj and redirection preserve audit, version checks, idempotency, outbox deduplication and current authority. The requester receives an Inbox update without Push on redirection. Eligible managers in the destination division are revalidated before delivery. Workload remains Task-oriented.

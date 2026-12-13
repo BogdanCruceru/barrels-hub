@@ -1,5 +1,7 @@
 # Barrels Hub AI Assistant in Client Production
 
+This record preserves the AI v1 release and its own recovery evidence. See the [subsequent AI v2.2 release](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md) for the installed baseline and current fallback.
+
 Client Production enabled the assistant on **12 December 2026 at 15:41:33 EET**. Active, authenticated accounts can use it within their authorized scope. Formal reports require the Executive role. [Barrels Hub](https://hub.foodstation.ro/)
 
 ## Installed versions

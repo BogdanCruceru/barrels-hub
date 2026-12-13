@@ -1,3 +1,11 @@
+# Common AI project context · AI v2.2 · 13 December 2026
+
+All three assistants are ON. Development/Test passed 33/33, Commercial 12/12 and Client Production 14/14, for 59/59 total. Client acceptance covers the interface and navigation under Rule 14. Persistent and operational Client scenarios and ineligible Commercial scenarios remain NOT TESTED. [Current baseline](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Checkpoint history and Continuous Improvement](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-PROJECT-CONTEXT.md)
+
+Feedback and Analytics, eligible Copy, Conversation Intelligence, private Saved Conversations, persistent preferences and Unified Chat are deployed. Apply the scoped retention approvals and recovery limits in the instance sources. Earlier AI v1 states below retain their original cutoff.
+
+## Prior cumulative AI context
+
 # Common AI project context · 12 December 2026
 
 ## Commercial AI · 12 December 2026

@@ -1,5 +1,17 @@
 # Arhitectura sistemului
 
+## Asistentul AI v2.2
+
+Web păstrează panoul unificat cu trei acțiuni în antet, ciornă protejată și composer compact. API-ul negociază capabilitățile și verifică rolul, locațiile și autoritatea pentru operația curentă. Conversation Intelligence păstrează selecțiile utile cu proveniență și revalidează accesul înainte de folosirea rezultatelor. GPT-6.2 Sol High folosește Responses API Standard și `store=false`. Întrebările brute, istoricul și datele operaționale protejate rămân în aplicație. [Trasabilitate și baselines](AI-PROJECT-CONTEXT.md#trasabilitate-ai-v11v22)
+
+| Extensie privată | Responsabilitate |
+| --- | --- |
+| `ai_help.quality_turns` | Metadate pseudonimizate, feedback standardizat și agregări 7/30 pentru Executive. |
+| `ai_help.saved_conversations` | Conversații salvate explicit, capsule criptate, acces proprietar și revalidare canonică la redeschidere. |
+| `ai_help.assistant_preferences` | Preferințe private, tipizate și resetabile, separate de conținut și statistici. |
+
+LEGACY v24, ledgerul aplicației 1–24 și revizia financiară 1 sunt păstrate. RLS protejează extensiile cu granturi restrânse. Copy se aplică numai conținutului eligibil și folosește clipboardul manual. Keywordurile, rolurile sau filtrarea din UI nu acordă acces. [Permisiuni AI](03-roles-and-permissions.md#autorizare-și-confidențialitate-ai-v22) · [Salvări](AI-ASSISTANT-V12B-SAVED-CONVERSATIONS.md)
+
 ## UX v26 — Cereri, autoritate și administrare
 
 Crearea cu atribuire directă confirmă Request și Task într-o singură tranzacție cu validarea autorității, executantului, termenului, ciclului de atribuire, auditului și intențiilor outbox. Comenzile de triaj și atribuire concurează asupra Requestului blocat și verifică versiunea și autoritatea curentă. Idempotency distinge retry identic și conflict de payload. Reconcilierea confirmă rezultatul original în limita accesului curent. Documentele și imaginile private păstrează stagingul, validarea și reconcilierea lor. Un retry de fișier nu recreează Requestul sau Taskul.

@@ -1,5 +1,20 @@
 # Backup and restore
 
+## Checkpointurile AI v2.2 · 13 decembrie 2026
+
+| Instanță | Cutoff și arhivă | Recuperare independentă |
+| --- | --- | --- |
+| Commercial | 12:46 EET, `Commercial-LEGACY-v24-pre-AI-v22-20261213T101457Z.7z` · 116.832 octeți · SHA-256 `eafb9e43f357fb70ff835cb1b5dc91e501498adf42ae5719afe022f20da02f8e` | 73/73 seturi de date și 4/4 obiecte private din copia descărcată din Drive. |
+| Client Production | 13:20:31 EET, `Client-Production-LEGACY-v24-pre-AI-v22-20261213T111644Z.7z` · 24.273.857 octeți · SHA-256 `8c48bc940aa2cbb718cbbc69ffa30487e050e6db264d58fa3f3c50ab63f47aea` | 74/74 seturi de date și 49/49 obiecte private din copia descărcată din Drive. |
+
+Ambele restaurări izolate au verificat filtrarea Storage, candidații și fallback-urile AI v1 pe schema extinsă. Cheia Client a fost recuperată separat din DPAPI. Dovada Commercial include copia cheii în checkpointul criptat anterior creării tabelei Saved Conversations. Copiile ulterioare păstrează custodia cheilor separat. Checkpointul AI consolidat Development/Test are readback local și restore izolat pentru 8/8 seturi amprentate. Copia externă independentă a acelui checkpoint rămâne neconfirmată.
+
+După restore fizic, păstrează Saved Conversations blocat până la reconcilierea independentă a ștergerilor. Un rollback de cod păstrează extensiile și registrul financiar. [Commercial](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md#checkpoint-și-instalare) · [Client Production](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md#checkpoint-protejat) · [Development/Test](AI-ASSISTANT-V2-DEVTEST-RELEASE.md#checkpoint-și-retenție)
+
+## Prior cumulative backup evidence
+
+# Backup and restore
+
 ## Commercial AI checkpoint — 12 December 2026
 
 The coherent PostgreSQL and Storage snapshot was captured at **19:46:50 EET** on Commercial `ac182a3d`, LEGACY v24, ledger 1–24. A separate download from the private Drive folder matched **110,960 bytes** and SHA-256 `d223f96137be1852dedf9cfa3e15f14cd52c41c5cea7b4f94d0206e1fae97c17`. The isolated restore matched **68/68 datasets and 4/4 objects**. RLS and candidate and fallback startup verification passed. The previous API also passed startup verification after the private AI ledger was installed with generation OFF. The checkpoint stopped and resumed the same API deployment within 64.592 seconds. AI rollback retains the new ledger and its commitments. [Release and fallback identifiers](AI-ASSISTANT-COMMERCIAL-20261212.md)

@@ -1,6 +1,14 @@
 # Barrel Hub operational state
 
-## Commercial AI Assistant enabled
+## AI v2.2 acceptat pe toate cele trei instanțe · 13 decembrie 2026
+
+Product Owner a confirmat **59/59 verificări fizice**. Development/Test are 33/33, dintre care 17/17 AI v2.1 și 16/16 AI v2.2. Commercial are 12/12, 6/6 Android și 6/6 iPhone. Client Production are 14/14, 7/7 Android și 7/7 iPhone. Ultimele verificări Client acoperă interfața și navigarea conform Rule 14.
+
+AI este ON în toate cele trei instanțe, cu GPT-6.2 Sol High, Responses API Standard și `store=false`. Bazele sunt LEGACY v24, ledger 1–24, cu registrul financiar `ai_help` revizia 1. [Baseline-uri instalate și plafoane](INSTANCE-REGISTRY.md#ai-v22--baseline-uri-acceptate) · [Arhitectura AI](04-system-design.md#asistentul-ai-v22)
+
+Rămân consemnate cele două fixture-uri Web lipsă, copia externă independentă neconfirmată pentru checkpointul AI consolidat Development/Test și actualizarea automată neobservată într-o filă rămasă deschisă pe buildul anterior. Comercialul fără date eligibile și Client Production sub Rule 14 au scenarii rămase NOT TESTED. Acceptarea interfeței Client este distinctă de utilizarea operațională pe date reale. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+
+## Commercial AI v1 · 12 December 2026 (historical)
 
 Report & Track Commercial is AI ON for active, authenticated accounts with common 5 USD/day and 20 USD/month caps. The Product Owner accepted the check on their device. Commercial has no active customers or locations, so hosted synthesis over a populated cohort remains unexercised. Development/Test and Client Production retain their verified AI releases. [Commercial release and evidence](AI-ASSISTANT-COMMERCIAL-20261212.md) · [Client Production AI release](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
 

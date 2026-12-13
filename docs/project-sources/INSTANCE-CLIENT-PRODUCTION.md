@@ -1,3 +1,18 @@
+# Client Production · AI v2.2 · 13 December 2026
+
+AI is ON on Barrels Hub with common UTC caps of 5 USD/day and 50 USD/month and canonical authorization. LEGACY v24, ledger 1–24 and financial revision 1 are retained.
+
+| Service | Installed SHA | Deployment |
+| --- | --- | --- |
+| API | `74ae849eee68e1a1eb57ec143ea40371fa6209f5` | `661ba1c3-9533-47d4-ab5d-1b268a930ce4` |
+| Web | `74ae849eee68e1a1eb57ec143ea40371fa6209f5` | `58580ee0-f697-4b7e-87ef-8cf2b17078d6` |
+
+**Physical acceptance** 14/14 (7/7 Android and 7/7 iPhone), no observations. UI and navigation under Rule 14. Persistent flows and operational analyses on real data remain NOT TESTED. The Product Owner confirmed processing authority and user notice. Preferences are retained until reset or definitive account closure.
+
+Feedback and quality metadata have a 90-day term. Saved Conversations expire 90 days after the last explicit save, with 30 conversations per user and 12 turns per save. AI v1 a4e7e53c is qualified on the extended schema. The isolated restore from an independent encrypted Drive readback matched 74/74 datasets and 49/49 private objects. A separate DPAPI readback recovered the Client Saved Conversations key. [Instance release evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
+
+## Prior cumulative instance record
+
 # Client Production · AI Assistant · 12 December 2026
 
 - API and Web use `a4e7e53c471e34fec3e0076456bf1365f1176f6e`. API deployment `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5` and Web deployment `9d87d78b-3770-4477-994c-ac3386e9c81d` are SUCCESS.

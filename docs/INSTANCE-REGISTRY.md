@@ -1,6 +1,18 @@
 # Instance registry
 
-## AI assistant release on 12 December 2026
+## AI v2.2 — baseline-uri acceptate
+
+| Instanță | API și deployment | Web și deployment | Buget UTC |
+| --- | --- | --- | --- |
+| [Development/Test](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) | `8c9bd36c82d02d5880ef53a95f651d493c5fa90a`<br>`3b5682f6-1b70-45bd-a5b4-1535360a04d2` | `e3026fb4c227f96cbee99d0c6764ea8c8cd5d24c`<br>`e85ee759-46e1-412f-a030-babffe249a12` | 5 USD/zi · 20 USD/lună |
+| [Commercial](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md) | `af43899aeb066eb1ed80b80a25079cea1309e5db`<br>`92919f48-aabf-47ed-baa4-51d1c061cc8e` | `af43899aeb066eb1ed80b80a25079cea1309e5db`<br>`411ed1bc-bf3b-434c-b4f3-0aed5a82cef7` | 5 USD/zi · 20 USD/lună |
+| [Client Production](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md) | `74ae849eee68e1a1eb57ec143ea40371fa6209f5`<br>`661ba1c3-9533-47d4-ab5d-1b268a930ce4` | `74ae849eee68e1a1eb57ec143ea40371fa6209f5`<br>`58580ee0-f697-4b7e-87ef-8cf2b17078d6` | 5 USD/zi · 50 USD/lună |
+
+AI este ON în fiecare instanță. Tabelul identifică SHA-urile instalate și deploymenturile. Commiturile documentare sunt consemnate separat. [Trasabilitate AI și commituri documentare](AI-PROJECT-CONTEXT.md#trasabilitate-ai-v11v22)
+
+Product Owner a confirmat **59/59 verificări fizice**. Development/Test are 33/33, dintre care 17/17 AI v2.1 și 16/16 AI v2.2. Commercial are 12/12, 6/6 Android și 6/6 iPhone. Client Production are 14/14, 7/7 Android și 7/7 iPhone. Ultimele verificări Client acoperă interfața și navigarea conform Rule 14.
+
+## Historical AI v1 assistant releases · 12 December 2026
 
 Client Production API and Web run `a4e7e53c471e34fec3e0076456bf1365f1176f6e`. API `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5` and Web `9d87d78b-3770-4477-994c-ac3386e9c81d` are SUCCESS. AI is ON for active, authorized accounts, with Executive-only formal reports and shared 5 USD/day and 50 USD/month caps. LEGACY v24 and ledger 1–24 remain in place. The private `ai_help` schema uses revision 1. The UX v26 table below preserves its earlier acceptance record. [Exact releases, recovery and rollback](AI-ASSISTANT-CLIENT-PRODUCTION-20261212.md)
 

@@ -1,5 +1,17 @@
 # Controlled release and rollback
 
+## AI v2.2 — revenire de cod
+
+| Instanță | Fallback verificat | Servicii |
+| --- | --- | --- |
+| Development/Test | `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` | Web `dda35e8d-0ed0-4543-8799-98eaf1606c9a`. API-ul instalat rămâne activ. |
+| Commercial | `afbeb9be99d7f1d6b6909ca6af6f001c5a161ebd` | API `74b2a7b4-ee7c-49c7-8311-0f5fac4891e7`, Web `e5f61990-9477-4ad3-8dcf-020963b5d1fb`. |
+| Client Production | `a4e7e53c471e34fec3e0076456bf1365f1176f6e` | API `74c7d6d7-1277-4dd7-9c49-f72cdea9e8f5`, Web `9d87d78b-3770-4477-994c-ac3386e9c81d`. |
+
+Verifică disponibilitatea artefactelor și autoritatea exactă înainte de revenire. Dacă incidentul este Web, folosește rollbackul Web compatibil. Păstrează extensiile, datele și istoricul financiar. Aplică Rule 14 în Client Production. Orice restore al datelor are mandat separat și blocare Saved Conversations până la reconcilierea ștergerilor.
+
+În verificarea release-urilor au fost zero apeluri GPT suplimentare. Commercial a observat readiness la 4 min 57 s de la comanda de oprire. Medianele de probe au fost 621 ms API și 67 ms shell Web. În Client Production, comanda de oprire și revenirea la readiness au fost separate de 87,8 s, cu aproximativ 66 s între probele fără readiness. Medianele de rollout au fost 624 ms API și 66 ms shell Web. La release-ul Web Development/Test nu s-a observat indisponibilitate în cele 192 de probe pereche. [Development/Test](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md) · [Commercial](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md) · [Client Production](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
+
 ## UX v26 release fără migrare
 
 UX v26 a păstrat LEGACY v24 și ledgerul 1–24 în fiecare instanță. Aplică rezultatele și limitele numai perechilor de build și țintelor verificate. [Baseline-uri](INSTANCE-REGISTRY.md#ux-v26-accepted-baselines) · [Acceptare](UX-V26-MANAGER-AUTHORITY-CLOSEOUT-20261210.md)
