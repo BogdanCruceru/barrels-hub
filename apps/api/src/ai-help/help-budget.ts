@@ -7,18 +7,20 @@ import {
 
 import {
   operationalCountAllowance, operationalReservation, operationalSteps, phaseThreeBudget, phaseThreeDayBudget, phaseThreeMonthBudget,
-  type OperationalStep,
+  semanticLabBudget, semanticReservation, semanticSteps, type OperationalStep, type SemanticStep,
 } from "./operational-limits";
 
 type HelpBudgetDatabase = DatabaseTransaction & {
   transaction<T>(work: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>;
 };
 export type GuideStep = "guide_count" | "guide";
-export type JournalStep = OperationalStep | GuideStep;
+export type JournalStep = OperationalStep | GuideStep | SemanticStep;
 const guideSteps: readonly JournalStep[] = ["guide_count", "guide"];
 const stepInfo = (step: JournalStep) => guideSteps.includes(step)
   ? { index: guideSteps.indexOf(step), reservation: helpReservation }
-  : { index: (operationalSteps as readonly JournalStep[]).indexOf(step), reservation: operationalReservation };
+  : step.startsWith("semantic_")
+    ? { index: (semanticSteps as readonly JournalStep[]).indexOf(step), reservation: semanticReservation }
+    : { index: (operationalSteps as readonly JournalStep[]).indexOf(step), reservation: operationalReservation };
 
 type ReserveResult = "reserved" | "disabled" | "duplicate" | "busy" | "budget";
 export interface OperationalStepEvidence {
@@ -63,9 +65,9 @@ const hostedUsage = `SELECT
     UNION ALL SELECT started_at, finished_at, state, charged_nanos, reserved_nanos FROM ${phaseThreeLedger}) AS hosted
   WHERE started_at >= ${utcMonth} OR finished_at >= ${utcMonth} OR state <> 'settled'`;
 
-function hostedFunds(additional: string) {
-  return `SELECT day + ${additional}::bigint <= ${phaseThreeDayBudget} AND
-    month + ${additional}::bigint <= ${phaseThreeMonthBudget} FROM (${hostedUsage}) AS usage`;
+function hostedFunds(additional: string, limits: { dayNanos: number; monthNanos: number }) {
+  return `SELECT day + ${additional}::bigint <= ${limits.dayNanos} AND
+    month + ${additional}::bigint <= ${limits.monthNanos} FROM (${hostedUsage}) AS usage`;
 }
 
 const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nanos", "bh103.ai_help_phase3_cap_nanos");
@@ -73,6 +75,26 @@ const phaseThreeControl = matchingControl.replace("bh103.ai_help_phase2_cap_nano
 export class HelpBudget {
   constructor(private readonly database: HelpBudgetDatabase, readonly phase: 2 | 3 = 2,
     private readonly hosted?: HostedHelpBinding) {}
+
+  get limits() {
+    return this.phase === 2 ? { dayNanos: helpDayBudget, monthNanos: helpMonthBudget }
+      : { dayNanos: phaseThreeDayBudget, monthNanos: this.hosted?.clientProduction ? 50_000_000_000 : phaseThreeMonthBudget };
+  }
+
+  async semanticReady() {
+    return this.semanticReadyOn(this.database);
+  }
+
+  private async semanticReadyOn(database: DatabaseTransaction) {
+    if (this.hosted || this.phase !== 3) return false;
+    const { rows } = await database.query<{ ready: boolean }>(`SELECT EXISTS (
+      SELECT FROM pg_constraint WHERE conrelid = to_regclass('ai_help.phase3_attempts')
+        AND conname = 'ai_help_phase3_semantic_steps' AND convalidated
+    ) AND current_database() = 'barrels_ai_help_devtest'
+      AND current_setting('bh103.disposable_cluster', true) = 'on'
+      AND current_setting('bh103.ai_help_v3_synthetic', true) = 'on' AS ready`);
+    return rows[0]?.ready === true;
+  }
 
   private get ledger() { return this.phase === 3 ? phaseThreeLedger : historyLedger; }
 
@@ -110,7 +132,7 @@ export class HelpBudget {
 
   private async withinCap(database: DatabaseTransaction, cap: number, additional = 0): Promise<boolean> {
     if (this.hosted) {
-      const { rows } = await database.query<{ available: boolean }>(`SELECT (${hostedFunds("$1")}) AS available`, [additional]);
+      const { rows } = await database.query<{ available: boolean }>(`SELECT (${hostedFunds("$1", this.limits)}) AS available`, [additional]);
       return rows[0]?.available === true;
     }
     const { rows } = await database.query<{ within_cap: boolean }>(
@@ -124,13 +146,14 @@ export class HelpBudget {
     return cap !== null && await this.withinCap(this.database, cap, this.hosted ? helpReservation : 0);
   }
 
-  reserve(userId: string, requestId: string, profile: HelpModelProfile, operational = false): Promise<ReserveResult> {
-    if (operational && this.phase !== 3) return Promise.resolve("disabled");
-    const reservation = operational ? operationalReservation : helpReservation;
+  reserve(userId: string, requestId: string, profile: HelpModelProfile, operational: boolean | "semantic" = false): Promise<ReserveResult> {
+    const semantic = operational === "semantic";
+    if (operational && this.phase !== 3 || semantic && this.hosted) return Promise.resolve("disabled");
+    const reservation = semantic ? semanticReservation : operational ? operationalReservation : helpReservation;
     return this.database.transaction(async tx => {
       // A shared control lock serializes quota reservations and the independent dispatch stop.
       const cap = await this.cap(tx, profile, true);
-      if (cap === null) return "disabled";
+      if (cap === null || semantic && !await this.semanticReadyOn(tx)) return "disabled";
       const columns = 'request_id, user_id, started_at, state, charged_nanos, reserved_nanos';
       const all = this.phase === 3
         ? `(SELECT ${columns}, false AS current_phase FROM ${historyLedger}
@@ -159,8 +182,13 @@ export class HelpBudget {
         )`);
         return "budget";
       }
-      const dayCap = this.phase === 3 ? phaseThreeDayBudget : helpDayBudget;
-      const monthCap = this.phase === 3 ? phaseThreeMonthBudget : helpMonthBudget;
+      const { dayNanos: dayCap, monthNanos: monthCap } = this.limits;
+      if (semantic) {
+        const { rows } = await tx.query<{ funded: boolean }>(`SELECT
+          coalesce(sum(coalesce(charged_nanos, reserved_nanos)), 0) + $1::bigint <= $2::bigint AS funded
+          FROM ai_help.phase3_attempts WHERE reserved_nanos = $1::bigint`, [semanticReservation, semanticLabBudget]);
+        if (rows[0]?.funded !== true) return "budget";
+      }
       // The local qualification lab retains its per-user attempt cap.
       if (!this.hosted && Number(tally.user_today) >= helpUserDayLimit) return "budget";
       if (this.hosted ? !await this.withinCap(tx, cap, reservation) :
@@ -252,7 +280,8 @@ export class HelpBudget {
     args.push(this.phase === 2 ? step + "_dispatching" : step);
     if (this.phase === 3) args.push(String(index));
     const normalAttempt = this.hosted ? ` AND budget_scope = 'normal' AND started_at >= ${utcDay}` : "";
-    const funds = this.hosted ? `(${hostedFunds("0")})` : "true";
+    const funds = this.hosted ? `(${hostedFunds("0", this.limits)})` : "true";
+    const semanticScope = step.startsWith("semantic_") ? " AND current_setting('bh103.ai_help_v3_synthetic', true) = 'on'" : "";
     const spent = this.hosted ? "'0'" : `(SELECT coalesce(sum(${commitment}),0)::text FROM ${this.ledger})`;
     const { rows: [at] } = await this.database.query<{
       snapshot: string; control_on: boolean; cap_nanos: string | null; spent: string; funded: boolean; dispatch_match: boolean;
@@ -262,7 +291,7 @@ export class HelpBudget {
         ${spent} AS spent, ${funds} AS funded,
         EXISTS (SELECT 1 FROM ${this.ledger} WHERE request_id=${request} AND user_id=${user} AND model=$1 AND reasoning=$2
           AND reserved_nanos=${reserved} AND ${claimed}${normalAttempt}) AS dispatch_match
-      WHERE NOT pg_is_in_recovery()`, args);
+      WHERE NOT pg_is_in_recovery()${semanticScope}`, args);
     if (!at?.control_on || !at.dispatch_match) return "disabled";
     const cap = this.resolveCap(at.cap_nanos);
     if (cap === null || at.funded !== true || BigInt(at.spent) > BigInt(cap)) return "disabled";

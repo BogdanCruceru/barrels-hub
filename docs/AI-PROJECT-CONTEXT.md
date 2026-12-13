@@ -1,8 +1,14 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## AI v3 Intelligent Database Assistant · candidat local · 13 decembrie 2026
+
+AI v3 folosește GPT cu maximum două consultări canonice și revalidare compusă. Candidatul local păstrează Unified Chat, conversațiile AI v2.2 și separarea instanțelor. Ledgerul extins este calificat numai în laboratorul sintetic. Cele trei profiluri folosesc aceeași sursă pentru aplicarea plafoanelor, catalog și Analytics. [Calificare, controale și revenire AI v3](AI-ASSISTANT-V3-LOCAL.md)
+
+AI v2.2 este baseline-ul acceptat cu 59/59 verificări fizice. Development/Test are 33/33, Commercial 12/12 și Client Production 14/14 în limitele Rule 14. Închiderea documentară a fost aprobată în PR #21, cu commitul documentar `fb38d5bb2f53199c22e17f4267506cc5068a6731`.
+
 ## AI v2.2 Client Production protected release · 13 December 2026
 
-Client Production runs consolidated AI v2.2 at `74ae849eee68e1a1eb57ec143ea40371fa6209f5` on API and Web. AI is ON with common caps of 5 USD/day and 50 USD/month UTC. The three private extensions, protected checkpoint and exact AI v1 fallback were verified. Product Owner confirmed the retention, processing authority and user notice. Technical verification complied with Rule 14. Operational acceptance is pending. [Client release and evidence](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
+Client Production runs consolidated AI v2.2 at `74ae849eee68e1a1eb57ec143ea40371fa6209f5` on API and Web. AI is ON with common caps of 5 USD/day and 50 USD/month UTC. The three private extensions, protected checkpoint and exact AI v1 fallback were verified. Product Owner confirmed the retention, processing authority and user notice. Technical verification complied with Rule 14. The Product Owner later confirmed all 14 physical checks under the same rule. [Client release and evidence](AI-ASSISTANT-V22-CLIENT-PRODUCTION-RELEASE.md)
 
 ## AI v2.2 Commercial consolidated release · 13 December 2026
 

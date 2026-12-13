@@ -6,8 +6,8 @@ import { privateHelpLabConfig, type HostedHelpConfig, type PrivateHelpConnection
 export function assistantPreferencesConfig(env: NodeJS.ProcessEnv, hosted: HostedHelpConfig | null): PrivateHelpConnection | null {
   if (env.AI_HELP_PERSONALIZATION_ENABLED !== "true") return null;
   if (!hosted) return privateHelpLabConfig(env);
-  const { database, instance, ledgerUrl } = hosted;
-  return { database, instance, ledgerUrl };
+  const { database, instance, ledgerUrl, ledgerTlsCa } = hosted;
+  return { database, instance, ledgerUrl, ledgerTlsCa };
 }
 
 const unavailable = () => new ServiceUnavailableException({
@@ -27,6 +27,7 @@ export class AiHelpPreferencesStore implements OnApplicationShutdown {
 
   constructor(private readonly config: PrivateHelpConnection | null) {
     this.pool = config ? new Pool({ connectionString: config.ledgerUrl, max: 2, connectionTimeoutMillis: 400,
+      ssl: config.ledgerTlsCa && { ca: config.ledgerTlsCa, rejectUnauthorized: true },
       idleTimeoutMillis: 15_000, statement_timeout: 600, query_timeout: 900 }) : null;
     this.pool?.on("error", () => undefined);
   }

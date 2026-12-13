@@ -9,6 +9,7 @@ import type { DatabaseTransaction } from "../database/database.service";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { HelpBudget, type JournalStep } from "./help-budget";
 import { configuredHelpProfile, helpReservation, nanoUsd } from "./help-provider";
+import { operationalSteps, semanticLabBudget, semanticReservation, semanticSteps } from "./operational-limits";
 
 const sourceConnectionString = process.env.BH103_AI_HELP_POSTGRES_URL;
 const harness = new PostgresTestHarness({ prefixRoot: "bh103_ai", sourceConnectionString, allowRemote: false });
@@ -249,4 +250,139 @@ describe.skipIf(!finalLaboratory)("final admission on the isolated Phase 3 Postg
     await f.budget.cancelUndispatched(f.id, "guide_count", "access_changed");
     await f.budget.settleOperational(f.id, "access_changed", 1, false);
   });
+});
+
+const semanticLab = process.env.BH_AI_V3_JOURNAL_POSTGRES_URL;
+describe.skipIf(!semanticLab)("AI v3 six-stage journal on dedicated disposable PostgreSQL", () => {
+  let first: Pool;
+  let second: Pool;
+
+  beforeAll(async () => {
+    const target = new URL(semanticLab!);
+    if (!["postgresql:", "postgres:"].includes(target.protocol) || target.hostname !== "127.0.0.1" ||
+        target.pathname !== "/barrels_ai_help_devtest" || target.search || target.hash) throw new Error("Dedicated journal lab required");
+    first = new Pool({ connectionString: semanticLab });
+    second = new Pool({ connectionString: semanticLab });
+    expect((await first.query(
+      "SELECT current_setting('bh103.ai_help_v3_journal_test',true) AS lab, pg_is_in_recovery() AS replica",
+    )).rows).toEqual([{lab: "on", replica: false}]);
+    vi.stubEnv("AI_HELP_EXPECTED_PHASE3_CAP_NANOS", "5000000000");
+    await first.query(readFileSync(join(__dirname, "local-schema.sql"), "utf8"));
+    if (!await ledger(first, 3).semanticReady()) {
+      await first.query(readFileSync(join(__dirname, "local-phase3-schema.sql"), "utf8"));
+      const previousTurn = randomUUID();
+      await first.query("INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos) " +
+        "VALUES($1,$2,'settled','gpt-6.2-sol','high',100,99)", [previousTurn, randomUUID()]);
+      await first.query(readFileSync(join(__dirname, "local-semantic-ledger-v3.sql"), "utf8"));
+      expect((await first.query("SELECT charged_nanos::int AS nanos FROM ai_help.phase3_attempts WHERE request_id=$1", [previousTurn])).rows)
+        .toEqual([{ nanos: 99 }]);
+    }
+    await first.query("CREATE TABLE IF NOT EXISTS semantic_scope (actor uuid PRIMARY KEY, eligible boolean NOT NULL)");
+    expect(await ledger(first, 3).semanticReady()).toBe(true);
+  }, 15_000);
+
+  beforeEach(async () => {
+    await first.query("TRUNCATE ai_help.phase3_attempts,semantic_scope");
+    await first.query("UPDATE ai_help.control SET enabled=true");
+  });
+
+  afterAll(async () => {
+    await Promise.all([first?.end(), second?.end()]);
+    vi.unstubAllEnvs();
+  });
+
+  const count = 600;
+  const usage = { input: count, output: 250, reasoning: 90, estimatedNanos: 3_700_000 };
+  const accounted = (step: JournalStep) => step.includes("count") ? { countedInput: count } : { usage };
+  async function complete(journal: HelpBudget, actor: string, id: string, step: JournalStep) {
+    expect(await journal.claimOperationalStep(id, profile, step)).toBe(true);
+    expect(await journal.admitDispatch(id, actor, profile, step, async () => true)).toBe("admitted");
+    await journal.recordOperationalStep(id, step, { http: 200, elapsedMs: 1, ...accounted(step) });
+  }
+
+  it("reconciles all six steps with an idempotency fence, then admits the unchanged four-step fallback", async () => {
+    const actor = randomUUID(), id = randomUUID(), fallback = randomUUID();
+    const left = ledger(first, 3), right = ledger(second, 3);
+    expect((await Promise.all([left.reserve(actor, id, profile, "semantic"), right.reserve(actor, id, profile, "semantic")])).sort())
+      .toEqual(["duplicate", "reserved"]);
+    expect(await right.reserve(actor, randomUUID(), profile, true)).toBe("busy");
+    expect(await right.claimOperationalStep(id, profile, "semantic_1")).toBe(false);
+    expect(await left.claimOperationalStep(id, profile, "semantic_count_1")).toBe(true);
+    expect((await Promise.all([left.beginDispatch(id, profile, "semantic_count_1"),
+      right.beginDispatch(id, profile, "semantic_count_1")])).sort()).toEqual([false, true]);
+    await left.recordOperationalStep(id, "semantic_count_1", { http: 200, elapsedMs: 1, countedInput: count });
+    for (const step of semanticSteps.slice(1)) await complete(left, actor, id, step);
+    await left.settleOperational(id, "answered", 123);
+    const { rows: [row] } = await rightResult(id);
+    expect(row).toMatchObject({ state: "settled", charged_nanos: "20100000", counted_input: 1800, input_tokens: 1800, output_tokens: 750 });
+    expect(row.steps.map((item: { step: string }) => item.step)).toEqual(semanticSteps);
+    expect(await right.reserve(actor, id, profile, "semantic")).toBe("duplicate");
+    expect(await right.reserve(actor, fallback, profile, true)).toBe("reserved");
+    for (const step of operationalSteps) await complete(right, actor, fallback, step);
+    await expect(second.query(
+      "UPDATE ai_help.phase3_attempts SET steps=steps || '[{}]'::jsonb WHERE request_id=$1", [fallback],
+    )).rejects.toMatchObject({ code: "23514" });
+    await right.settleOperational(fallback, "answered", 20);
+    expect((await rightResult(fallback)).rows[0]).toMatchObject({ state: "settled", charged_nanos: "13400000" });
+  });
+
+  it.each(["semantic_count_2", "semantic_3"] as const)("rechecks authorization before sending %s", async affected => {
+    const actor = randomUUID(), id = randomUUID();
+    const authority = ledger(first, 3), gate = barrier();
+    const secondProcess = ledger(second, 3, sql => sql.includes("AS dispatch_match") ? gate.pause() : Promise.resolve());
+    await first.query("INSERT INTO semantic_scope VALUES ($1,true)", [actor]);
+    expect(await authority.reserve(actor, id, profile, "semantic")).toBe("reserved");
+    for (const step of semanticSteps.slice(0, semanticSteps.indexOf(affected))) await complete(authority, actor, id, step);
+    expect(await secondProcess.claimOperationalStep(id, profile, affected)).toBe(true);
+    const pending = secondProcess.admitDispatch(id, actor, profile, affected, async () =>
+      !!(await first.query("SELECT 1 FROM semantic_scope WHERE actor=$1 AND eligible", [actor])).rowCount);
+    try {
+      await Promise.race([gate.waiting, pending.then(() => { throw new Error("No admission barrier"); })]);
+      await first.query("UPDATE semantic_scope SET eligible=false WHERE actor=$1", [actor]);
+    } finally { gate.release(); }
+    expect(await pending).toBe("access_changed");
+    await secondProcess.cancelUndispatched(id, affected, "access_changed");
+    await secondProcess.settleOperational(id, "access_changed", 10);
+    expect((await rightResult(id)).rows[0].steps.at(-1)).toMatchObject({ dispatch: "not_sent", nanos: 0 });
+  });
+
+  it("blocks dispatching a claimed stage on a connection without the synthetic marker", async () => {
+    const actor = randomUUID(), id = randomUUID();
+    const wrongScope = new Pool({ connectionString: semanticLab, options: "-c bh103.ai_help_v3_synthetic=off" });
+    try {
+      expect(await ledger(first, 3).reserve(actor, id, profile, "semantic")).toBe("reserved");
+      const scoped = ledger(wrongScope, 3);
+      expect(await scoped.semanticReady()).toBe(false);
+      expect(await scoped.claimOperationalStep(id, profile, "semantic_count_1")).toBe(true);
+      expect(await scoped.admitDispatch(id, actor, profile, "semantic_count_1", async () => true)).toBe("disabled");
+      await scoped.cancelUndispatched(id, "semantic_count_1", "disabled");
+      await scoped.settleOperational(id, "disabled", 1);
+      expect((await rightResult(id)).rows[0]).toMatchObject({ state: "settled", charged_nanos: "0" });
+    } finally { await wrongScope.end(); }
+  });
+
+  it("holds uncertain usage on restart and stops further turns when the shared lab envelope is exhausted", async () => {
+    const firstActor = randomUUID();
+    const left = ledger(first, 3), right = ledger(second, 3);
+    const requests = Array.from({ length: 7 }, (_, i) => ({ actor: i ? randomUUID() : firstActor, id: randomUUID() }));
+    const outcomes = await Promise.all(requests.map(({ actor, id }, i) => (i % 2 ? left : right).reserve(actor, id, profile, "semantic")));
+    expect(outcomes.filter(item => item === "reserved")).toHaveLength(Math.floor(semanticLabBudget / semanticReservation));
+    const { actor, id } = requests[outcomes.indexOf("reserved")]!;
+    await complete(left, actor, id, "semantic_count_1");
+    expect(await left.claimOperationalStep(id, profile, "semantic_1")).toBe(true);
+    expect(await left.admitDispatch(id, actor, profile, "semantic_1", async () => true)).toBe("admitted");
+    await left.settleOperational(id, "timeout", 35_000, true);
+    expect((await rightResult(id)).rows[0]).toMatchObject({
+      state: "unknown", charged_nanos: null, reserved_nanos: String(semanticReservation),
+    });
+    const restart = new Pool({ connectionString: semanticLab });
+    try {
+      expect(await ledger(restart, 3).reserve(actor, randomUUID(), profile, "semantic")).toBe("busy");
+      expect(await ledger(restart, 3).reserve(randomUUID(), randomUUID(), profile, "semantic")).toBe("budget");
+    } finally { await restart.end(); }
+  });
+
+  function rightResult(id: string) {
+    return second.query("SELECT * FROM ai_help.phase3_attempts WHERE request_id=$1", [id]);
+  }
 });

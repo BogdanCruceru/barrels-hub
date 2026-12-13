@@ -1,5 +1,4 @@
 import type { AiHelpAnalytics } from "@barrels/contracts";
-import { phaseThreeDayBudget, phaseThreeMonthBudget } from "./operational-limits";
 
 export interface QualityCell {
   age_days: number;
@@ -97,7 +96,8 @@ function finance(cells: readonly FinanceCell[], days: number, item: FinanceCell[
 }
 
 export function qualityDashboard(days: 7 | 30, cutoff: string, generationEnabled: boolean,
-  qualityCells: readonly QualityCell[], financeCells: readonly FinanceCell[]): AiHelpAnalytics {
+  qualityCells: readonly QualityCell[], financeCells: readonly FinanceCell[],
+  limits: AiHelpAnalytics["limits"]): AiHelpAnalytics {
   const requests = visibleCells(qualityCells, "requests");
   const feedbackCells = visibleCells(qualityCells, "feedback");
   const reasonCells = visibleCells(qualityCells, "reason");
@@ -110,7 +110,7 @@ export function qualityDashboard(days: 7 | 30, cutoff: string, generationEnabled
     return Object.keys(counts).length ? counts : null;
   };
   return {
-    days, cutoff, generationEnabled, limits: { dayNanos: phaseThreeDayBudget, monthNanos: phaseThreeMonthBudget },
+    days, cutoff, generationEnabled, limits,
     requests: requests ? totals(requests, days).all ?? null : null,
     feedback: releasedFeedback,
     reasons: releasedFeedback && reasonCells ? reasons(reasonCells, days) : null,

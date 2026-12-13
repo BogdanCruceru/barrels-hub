@@ -39,11 +39,12 @@ export class HostedSyntheticEvidence implements SyntheticEvidence {
   private readonly reads = new WeakSet<OperationalRead>();
   private readonly bodies = new WeakMap<Record<string, unknown>, string>();
 
-  constructor(private readonly enabled: boolean, private readonly taskDigests: ReadonlySet<string> = hostedSyntheticTaskDigests) {}
+  constructor(private readonly enabled: boolean, private readonly taskDigests: ReadonlySet<string> = hostedSyntheticTaskDigests,
+    private readonly approvedPolicy?: string) {}
 
   admitTaskRead(read: OperationalRead, tasks: readonly TaskDto[]) {
     const { filters, sources } = read.result;
-    if (!this.enabled || filters.view !== "tasks" || sources.length !== 1 || sources[0] !== "tasks" ||
+    if (!this.enabled || this.approvedPolicy || filters.view !== "tasks" || sources.length !== 1 || sources[0] !== "tasks" ||
         tasks.length < 3 || tasks.length > 24 || new Set(tasks.map(task => task.id)).size !== tasks.length) return read;
     const fingerprints = tasks.map(syntheticTaskDigest).sort();
     if (!fingerprints.every(fingerprint => this.taskDigests.has(fingerprint))) return read;
@@ -64,9 +65,8 @@ export class HostedSyntheticEvidence implements SyntheticEvidence {
     if (!this.enabled) return read;
     const disclosure = operationalDisclosure(read, sources);
     if (!disclosure) return read;
-    // The operator attests the dedicated DevTest source. Bind the eligible
-    // policy projection to the concrete authorized snapshot for H1 and M1.
-    const proof = createHash("sha256").update(JSON.stringify(["hosted-devtest-operational-v1", read.proof, disclosure, sources])).digest("hex");
+    // Bind the approved projection to the concrete authorized snapshot for H1 and M1.
+    const proof = createHash("sha256").update(JSON.stringify([this.approvedPolicy ?? "hosted-devtest-operational-v1", read.proof, disclosure, sources])).digest("hex");
     const attested = { ...read, disclosure, proof };
     this.reads.add(attested);
     return attested;

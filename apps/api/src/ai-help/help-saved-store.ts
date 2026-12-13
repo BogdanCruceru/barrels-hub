@@ -13,7 +13,7 @@ export function savedConversationConfig(env: NodeJS.ProcessEnv, hosted: HostedHe
   const { AI_HELP_SAVED_CONVERSATIONS_ENABLED: enabled, AI_HELP_SAVED_KEY: key, AI_HELP_SAVED_TABLE_OID: tableOid } = env;
   if (enabled !== "true" || !key || !/^[a-f0-9]{64}$/.test(key) || !tableOid || !/^[1-9]\d{0,9}$/.test(tableOid)) return null;
   const secret = Buffer.from(key, "hex");
-  if (hosted) return { database: hosted.database, instance: hosted.instance, ledgerUrl: hosted.ledgerUrl, tableOid, key: secret };
+  if (hosted) return { database: hosted.database, instance: hosted.instance, ledgerUrl: hosted.ledgerUrl, ledgerTlsCa: hosted.ledgerTlsCa, tableOid, key: secret };
   const lab = privateHelpLabConfig(env);
   return lab && { ...lab, tableOid, key: secret };
 }
@@ -58,6 +58,7 @@ export class AiHelpSavedStore implements OnApplicationShutdown {
 
   constructor(private readonly config: SavedConfig | null) {
     this.pool = config ? new Pool({ connectionString: config.ledgerUrl, max: 1, connectionTimeoutMillis: 650,
+      ssl: config.ledgerTlsCa && { ca: config.ledgerTlsCa, rejectUnauthorized: true },
       idleTimeoutMillis: 15_000, statement_timeout: 2_500, query_timeout: 3_000 }) : null;
     this.pool?.on("error", () => undefined);
     if (config) this.proof = new SavedConversationProof(config.key, config.instance);

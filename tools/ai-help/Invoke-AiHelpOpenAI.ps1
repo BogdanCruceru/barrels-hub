@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 param(
-    [Parameter(Mandatory)][ValidateSet('Count', 'Generate', 'Models', 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('Count', 'Generate', 'Models', 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize', 'CountSemantic', 'GenerateSemantic')][string]$Operation,
     [Parameter(Mandatory)][ValidateRange(1, 120)][int]$TimeoutSeconds,
     [switch]$GuardedDispatch
 )
@@ -73,9 +73,10 @@ try {
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $inputText = if ($GuardedDispatch) { [Console]::In.ReadLine() } else { [Console]::In.ReadToEnd() }
     $phaseThree = $Operation -cin 'CountRoute', 'Route', 'CountSynthesis', 'Synthesize'
-    $isCount = $Operation -cin 'Count', 'CountRoute', 'CountSynthesis'
+    $semantic = $Operation -cin 'CountSemantic', 'GenerateSemantic'
+    $isCount = $Operation -cin 'Count', 'CountRoute', 'CountSynthesis', 'CountSemantic'
     $synthesis = $Operation -cin 'CountSynthesis', 'Synthesize'
-    $byteLimit = if ($synthesis) { 16384 } elseif ($phaseThree) { 8192 } else { 2500 }
+    $byteLimit = if ($semantic) { 48000 } elseif ($synthesis) { 16384 } elseif ($phaseThree) { 8192 } else { 2500 }
     if ([Text.Encoding]::UTF8.GetByteCount($inputText) -gt $byteLimit) { throw 'PAYLOAD_SIZE' }
     $argsBody = ConvertFrom-Json -InputObject $inputText -AsHashtable
     if ($argsBody.model -cnotmatch '\Agpt-6\.2-sol(?:-\d{4}-\d{2}-\d{2})?\z') { throw 'MODEL_INVALID' }
@@ -83,6 +84,34 @@ try {
     if ($Operation -eq 'Models') {
         $path = '/v1/models'
         $verb = 'GET'
+    } elseif ($semantic) {
+        if (!$GuardedDispatch -or $env:AI_HELP_V3_ENABLED -cne 'true' -or
+            $env:AI_HELP_PHASE3_LOCAL -cne 'true' -or $env:AI_HELP_EXPECTED_PHASE3_CAP_NANOS -cne '5000000000' -or
+            $name -cne 'gpt-6.2-sol' -or $argsBody.reasoning.effort -cne 'high' -or
+            $argsBody.parallel_tool_calls -cne $false -or $argsBody.tool_choice -cnotin 'auto','none' -or
+            $argsBody.input -isnot [array] -or $argsBody.input.Count -notin 2..16 -or
+            $argsBody.input[0].role -cne 'developer' -or $argsBody.input[1].role -cne 'user' -or
+            $argsBody.text.format.name -cne 'operational_analysis_v3' -or $argsBody.text.format.strict -cne $true) {
+            throw 'SEMANTIC_PROFILE'
+        }
+        foreach ($item in @($argsBody.input | Select-Object -Skip 2)) {
+            if ($item.type -cnotin 'reasoning','function_call','function_call_output') { throw 'SEMANTIC_CONTEXT' }
+        }
+        $fields = @('model','input','reasoning','tools','tool_choice','parallel_tool_calls','text')
+        $approvedTools = @($argsBody.tools)
+        if ($approvedTools.Count -notin 2..3 -or @($approvedTools | Where-Object {
+            $_.type -cne 'function' -or $_.name -cnotin 'read_operational','read_operational_details','read_formal_report' -or
+            $_.strict -cne $true -or $_.parameters -isnot [Collections.IDictionary]
+        }).Count) { throw 'SEMANTIC_TOOLS' }
+        if (!$isCount) {
+            $fields += @('store','service_tier','max_output_tokens','truncation','include')
+            if ($argsBody.store -cne $false -or $argsBody.service_tier -cne 'default' -or $argsBody.truncation -cne 'disabled' -or
+                $argsBody.max_output_tokens -notin 1024,3072,4096 -or
+                @($argsBody.include).Count -ne 1 -or $argsBody.include[0] -cne 'reasoning.encrypted_content') { throw 'SEMANTIC_LIMITS' }
+        }
+        if (@($argsBody.Keys | Where-Object { $_ -cnotin $fields }).Count) { throw 'SEMANTIC_FIELDS' }
+        $path = if ($isCount) { '/v1/responses/input_tokens' } else { '/v1/responses' }
+        $verb = 'POST'
     } elseif ($phaseThree) {
         if ($env:AI_HELP_PHASE3_LOCAL -cne 'true' -or $env:AI_HELP_EXPECTED_PHASE3_CAP_NANOS -cne '5000000000' -or
             $name -cne 'gpt-6.2-sol' -or $argsBody.reasoning.effort -cne 'high' -or
@@ -183,6 +212,26 @@ try {
         $json = ConvertFrom-Json -InputObject $response.Content -AsHashtable
         if ($Operation -eq 'Models') { $result.body = @{ visible = $name -cin @($json.data | ForEach-Object { $_.id }) } }
         elseif ($isCount) { $result.body = @{ input_tokens = $json.input_tokens } }
+        elseif ($semantic) {
+            $items = $json['output']
+            $output = @()
+            if ($items -is [array] -and $items.Count -in 1..6) {
+                $output = @($items | ForEach-Object {
+                    if ($_ -isnot [Collections.IDictionary]) { @{ type = 'unusable' } }
+                    elseif ($_['type'] -ceq 'reasoning') {
+                        @{ type = 'reasoning'; id = $_['id']; encrypted_content = $_['encrypted_content']; summary = @() }
+                    } elseif ($_['type'] -ceq 'function_call') {
+                        @{ type = 'function_call'; name = $_['name']; call_id = $_['call_id']; arguments = $_['arguments'] }
+                    } elseif ($_['type'] -ceq 'message' -and $_['role'] -ceq 'assistant') {
+                        @{ type = 'message'; role = 'assistant'; content = @($_['content'] | ForEach-Object {
+                            if ($_['type'] -ceq 'output_text') { @{ type = 'output_text'; text = $_['text'] } }
+                            else { @{ type = 'unusable' } }
+                        }) }
+                    } else { @{ type = 'unusable' } }
+                })
+            }
+            $result.body = @{ model = $json.model; status = $json.status; service_tier = $json.service_tier; usage = $json.usage; output = $output }
+        }
         else {
             $items = $json['output']
             $last = if ($items -is [array] -and $items.Count -in 1..6) { $items[-1] } else { $null }

@@ -10,7 +10,10 @@ import { OperationalReporting } from "./operational-reporting";
 import { phaseThreeLocal } from "./operational-limits";
 import { OperationalData } from "./operational-data";
 import { OperationalQuestions } from "./operational-questions";
+import { SemanticQuestions } from "./semantic-questions";
+import { SemanticReads } from "./semantic-reads";
 import { AI_HELP_TRANSPORT, WindowsHelpTransport, type AiHelpTransport } from "./help-bridge";
+import { clientDisclosurePolicy, commercialDisclosurePolicy } from "./hosted-help-config";
 import { HostedHelpLedger } from "./hosted-help-ledger";
 import { HostedHelpTransport } from "./hosted-help-transport";
 import { AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, HostedSyntheticEvidence, hostedSyntheticScope } from "./hosted-synthetic-evidence";
@@ -28,15 +31,18 @@ import { AiHelpPreferencesStore, assistantPreferencesConfig } from "./help-prefe
   imports: [AuthModule, AuthorizationModule, DatabaseModule, AttachmentsModule, WorkRequestsModule, ReportingModule],
   controllers: [AiHelpController, AiHelpAnalyticsController, AiHelpSavedController],
   providers: [
-    AiHelpService, OperationalData, OperationalQuestions, OperationalReporting, HostedHelpLedger,
+    AiHelpService, OperationalData, OperationalQuestions, OperationalReporting, HostedHelpLedger, SemanticQuestions, SemanticReads,
     { provide: AiHelpSavedStore, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
       new AiHelpSavedStore(savedConversationConfig(process.env, ledger.config)) },
     { provide: AiHelpPreferencesStore, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
       new AiHelpPreferencesStore(assistantPreferencesConfig(process.env, ledger.config)) },
     { provide: AiHelpQuality, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
       new AiHelpQuality(process.env.AI_HELP_V11_QUALITY_ENABLED === "true" ? ledger.config : null, process.env.JWT_SECRET) },
-    { provide: AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) =>
-      new HostedSyntheticEvidence(hostedSyntheticScope(ledger.config ?? undefined, process.env)) },
+    { provide: AI_HELP_HOSTED_SYNTHETIC_EVIDENCE, inject: [HostedHelpLedger], useFactory: (ledger: HostedHelpLedger) => {
+      const config = ledger.config;
+      const approved = config?.clientProduction ? clientDisclosurePolicy : config?.commercial ? commercialDisclosurePolicy : undefined;
+      return new HostedSyntheticEvidence(!!approved || hostedSyntheticScope(config ?? undefined, process.env), undefined, approved);
+    } },
     { provide: AI_HELP_TRANSPORT, inject: [HostedHelpLedger, AI_HELP_HOSTED_SYNTHETIC_EVIDENCE],
       useFactory: (ledger: HostedHelpLedger, evidence: HostedSyntheticEvidence) => {
         const hosted = ledger.config;

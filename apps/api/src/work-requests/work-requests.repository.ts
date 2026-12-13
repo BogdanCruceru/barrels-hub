@@ -493,7 +493,9 @@ export class WorkRequestsRepository {
     if (!this.database?.enabled) {
       const candidates = await this.listTasks();
       const ids = taskIds && new Set(taskIds);
-      const tasks = await this.filterReadableTasks(principal, ids ? candidates.filter(task => ids.has(task.id)) : candidates);
+      const subject = window?.subject?.toUpperCase();
+      const tasks = await this.filterReadableTasks(principal, candidates.filter(task =>
+        (!ids || ids.has(task.id)) && (!subject || task.code.toUpperCase() === subject && window!.locations.includes(task.locationId))));
       return limit === undefined ? tasks : tasks.slice(0, limit);
     }
     // Projection and authorization share one snapshot, including when a caller narrows the canonical predicate to exact IDs.
@@ -503,10 +505,11 @@ export class WorkRequestsRepository {
       AND ($5::timestamptz IS NULL OR ${date} >= $5) AND ($6::timestamptz IS NULL OR ${date} < $6)
       AND ($7::uuid IS NULL OR responsible_division_id=$7) AND ($8::uuid IS NULL OR assignee_id=$8)
       AND ($9::text[] IS NULL OR payload->>'status'=ANY($9))
-      AND ($10::timestamptz IS NULL OR ${due} < $10) AND ($11::timestamptz IS NULL OR ${due} >= $11)` : "";
+      AND ($10::timestamptz IS NULL OR ${due} < $10) AND ($11::timestamptz IS NULL OR ${due} >= $11)
+      AND ($12::text IS NULL OR upper(payload->>'code')=upper($12))` : "";
     const parameters = [principal.userId, taskIds ?? null, limit ?? null, ...(window ? [window.locations, window.from ?? null,
       window.until ?? null, window.division ?? null, window.assignee ?? null, window.statuses ?? null,
-      window.dueBefore ?? null, window.dueAfter ?? null] : [])];
+      window.dueBefore ?? null, window.dueAfter ?? null, window.subject ?? null] : [])];
     const read = (executor: DatabaseTransaction) => executor.query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}

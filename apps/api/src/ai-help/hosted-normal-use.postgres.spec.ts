@@ -5,6 +5,7 @@ import { escapeIdentifier, escapeLiteral, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { HelpBudget } from "./help-budget";
+import { semanticReservation, semanticSteps } from "./operational-limits";
 import { configuredHelpProfile } from "./help-provider";
 import { AiHelpQuality } from "./help-quality";
 
@@ -113,7 +114,7 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     }
   });
 
-  function ledger(pool: Pool) {
+  function ledger(pool: Pool, bindingFlags: { clientProduction?: true; commercial?: true } = {}) {
     return new HelpBudget({
       query: (text, args) => pool.query(text, args && [...args]),
       async transaction(work) {
@@ -128,7 +129,7 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
           throw error;
         } finally { connection.release(); }
       },
-    }, 3, { database: db.databaseName, instance: binding });
+    }, 3, { database: db.databaseName, instance: binding, ...bindingFlags });
   }
 
   it("stores only pseudonymous turn data and reconciles repeated or concurrent votes across connections", async () => {
@@ -215,7 +216,7 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
         CASE WHEN n<=12 THEN 'settled' ELSE 'unknown' END, 15000000,
         CASE WHEN n<=12 THEN 1200000 END, CASE WHEN n<=12 THEN 110 END, CASE WHEN n<=12 THEN 45 END, 'normal'
       FROM generate_series(1,24) n`);
-    const value = await quality.analytics(7, true, new Date("2026-04-05T05:30:00Z"));
+    const value = await quality.analytics(7, true, ledger(first).limits, new Date("2026-04-05T05:30:00Z"));
     expect(value).toMatchObject({
       requests: 36, categories: { tasks: 36 }, routes: { local: 36 }, latency: { sample: 36, median: "250 ms–1 s" },
       consumption: { settledNanos: [10_000_000, 19_999_999], outstandingNanos: [180_000_000, 189_999_999],
@@ -226,17 +227,17 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     await admin.query(`
       UPDATE ai_help.phase3_attempts SET state='settled',charged_nanos=14000000,finished_at='2026-04-05T05:10:00Z'
       WHERE state='unknown'`);
-    expect((await quality.analytics(7, true, new Date("2026-04-05T10:00:00Z"))).consumption).toEqual(value.consumption);
+    expect((await quality.analytics(7, true, ledger(first).limits, new Date("2026-04-05T10:00:00Z"))).consumption).toEqual(value.consumption);
 
     await admin.query(`
       INSERT INTO ai_help.quality_turns(actor_tag,turn_tag,identity_epoch,created_at,category,outcome,output_route,duration_ms,feedback_offered)
       VALUES (repeat('f',64),repeat('c',64),repeat('e',64),'2026-03-20T12:00:00Z','reports','complete','gpt',10,false)`);
-    expect((await quality.analytics(30, true, new Date("2026-04-05T10:00:00Z"))).requests).toBe(36);
+    expect((await quality.analytics(30, true, ledger(first).limits, new Date("2026-04-05T10:00:00Z"))).requests).toBe(36);
     await admin.query(`
       INSERT INTO ai_help.quality_turns(actor_tag,turn_tag,identity_epoch,created_at,category,outcome,output_route,duration_ms,feedback_offered)
       VALUES (repeat('f',64),repeat('d',64),$1,'2026-03-20T12:00:00Z','reports','complete','gpt',10,false)`, [epoch]);
     for (const days of [7, 30] as const) {
-      expect(await quality.analytics(days, true, new Date("2026-04-05T05:30:00Z")))
+      expect(await quality.analytics(days, true, ledger(first).limits, new Date("2026-04-05T05:30:00Z")))
         .toMatchObject({ requests: null, categories: null, routes: null, generationEnabled: true });
     }
   });
@@ -263,6 +264,33 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     expect(await budget.admitDispatch(id, newPrincipal, profile, "guide", async () => true)).toBe("disabled");
     expect(await budget.reserve(staff, randomUUID(), profile)).toBe("disabled");
     await expect(first.query(insert, [randomUUID(), staff, "normal"])).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it.each([
+    { target: "Development/Test", profileFlags: {}, month: 20e9 },
+    { target: "Commercial", profileFlags: { commercial: true as const }, month: 20e9 },
+    { target: "Client Production", profileFlags: { clientProduction: true as const }, month: 50e9 },
+  ])("enforces and displays the same monthly limit for $target", async ({ profileFlags, month }) => {
+    const budget = ledger(first, profileFlags);
+    expect(budget.limits).toEqual({ dayNanos: 5e9, monthNanos: month });
+    await admin.query("UPDATE ai_help.control SET normal_baseline_month=" + utcMonth + ", normal_baseline_nanos=20000000000");
+    const id = randomUUID();
+    expect(await budget.reserve(staff, id, profile)).toBe(month > 20e9 ? "reserved" : "budget");
+    if (month > 20e9) await budget.settleOperational(id, "disabled", 0);
+    expect(await quality.analytics(7, true, budget.limits)).toMatchObject({ limits: budget.limits });
+    expect(await quality.analytics(30, true, budget.limits)).toMatchObject({ limits: budget.limits });
+    if (month > 20e9) {
+      // The shared fixture uses the older baseline column. Model later monthly usage in the ledger.
+      for (let entry = 0; entry < 6; entry++) {
+        await admin.query(`INSERT INTO ai_help.phase3_attempts
+          (request_id,user_id,state,model,reasoning,reserved_nanos,charged_nanos,started_at,finished_at,budget_scope)
+          VALUES ($1,$2,'settled','gpt-6.2-sol','high',5000000000,5000000000,
+            (${utcMonth}::timestamp AT TIME ZONE 'UTC'),(${utcMonth}::timestamp AT TIME ZONE 'UTC'),'normal')`,
+        [randomUUID(), outsider]);
+      }
+    }
+    expect(await budget.reserve(staff, randomUUID(), profile)).toBe("budget");
+    expect(await budget.reserve(staff, randomUUID(), profile, "semantic")).toBe("disabled");
   });
 
   it("counts reservations across users before either can exceed the shared UTC day", async () => {
@@ -303,4 +331,32 @@ describe.skipIf(!sourceConnectionString)("hosted normal AI use on the disposable
     expect((await admin.query("SELECT state, charged_nanos FROM ai_help.phase3_attempts WHERE request_id=$1", [id])).rows[0])
       .toEqual({ state: "settled", charged_nanos: "0" });
   });
+
+  it("reconciles an uncertain sixth stage through the existing restricted operator procedure", async () => {
+    const extension = readFileSync(join(__dirname, "local-semantic-ledger-v3.sql"), "utf8")
+      .match(/ALTER TABLE ai_help\.phase3_attempts[\s\S]+?(?=\r?\nCOMMIT;)/)?.[0];
+    if (!extension) throw new Error("Missing test journal constraint");
+    // Install only the CHECK in this disposable hosted-policy fixture to exercise the shipped reconciliation procedure.
+    await admin.query("UPDATE ai_help.control SET enabled=false WHERE singleton");
+    await admin.query(extension);
+    const id = randomUUID();
+    const evidence = semanticSteps.map((step, index) => index < 5
+      ? { step, started: "fixture", finished: "fixture", nanos: 1_000_000 } : { step, started: "fixture" });
+    await admin.query("INSERT INTO ai_help.phase3_attempts(request_id,user_id,state,model,reasoning,reserved_nanos,steps,budget_scope) " +
+      "VALUES($1,$2,'unknown','gpt-6.2-sol','high',$3,$4::jsonb,'normal')", [id, staff, semanticReservation, JSON.stringify(evidence)]);
+    const operation = new Pool({ connectionString: db.connectionString, options: "-c role=" + operator });
+    try {
+      await expect(first.query("SELECT ai_help.reconcile_attempt($1,'provider_reconciled','audit_synthetic_v3',$2)", [id, 6_000_000]))
+        .rejects.toMatchObject({ code: "42501" });
+      await expect(operation.query("SELECT ai_help.reconcile_attempt($1,'not_sent','audit_synthetic_v3')", [id]))
+        .rejects.toThrow("Insufficient evidence");
+      await expect(operation.query("SELECT ai_help.reconcile_attempt($1,'provider_reconciled','audit_synthetic_v3',$2)", [id, 4_000_000]))
+        .rejects.toThrow("Insufficient evidence");
+      await expect(operation.query("SELECT ai_help.reconcile_attempt($1,'provider_reconciled','audit_synthetic_v3',$2)", [id, 6_000_000]))
+        .resolves.toMatchObject({ rows: [{ reconcile_attempt: "6000000" }] });
+      expect((await operation.query("SELECT state,charged_nanos,steps FROM ai_help.phase3_attempts WHERE request_id=$1", [id])).rows)
+        .toEqual([{ state: "settled", charged_nanos: "6000000", steps: evidence }]);
+    } finally { await operation.end(); }
+  });
+
 });

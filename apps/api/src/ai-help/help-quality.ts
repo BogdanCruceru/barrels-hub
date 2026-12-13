@@ -3,7 +3,7 @@ import type { AiHelpAnalytics, AiHelpFeedbackResponse, AiHelpFeedbackUpdate, AiH
   aiHelpQualityCategories, aiHelpQualityOutcomes, aiHelpQualityRoutes } from "@barrels/contracts";
 import { NotFoundException, ServiceUnavailableException, type OnApplicationShutdown } from "@nestjs/common";
 import { Pool, type PoolClient } from "pg";
-import type { HostedHelpBinding, HostedHelpConfig } from "./hosted-help-config";
+import type { HostedHelpBinding, PrivateHelpConnection } from "./hosted-help-config";
 import { financialQualitySql, qualityDashboard, type FinanceCell, type QualityCell } from "./help-quality-analytics";
 import { operationalHints } from "./operational-intent";
 
@@ -49,10 +49,11 @@ export class AiHelpQuality implements OnApplicationShutdown {
   private readonly pool: Pool | null;
   private readonly binding: HostedHelpBinding | null;
 
-  constructor(config: Pick<HostedHelpConfig, "ledgerUrl" | "instance" | "database"> | null, private readonly key?: string) {
+  constructor(config: PrivateHelpConnection | null, private readonly key?: string) {
     this.binding = config ? { database: config.database, instance: config.instance } : null;
     // Keep optional telemetry and dashboard waits off the existing reservation pool.
     this.pool = config && key ? new Pool({ connectionString: config.ledgerUrl, max: 1,
+      ssl: config.ledgerTlsCa && { ca: config.ledgerTlsCa, rejectUnauthorized: true },
       connectionTimeoutMillis: 350, idleTimeoutMillis: 15_000, statement_timeout: 2_000, query_timeout: 2_250 }) : null;
     this.pool?.on("error", () => undefined);
   }
@@ -146,7 +147,7 @@ export class AiHelpQuality implements OnApplicationShutdown {
     }
   }
 
-  async analytics(days: 7 | 30, generationEnabled: boolean, now = new Date()): Promise<AiHelpAnalytics> {
+  async analytics(days: 7 | 30, generationEnabled: boolean, limits: AiHelpAnalytics["limits"], now = new Date()): Promise<AiHelpAnalytics> {
     const pool = this.pool;
     if (!pool) throw new NotFoundException();
     if (!await this.available()) throw unavailable();
@@ -155,7 +156,7 @@ export class AiHelpQuality implements OnApplicationShutdown {
       // Never combine pseudonyms from differently keyed deployments in a distinct-person threshold.
       const quality = await pool.query<QualityCell>("SELECT * FROM ai_help.quality_rollup($1::date,$2)", [cutoff, this.tag("epoch", "")]);
       const financial = await pool.query<FinanceCell>(financialQualitySql, [cutoff]);
-      return qualityDashboard(days, cutoff, generationEnabled, quality.rows, financial.rows);
+      return qualityDashboard(days, cutoff, generationEnabled, quality.rows, financial.rows, limits);
     } catch { throw unavailable(); }
   }
 
