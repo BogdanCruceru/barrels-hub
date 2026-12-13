@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from "vitest";
 import { HelpDispatchRefused } from "./help-bridge";
 import { hostedHelpConfig, type HostedHelpConfig } from "./hosted-help-config";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { configuredHelpProfile } from "./help-provider";
 import { HostedSemanticQualification } from "./hosted-semantic-qualification";
+import { semanticPayload } from "./semantic-provider";
+import { semanticFilters, type SemanticEvidence } from "./semantic-reads";
 
 function environment(): NodeJS.ProcessEnv {
   const id = randomUUID();
@@ -103,6 +106,78 @@ describe("Linux hosted AI transport boundary", () => {
       expect(HostedSemanticQualification.from({ ...config, ...change } satisfies HostedHelpConfig, env, "linux")).toBeNull();
     }
     expect(HostedSemanticQualification.from(config, env, "win32")).toBeNull();
+  });
+
+  it("admits unlisted actors, new questions and live projections only under the exact DevTest policy", () => {
+    const { env, config, role, question } = semanticFixture();
+    const noManifest = { ...env, AI_HELP_V3_SYNTHETIC_QUALIFICATION: undefined };
+    const input = { ...noManifest, AI_HELP_V3_DATA_POLICY: "devtest-operational-v1" };
+    const asOf = new Date().toISOString();
+    const filters = semanticFilters({});
+    const read: SemanticEvidence = {
+      plan: { kind: "read", asOf, filters }, proof: "synthetic-canonical-proof",
+      result: { title: "Lucrări din schimb", asOf, timezone: "Europe/Bucharest", filters, sources: ["tasks"],
+        periods: [], locations: [], facts: [], limits: [], tables: [] },
+      rows: [], locations: [], selections: [],
+    };
+
+    const policy = HostedSemanticQualification.from(config, input, "linux");
+    expect(policy?.asOf).toBeUndefined();
+    expect(policy?.permitsQuestion(role, question)).toBe(true);
+    expect(policy?.permitsQuestion(randomUUID(), "Ce lucrări din schimbul curent au nevoie de atenție?")).toBe(true);
+    expect(policy?.permitsRead(read)).toBe(true);
+    expect(HostedSemanticQualification.from(config, noManifest, "linux")).toBeNull();
+    expect(HostedSemanticQualification.from(config, { ...input, AI_HELP_V3_SYNTHETIC_QUALIFICATION: "{}" }, "linux")
+      ?.active(randomUUID())).toBe(true);
+    for (const change of [
+      { AI_HELP_V3_ENABLED: "false" }, { AI_HELP_V3_DATA_POLICY: "true" }, { AI_HELP_V3_DATA_POLICY: "" },
+      { RAILWAY_PROJECT_ID: randomUUID() }, { RAILWAY_ENVIRONMENT_ID: randomUUID() }, { RAILWAY_SERVICE_ID: randomUUID() },
+      { DATABASE_URL: input.DATABASE_URL.replace("postgres.ogjorcenpvkrknjvarve", "postgres.another-instance") },
+      { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+    ]) expect(HostedSemanticQualification.from(config, { ...input, ...change }, "linux")).toBeNull();
+    for (const change of [{ commercial: true }, { clientProduction: true }, { project: "proj_other" }, { organization: "org-other" }] as const) {
+      expect(HostedSemanticQualification.from({ ...config, ...change } satisfies HostedHelpConfig, input, "linux")).toBeNull();
+    }
+    expect(HostedSemanticQualification.from(config, input, "win32")).toBeNull();
+  });
+
+  it("sends a sealed operational request only after H1 and keeps the model request stateless", async () => {
+    const { env, config } = semanticFixture();
+    const policy = HostedSemanticQualification.from(config, { ...env, AI_HELP_V3_DATA_POLICY: "devtest-operational-v1" }, "linux")!;
+    const test = simulation(config, policy);
+    const question = 'Care este termenul? {"password":"fictiv de probă"}';
+    const userId = randomUUID();
+    const input = { requestId: randomUUID(), screen: "tasks", contextVersion: "test", question } as const;
+    const packet = semanticPayload(input, configuredHelpProfile({})!, 1_024, undefined, [], false, false, new Date().toISOString());
+    const guard = vi.fn(async () => undefined);
+    await expect(test.transport.semantic(packet, true, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    expect(policy.seal(userId, question, [], packet)).toBe(true);
+    const counted = test.transport.semantic(packet, true, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(1));
+    expect(test.open.mock.calls[0]?.[0].path).toBe("/v1/responses/input_tokens");
+    const countBody = JSON.parse((test.outgoing.end.mock.calls[0]?.[0] as Buffer).toString("utf8"));
+    expect(countBody.input[1].content).toContain("[secret omis]");
+    expect(countBody.input[1].content).not.toContain("fictiv de probă");
+    test.reply(200, {}, '{"input_tokens":300}');
+    await expect(counted).resolves.toMatchObject({ body: { input_tokens: 300 } });
+
+    const failed = test.transport.semantic(packet, false, 500, async () => { throw new HelpDispatchRefused("access_changed"); });
+    const blocked = expect(failed).rejects.toMatchObject({ code: "access_changed" });
+    test.establish();
+    await blocked;
+    expect(test.outgoing.end).toHaveBeenCalledTimes(1);
+
+    const generation = test.transport.semantic(packet, false, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(2));
+    expect(test.open.mock.calls[2]?.[0].path).toBe("/v1/responses");
+    const generationBody = JSON.parse((test.outgoing.end.mock.calls[1]?.[0] as Buffer).toString("utf8"));
+    expect(generationBody).toMatchObject({ store: false, input: countBody.input });
+    expect(generationBody.tools.map((tool: { name: string }) => tool.name)).toEqual(["read_operational", "read_operational_details"]);
+    test.reply(200, {}, '{}');
+    await expect(generation).resolves.toMatchObject({ http: 200 });
   });
 
   it("refuses a changed packet before TLS and a previously sealed packet that expires during H1", async () => {

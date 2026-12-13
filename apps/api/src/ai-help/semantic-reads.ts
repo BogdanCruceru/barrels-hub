@@ -24,6 +24,8 @@ export type SemanticEvidence = {
   selections: OperationalTaskSelection[];
 };
 
+const labelledSecret = /\b(?:parol[aă]|password|passphrase|pin|otp|api[ _-]?key|cheie[ _-]?(?:secret[aă]|api)|access[ _-]?token|token|secret)["']?[ \t]*(?:(?:este|is)\b[ \t]*|[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*(?:"|$)|'(?:\\.|[^'\\\r\n])*(?:'|$)|[^\s,;]+)/gim;
+
 // Data-plane filtering. Ordinary titles, names, dates, and technical terminology remain useful.
 export function semanticText(value: string | null | undefined, limit: number): string {
   return (value ?? "")
@@ -31,10 +33,11 @@ export function semanticText(value: string | null | undefined, limit: number): s
     .replace(/https?:\/\/\S+|\b(?:postgresql?|mysql|redis|amqps?|mongodb(?:\+srv)?)\s*:\s*\/\/\S+/gi, "[adresă omisă]")
     .replace(/-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)/gi, "[secret omis]")
     .replace(/\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/gi, "[identificator omis]")
+    .replace(labelledSecret, "[secret omis]")
     .replace(/\b(?:PIN|OTP)\s+\d{3,12}\b/gi, "[secret omis]")
     .replace(/\b(?:parol[aă]|password|passphrase|api[ _-]?key|cheie[ _-]?(?:secret[aă]|api)|access[ _-]?token|token)\s+(?=[^\s,;]*[\d_+=/!@#.$%&*?-])[^\s,;]{4,}/giu, "[secret omis]")
     .replace(/\b(?:sk-[a-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[a-z0-9]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)\b/gi, "[secret omis]")
-    .replace(/\b(?:bearer\s+\S+|(?:parol[aă]|password|passphrase|pin|otp|api[ _-]?key|cheie[ _-]?(?:secret[aă]|api)|access[ _-]?token|token|secret)[ \t]*(?:(?:este|is)\b[ \t]*|[:=][ \t]*)["']?[^ \t\r\n,;]+)/gi, "[secret omis]")
+    .replace(/\bbearer\s+\S+/gi, "[secret omis]")
     .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b[1-8]\d{12}\b|(?:\+40|0040|0)[ .-]?7(?:[ .-]?\d){8}\b/gi, "[date de contact omise]")
     .replace(/[^\r\n.!?]*(?:\b(?:diagnostic(?:ul)? medical|date medicale|dosar medical|afecțiune medicală|sarcin[aă] medical[aă]|orientare sexual[aă]|date biometrice|apartenen[tț][aă] sindical[aă]))(?!\p{L})[^\r\n.!?]*/giu, "[segment sensibil omis]")
     .replace(/\s+/g, " ").trim().slice(0, limit);

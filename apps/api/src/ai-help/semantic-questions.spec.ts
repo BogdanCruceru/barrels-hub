@@ -309,6 +309,27 @@ describe("AI v3 semantic questions with canonical scope and bounded wire", () =>
     expect(await f.verifyReply(receipt)).toEqual({ visible: [] });
   });
 
+  it("removes quoted credentials from both free questions and canonical text projections", async () => {
+    const f = await fixture();
+    f.records[0]!.description = 'Resetarea este programată. {"api_key":"martor cu spații"}';
+    const question = 'Când intervine echipa? Parolă: "al doilea martor".';
+    f.programs.push(payload => {
+      expect(dataPacket(payload).question).toContain("Când intervine echipa?");
+      expect(dataPacket(payload).question).not.toContain("al doilea martor");
+      return details([], "details", "QA-1");
+    }, payload => {
+      const row = lastRead(payload).rows[0];
+      expect(row.description).toContain("Resetarea este programată.");
+      expect(row.description).toContain("[secret omis]");
+      expect(row.description).not.toContain("martor cu spații");
+      return answer("Taskul are detalii verificate.", finding("Resetarea este programată.", ["S1R1"]));
+    });
+    const result = await f.ask(question);
+    expect(result.status).toBe("answered");
+    expect(f.writes).toHaveLength(4);
+    expect(f.writes.every(write => !write.data.includes("martor"))).toBe(true);
+  });
+
   it("rejects foreign tools, unsupported units and fabricated exact identifiers", () => {
     expect(semanticWireCall([tool("delete_task", {})], true)).toBeNull();
     expect(semanticWireCall([list({ location: flag })], true)).toBeNull();

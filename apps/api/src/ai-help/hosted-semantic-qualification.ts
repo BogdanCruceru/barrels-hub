@@ -5,6 +5,7 @@ import { semanticEvidencePayload } from "./semantic-provider";
 import { semanticText, type SemanticEvidence } from "./semantic-reads";
 
 export const AI_HELP_SEMANTIC_QUALIFICATION = Symbol("AI_HELP_SEMANTIC_QUALIFICATION");
+const devTestSemanticDataPolicy = "devtest-operational-v1";
 export const semanticPayloadBytes = 48_000;
 const weekMs = 7 * 86_400_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -31,17 +32,30 @@ export function semanticReadDigest(read: SemanticEvidence) {
   ]));
 }
 
+type SyntheticQualification = {
+  asOf: string;
+  expires: number;
+  users: ReadonlySet<string>;
+  questions: ReadonlySet<string>;
+  projections: ReadonlySet<string>;
+};
+
 export class HostedSemanticQualification {
   private readonly sealed = new WeakMap<Record<string, unknown>, string>();
 
-  private constructor(readonly asOf: string, private readonly expires: number,
-    private readonly users: ReadonlySet<string>, private readonly questions: ReadonlySet<string>,
-    private readonly projections: ReadonlySet<string>) {}
+  private constructor(private readonly synthetic?: SyntheticQualification) {}
+
+  get asOf() { return this.synthetic?.asOf; }
 
   static from(config: HostedHelpConfig | null, env: NodeJS.ProcessEnv, platform = process.platform) {
     if (platform !== "linux" || !config || config.clientProduction || config.commercial || env.AI_HELP_V3_ENABLED !== "true" ||
         env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || !hostedSyntheticScope(config, env) ||
         config.project !== "proj_OaLElekex5cQHcM4Op3Xg4jX" || config.organization !== "org-PoaPJV9I9P65dZ6W3Lri8w23") return null;
+    // The existing enable flag alone must never expand the synthetic qualification.
+    const policy = env.AI_HELP_V3_DATA_POLICY;
+    if (policy !== undefined) {
+      return policy === devTestSemanticDataPolicy ? new HostedSemanticQualification() : null;
+    }
     const manifest = env.AI_HELP_V3_SYNTHETIC_QUALIFICATION;
     if (!manifest || manifest.length > 12_000) return null;
     try {
@@ -54,20 +68,20 @@ export class HostedSemanticQualification {
       const questions = allowlist(value.questions, sha256, 32);
       const projections = allowlist(value.projections, sha256, 128);
       return users && questions && projections
-        ? new HostedSemanticQualification(new Date(asOf).toISOString(), expires, users, questions, projections) : null;
+        ? new HostedSemanticQualification({ asOf: new Date(asOf).toISOString(), expires, users, questions, projections }) : null;
     } catch { return null; }
   }
 
   active(userId?: string) {
-    return Date.now() < this.expires && (userId === undefined || this.users.has(userId));
+    return !this.synthetic || (Date.now() < this.synthetic.expires && (userId === undefined || this.synthetic.users.has(userId)));
   }
 
   permitsQuestion(userId: string, question: string) {
-    return this.active(userId) && semanticText(question, 600) === question && this.questions.has(digest(question));
+    return this.active(userId) && (!this.synthetic || (semanticText(question, 600) === question && this.synthetic.questions.has(digest(question))));
   }
 
   permitsRead(read: SemanticEvidence) {
-    return this.active() && this.projections.has(semanticReadDigest(read));
+    return this.active() && (!this.synthetic || this.synthetic.projections.has(semanticReadDigest(read)));
   }
 
   seal(userId: string, question: string, reads: readonly SemanticEvidence[], payload: Record<string, unknown>) {
