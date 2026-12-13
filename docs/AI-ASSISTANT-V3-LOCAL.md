@@ -12,7 +12,7 @@ Ramura `codex/ai-v3-intelligent-database` pornește din `e9aded80399fea62ba23bd1
 | Commercial | `af43899aeb066eb1ed80b80a25079cea1309e5db` | același SHA | 5 USD/zi, 20 USD/lună |
 | Client Production | `74ae849eee68e1a1eb57ec143ea40371fa6209f5` | același SHA | 5 USD/zi, 50 USD/lună |
 
-Ultimul baseline documentat este AI v2.2 în toate cele trei instanțe. Release-ul Web ulterior din Development/Test a adăugat Share Target v1 la `ef2600ea9b32bb5b6f8315ee70763953b6873b42`. Verificările de mai jos aparțin mediilor locale. Rule 14 și izolarea instanțelor rămân obligatorii. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+Tabelul consemnează baseline-ul AI v2.2 dinaintea calificării. Release-ul Web ulterior din Development/Test a adăugat Share Target v1 la `ef2600ea9b32bb5b6f8315ee70763953b6873b42`. Verificările de mai jos aparțin mediilor locale. [Starea actuală Development/Test](AI-ASSISTANT-V3-DEVTEST-RELEASE.md) Rule 14 și izolarea instanțelor rămân obligatorii. FINAL-05 rămâne CLOSED — NON-BLOCKING.
 
 ## Citiri și răspunsuri
 
@@ -93,7 +93,7 @@ Candidatul consolidat în worktree-ul AI v3 păstrează commitul AI `5578cce3c58
 
 Candidatul combinat a trecut 247 de teste Web focalizate din 16 fișiere, cu două teste omise din lipsa fixture-urilor istorice. Au fost verificate asistentul, rezultatele, sesiunile, recepția Share Target, încărcarea, Push și protecția actualizării PWA. Typecheck-ul Contracts/Web și buildurile Barrels Hub și Report & Track au trecut. Manifestul și workerul generate în ambele builduri includ recepția Share Target. Calificarea API și GPT anterioară se aplică checkpointului AI păstrat în candidat.
 
-Acceptarea fizică Share Target este în așteptare. Orice promovare AI v3 cere aprobarea explicită a candidatului consolidat și reverificarea baseline-ului efectiv Development/Test. Calificarea Linux de mai sus acoperă laboratorul izolat. Activarea hosted sintetică și autorizarea transmiterii datelor reale sunt decizii distincte. [Starea release-ului PWA Share Target](PWA-SHARE-TARGET.md)
+Product Owner a confirmat Share Target pe Android și a acceptat limitarea partajării directe pe iPhone Safari. Scenariile fizice fără confirmare rămân NOT TESTED. Candidatul consolidat a fost promovat în Development/Test cu transport GPT verificat exclusiv pentru date sintetice. [Release AI v3 Development/Test](AI-ASSISTANT-V3-DEVTEST-RELEASE.md) · [Starea release-ului PWA Share Target](PWA-SHARE-TARGET.md)
 
 ## Autorizare înainte de date reale
 
