@@ -377,8 +377,9 @@ describe("native help panel", () => {
     } finally { await ui.unmount(); router.dispose(); }
   });
 
-  it("saves only the confirmed selection, starts a distinct draft and reopens without generating", async () => {
+  it("protects unsaved drafts and turns, saves only the confirmed selection and reopens without generating", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const discard = vi.spyOn(window, "confirm").mockReturnValue(false);
     const router = fixture();
     const filters: AiOperationalFilters = { view: "tasks", state: null, withinState: null, period: null, from: null, to: null,
       location: null, division: null, assignee: null, requestKind: null, subject: null, group: null, compare: null,
@@ -414,6 +415,27 @@ describe("native help panel", () => {
       const panel = mounted.container.querySelector("dialog")!;
       const button = (name: string) => [...panel.querySelectorAll("button")].find(node => node.textContent === name ||
         node.getAttribute("aria-label") === name)!;
+      const textarea = panel.querySelector<HTMLTextAreaElement>(".ai-help-compose textarea")!;
+      const writeDraft = async (value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+        await dispatchEventInAct(textarea, new Event("input", { bubbles: true }));
+      };
+      const toolbar = panel.querySelector(".ai-help-heading .ai-help-saved-toolbar")!;
+      expect([...toolbar.querySelectorAll("button")].map(node => node.title)).toEqual([
+        "Conversație nouă", "Salvează conversația", "Conversații salvate",
+      ]);
+      expect(toolbar.querySelectorAll("button svg")).toHaveLength(3);
+      await dispatchClick(button("Conversație nouă"));
+      expect(discard).not.toHaveBeenCalled();
+      await writeDraft("Întrebare netrimisă");
+      await dispatchClick(button("Conversație nouă"));
+      expect(textarea.value).toBe("Întrebare netrimisă");
+      expect(discard).toHaveBeenLastCalledWith("Renunți la conținutul nesalvat al conversației?");
+      discard.mockReturnValueOnce(true);
+      await dispatchClick(button("Conversație nouă"));
+      expect(textarea.value).toBe("");
+      expect(askAiHelp).not.toHaveBeenCalled();
+
       const send = async () => {
         const summary = panel.querySelector(".ai-help-suggestions summary") as HTMLElement | null;
         if (summary && !summary.parentElement?.hasAttribute("open")) await dispatchClick(summary);
@@ -430,14 +452,32 @@ describe("native help panel", () => {
       expect(putAiHelpSaved).not.toHaveBeenCalled();
       await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
       expect(vi.mocked(putAiHelpSaved).mock.calls[0]?.[2]).toEqual({ revision: 0, title: "Analiză", capsules: ["v1.receipt"] });
+      expect(button("Actualizează salvarea existentă").querySelector("svg")).not.toBeNull();
+      await dispatchClick(button("Conversație nouă"));
+      expect(panel.textContent).toContain("Îndrumare temporară");
+      expect(panel.querySelectorAll(".ai-help-history article")).toHaveLength(2);
+      discard.mockReturnValueOnce(true);
       await dispatchClick(button("Conversație nouă"));
       expect(panel.textContent).not.toContain("Îndrumare temporară");
       await send();
       await dispatchClick(button("Salvează conversația"));
       await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
       expect(new Set(vi.mocked(putAiHelpSaved).mock.calls.map(call => call[1])).size).toBe(2);
+      await dispatchClick(button("Actualizează salvarea existentă"));
+      await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
+      expect(vi.mocked(putAiHelpSaved).mock.lastCall?.slice(1, 3)).toEqual([
+        items[1]!.id, { revision: 1, title: "Analiză", capsules: ["v1.receipt"] },
+      ]);
+      await writeDraft("Nu vreau să pierd această întrebare");
       await dispatchClick(button("Conversații salvate"));
       expect(panel.querySelector<HTMLTimeElement>(".ai-help-saved-list time")?.dateTime).toBe("2026-12-12T08:30:00.000Z");
+      await dispatchClick(button("Deschide Analiză"));
+      expect(openAiHelpSaved).not.toHaveBeenCalled();
+      expect(textarea.value).toBe("Nu vreau să pierd această întrebare");
+      expect(discard).toHaveBeenCalledTimes(5);
+      await dispatchClick(button("Conversații salvate"));
+      await writeDraft("");
+      await dispatchClick(button("Conversații salvate"));
       await dispatchClick(button("Redenumește Analiză"));
       const name = panel.querySelector("form.ai-help-saved-panel select") as HTMLSelectElement;
       name.value = "Urmărire";
@@ -445,6 +485,8 @@ describe("native help panel", () => {
       await dispatchEventInAct(panel.querySelector("form.ai-help-saved-panel")!, new Event("submit", { bubbles: true, cancelable: true }));
       expect(vi.mocked(putAiHelpSaved).mock.lastCall?.[2]).toEqual({ revision: 1, title: "Urmărire" });
       await dispatchClick(button("Deschide Urmărire"));
+      expect(openAiHelpSaved).toHaveBeenCalledTimes(1);
+      expect(discard).toHaveBeenCalledTimes(5);
       expect(panel.textContent).toContain("Analiză redeschisă");
       expect(panel.textContent).toContain("Analiză din");
       expect(panel.textContent).toContain("1 cu date schimbate");
@@ -461,7 +503,7 @@ describe("native help panel", () => {
       vi.mocked(revalidateAiHelp).mockResolvedValueOnce({ visible: [vi.mocked(askAiHelp).mock.lastCall![1].requestId] });
       await dispatchEventInAct(window, new Event("focus"));
       expect(panel.textContent).not.toContain("Analiză redeschisă");
-      expect(panel.textContent).not.toContain("Conversații salvate");
+      expect(panel.querySelector(".ai-help-saved-toolbar")).toBeNull();
     } finally { await mounted.unmount(); router.dispose(); }
   });
 

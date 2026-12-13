@@ -6,6 +6,8 @@ Candidat local peste AI v1.2A `86e046357eb92e4799065b886c79da4b28689dcd`. Saved 
 
 Asistentul oferă `Conversație nouă`, `Salvează conversația` și `Conversații salvate`. O salvare se creează sau se actualizează după confirmare. Utilizatorul poate selecta schimburile eligibile, alege o denumire neutră cu număr opțional, redeschide, continua, redenumi și șterge cu confirmare. Înainte de confirmare vede câte schimburi sunt eligibile, câte au ieșit din fereastra ultimelor 12 și câte au fost ascunse la verificare. Actualizarea înlocuiește istoricul salvat cu selecția vizibilă în formular.
 
+În candidatul Web AI v2.2, cele trei acțiuni sunt pictograme în antet. Pictograma cu bifă actualizează salvarea curentă. Înainte de o conversație nouă sau de redeschiderea alteia, Web cere confirmare dacă există o întrebare netrimisă ori schimburi care nu fac parte din salvarea confirmată. [Interfața AI v2.2](AI-ASSISTANT-V22-LOCAL.md)
+
 În această etapă sunt eligibile prioritățile operaționale, analizele și listele de taskuri, Workload și comparațiile locale pe o selecție de taskuri verificabilă. Ghidurile, rapoartele Executive, transcripturile despre cereri și Inbox și rezultatele cu narațiune generată rămân temporare. Rezumatul de priorități poate include semnalele Inbox pe care le-a verificat deja. Întrebarea salvată folosește o etichetă din familia analizei. Redeschiderea afișează data analizei originale. Titlurile folosesc vocabularul `Analiză`, `Priorități`, `Urmărire` și `Conversație`, cu sufix numeric opțional. Lista afișează numai metadate neutre.
 
 ## Proveniență și acces

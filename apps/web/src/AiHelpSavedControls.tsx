@@ -1,20 +1,24 @@
 import { aiHelpSavedLabels, aiHelpSavedLimits, type AiHelpSavedOpen, type AiHelpSavedSummary } from "@barrels/contracts";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { ChatIcon } from "./communications/ChatIcon";
 import { ApiError, deleteAiHelpSaved, listAiHelpSaved, openAiHelpSaved, putAiHelpSaved } from "./api";
 
 type Pane = { kind: "list" | "save" } | { kind: "rename" | "delete"; item: AiHelpSavedSummary } | null;
 type Props = {
-  token: string; busy: boolean; item: AiHelpSavedSummary | null;
+  token: string; toolbar: HTMLDivElement; busy: boolean; item: AiHelpSavedSummary | null;
   turns: readonly { id: string; capsule?: string; label: string }[]; omitted: number; withheld: number;
-  identify(): string; onNew(): void; onOpen(result: AiHelpSavedOpen): void; onSaved(item: AiHelpSavedSummary): void;
+  identify(): string; canReplaceConversation(): boolean; onNew(): void; onOpen(result: AiHelpSavedOpen): void;
+  onSaved(item: AiHelpSavedSummary, turnIds?: string[]): void;
   onDeleted(id: string): void; onPending(pending: boolean): void; onManaging(managing: boolean): void; onSessionLost(): void;
 };
 
 const date = new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", dateStyle: "medium", timeStyle: "short" });
 const exchanges = (count: number) => count + (count === 1 ? " schimb" : " schimburi");
 
-export function AiHelpSavedControls({ token, busy, item, turns, omitted, withheld, identify, onNew, onOpen,
-  onSaved, onDeleted, onPending, onManaging, onSessionLost }: Props) {
+export function AiHelpSavedControls({ token, toolbar, busy, item, turns, omitted, withheld, identify,
+  canReplaceConversation, onNew, onOpen, onSaved, onDeleted, onPending, onManaging, onSessionLost }: Props) {
+  const controlsId = useId();
   const [pane, setPane] = useState<Pane>(null);
   const [items, setItems] = useState<AiHelpSavedSummary[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -24,10 +28,13 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
   const [waiting, setWaiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const eligible = turns.flatMap((turn, index) => turn.capsule ? [{ id: turn.id, position: index + 1, label: turn.label, capsule: turn.capsule }] : []);
-  const selectedCapsules = eligible.filter(turn => selected.includes(turn.id)).map(turn => turn.capsule);
+  const selectedTurns = eligible.filter(turn => selected.includes(turn.id));
+  const selectedCapsules = selectedTurns.map(turn => turn.capsule);
   const tooLarge = selectedCapsules.reduce((size, value) => size + value.length, 0) > aiHelpSavedLimits.request;
   const disabled = busy || waiting;
   const paneKind = pane?.kind;
+  const showingSavedList = pane !== null && pane.kind !== "save";
+  const saveLabel = item ? "Actualizează salvarea existentă" : "Salvează conversația";
   const paneContent = useRef<HTMLDivElement | HTMLFormElement>(null);
 
   useEffect(() => {
@@ -93,23 +100,34 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
     } else if (pane.kind === "save" && selectedCapsules.length && !tooLarge) {
       const id = item?.id ?? identify();
       void run(signal => putAiHelpSaved(token, id, { revision: item?.revision ?? 0, title, capsules: selectedCapsules }, signal), saved => {
-        onSaved(saved);
+        onSaved(saved, selectedTurns.map(turn => turn.id));
         setPane(null);
         setMessage("Salvare confirmată pentru " + exchanges(selectedCapsules.length) + ".");
       });
     }
   }
 
-  return <section className="ai-help-saved" aria-label="Gestionare conversații AI">
-    <div className="ai-help-saved-actions">
-      <button type="button" disabled={disabled} onClick={() => { setPane(null); setMessage(""); onNew(); }}>Conversație nouă</button>
-      <button type="button" disabled={disabled || !turns.length || item?.expired} onClick={() => {
-        editTitle(item?.title); setSelected(eligible.map(turn => turn.id)); setMessage(""); setPane({ kind: "save" });
-      }}>{item ? "Actualizează salvarea" : "Salvează conversația"}</button>
-      <button type="button" disabled={disabled} aria-expanded={pane?.kind === "list"}
-        onClick={() => { if (pane?.kind === "list") setPane(null); else showList(); }}>Conversații salvate</button>
-    </div>
-    {item && <p className="ai-help-saved-date">{item.title} · salvare din {date.format(new Date(item.updatedAt))}</p>}
+  return <section className="ai-help-saved" id={controlsId} aria-label="Gestionare conversații AI">
+    {createPortal(<div className="ai-help-saved-actions ai-help-saved-toolbar">
+      <button type="button" className="ai-help-icon-button" disabled={disabled}
+        aria-label="Conversație nouă" title="Conversație nouă" onClick={() => {
+          if (!canReplaceConversation()) return;
+          setPane(null);
+          setMessage("");
+          onNew();
+        }}><ChatIcon name="squarePen" /></button>
+      <button type="button" className="ai-help-icon-button" disabled={disabled || !turns.length || item?.expired}
+        aria-label={saveLabel} title={saveLabel} aria-expanded={paneKind === "save"} aria-controls={controlsId} onClick={() => {
+          if (paneKind === "save") { setPane(null); return; }
+          editTitle(item?.title);
+          setSelected(eligible.map(turn => turn.id));
+          setMessage("");
+          setPane({ kind: "save" });
+        }}><ChatIcon name={item ? "bookmarkCheck" : "bookmark"} /></button>
+      <button type="button" className="ai-help-icon-button" disabled={disabled} aria-expanded={showingSavedList}
+        aria-label="Conversații salvate" title="Conversații salvate" aria-controls={controlsId}
+        onClick={() => { if (showingSavedList) setPane(null); else showList(); }}><ChatIcon name="history" /></button>
+    </div>, toolbar)}
     {message && <p role="status">{message}</p>}
     {waiting && <p role="status">Se verifică salvarea…</p>}
     {pane?.kind === "list" && <div className="ai-help-saved-panel" ref={element => { paneContent.current = element; }}
@@ -119,6 +137,7 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
           <div className="ai-help-saved-entry">
             {entry.expired ? <strong>{entry.title}</strong> :
               <button className="ai-help-saved-open" type="button" disabled={disabled} aria-label={"Deschide " + entry.title} onClick={() => {
+                if (!canReplaceConversation()) return;
                 void run(signal => openAiHelpSaved(token, entry.id, signal), result => { onOpen(result); setPane(null); });
               }}>{entry.title}</button>}
             <time dateTime={entry.updatedAt}>{date.format(new Date(entry.updatedAt))}</time>
@@ -138,6 +157,7 @@ export function AiHelpSavedControls({ token, busy, item, turns, omitted, withhel
     {(pane?.kind === "save" || pane?.kind === "rename") && <form className="ai-help-saved-panel" onSubmit={save}
       ref={element => { paneContent.current = element; }} tabIndex={-1} aria-label={pane.kind === "save" ? "Salvează conversația" : "Redenumește conversația"}>
       {pane.kind === "save" && <>
+        {item && <p className="ai-help-saved-date">{item.title} · salvare din {date.format(new Date(item.updatedAt))}</p>}
         <p>Poți salva {exchanges(eligible.length)} din {turns.length} afișate. Întrebările sunt înlocuite cu etichete neutre.</p>
         {turns.length > eligible.length && <p>Asistentul salvează doar analizele ale căror date și acces le poate verifica din nou. Ghidurile și clarificările sunt excluse.</p>}
         {omitted > 0 && <p>În afara ferestrei ultimelor 12: {exchanges(omitted)}.</p>}

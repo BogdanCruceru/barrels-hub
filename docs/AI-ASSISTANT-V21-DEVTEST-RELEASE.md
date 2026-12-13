@@ -1,6 +1,6 @@
 # AI v2.1 — Release Development/Test · 13 decembrie 2026
 
-**Instalat și verificat tehnic. Acceptarea Product Owner este în așteptare.** Candidatul exact este `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` pe `codex/ai-v21-conversation-ux`. Pushul normal a publicat numai branchul candidatului. Deploymenturile Railway au fost punctuale, la SHA, în ordinea API, apoi Web. [Candidatul din GitHub](https://github.com/BogdanCruceru/barrels-hub/commit/8c9bd36c82d02d5880ef53a95f651d493c5fa90a)
+**Instalat și verificat tehnic.** Product Owner a consemnat ulterior acceptarea funcțională în Development/Test, cu 17/17 verificări trecute. Candidatul exact este `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` pe `codex/ai-v21-conversation-ux`. Pushul normal a publicat numai branchul candidatului. Deploymenturile Railway au fost punctuale, la SHA, în ordinea API, apoi Web. [Candidatul din GitHub](https://github.com/BogdanCruceru/barrels-hub/commit/8c9bd36c82d02d5880ef53a95f651d493c5fa90a)
 
 | Serviciu | Deployment activ | Ora SUCCESS, EET | Fallback `d631f995` |
 | --- | --- | --- | --- |

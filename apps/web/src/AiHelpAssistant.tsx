@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Link, useLocation, type Location } from "react-router-dom";
 import { ApiError, askAiHelp, getAiHelpCatalog, revalidateAiHelp } from "./api";
 import { appNavigationState } from "./app-navigation";
+import { ChatIcon } from "./communications/ChatIcon";
+import { confirmDiscardDraft } from "./NavigationLeaveGuard";
 import { AiHelpCopy } from "./AiHelpCopy";
 import { AiHelpFeedback, type FeedbackState } from "./AiHelpFeedback";
 import { AiHelpSavedControls } from "./AiHelpSavedControls";
@@ -75,6 +77,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
   const [pendingWork, setPendingWork] = useState<"response" | "presentation" | null>(null);
   const working = pendingWork !== null;
   const [savedItem, setSavedItem] = useState<AiHelpSavedSummary | null>(null);
+  const savedTurnIds = useRef<ReadonlySet<string>>(new Set());
+  const [savedToolbar, setSavedToolbar] = useState<HTMLDivElement | null>(null);
   const draftSavedId = useRef<string | null>(null);
   const [savingBusy, setSavingBusy] = useState(false);
   const [managingSaved, setManagingSaved] = useState(false);
@@ -133,6 +137,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     setOmitted(0);
     setWithheld(0);
     setContextIncomplete(false);
+    savedTurnIds.current = new Set();
     draftSavedId.current = null;
     setTurns([]);
     setQuestion("");
@@ -321,6 +326,11 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
       "Așteptarea a fost oprită. Cererea expediată poate fi facturată.");
   }
 
+  function canReplaceConversation() {
+    const hasUnsavedContent = question.trim().length > 0 || turns.some(turn => !savedTurnIds.current.has(turn.id));
+    return !hasUnsavedContent || confirmDiscardDraft("Renunți la conținutul nesalvat al conversației?");
+  }
+
   function newConversation() {
     questionToPosition.current = null;
     setRevealing(null);
@@ -329,6 +339,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     setWithheld(0);
     setContextIncomplete(false);
     setOmitted(0);
+    savedTurnIds.current = new Set();
     draftSavedId.current = null;
     setQuestion("");
     setNotice("");
@@ -340,6 +351,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
     setRevealing(null);
     setTurns(loaded);
     setSavedItem(result.item);
+    savedTurnIds.current = new Set(loaded.map(turn => turn.id));
     setOmitted(0);
     draftSavedId.current = result.item.id;
     questionToPosition.current = loaded.at(-1)?.id ?? null;
@@ -489,6 +501,8 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
       </details>)}
   </div>;
 
+  const expandLabel = expanded ? "Restrânge panoul" : "Extinde panoul";
+
   return <>
     <button className="ai-help-trigger" type="button" ref={trigger} title="Asistent AI" aria-label="Asistent AI"
       aria-haspopup="dialog" aria-controls={panelId} aria-expanded={open} onClick={() => {
@@ -508,24 +522,31 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
       }}>
       {open && <>
         <header className="ai-help-heading">
+          <button type="button" className="ai-help-icon-button ai-help-close" aria-label="Închide asistentul"
+            title="Închide asistentul" onClick={close}><ChatIcon name="close" /></button>
           <h2 ref={title} tabIndex={-1} id={titleId}>Asistent AI</h2>
-          <div className="ai-help-heading-actions">
-            {revealing && <button type="button" ref={showComplete} className="ai-help-show-complete"
-              aria-label="Afișează răspunsul complet" title="Afișează răspunsul complet"
-              onClick={() => finishReveal(revealing)}><span aria-hidden="true">»</span></button>}
-            <button type="button" className="ai-help-expand" aria-pressed={expanded}
-              onClick={() => setExpanded(value => !value)}>{expanded ? "Restrânge panoul" : "Extinde panoul"}</button>
-            <button type="button" className="ai-help-close" aria-label="Închide asistentul" onClick={close}>×</button>
-          </div>
+          {visibleCatalog?.savedConversations && <div ref={setSavedToolbar} />}
+          <button type="button" className="ai-help-icon-button ai-help-expand" aria-label={expandLabel} title={expandLabel}
+            aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>
+            <ChatIcon name={expanded ? "collapse" : "expand"} />
+          </button>
         </header>
         <div className="ai-help-transcript">
-          {visibleCatalog?.savedConversations && <AiHelpSavedControls token={token} busy={working || !!revealing}
+          {visibleCatalog?.savedConversations && savedToolbar && <AiHelpSavedControls toolbar={savedToolbar}
+            token={token} busy={working || !!revealing}
             item={savedItem} turns={turns.map(turn => ({ id: turn.id, capsule: turn.reply?.savedCapsule, label: savedTurnLabel(turn) }))}
             omitted={omitted} withheld={withheld} onPending={setSavingBusy} onManaging={setManagingSaved}
             identify={() => draftSavedId.current ??= crypto.randomUUID()}
-            onNew={newConversation} onOpen={loadSaved} onSaved={setSavedItem}
+            canReplaceConversation={canReplaceConversation} onNew={newConversation} onOpen={loadSaved}
+            onSaved={(item, ids) => {
+              setSavedItem(item);
+              if (ids) savedTurnIds.current = new Set(ids);
+            }}
             onDeleted={id => {
-              if (savedItem?.id === id) { setSavedItem(null); draftSavedId.current = null; }
+              if (savedItem?.id !== id) return;
+              setSavedItem(null);
+              savedTurnIds.current = new Set();
+              draftSavedId.current = null;
             }}
             onSessionLost={() => { clearContext("Sesiunea sau accesul s-a schimbat."); setRefresh(value => value + 1); }} />}
           <div className="ai-help-content" ref={historyView} role="region" aria-label="Conversație și ghiduri"
@@ -543,10 +564,10 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
                 onSessionLost={() => { clearContext("Sesiunea sau accesul s-a schimbat."); setRefresh(value => value + 1); }} />}
               {catalogLoading ? <p role="status">Se verifică accesul…</p> : !canAsk &&
                 <p role="status">Răspunsurile AI sunt indisponibile. Poți consulta ghidurile.</p>}
-              {canAsk && hasConversation ? <details className="ai-help-suggestions">
-                <summary>Sugestii</summary>
+              <details className="ai-help-suggestions" open={!canAsk || !hasConversation}>
+                <summary>{canAsk ? "Sugestii" : "Ghiduri sugerate"}</summary>
                 {suggestionList}
-              </details> : suggestionList}
+              </details>
               {visibleCatalog && <details className="ai-help-library">
                 <summary>Ghidurile aplicației</summary>
                 {visibleCatalog.guides.filter(guide => canAsk || !suggestions.some(item => item.id === guide.id)).map(guide =>
@@ -596,9 +617,15 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
           <textarea ref={input} id={`${panelId}-question`} rows={2} maxLength={600} placeholder="Cu ce te pot ajuta?"
             value={question} disabled={managingSaved} onChange={event => setQuestion(event.target.value)} />
           <div className="ai-help-compose-actions">
-            {working && <button className="ai-help-stop" type="button" aria-label="Oprește așteptarea"
+            {revealing && <button type="button" ref={showComplete} className="ai-help-icon-button ai-help-show-complete"
+              aria-label="Afișează răspunsul complet" title="Afișează răspunsul complet"
+              onClick={() => finishReveal(revealing)}><span aria-hidden="true">»</span></button>}
+            {working && <button className="ai-help-icon-button ai-help-stop" type="button" aria-label="Oprește așteptarea"
               title="Oprește așteptarea" onClick={cancelWait}><span aria-hidden="true">■</span></button>}
-            <button type="submit" disabled={working || savingBusy || managingSaved || !canAsk || question.trim().length < 2}>Trimite</button>
+            <button type="submit" className="ai-help-icon-button ai-help-send" aria-label="Trimite" title="Trimite"
+              disabled={working || savingBusy || managingSaved || !canAsk || question.trim().length < 2}>
+              <ChatIcon name="send" />
+            </button>
           </div>
         </form>}
       </>}
