@@ -1,3 +1,23 @@
+# Barrel Hub Instructor · daily close-out · 13 December 2026
+
+AI v3.1 and PWA Share Target are installed and technically verified in all three instances. The daily record includes the two operational Client PASS results, General Availability, Function Calling, the finance correction, preserved Rule 15, checkpoint coverage and the physical cases that remain open. [Daily close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Current registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
+
+| Cumulative source updated | Scope |
+| --- | --- |
+| COMMON-AI-PROJECT-CONTEXT.md | Current project state and evidence boundaries |
+| COMMON-ARCHITECTURE.md | Function Calling, context capacity, finalization and Share Target |
+| COMMON-PERMISSIONS.md | General Availability, H1, H2, M1 and destination authority |
+| COMMON-RELEASE-RECOVERY.md | Compatible API and Web fallback |
+| INSTANCE-DEVTEST.md | Active pair, synthetic qualification and Android confirmation |
+| INSTANCE-COMMERCIAL.md | Active pair and scope of physical acceptance |
+| INSTANCE-CLIENT-PRODUCTION.md | Active pair, Rule 14 and the two accepted incident scenarios |
+| BACKUP-RESTORE.md | Scoped checkpoint and restore coverage |
+| 00-PROJECT-SOURCES-INDEX.md | Cumulative index and retained inventory |
+
+COMMON-AGENTS.md and the seven historical attachments retain their prior versions. The intended final inventory has 17 unique names. Use the reviewed published revision and verify the downloads by SHA-256, with the index verified last.
+
+## Prior cumulative indices and retained inventory
+
 # Barrel Hub Instructor · Rule 15 · 13 December 2026
 
 Rule 15 — No unauthorized restrictions applies permanently to Report & Track / Barrels Hub. It preserves existing mandatory safeguards and separates temporary qualification constraints from product operation. The release guidance distinguishes authorization to install from requirements applicable to activating a specific processing operation. [Canonical Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)

@@ -1,5 +1,9 @@
 # Automatic Web updates
 
+## Share Target WebAPK handoff · 13 December 2026
+
+An installed Android WebAPK can update native Share Target registration on a separate schedule from the Web shell and service worker. Pending imports and open destination drafts use the existing safe update gate. Review the [activation and compatibility notes](PWA-SHARE-TARGET.md#compatibilitate-și-activare-android) and [Web fallback](RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target).
+
 ## UX v24 normal update handoff
 
 | Instance | Observed handoff | Limits |

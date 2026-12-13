@@ -1,3 +1,17 @@
+# Backup and restore · AI v3 · 13 December 2026
+
+## Checkpointurile AI v3 · 13 decembrie 2026
+
+Checkpointurile dinaintea extensiei registrului AI v3 acoperă schema privată și metadatele declarate. Ele completează checkpointurile anterioare LEGACY v24. Hotfixul API v3.1 a reutilizat aceste dovezi și imaginile compatibile, cu schema și istoricul păstrate.
+
+| Instanță | Punct verificat și restaurare izolată | Custodie și limită |
+| --- | --- | --- |
+| Development/Test | 17:52:42 EET. Șapte seturi financiare și de metadate **7/7**, DDL, drepturi, zece politici și trei funcții. | Arhivă locală criptată de 24.192 de octeți. Descărcarea independentă externă rămâne neverificată. [Dovada](AI-ASSISTANT-V3-DEVTEST-RELEASE.md#protecția-datelor-checkpoint-și-extensia-financiară) |
+| Commercial | 20:47:42 EET. Schema privată **8/8**, amprentele datelor, ACL și RLS. | Arhivă sigilată și citire independentă din custodia privată a instanței. [Dovada](COMMERCIAL-AI-V3-PWA-QUALIFICATION.md#execuție-commercial--13-decembrie-2026) |
+| Client Production | 21:47:16 EET. Schema privată **8/8**, amprentele datelor, ACL și RLS. | Copia sigilată și citirea independentă au trecut SHA-256. Cheia Saved Conversations se păstrează separat. [Dovada](CLIENT-AI-V3-PWA-QUALIFICATION.md#execuție-client-production--13-decembrie-2026) |
+
+Restaurările de mai sus au verificat numai aria exportată pe PostgreSQL 17.6 izolat. Limitele istorice de recuperare integrală, Storage și custodie rămân cele consemnate în checkpointurile aplicabile. [Revenirea API și Web](RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
+
 # Backup and restore
 
 ## Checkpointurile AI v2.2 · 13 decembrie 2026

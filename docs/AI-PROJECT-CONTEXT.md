@@ -1,5 +1,11 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## AI v3.1 și PWA Share Target · 13 decembrie 2026
+
+Toate instanțele rulează AI v3.1 în disponibilitate generală și Web cu Share Target. Product Owner a acceptat în Client raportul de activitate și comparația locațiilor după hotfix. Rapoartele și măsurătorile din ziua de 13 decembrie sunt centralizate în [închiderea release-ului](RELEASE-CLOSEOUT-20261213.md). [Baseline-uri curente](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
+
+Folosește ordinea permanentă din AGENTS.md. H1, H2 și M1 se aplică la fiecare citire, expediere și continuare. Rule 15 păstrează disponibilitatea normală în limitele permisiunilor. Rule 14 guvernează verificările Client. Starea AI v2.2 și Rule 15 publicate prin PR #21 și #22 rămân în istoricul de mai jos.
+
 ## Rule 15 — No unauthorized restrictions · 13 decembrie 2026
 
 Păstrează disponibilă funcționalitatea autorizată în limitele permisiunilor existente. O restricție nouă cere un risc demonstrat și aprobarea explicită a Product Owner, cu excepția controalelor indispensabile de securitate sau a obligațiilor legale aplicabile. Califică folosind restricții de laborator limitate la test și pregătește disponibilitatea generală conform mandatului. Într-un release, limitează la operațiunea afectată orice condiție juridică indispensabilă pentru activare și continuă în siguranță lucrările tehnice autorizate. [Regula canonică](../AGENTS.md#simplicity-first--proportionate-risk) · [Procedura de release](RELEASE-ROLLBACK.md#instalare-tehnică-și-activarea-prelucrării)

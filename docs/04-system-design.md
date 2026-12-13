@@ -1,5 +1,13 @@
 # Arhitectura sistemului
 
+## Asistentul AI v3 și v3.1
+
+Modelul propune consultări prin Function Calling. Backendul verifică schema cererii, recitește datele canonice în aria sesiunii și produce proiecții relevante și minimizate. Agregările autorizate acoperă întreaga selecție, cu detalii preluate selectiv. O arie fără locații eligibile rămâne goală. Pentru continuări, backendul revalidează dovezile și reutilizează cel mult două citiri precedente. Intervalele locale folosesc ultima zi inclusă. În v3.1, validatorul acceptă valori canonice și fundamentează fiecare rezultat în sursele consultate. [Arhitectură și calificare v3](AI-ASSISTANT-V3-LOCAL.md) · [Limite de context și finalizare](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md#ai-v31--capacitate-de-context-și-finalizarea-răspunsului)
+
+Registrul privat separă numărarea gratuită de generare, rezervă fondurile atomic și păstrează etapele cu cost incert până la reconciliere. Jurnalizarea v3.1 identifică etapa de validare prin coduri tehnice fără a reține narațiunea. Analizele semantice sunt temporare. Feedback, preferințe și conversații salvate eligibile păstrează fluxurile private existente.
+
+În Share Target, workerul interceptează POST multipart la `/share-target`, păstrează temporar lotul în IndexedDB pentru contul curent și îl predă formularului ales. Uploaderul, permisiunile și confirmarea destinației gestionează publicarea. Lotul nu intră în proiecțiile asistentului. [Share Target v1](PWA-SHARE-TARGET.md#arhitectură-și-protecție)
+
 ## Asistentul AI v2.2
 
 Web păstrează panoul unificat cu trei acțiuni în antet, ciornă protejată și composer compact. API-ul negociază capabilitățile și verifică rolul, locațiile și autoritatea pentru operația curentă. Conversation Intelligence păstrează selecțiile utile cu proveniență și revalidează accesul înainte de folosirea rezultatelor. GPT-6.2 Sol High folosește Responses API Standard și `store=false`. Întrebările brute, istoricul și datele operaționale protejate rămân în aplicație. [Trasabilitate și baselines](AI-PROJECT-CONTEXT.md#trasabilitate-ai-v11v22)

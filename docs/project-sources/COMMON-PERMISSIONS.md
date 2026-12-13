@@ -1,3 +1,9 @@
+# Common permissions · AI v3.1 and Share Target · 13 December 2026
+
+Active authenticated accounts can use free-form semantic queries within their individual permissions and Management Scopes. H1 checks authority before each read and egress. H2 limits the projection to authorized approved fields. M1 validates the selection before reuse or display. Executive authority remains required for formal reports and Analytics. Share Target uses the active account and the destination's canonical publishing permissions. [Authorization and safeguards](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#autorizare-ai-v3-și-share-target)
+
+## Prior common permissions
+
 # Common permissions · AI v2.2 · 13 December 2026
 
 Formal reports and AI Analytics remain Executive-only. Saved Conversations and preferences belong to the active account. Revalidate access and hide protected content when authorization cannot be confirmed. H1, H2, M1, provider minimization, analytics thresholds, eligible manual Copy and Rule 14 stay in force. [Canonical permission and retention policy](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/03-roles-and-permissions.md#autorizare-și-confidențialitate-ai-v22)

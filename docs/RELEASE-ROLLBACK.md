@@ -1,5 +1,18 @@
 # Controlled release and rollback
 
+## Revenire AI v3.1 și Share Target
+
+Rollback-ul hotfixului afectează numai imaginea API. Imaginile precedente sunt compatibile cu ledgerul extins, citirile canonice și Web-ul instalat. Fallback-ul funcțional al semanticii folosește AI v2.2 prin dezactivarea semanticii în API, cu contabilizarea curentă păstrată. Pentru o problemă Web, folosește opțiunea Web separată și verifică workerul, sesiunea și înregistrarea Share Target. În Development/Test Web-ul precedent păstrează Share Target. În celelalte instanțe Web-ul precedent revine la AI v2.2, iar selectorul manual rămâne disponibil pe dispozitiv.
+
+| Instanță | Imagine API de revenire · deployment | Imagine Web precedentă · deployment |
+| --- | --- | --- |
+| Development/Test | `1aa016ed43401859e01aa61916932ee7407931ea` · `c5146c2d-569e-4b88-90dd-7fdb24bbd559` | `ef2600ea9b32bb5b6f8315ee70763953b6873b42` · `13d142db-93fd-41f0-9bc2-5f762f6f5a69` |
+| Commercial | `09784bc4a9beb73e12a7e8ac5c094b9e483bb748` · `2f0f6fda-5eb6-43d7-b270-8d4d61836b5b` | `af43899aeb066eb1ed80b80a25079cea1309e5db` · `411ed1bc-bf3b-434c-b4f3-0aed5a82cef7` |
+| Client Production | `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `87703242-b085-4eb8-8309-2e94e86c127a` | `74ae849eee68e1a1eb57ec143ea40371fa6209f5` · `58580ee0-f697-4b7e-87ef-8cf2b17078d6` |
+
+După revenirea autorizată, verifică readiness direct și prin Web, configurația, registrul și logurile. Client rămâne read-only sub Rule 14. Pentru un defect de cod, rollback-ul păstrează schema aditivă, datele și istoricul financiar. Un rezultat Railway incert cere reconcilierea operațiunii inițiale. [Checkpointurile refolosite](BACKUP-RESTORE.md#checkpointurile-ai-v3--13-decembrie-2026) · [Dovezi](RELEASE-CLOSEOUT-20261213.md)
+
+
 ## Instalare tehnică și activarea prelucrării
 
 Aplică autorizarea pentru ținta și candidatul exact, controalele tehnice și verificările de recuperare. Gestionează documentele juridice și administrative separat. Dacă o obligație legală este indispensabilă pentru activarea unei prelucrări, identifică obligația și operațiunea afectată. Continuă lucrările autorizate care pot fi executate în siguranță cu acea operațiune inactivă și verifică starea după instalare.

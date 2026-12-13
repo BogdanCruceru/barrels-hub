@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Stare verificată · AI v3.1 și PWA Share Target · 13 decembrie 2026
+
+Perechile API și Web din [registry](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026) au fost confirmate read-only în Railway. AI v3.1 acceptă întrebări libere în limitele autorizării fiecărui cont activ. Share Target este instalat în ambele profiluri Web. Pentru Client, Product Owner a acceptat cele două scenarii operaționale ale hotfixului. [Acceptări, recuperare și limite](RELEASE-CLOSEOUT-20261213.md)
+
 ## AI v2.2 acceptat pe toate cele trei instanțe · 13 decembrie 2026
 
 Product Owner a confirmat **59/59 verificări fizice**. Development/Test are 33/33, dintre care 17/17 AI v2.1 și 16/16 AI v2.2. Commercial are 12/12, 6/6 Android și 6/6 iPhone. Client Production are 14/14, 7/7 Android și 7/7 iPhone. Ultimele verificări Client acoperă interfața și navigarea conform Rule 14.

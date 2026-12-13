@@ -1,5 +1,18 @@
 # Instance registry
 
+## AI v3.1 și PWA Share Target · baseline-uri 13 decembrie 2026
+
+Cele șase deploymenturi au status SUCCESS în Railway. AI v3.1 este activ permanent în fiecare instanță. API și Web folosesc sursele distincte de mai jos. Toate bazele păstrează LEGACY v24, ledger 1–24 și revizia financiară 1 cu extensia semantică. Plafoanele folosesc ferestre UTC.
+
+| Instanță | API SHA · deployment | Web SHA · deployment | USD zi / lună |
+| --- | --- | --- | --- |
+| Development/Test | `2e0a47da8849cd07a2f1415a9368b4d47400aebf` · `b4d993e0-f98c-422d-9f55-58ca8c5fa914` | `c9927d79e4215616d2983e845c68196ecde9c445` · `30e89bef-ebac-4529-b417-913c189af754` | 5 / 20 |
+| Commercial | `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059` | `09784bc4a9beb73e12a7e8ac5c094b9e483bb748` · `60b3b484-ef9c-40fc-9285-0d238cd76510` | 5 / 20 |
+| Client Production | `445e9276343d9b71a57b539c1259b5bd4742fd16` · `afeea7e5-e91c-4b98-9659-249a61845907` | `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `ec0525e2-7930-4820-9732-b45929017def` | 5 / 50 |
+
+Buildurile Share Target sunt `af3c1f59-33db-4935-8bd7-e58e72e19ee0` în Development/Test, `c27ffd2b-afbc-40d8-acf8-9e8c5b75f7f3` în Commercial și `20b8a92b-1243-4f0d-b5ef-df04b7bad329` în Client Production. [Acceptări și limite](RELEASE-CLOSEOUT-20261213.md) · [Imagini de revenire](RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
+
+
 ## AI v2.2 — baseline-uri acceptate
 
 | Instanță | API și deployment | Web și deployment | Buget UTC |

@@ -1,3 +1,9 @@
+# Common AI project context · AI v3.1 and Share Target · 13 December 2026
+
+AI v3.1 is in General Availability on all three deployed API instances. Client Production passed the two Product Owner operational hotfix cases. Share Target v1 is installed on all three Web instances. The Android confirmation and the iOS platform limit have separate evidence. Rule 15 from PR #22 applies alongside Rule 14 and permanent safeguards. [Daily close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Current instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
+
+## Prior common AI project context
+
 # Common AI project context · Rule 15 · 13 December 2026
 
 Rule 15 applies to every instance, project conversation and future AI development. Keep qualified features available within authorized user permissions. Scope synthetic accounts, preapproved questions, fixtures and test expiry to the qualification they support. Any added product restriction follows the demonstrated-risk and Product Owner decision procedure in the canonical rule. Keep AI data protection and other mandatory safeguards applicable to each operation. [Canonical Rule 15](https://github.com/BogdanCruceru/barrels-hub/blob/main/AGENTS.md#simplicity-first--proportionate-risk)
