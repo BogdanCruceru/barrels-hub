@@ -22,6 +22,7 @@ export type SemanticRow = {
 export type SemanticEvidence = {
   plan: SemanticPlan; proof: string; result: AiOperationalResult; rows: SemanticRow[]; locations: string[];
   selections: OperationalTaskSelection[];
+  projectionRows?: SemanticRow[];
 };
 
 const labelledSecret = /\b(?:parol[aă]|password|passphrase|pin|otp|api[ _-]?key|cheie[ _-]?(?:secret[aă]|api)|access[ _-]?token|token|secret)["']?[ \t]*(?:(?:este|is)\b[ \t]*|[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*(?:"|$)|'(?:\\.|[^'\\\r\n])*(?:'|$)|[^\s,;]+)/gim;
@@ -160,7 +161,21 @@ export class SemanticReads {
     for (const facet of ["overdue", "blocked", "unacknowledged"] as const) {
       include(facet, tasks.filter(task => taskOperationalFlags(task, asOf.getTime())[facet]), facet);
     }
-    return this.finish(plan, result, rows, locations, selections, read.proof);
+    const evidence = this.finish(plan, result, rows, locations, selections, read.proof);
+    if (!plan.filters.group || plan.filters.group === "none" || !read.breakdowns?.length) return evidence;
+
+    // Canonical groups cover the authorized selection, even when individual results are only previews.
+    // Keep individual references stable for receipts and tool follow-ups.
+    const groups = read.breakdowns.flatMap(breakdown => breakdown.groups.map(group => ({ breakdown, group })));
+    const aggregates = groups.slice(0, visibleLimit).map(({ breakdown, group }, i) => {
+      const title = semanticText(group.label, 100);
+      return {
+        ref: "G" + (i + 1), title,
+        fields: { subject: breakdown.subject, dimension: breakdown.dimension, group: title, count: group.count,
+          previousCount: group.prior, complete: breakdown.complete && groups.length <= visibleLimit },
+      };
+    });
+    return { ...evidence, projectionRows: [...aggregates, ...rows.filter(row => row.target)].slice(0, visibleLimit) };
   }
 
   private async people(principal: AuthPrincipal, plan: Extract<SemanticPlan, { kind: "read" }>) {

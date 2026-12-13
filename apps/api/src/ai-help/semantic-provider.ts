@@ -1,6 +1,7 @@
 import { aiOperationalGroups, aiOperationalKinds, aiOperationalModes, aiOperationalPeriods,
   aiOperationalReportDomains, type AiHelpPreferences, type AiHelpQuestion } from "@barrels/contracts";
 import { finalProviderItem, finalProviderText, solModel, solReasoning, type HelpModelProfile } from "./help-provider";
+import { civilDay, operationalPeriodDays } from "./operational-periods";
 import { semanticFilters, semanticText, type SemanticDetail, type SemanticEvidence } from "./semantic-reads";
 
 const views = ["attention", "tasks", "requests", "request", "decisions", "workload", "inbox", "scopes"] as const;
@@ -12,17 +13,19 @@ export type SemanticRoundItem = Record<string, unknown> & { type: string };
 
 const nullable = (values: readonly string[]) => ({ type: ["string", "null"], enum: [...values, null] });
 const text = { type: ["string", "null"] };
+const calendarDate = { ...text, description: "Dată locală în format YYYY-MM-DD. Pentru perioada anterioară, reutilizează from/to din citire." };
+const calendarEnd = { ...calendarDate, description: "Ultima zi inclusă, în format YYYY-MM-DD." };
 const enumValue = (values: readonly string[]) => ({ type: "string", enum: values });
 const object = (properties: Record<string, unknown>) => ({
   type: "object", properties, additionalProperties: false, required: Object.keys(properties),
 });
 const listFields = {
-  state: nullable(aiOperationalModes), period: nullable(aiOperationalPeriods), from: text, to: text,
+  state: nullable(aiOperationalModes), period: nullable(aiOperationalPeriods), from: calendarDate, to: calendarEnd,
   location: text, division: text, assignee: text, subject: text, requestKind: nullable(aiOperationalKinds),
   group: nullable(aiOperationalGroups), scope: enumValue(scopeKinds),
 };
 const reportFields = {
-  period: nullable(aiOperationalPeriods), from: text, to: text, location: text, division: text,
+  period: nullable(aiOperationalPeriods), from: calendarDate, to: calendarEnd, location: text, division: text,
   group: nullable(aiOperationalGroups), reportDomain: nullable(aiOperationalReportDomains), compare: { type: "boolean" },
 };
 const detailFields = { refs: { type: "array", items: { type: "string" }, maxItems: 6 }, taskCode: text, detail: enumValue(detailKinds) };
@@ -64,21 +67,26 @@ export const semanticInstructions = "Ești asistentul operațional Barrels Hub /
   "Respectă preferința de prezentare dacă întrebarea nu cere altceva. Când răspunsul cere o acțiune, oferă numai pași manuali. " +
   "Rezumatul și enunțurile să aibă împreună cel mult 1100 de caractere.";
 
+const finalizationInstructions = "Finalizează răspunsul din sursele deja consultate. Folosește valorile exacte din sursele citate " +
+  "pentru fiecare afirmație numerică. Dacă o diferență sau proporție nu apare în surse, compară valorile citite în cuvinte. " +
+  "Livrează rezumatul și enunțurile în schema JSON cerută.";
+
 export type SemanticFormat = Pick<AiHelpPreferences, "detail" | "style" | "practicalRecommendations">;
 
 export function semanticPayload(question: AiHelpQuestion, profile: HelpModelProfile, outputLimit: number,
-  previous: object | undefined, exchange: SemanticRoundItem[], reports: boolean, last: boolean, asOf: string, presentation?: SemanticFormat) {
+  previous: object | undefined, exchange: SemanticRoundItem[], reports: boolean, synthesisOnly: boolean, asOf: string,
+  presentation?: SemanticFormat, repair = false) {
   return {
     model: profile.model, reasoning: { effort: profile.effort }, service_tier: "default",
     store: false, truncation: "disabled", parallel_tool_calls: false,
     max_output_tokens: outputLimit, include: ["reasoning.encrypted_content"],
     input: [
-      { role: "developer", content: semanticInstructions },
+      { role: "developer", content: repair ? semanticInstructions + " " + finalizationInstructions : semanticInstructions },
       { role: "user", content: JSON.stringify({ question: semanticText(question.question, 600), screen: question.screen, asOf, presentation, previous }) },
       ...exchange,
     ],
     tools: reports ? [operations, details, formal] : [operations, details],
-    tool_choice: last ? "none" : "auto", text: { format },
+    tool_choice: synthesisOnly ? "none" : "auto", text: { format },
   };
 }
 
@@ -111,31 +119,43 @@ export function parseSemanticCall(name: string, value: unknown, reports: boolean
   return null;
 }
 
-type WireReference = { ref: string; code?: string; evidence: unknown };
+type WireReference = { ref: string; code?: string; evidence: unknown; periodDays?: readonly number[] };
 export function semanticEvidencePayload(read: SemanticEvidence, slot: number, previous = false) {
   const sources: WireReference[] = [];
+  const periods = read.result.periods ?? [];
+  const periodDays = periods.map(operationalPeriodDays);
   const facts = (previous ? [] : read.result.facts.slice(0, 20)).map((fact, i) => {
     const ref = "S" + slot + "F" + (i + 1);
     const field = { ref, label: fact.label, value: fact.value, unit: fact.unit };
-    sources.push({ ref, evidence: field });
+    sources.push({ ref, evidence: field, periodDays });
     return field;
   });
-  const rows = (previous ? read.rows.filter(row => row.target) : read.rows).map(row => {
+  const rows = (previous ? read.rows.filter(row => row.target) : read.projectionRows ?? read.rows).map(row => {
     const ref = "S" + slot + row.ref;
     const code = row.target && (typeof row.fields.code === "string" ? row.fields.code :
       Array.isArray(row.fields.cells) && typeof row.fields.cells[0] === "string" ? row.fields.cells[0] : undefined);
     const evidence = previous ? { code, title: row.title } : row.fields;
-    sources.push({ ref, code, evidence });
+    sources.push({ ref, code, evidence, periodDays });
     return { ref, ...evidence };
   });
   const scope = read.result.locations.map(label => semanticText(label, 100));
   const cohorts = read.selections.map(selection => ({ facet: selection.facet, count: selection.ids.length,
     refs: read.rows.filter(row => row.target && selection.ids.includes(row.target.id)).map(row => "S" + slot + row.ref) }));
-  const output = previous ? { view: read.result.filters.view, state: read.result.filters.state, scope, cohorts, rows } :
-    { view: read.result.filters.view, asOf: read.result.asOf, periods: read.result.periods, scope,
+  // Give the model the same inclusive civil dates accepted by the canonical query contract.
+  const periodContext = periods.length ? { periods: periods.map(({ label, from, until, observedUntil }) => ({
+    label, from: civilDay(new Date(from)), to: civilDay(new Date(Date.parse(until) - 1)), observedUntil,
+  })) } : {};
+  const output = previous ? { view: read.result.filters.view, state: read.result.filters.state, ...periodContext, scope, cohorts, rows } :
+    { view: read.result.filters.view, asOf: read.result.asOf, ...periodContext, scope,
       coverage: read.result.limits.map(label => semanticText(label, 160)), facts, rows };
   return { sources, output };
 }
+
+const providerStatuses = ["completed", "failed", "in_progress", "cancelled", "queued", "incomplete"] as const;
+const providerIncompleteReasons = ["max_output_tokens", "max_messages", "content_filter", "steered",
+  "reasoning_deadline_exceeded"] as const;
+export type SemanticProviderStatus = (typeof providerStatuses)[number] | "unknown";
+export type SemanticIncompleteReason = (typeof providerIncompleteReasons)[number] | "unknown";
 
 export function semanticWireBody(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -143,7 +163,11 @@ export function semanticWireBody(value: unknown) {
   if (typeof body.model !== "string" || body.model !== solModel && !/^gpt-6\.2-sol-\d{4}-\d{2}-\d{2}$/.test(body.model) ||
       body.service_tier !== "default" || typeof body.status !== "string" ||
       !Array.isArray(body.output) || body.output.length > 6) return null;
-  return { model: body.model, status: body.status, output: body.output as unknown[], usage: body.usage };
+  const status: SemanticProviderStatus = providerStatuses.find(value => value === body.status) ?? "unknown";
+  const details = body.incomplete_details as { reason?: unknown } | null | undefined;
+  const incompleteReason: SemanticIncompleteReason | undefined = status === "incomplete"
+    ? providerIncompleteReasons.find(value => value === details?.reason) ?? "unknown" : undefined;
+  return { model: body.model, status, incompleteReason, output: body.output as unknown[], usage: body.usage };
 }
 
 export function semanticWireCall(output: unknown[], reports: boolean) {
@@ -173,48 +197,104 @@ const labels: Record<FindingKind, string> = {
 };
 
 const operationalCode = /\b[A-Z]{1,12}(?:-[A-Z0-9]{1,12})*-\d[A-Z0-9-]*\b/g;
-const measure = /(?<![\p{L}\d-])(-?\d+(?:[,.]\d+)?)\s*(%|zile?|z|ore?|h|min(?:ute?)?|taskuri|cereri)(?![\p{L}\d])/giu;
+const measure = /(?<![\p{L}\d.,-])(-?(?:\d{1,3}(?:[.\u00a0\u202f ]\d{3})+(?:,\d+)?|\d+(?:[,.]\d+)?))\s*(?:de\s+)?(%|zi(?:le)?|z|ore?|h|min(?:ute?)?|taskuri|cereri)(?![\p{L}\d])/giu;
+const groupedInteger = /^-?\d{1,3}(?:[.\u00a0\u202f ]\d{3})+(?:,\d+)?$/;
 const numberValue = (value: string) => Number(value.replace(",", "."));
 
-function backedMeasures(value: string, evidence: string) {
+const calendarWindow = /\b(?:ultimele|precedentele|următoarele|(?:perioada|intervalul|fereastra)\s+de)\s*$/iu;
+
+function backedMeasures(value: string, sources: readonly WireReference[]) {
+  const evidence = JSON.stringify(sources.map(source => source.evidence));
   const numbers = new Set([...evidence.matchAll(/-?\d+(?:[,.]\d+)?/g)].map(entry => numberValue(entry[0])));
-  return [...value.matchAll(measure)].every(([, quantity]) => numbers.has(numberValue(quantity!)));
+  return [...value.matchAll(measure)].every(match => {
+    const quantity = match[1]!;
+    const parsed = numberValue(groupedInteger.test(quantity) ? quantity.replace(/[.\u00a0\u202f ]/g, "") : quantity);
+    if (numbers.has(parsed)) return true;
+    return /^z(?:i(?:le)?)?$/i.test(match[2]!) && calendarWindow.test(value.slice(0, match.index)) &&
+      sources.some(source => source.periodDays?.includes(parsed));
+  });
 }
 
-export function semanticAnswer(output: unknown[], sources: readonly WireReference[]) {
-  const raw = finalProviderText(output, 4_000);
-  if (!raw) return null;
+type SemanticAnswerValidation = "accepted" | "limited_display" | "message" | "refusal" | "tool_structure" |
+  "response_size" | "json" | "structure" | "reference" | "measure" | "grounding";
+export type SemanticValidation = SemanticAnswerValidation | "envelope" | "usage" | "tool";
+type DecodedSemanticAnswer = {
+  validation: SemanticAnswerValidation;
+  answer: { text: string; grounded: boolean; cited: ReadonlySet<number> } | null;
+};
+
+export function decodeSemanticAnswer(output: unknown[], sources: readonly WireReference[]): DecodedSemanticAnswer {
+  const reject = (validation: SemanticAnswerValidation): DecodedSemanticAnswer => ({ validation, answer: null });
+  if (output.some(item => {
+    const content = (item as { content?: unknown } | null)?.content;
+    return Array.isArray(content) && content.some(block => block?.type === "refusal");
+  })) return reject("refusal");
+  const raw = finalProviderText(output, Infinity);
+  if (!raw) {
+    const terminal = output.at(-1) as { type?: string } | null | undefined;
+    return reject(terminal?.type === "function_call" ? "tool_structure" : "message");
+  }
+  if (raw.length > 4_000) return reject("response_size");
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { return null; }
+  try { value = JSON.parse(raw); } catch { return reject("json"); }
   if (!fieldsMatch(value, { summary: true, findings: true }) || typeof value.summary !== "string" ||
-      !Array.isArray(value.findings) || value.findings.length > 8) return null;
+      !Array.isArray(value.findings) || value.findings.length > 8) return reject("structure");
   const summary = semanticText(value.summary, 700);
-  if (!summary) return null;
+  if (!summary) return reject("structure");
   const citation = new Map(sources.map(source => [source.ref, source]));
-  const allEvidence = JSON.stringify(sources.map(source => source.evidence));
   const knownCodes = new Set(sources.map(source => source.code?.toUpperCase()));
   const validCodes = (line: string) => (line.match(operationalCode) ?? []).every(code => knownCodes.has(code));
-  if (!validCodes(summary) || !backedMeasures(summary, allEvidence)) return null;
-  const lines = [summary];
-  const cited = new Set<number>();
-  let grounded = false;
+  if (!validCodes(summary)) return reject("reference");
+  if (!backedMeasures(summary, sources)) return reject("measure");
+  const findings: { kind: FindingKind; text: string; line: string; refs: readonly string[]; grounded: boolean }[] = [];
   for (const finding of value.findings) {
     if (!fieldsMatch(finding, { kind: true, text: true, refs: true }) ||
         !kinds.some(kind => kind === finding.kind) || typeof finding.text !== "string" || !Array.isArray(finding.refs) ||
-        finding.refs.length > 8 || finding.refs.some(ref => typeof ref !== "string" || !citation.has(ref))) return null;
-    if (finding.kind !== "missing" && !finding.refs.length) return null;
-    grounded ||= finding.kind !== "missing" && finding.refs.length > 0;
-    for (const ref of finding.refs) cited.add(Number((ref as string)[1]));
+        finding.refs.length > 8) return reject("structure");
+    if (finding.refs.some(ref => typeof ref !== "string" || !citation.has(ref)) ||
+        (finding.kind !== "missing" && !finding.refs.length)) return reject("reference");
     const line = semanticText(finding.text, 260);
-    if (!line || !validCodes(line)) return null;
+    if (!line) return reject("structure");
+    if (!validCodes(line)) return reject("reference");
     if (finding.kind === "fact" || finding.kind === "calculation") {
-      const evidence = JSON.stringify(finding.refs.map(ref => citation.get(ref as string)!.evidence));
-      if (!backedMeasures(line, evidence)) return null;
+      const evidence = finding.refs.map(ref => citation.get(ref as string)!);
+      if (!backedMeasures(line, evidence)) return reject("measure");
     }
-    lines.push(labels[finding.kind as FindingKind] + " — " + line);
+    const kind = finding.kind as FindingKind;
+    findings.push({ kind, text: line, line: labels[kind] + " — " + line,
+      refs: finding.refs as string[], grounded: kind !== "missing" });
   }
-  if (sources.length && !grounded || lines.join("\n\n").length > 1_200) return null;
-  return { text: lines.join("\n\n"), grounded, cited };
+  const firstGrounded = findings.find(finding => finding.grounded);
+  if (sources.length && !firstGrounded) return reject("grounding");
+
+  // Keep all validated statements when the presentation labels are the only source of overflow.
+  const complete = [summary, ...findings.map(finding => finding.line)].join("\n\n");
+  const compactLabels = { ...labels, recommendation: "Sugestie", missing: "Lipsă" };
+  const compact = [summary, ...findings.map(finding => compactLabels[finding.kind] + " — " + finding.text)].join("\n");
+  const fullText = [complete, compact].find(text => text.length <= 1_200);
+  if (fullText) {
+    return { validation: "accepted", answer: { text: fullText, grounded: !!firstGrounded,
+      cited: new Set(findings.flatMap(finding => finding.refs.map(ref => Number(ref[1])))) } };
+  }
+
+  // An overlong but fully validated response can still deliver whole findings.
+  const lines = [summary];
+  const cited = new Set<number>();
+  let grounded = false;
+  let length = summary.length;
+  for (const finding of findings) {
+    const requiredLength = !grounded && !finding.grounded && firstGrounded ? firstGrounded.line.length + 2 : 0;
+    if (length + finding.line.length + 2 + requiredLength > 1_200) continue;
+    length += finding.line.length + 2;
+    lines.push(finding.line);
+    grounded ||= finding.grounded;
+    for (const ref of finding.refs) cited.add(Number(ref[1]));
+  }
+  return { validation: "limited_display", answer: { text: lines.join("\n\n"), grounded, cited } };
+}
+
+export function semanticAnswer(output: unknown[], sources: readonly WireReference[]) {
+  return decodeSemanticAnswer(output, sources).answer;
 }
 
 export function exactSemanticProfile(profile: HelpModelProfile | null): profile is HelpModelProfile {

@@ -12,6 +12,8 @@ export const civilDay = (instant: Date) => calendar.format(instant);
 const midnight = (day: string) => new Date(day + "T00:00:00.000Z");
 const shift = (day: string, count: number) => new Date(midnight(day).getTime() + count * days).toISOString().slice(0, 10);
 const length = (start: string, end: string) => (midnight(end).getTime() - midnight(start).getTime()) / days;
+export const operationalPeriodDays = (period: OperationalPeriod) =>
+  length(civilDay(new Date(period.from)), civilDay(new Date(period.until)));
 const monthStart = (day: string) => day.slice(0, 7) + "-01";
 const previousMonth = (day: string) => monthStart(shift(monthStart(day), -1));
 
