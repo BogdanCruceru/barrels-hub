@@ -1,6 +1,7 @@
 import type { ManifestOptions } from "vite-plugin-pwa";
 
 import { resolveBrandProfile, type BrandProfile } from "./branding";
+import { shareFilesField, shareTargetPath } from "./share-target/protocol";
 
 export function createPwaManifest(brand: BrandProfile) {
   return {
@@ -35,6 +36,18 @@ export function createPwaManifest(brand: BrandProfile) {
     name: brand.productName,
     prefer_related_applications: false,
     scope: "/",
+    share_target: {
+      action: shareTargetPath,
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        files: [{
+          name: shareFilesField,
+          accept: ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf",
+            ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".pdf"],
+        }],
+      },
+    },
     short_name: brand.shortName,
     start_url: "/",
     theme_color: brand.themeColor,

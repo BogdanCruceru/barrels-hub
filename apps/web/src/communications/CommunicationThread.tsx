@@ -22,11 +22,13 @@ export function CommunicationThread({
   id,
   userId,
   writes,
+  initialFiles,
 }: {
   token: string;
   id: string;
   userId: string;
   writes: boolean;
+  initialFiles?: readonly File[];
 }) {
   const [detail, setDetail] = useState<CommunicationSummary>(),
     [items, setItems] = useState<CommunicationMessage[]>([]);
@@ -412,6 +414,7 @@ export function CommunicationThread({
               id={id}
               userId={userId}
               kind="REPLY"
+              initialFiles={initialFiles}
               onAttachmentMenuChange={setAttachmentsOpen}
               onSent={changed}
             />

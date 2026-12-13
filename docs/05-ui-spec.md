@@ -1,5 +1,9 @@
 # Specificația ecranelor
 
+## Importă fișiere · candidat local
+
+Fișierele primite prin **Distribuie** în PWA Android apar într-un ecran compact cu marca aplicației, totalul, eliminare individuală și **Anulează**. Poți continua către formularul unei sesizări, o Informare nouă, un răspuns într-o Informare existentă sau conversația unui Task eligibil. Fișierele apar preselectate în formularul destinației. Într-un Task, importul cere **Încarcă fișierele**, apoi **Trimite**. O distribuire primită în timp ce editezi o ciornă așteaptă în interfață până termini lucrul curent. [Fluxul, platformele și testarea fizică](PWA-SHARE-TARGET.md).
+
 ## AI v1.1 — candidat local
 
 Panoul AI oferă copierea textului eligibil pe răspuns și previzualizarea fragmentelor eligibile din conversația curentă. Evaluarea este voluntară. Administrare → Asistent AI afișează agregate pe 7 și 30 de zile. [Specificația de utilizare și confidențialitate](AI-ASSISTANT-V11-FEEDBACK-COPY.md)

@@ -1,5 +1,9 @@
 # Automatic Web updates
 
+## Share Target local candidate · 13 December 2026
+
+The Share Target registration in an installed Android WebAPK can update on a different schedule from the Web shell and service worker. A pending import or destination editor participates in the existing update safety gate. Follow the [activation, qualification and rollback procedure](PWA-SHARE-TARGET.md#compatibilitate-și-activare-android).
+
 ## Release A local installation candidate, 30 November 2026
 
 Home offers **Instalează aplicația** in both brand profiles. A browser install prompt can arrive on any route, including login. Home consumes it once when the user chooses installation. Dismissing the browser prompt leaves the page usable. A later click can show instructions. The control is hidden in standalone mode and after the browser confirms installation in the current page. The update notification continues to come from the existing build-ID handoff.

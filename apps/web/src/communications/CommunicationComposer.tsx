@@ -57,6 +57,7 @@ export function CommunicationComposer({
   id,
   userId,
   kind,
+  initialFiles,
   onSent,
   onSendingChange,
   onAttachmentMenuChange,
@@ -65,13 +66,17 @@ export function CommunicationComposer({
   id: string;
   userId: string;
   kind: CommunicationWrite["kind"];
+  initialFiles?: readonly File[];
   onSent: () => void;
   onSendingChange?: (pending: boolean) => void;
   onAttachmentMenuChange?: (open: boolean) => void;
 }) {
   const [subject, setSubject] = useState(""),
     [body, setBody] = useState(""),
-    [files, setFiles] = useState<FileDraft[]>([]);
+    [files, setFiles] = useState<FileDraft[]>(() => (initialFiles ?? []).map(file => ({
+      file, id: crypto.randomUUID(), kind: isPdfSelection(file) ? "PDF" : "PHOTO",
+    })));
+  const [staged, setStaged] = useState(Boolean(initialFiles?.length));
   const messageField = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = messageField.current;
@@ -143,7 +148,8 @@ export function CommunicationComposer({
     const batch = selected.map(file => ({ file, id: crypto.randomUUID(), kind: type }));
     setFiles(previous => [...previous, ...batch]);
     showMenu(false);
-    void submit(kind === "REPLY" ? "attachments" : "prepare", batch, selectionError);
+    if (staged) setError(selectionError);
+    else void submit(kind === "REPLY" ? "attachments" : "prepare", batch, selectionError);
   }
 
   function removeLocalFile(fileId: string) {
@@ -250,9 +256,9 @@ export function CommunicationComposer({
     }
   }
 
-  const messageReady = kind === "ADDED" || !!body.trim() || (kind === "FIRST" && files.length > 0);
+  const messageReady = kind === "ADDED" || !!body.trim() || ((kind === "FIRST" || staged) && files.length > 0);
   const canSend = messageReady &&
-    (kind !== "FIRST" || (!!subject.trim() && files.every(file => ready.current.has(file.id)))) &&
+    (kind !== "FIRST" || (!!subject.trim() && (staged || files.every(file => ready.current.has(file.id))))) &&
     (kind === "REPLY" || !!recipients?.total);
   const sendLabel = kind === "FIRST" && recipients &&
     (recipients.criteria.all || recipients.total > 1)
@@ -284,11 +290,15 @@ export function CommunicationComposer({
           draftExists.current = true;
         }
         const media: string[] = [];
-        if (mode !== "primary") {
+        if (mode !== "primary" || staged) {
           for (const item of selected) {
             if (await prepareFile(item)) media.push(item.id);
           }
-          if (mode === "prepare" || !media.length) return;
+          if (mode === "prepare" || (mode === "attachments" && !media.length)) return;
+          if (mode === "primary" && media.length !== selected.length) {
+            setError("Unele fișiere nu sunt pregătite. Reîncearcă trimiterea sau elimină fișierele cu erori.");
+            return;
+          }
         }
         const approval = recipients && {
           criteria: recipients.criteria,
@@ -361,8 +371,9 @@ export function CommunicationComposer({
       pending.current = undefined;
       setUncertain(false);
       setConfirmed(false);
-      if (confirmedWrite?.attachmentsOnly && confirmedWrite.write.kind === "REPLY") {
+      if (confirmedWrite?.write.kind === "REPLY" && (confirmedWrite.attachmentsOnly || staged)) {
         for (const mediaId of confirmedWrite.write.media) removeLocalFile(mediaId);
+        if (!confirmedWrite.attachmentsOnly) setBody("");
       } else {
         setBody("");
         if (confirmedWrite?.write.kind === "FIRST") {
@@ -371,6 +382,7 @@ export function CommunicationComposer({
           attempted.current.clear();
         }
       }
+      setStaged(false);
       operation.current = crypto.randomUUID();
       onSent();
     }
@@ -474,7 +486,7 @@ export function CommunicationComposer({
                             : ready.current.has(f.id) ? "Pregătit pentru trimitere" : "Selectat pe dispozitiv")
                         }
                         remove={() => void removeFile(f.id)}
-                        retry={fileErrors[f.id]?.retryable
+                        retry={!staged && fileErrors[f.id]?.retryable
                           ? () => void submit(kind === "REPLY" ? "attachments" : "prepare", [f]) : undefined}
                       />
                     ))}

@@ -51,11 +51,13 @@ export function initialRequestPhotoStatus(
 }
 
 export function InitialRequestPhotoUploader({
+  initialFiles,
   kind,
   onStatusChange,
   requestId,
   token,
 }: {
+  initialFiles?: readonly File[];
   kind: WorkRequestKind;
   onStatusChange: (status: InitialRequestPhotoStatus) => void;
   requestId?: string;
@@ -85,20 +87,22 @@ export function InitialRequestPhotoUploader({
     if (requestId) void loadAttachments().catch(() => undefined);
   }, [loadAttachments, requestId]);
 
+  const polling = Boolean(requestId) && availability !== "disabled" && items.some(
+    item => item.attachmentId && (item.state === "UPLOADED" || item.state === "PROCESSING"),
+  );
   useEffect(() => {
-    if (
-      !requestId ||
-      !items.some(
-        (item) => item.attachmentId && (item.state === "UPLOADED" || item.state === "PROCESSING"),
-      )
-    ) {
-      return;
+    if (!polling) return;
+    let active = true;
+    let timeout = window.setTimeout(poll, ATTACHMENT_POLL_INTERVAL_MS);
+    async function poll() {
+      if (navigator.onLine && !document.hidden) await loadAttachments().catch(() => undefined);
+      if (active) timeout = window.setTimeout(poll, ATTACHMENT_POLL_INTERVAL_MS);
     }
-    const timeout = window.setTimeout(() => {
-      void loadAttachments().catch(() => undefined);
-    }, ATTACHMENT_POLL_INTERVAL_MS);
-    return () => window.clearTimeout(timeout);
-  }, [items, loadAttachments, requestId]);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [loadAttachments, polling]);
 
   const documents = useSyncExternalStore(subscribeReleaseCompatibility, supportsAttachmentDocuments);
   const label = documents ? (kind === "PROBLEM_REPORT" ? "Atașamente sesizare" : "Atașamente justificative") : requestPhotoLabels[kind];
@@ -113,6 +117,7 @@ export function InitialRequestPhotoUploader({
         <AttachmentUploader
           allowUnknownAvailability
           attachments={attachments}
+          initialFiles={initialFiles}
           onLocalItemsChange={setItems}
           preserveSelectedRequestItemsOnTargetChange
           refreshAttachments={loadAttachments}

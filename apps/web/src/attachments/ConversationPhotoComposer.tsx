@@ -12,6 +12,7 @@ export interface PhotoSelection {
   ids: string[];
   pending: boolean;
   autoIds?: string[];
+  waitingForUpload?: true;
 }
 
 interface ComposerProps {
@@ -19,12 +20,17 @@ interface ComposerProps {
   taskId: string;
   disabled: boolean;
   direct: boolean;
+  initialFiles?: readonly File[];
   published: readonly string[];
   onChange(value: PhotoSelection): void;
 }
 
-export function ConversationPhotoComposer({ token, taskId, disabled, direct, published, onChange }: ComposerProps) {
-  const [open, setOpen] = useState(false);
+export function ConversationPhotoComposer({ token, taskId, disabled, direct, initialFiles, published, onChange }: ComposerProps) {
+  const [stagedFiles, setStagedFiles] = useState(initialFiles);
+  const [open, setOpen] = useState(Boolean(initialFiles?.length));
+  const [uploadApproved, setUploadApproved] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const staged = Boolean(stagedFiles?.length);
   const [drafts, setDrafts] = useState<AttachmentDto[]>([]);
   const [items, setItems] = useState<readonly LocalUploadItem[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -93,8 +99,8 @@ export function ConversationPhotoComposer({ token, taskId, disabled, direct, pub
       : active.some(item => !item.attachmentId) || ids.length !== selected.size);
     const autoIds = direct && open && !pending ? available.filter(item => localIds.includes(item.id) &&
       active.some(local => local.attachmentId === item.id && local.state === "AVAILABLE")).map(item => item.id).sort() : undefined;
-    onChange({ ids, pending: open && pending, autoIds });
-  }, [open, items, chosen, drafts, failure, loaded, busy, direct, published, onChange]);
+    onChange({ ids, pending: open && pending, autoIds, ...(staged && !uploadApproved ? { waitingForUpload: true } : {}) });
+  }, [open, items, chosen, drafts, failure, loaded, busy, direct, published, onChange, staged, uploadApproved]);
 
   async function reconcile(photo: AttachmentDto, action: "verify" | "cancel") {
     setBusy(true);
@@ -120,7 +126,14 @@ export function ConversationPhotoComposer({ token, taskId, disabled, direct, pub
   return (
     <fieldset disabled={disabled || busy} className="conversation-photo-drafts">
       <legend>Atașamente pentru mesaj</legend>
+      {staged && !uploadApproved && items.some(item => item.state === "SELECTED") &&
+        <button type="button" className="secondary compact" onClick={() => {
+          setOffline(!navigator.onLine);
+          if (navigator.onLine) setUploadApproved(true);
+        }}>Încarcă fișierele</button>}
+      {offline && <p role="status">Reconectează-te pentru a încărca fișierele.</p>}
       {loaded && <AttachmentUploader allowUnknownAvailability attachmentRole="CONVERSATION" attachments={drafts}
+        initialFiles={stagedFiles} startUploads={!staged || uploadApproved}
         onLocalItemsChange={setItems} refreshAttachments={refresh} retainTerminalItems retiredAttachmentIds={published} taskId={taskId} token={token} visible />}
       {recovered.map(photo => (
         <div key={photo.id} className="action-row">
@@ -141,10 +154,13 @@ export function ConversationPhotoComposer({ token, taskId, disabled, direct, pub
       {(processing || failure) && <button type="button" onClick={() => void refresh()}>Actualizează fotografiile</button>}
       <button type="button" className="secondary compact" onClick={() => {
         setOpen(false);
+        setStagedFiles(undefined);
+        setOffline(false);
         setItems([]);
         setChosen([]);
         setLoaded(false);
-      }} disabled={items.some(item => !terminalForPublication.has(item.state) && item.state !== "CANCELLED")}>Continuă fără atașamente</button>
+      }} disabled={(!staged || uploadApproved) &&
+        items.some(item => !terminalForPublication.has(item.state) && item.state !== "CANCELLED")}>Continuă fără atașamente</button>
     </fieldset>
   );
 }

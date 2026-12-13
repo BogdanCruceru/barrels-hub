@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { allowedPushNotificationTarget } from "./push-payload";
 import { pwaOperations } from "./pwa-update-safety";
 import { managedNavigationBlocker, NavigationLeaveGuard } from "./NavigationLeaveGuard";
+import { ShareNavigation } from "./share-target/ShareNavigation";
 
 const notificationClick = "barrels:notification-click";
 const managed = "[data-navigation-draft], [data-pwa-draft]";
@@ -37,7 +38,10 @@ function navigationBlocker(edited: WeakSet<Element>, explicitNavigation = false)
   return null;
 }
 
-export function PushNavigation({ protectAppRoutes = false }: { protectAppRoutes?: boolean } = {}) {
+export function PushNavigation({ protectAppRoutes = false, shareUserId }: {
+  protectAppRoutes?: boolean;
+  shareUserId?: string;
+} = {}) {
   const navigate = useNavigate(),
     [pending, setPending] = useState<{ target: string; reason: string } | null>(null);
   const intent = useRef<string | null>(null);
@@ -71,6 +75,7 @@ export function PushNavigation({ protectAppRoutes = false }: { protectAppRoutes?
     };
   }, []);
   const appBlockReason = useCallback(() => navigationBlocker(edited.current, true), []);
+  const hasShareNavigationDraft = useCallback(() => !!navigationBlocker(edited.current), []);
   const location = useLocation();
   const currentRoute = location.pathname + location.search + location.hash;
   const open = useCallback(
@@ -160,6 +165,7 @@ export function PushNavigation({ protectAppRoutes = false }: { protectAppRoutes?
   const slot = document.getElementById("notification-navigation-status");
   return <>
     {protectAppRoutes && <NavigationLeaveGuard getReason={appBlockReason} />}
+    {shareUserId && <ShareNavigation key={shareUserId} userId={shareUserId} hasDraft={hasShareNavigationDraft} />}
     {notice && (slot ? createPortal(notice, slot) : notice)}
   </>;
 }
