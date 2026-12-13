@@ -259,6 +259,7 @@ export class OperationalQuestions {
       if (!await this.budget.claimOperationalStep(input.requestId, profile, step)) {
         return { failure: response("disabled"), uncertain: false };
       }
+      const count = step === "route_count" || step === "synthesis_count";
       let wire: HelpWireResult;
       const started = Date.now();
       try {
@@ -270,25 +271,29 @@ export class OperationalQuestions {
         if (!inFlight) throw new HelpTransportError("unavailable");
       } catch (error) {
         if (error instanceof HelpDispatchRefused) inFlight = false;
-        if (!inFlight) {
-          const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
-          await this.budget.cancelUndispatched(input.requestId, step, reason);
+        const reason = error instanceof HelpDispatchRefused || error instanceof HelpTransportError ? error.code : "unavailable";
+        if (!inFlight) await this.budget.cancelUndispatched(input.requestId, step, reason);
+        else if (count) {
+          await this.budget.recordOperationalStep(input.requestId, step, { elapsedMs: Date.now() - started, failure: reason });
+          inFlight = false;
         }
         throw error;
       }
       const elapsedMs = Date.now() - started;
       const evidence = { http: wire.http, elapsedMs, requestReference: wire.requestReference };
       if (wire.http !== 200) {
-        const { status, uncertain } = rejection(wire.http);
+        const { status, uncertain: potentiallyBillable } = rejection(wire.http);
+        const uncertain = !count && potentiallyBillable;
         await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, uncertain });
         inFlight = uncertain;
         return { failure: response(status), uncertain };
       }
-      if (step === "route_count" || step === "synthesis_count") {
+      if (count) {
         const countedInput = decodeHelpCount(wire.body);
         if (countedInput === undefined || countedInput > cap) {
-          await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, countedInput, uncertain: true });
-          return { failure: response("incomplete", "Contextul depășește limita rezervată sau nu a putut fi măsurat."), uncertain: true };
+          await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, countedInput });
+          inFlight = false;
+          return { failure: response("incomplete", "Contextul depășește limita rezervată sau nu a putut fi măsurat."), uncertain: false };
         }
         await this.budget.recordOperationalStep(input.requestId, step, { ...evidence, countedInput });
       } else {

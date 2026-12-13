@@ -12,6 +12,7 @@ import {
 import { useAuth } from "../auth";
 import { BackButton, useAppBack } from "../app-navigation";
 import { pwaOperations } from "../pwa-update-safety";
+import { useShareHandoff } from "../share-target/ShareHandoff";
 import { CommunicationComposer } from "./CommunicationComposer";
 import { CommunicationThread } from "./CommunicationThread";
 import { CommunicationReadControls } from "./CommunicationReadControls";
@@ -19,6 +20,7 @@ import { CommunicationReadControls } from "./CommunicationReadControls";
 import { messageDay, messageTime } from "./presentation";
 
 export function CommunicationsPage({ create = false }: { create?: boolean }) {
+  const sharedFiles = useShareHandoff()?.files;
   const auth = useAuth(),
     available = useSyncExternalStore(subscribeReleaseCompatibility, supportsCommunications);
   const writes = useSyncExternalStore(subscribeReleaseCompatibility, canWriteCommunications);
@@ -43,6 +45,7 @@ export function CommunicationsPage({ create = false }: { create?: boolean }) {
             {...props}
             id={draft}
             kind="FIRST"
+            initialFiles={sharedFiles}
             onSent={() => {
               window.dispatchEvent(new Event("barrels:communications-changed"));
               navigate("/communications/" + draft, { replace: true });
@@ -53,7 +56,7 @@ export function CommunicationsPage({ create = false }: { create?: boolean }) {
         )}
       </section>
     );
-  if (id) return <CommunicationThread key={props.userId + id} {...props} id={id} />;
+  if (id) return <CommunicationThread key={props.userId + id} {...props} id={id} initialFiles={sharedFiles} />;
   return <CommunicationList key={props.userId} {...props} />;
 }
 function CommunicationList({

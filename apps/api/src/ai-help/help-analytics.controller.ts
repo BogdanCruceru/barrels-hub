@@ -18,6 +18,6 @@ export class AiHelpAnalyticsController {
     if (!this.quality.enabled) throw new NotFoundException();
     const days = aiHelpAnalyticsDays.safeParse(input === "7" ? 7 : input === "30" ? 30 : undefined);
     if (!days.success) throw new BadRequestException({ error: "ai_help_analytics_period_invalid", message: "Selectează 7 sau 30 de zile." });
-    return this.quality.analytics(days.data, await this.help.generationAvailable());
+    return this.quality.analytics(days.data, await this.help.generationAvailable(), this.help.budgetLimits);
   }
 }

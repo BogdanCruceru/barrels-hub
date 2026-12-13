@@ -298,7 +298,7 @@ export function communicationApi<T>(token:string,path:string,body?:unknown,recei
 }
 
 export function getAiHelpCatalog(token: string, screen: AiHelpScreen, signal: AbortSignal, personalize = false) {
-  const query = `screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1&selections=1&saved=1` +
+  const query = `screen=${screen}&operational=1&proof=1&objectives=1&basis=1&v11=1&selections=1&saved=1&semantic=1` +
     (personalize ? "&personalization=1" : "");
   return performRequest("/help/catalog?" + query, authorized(token, { signal, cache: "no-store" }), apiUrl, true,
     async response => aiHelpCatalogSchema.parse(await response.json()));

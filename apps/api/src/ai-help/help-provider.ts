@@ -9,7 +9,7 @@ export const maxHelpPayloadBytes = 2_500;
 export const nanoUsd = 1_000_000_000;
 const standardRates = { input: 2_000, cached: 100, write30m: 2_500, write12h: 5_000, output: 10_000 };
 
-// Price at the highest Standard input/cache rate, including an allowance for the exact-count request.
+// Keep the existing reservation identifier and its generation headroom. Token counting settles at zero.
 export const helpReservation = 2 * maxHelpInputTokens * standardRates.write12h + maxHelpOutputTokens * standardRates.output;
 export const localPhaseTwoBudget = nanoUsd;
 export const helpDayBudget = nanoUsd;
@@ -156,10 +156,6 @@ export function decodeHelpUsage(value: unknown, inputLimit = maxHelpInputTokens,
   return { input, output, reasoning: reasoning ?? null, estimatedNanos };
 }
 
-export function countAllowance(count: number) {
-  return Math.min(count, maxHelpInputTokens) * standardRates.write12h;
-}
-
 export type HelpGeneratedAnswer = { kind: "answered" | "clarify" | "guide"; text: string; sources: string[] };
 export function decodeHelpAnswer(value: unknown, sources: readonly string[]): HelpGeneratedAnswer | null {
   const answer = record(value);
@@ -173,7 +169,9 @@ export function decodeHelpAnswer(value: unknown, sources: readonly string[]): He
 }
 
 export function decodeHelpCount(value: unknown): number | undefined {
-  return tokens(record(value)?.input_tokens);
+  const count = tokens(record(value)?.input_tokens);
+  // The journal sums up to three measurements into a PostgreSQL integer column.
+  return count !== undefined && count <= Math.floor(0x7fff_ffff / 3) ? count : undefined;
 }
 
 export function finalProviderItem(output: unknown, type: "function_call" | "message") {

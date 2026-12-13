@@ -75,7 +75,7 @@ export function providerSimulation(binding: HostedHelpBinding, sequence: readonl
     return child;
   };
 
-  const linux = new HostedHelpTransport({ ...binding, ledgerUrl: "postgresql://synthetic.invalid/fixture",
+  const linux = new HostedHelpTransport({
     apiKey: ["sk", "proj", randomBytes(24).toString("base64url")].join("-"),
     project: "proj_block1_synthetic", organization: "org-block1-synthetic",
   }, ((options: RequestOptions, receive: (result: IncomingMessage) => void) => {

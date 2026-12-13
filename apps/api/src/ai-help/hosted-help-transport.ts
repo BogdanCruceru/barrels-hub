@@ -9,12 +9,14 @@ import { maxHelpPayloadBytes, type HelpProviderPayload } from "./help-provider";
 import type { HostedHelpConfig } from "./hosted-help-config";
 import { routingByteLimit, synthesisByteLimit } from "./operational-limits";
 import type { HostedSyntheticEvidence } from "./hosted-synthetic-evidence";
+import { semanticPayloadBytes, type HostedSemanticQualification } from "./hosted-semantic-qualification";
 
 export class HostedHelpTransport implements AiHelpTransport {
   readonly routingOnly = true;
 
-  constructor(private readonly config: HostedHelpConfig, private readonly open = request,
-    private readonly syntheticEvidence?: HostedSyntheticEvidence) {}
+  constructor(private readonly config: Pick<HostedHelpConfig, "apiKey" | "project" | "organization">, private readonly open = request,
+    private readonly syntheticEvidence?: HostedSyntheticEvidence,
+    private readonly qualification?: HostedSemanticQualification | null) {}
 
   count(payload: HelpProviderPayload, beforeDispatch: BeforeHelpDispatch) {
     return this.invoke(true, helpCountBody(payload), maxHelpPayloadBytes, 15_000, beforeDispatch);
@@ -34,7 +36,14 @@ export class HostedHelpTransport implements AiHelpTransport {
     return this.invoke(false, payload, synthesis ? synthesisByteLimit : routingByteLimit, timeoutMs, beforeDispatch);
   }
 
-  private invoke(count: boolean, payload: object, maxBytes: number, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
+  semantic(payload: Record<string, unknown>, count: boolean, timeoutMs: number, beforeDispatch: BeforeHelpDispatch) {
+    if (!this.qualification?.permits(payload)) return Promise.reject(new HelpDispatchRefused("disabled"));
+    return this.invoke(count, count ? operationalCountBody(payload) : payload, semanticPayloadBytes, timeoutMs,
+      beforeDispatch, () => this.qualification?.permits(payload) === true);
+  }
+
+  private invoke(count: boolean, payload: object, maxBytes: number, timeoutMs: number, beforeDispatch: BeforeHelpDispatch,
+    canSend?: () => boolean) {
     const bytes = Buffer.from(JSON.stringify(payload), "utf8");
     if (bytes.length > maxBytes || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
       return Promise.reject(new HelpTransportError("unavailable"));
@@ -105,7 +114,7 @@ export class HostedHelpTransport implements AiHelpTransport {
           // No application bytes are written until TLS and the final dispatch guard have passed.
           void beforeDispatch().then(() => {
             if (closed) return;
-            if (Date.now() >= utcDayEnd) {
+            if (Date.now() >= utcDayEnd || canSend?.() === false) {
               fail(new HelpDispatchRefused("disabled"));
               return;
             }

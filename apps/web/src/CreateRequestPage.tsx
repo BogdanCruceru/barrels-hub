@@ -8,6 +8,7 @@ import type {
   WorkRequestKind,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useShareHandoff } from "./share-target/ShareHandoff";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "./app-navigation";
 import {
@@ -108,6 +109,7 @@ function toDueAtIso(
 
 export function CreateRequestPage(): React.JSX.Element {
   const auth = useAuth();
+  const sharedFiles = useShareHandoff()?.files;
   const userId = auth.principal?.userId;
   const { context, begin } = useSessionRequestGuard(
     JSON.stringify([auth.principal?.roles, auth.principal?.locationIds]),
@@ -853,6 +855,7 @@ export function CreateRequestPage(): React.JSX.Element {
         ) : null}
         {auth.token ? (
           <InitialRequestPhotoUploader
+            initialFiles={kind === "PROBLEM_REPORT" ? sharedFiles : undefined}
             kind={kind}
             onStatusChange={setPhotoStatus}
             requestId={createdRequest?.id}

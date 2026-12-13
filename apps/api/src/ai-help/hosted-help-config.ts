@@ -10,6 +10,7 @@ export interface HostedHelpBinding {
 export interface HostedHelpConfig extends HostedHelpBinding {
   ledgerUrl: string;
   ledgerTlsCa?: Buffer;
+  semanticDataPolicy?: typeof clientSemanticDataPolicy;
   apiKey: string;
   project: string;
   organization: string;
@@ -22,6 +23,7 @@ const clientEnvironment = "864f7470-3b98-467a-9f60-e0042c87df99";
 const clientService = "c0e77764-8416-4994-8c87-d42384cc60f8";
 const clientDatabaseHost = "db." + clientDatabaseProject + ".supabase.co";
 export const clientDisclosurePolicy = "client-production-operational-bands-v1";
+export const clientSemanticDataPolicy = "client-production-operational-v1";
 
 function usesClientDatabase(url: URL) {
   return url.hostname === clientDatabaseHost || decodeURIComponent(url.username).endsWith("." + clientDatabaseProject);
@@ -82,7 +84,10 @@ export function hostedHelpConfig(env: NodeJS.ProcessEnv, platform = process.plat
       // pg applies TLS query parameters after its options. Use the verified bytes
       // directly, with full peer and hostname verification in the dedicated pool.
       ledger.search = "";
-      return { database, instance, ledgerUrl: ledger.toString(), ledgerTlsCa, apiKey, project, organization, clientProduction: true };
+      const semanticDataPolicy = env.AI_HELP_V3_ENABLED === "true" && env.AI_HELP_V3_DATA_POLICY === clientSemanticDataPolicy &&
+        env.AI_HELP_HOSTED_COMMERCIAL !== "true" ? clientSemanticDataPolicy : undefined;
+      return { database, instance, ledgerUrl: ledger.toString(), ledgerTlsCa, apiKey, project, organization,
+        clientProduction: true, semanticDataPolicy };
     } else if (env.RAILWAY_PROJECT_ID === clientProject || runtimeEnvironment === clientEnvironment ||
       env.RAILWAY_SERVICE_ID === clientService || instance === clientInstance || usesClientDatabase(app) || usesClientDatabase(ledger)) {
       return null;

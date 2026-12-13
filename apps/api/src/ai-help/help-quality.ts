@@ -147,7 +147,7 @@ export class AiHelpQuality implements OnApplicationShutdown {
     }
   }
 
-  async analytics(days: 7 | 30, generationEnabled: boolean, now = new Date()): Promise<AiHelpAnalytics> {
+  async analytics(days: 7 | 30, generationEnabled: boolean, limits: AiHelpAnalytics["limits"], now = new Date()): Promise<AiHelpAnalytics> {
     const pool = this.pool;
     if (!pool) throw new NotFoundException();
     if (!await this.available()) throw unavailable();
@@ -156,7 +156,7 @@ export class AiHelpQuality implements OnApplicationShutdown {
       // Never combine pseudonyms from differently keyed deployments in a distinct-person threshold.
       const quality = await pool.query<QualityCell>("SELECT * FROM ai_help.quality_rollup($1::date,$2)", [cutoff, this.tag("epoch", "")]);
       const financial = await pool.query<FinanceCell>(financialQualitySql, [cutoff]);
-      return qualityDashboard(days, cutoff, generationEnabled, quality.rows, financial.rows);
+      return qualityDashboard(days, cutoff, generationEnabled, quality.rows, financial.rows, limits);
     } catch { throw unavailable(); }
   }
 

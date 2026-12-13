@@ -1,5 +1,5 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { aiHelpContextualPresentation, aiHelpGeneralGuides, splitAiHelpFormat, type AiHelpCatalog, type AiHelpPreferences, type AiHelpQuestion,
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { aiHelpContextualPresentation, aiHelpDefaultPreferences, aiHelpGeneralGuides, splitAiHelpFormat, type AiHelpCatalog, type AiHelpPreferences, type AiHelpQuestion,
   type AiHelpReply, type AiHelpRevalidation, type AiHelpSavedOpen, type AiHelpSavedSnapshot, type AiHelpScreen, type AuthPrincipal } from "@barrels/contracts";
 import { ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { AttachmentsConfig } from "../attachments/attachments.config";
@@ -10,7 +10,7 @@ import { DatabaseService } from "../database/database.service";
 import { HelpBudget } from "./help-budget";
 import {
   availableGuides, contextualHelpSuggestions, guideSuggestions, guideVersion, guideView, helpContextVersion,
-  operationalSuggestions, restrictedHelpInput, unavailableAssistantCapability, type HelpCapability,
+  normalizeHelpText, operationalSuggestions, restrictedHelpInput, unavailableAssistantCapability, type HelpCapability,
 } from "./help-guides";
 import { configuredHelpProfile, localAiHelpEligible } from "./help-provider";
 import { hostedHelpConfig } from "./hosted-help-config";
@@ -20,6 +20,9 @@ import { AiHelpSavedStore } from "./help-saved-store";
 import { OperationalReadError, type OperationalTaskSelection } from "./operational-data";
 import { OperationalQuestions, type OperationalBasis, type VerifiedOperationalSelection } from "./operational-questions";
 import { isOperationalQuestion } from "./operational-provider";
+import { exactSemanticProfile } from "./semantic-provider";
+import { SemanticQuestions, semanticReceiptLifetimeMs, type SemanticContext } from "./semantic-questions";
+import { semanticText } from "./semantic-reads";
 
 // The existing access snapshot already contains the active locations visible to this principal.
 function hasActiveHelpLocations(revision?: string): boolean {
@@ -40,6 +43,7 @@ export class AiHelpService {
     @Optional() private readonly operationalQuestions?: OperationalQuestions,
     @Optional() private readonly saved?: AiHelpSavedStore,
     @Optional() private readonly preferences?: AiHelpPreferencesStore,
+    @Optional() private readonly semanticQuestions?: SemanticQuestions,
   ) {}
 
   private async context(principal: AuthPrincipal, operational: boolean) {
@@ -99,7 +103,7 @@ export class AiHelpService {
   }
 
   async catalog(principal: AuthPrincipal, screen: AiHelpScreen, requested = false, proof = false, objectives = false,
-    basis = false, selections = false, saved = false, personalize = false): Promise<AiHelpCatalog> {
+    basis = false, selections = false, saved = false, personalize = false, semantic = false): Promise<AiHelpCatalog> {
     const operational = this.operational(requested);
     const { guides, version, reports, capabilities, accessRevision } = await this.context(principal, operational);
     const [generationEnabled, preferences] = await Promise.all([
@@ -110,6 +114,8 @@ export class AiHelpService {
     const baseline = guideSuggestions(guides, screen);
     return {
       screen, version: guideVersion, contextVersion: version, generationEnabled,
+      ...(semantic ? { limits: this.budgetLimits } : {}),
+      ...(semantic && operational && proof && generationEnabled && await this.semanticQuestions?.available(this.profile()) ? { semantic: true as const } : {}),
       ...(operational && proof ? { revalidation: true as const } : {}),
       ...(operational && objectives ? { operationalObjectives: true as const } : {}),
       ...(operational && proof && basis ? { operationalBasis: true as const } : {}),
@@ -130,6 +136,8 @@ export class AiHelpService {
     }
     return { preferences: await this.preferences.update(principal.userId, preferences) };
   }
+
+  get budgetLimits() { return this.budget.limits; }
 
   async generationAvailable() {
     const profile = this.profile();
@@ -154,7 +162,7 @@ export class AiHelpService {
     personalize = false): Promise<AiHelpReply> {
     const operational = this.operational(input.operational === true);
     const preferences = personalize && this.preferences?.enabled ? this.preferences : undefined;
-    if (preferences) {
+    if (preferences && !input.semantic) {
       const { question } = splitAiHelpFormat(input.question);
       // A presentation directive cannot remove a refusal that applies to the actual input.
       if (question !== input.question && !aiHelpContextualPresentation(input.question) && !restrictedHelpInput(input.question) &&
@@ -169,6 +177,44 @@ export class AiHelpService {
       } catch { return null; }
     };
     const activeUntil = () => this.dispatchDeadline(token, principal.userId);
+    const exactGuide = input.semantic && context.guides.find(guide =>
+      normalizeHelpText(guide.title).trim() === normalizeHelpText(input.question).trim());
+    if (exactGuide) {
+      if (input.contextVersion !== context.version || !await current()) {
+        return { requestId: input.requestId, status: "access_changed", text: "Sesiunea sau accesul s-a schimbat.", sources: [] };
+      }
+      return { requestId: input.requestId, status: "guide", text: exactGuide.steps.join(" ").slice(0, 1_200), sources: [guideView(exactGuide)] };
+    }
+    if (input.semantic && !/^(?:salut|bun[aă](?: ziua| seara| diminea[tț]a)?|hei)[!. ]*$/i.test(input.question)) {
+      const semantic = this.semanticQuestions;
+      if (!input.revalidation || !operational || !exactSemanticProfile(profile) || !semantic || !await semantic.available(profile)) {
+        return { requestId: input.requestId, status: "access_changed", text: "Modul de analiză s-a schimbat. Actualizează conversația.", sources: [] };
+      }
+      const previous = input.semanticPrevious && this.readSemantic(input.semanticPrevious, principal.userId, context.version);
+      if (input.semanticPrevious && !previous) {
+        return { requestId: input.requestId, status: "access_changed", text: "Selecția precedentă nu mai poate fi verificată.", sources: [] };
+      }
+      const legacy = previous ? [] : (input.operationalSelections?.current ?? []).map(receipt =>
+        this.readSelection(receipt, principal.userId, context.version));
+      if (legacy.some(selection => !selection)) {
+        return { requestId: input.requestId, status: "access_changed", text: "Selecția precedentă nu mai poate fi verificată.", sources: [] };
+      }
+      const legacySelections = legacy.slice(0, 2).flatMap(selection => selection ? [{ ids: selection.ids, facet: selection.facet }] : []);
+      const { reply, evidence, fromModel } = await semantic.ask(input, {
+        ...context, current, activeUntil, previous: previous || undefined, legacySelections,
+        presentation: await this.semanticPresentation(input.question, preferences, principal.userId),
+      }, profile);
+      if (reply.result) {
+        const receipt = this.semanticReceipt(principal.userId, context.version, input.requestId, {
+          question: semanticText(input.question, 600), reads: evidence,
+        });
+        if (!receipt) return { requestId: input.requestId, status: "incomplete", text: "Analiza nu a putut fi legată de sursele verificate.", sources: [] };
+        if (fromModel) onModelReply?.();
+        return { ...reply, semanticReceipt: receipt, operationalProof: this.semanticProof(receipt) };
+      }
+      if (fromModel) onModelReply?.();
+      return reply;
+    }
     if (operational && isOperationalQuestion(input)) {
       const basis = this.readBasis(input, principal.userId, context.version);
       const sent = input.operationalSelections;
@@ -195,6 +241,12 @@ export class AiHelpService {
       useGreetingExamples: preferences ? async () => hasActiveHelpLocations(context.accessRevision) &&
         (await preferences.load(principal.userId))?.adaptedSuggestions !== false : undefined,
     }, profile, onModelReply);
+  }
+
+  private async semanticPresentation(question: string, preferences: AiHelpPreferencesStore | undefined, userId: string) {
+    const stored = await preferences?.load(userId);
+    const { detail, style, practicalRecommendations } = { ...aiHelpDefaultPreferences, ...stored, ...splitAiHelpFormat(question).format };
+    return { detail, style, practicalRecommendations };
   }
 
   private makeSavedCapsule(owner: string, version: string, reply: AiHelpReply, proof: string,
@@ -339,12 +391,42 @@ export class AiHelpService {
     ])).digest("hex");
   }
 
+  private semanticSignature(userId: string, version: string, body: string) {
+    return createHmac("sha256", this.receiptKey).update(JSON.stringify([
+      "barrels-ai-semantic-v3", userId, version, body,
+    ])).digest("hex");
+  }
+
+  private semanticReceipt(userId: string, version: string, id: string, context: SemanticContext) {
+    const body = Buffer.from(JSON.stringify({ id, at: Date.now(), ...context })).toString("base64url");
+    if (body.length > 7_900) return;
+    return body + "." + this.semanticSignature(userId, version, body);
+  }
+
+  private readSemantic(receipt: string, userId: string, version: string) {
+    const [body, signature] = receipt.split(".");
+    if (!body || !signature || !/^[a-f0-9]{64}$/.test(signature)) return;
+    if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(this.semanticSignature(userId, version, body), "hex"))) return;
+    try {
+      const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SemanticContext & { id: string; at: number };
+      const age = Date.now() - parsed.at;
+      if (!(age >= 0 && age <= semanticReceiptLifetimeMs) || !parsed.reads.length || parsed.reads.length > 4) return;
+      return parsed;
+    } catch { return; }
+  }
+
+  private semanticProof(receipt: string) {
+    const digest = createHash("sha256").update(receipt).digest("hex");
+    return digest + "." + receipt.split(".")[1];
+  }
+
   async revalidate(input: AiHelpRevalidation, principal: AuthPrincipal, token: string) {
     if (!this.operationalQuestions || !input.results.length) return { visible: [] };
     const context = await this.context(principal, true);
     if (context.version !== input.contextVersion) return { visible: [] };
     const now = Date.now();
     const candidates = input.results.filter(result => {
+      if (result.semanticReceipt) return false;
       const [proof, signature] = result.proof.split(".") as [string, string];
       if (result.checkedAt && !this.saved?.proof) return false;
       const issued = Date.parse(result.checkedAt ?? result.asOf);
@@ -353,6 +435,21 @@ export class AiHelpService {
     });
     const unavailable = () => new ServiceUnavailableException({ error: "ai_help_revalidation_unavailable" });
     const visible: string[] = [];
+    const semanticResults = input.results.filter(result => result.semanticReceipt);
+    const semantic = this.semanticQuestions;
+    if (semanticResults.length && semantic && await semantic.available(this.profile())) {
+      for (const result of semanticResults) {
+        if (Date.now() - now > 4_000) throw unavailable();
+        const receipt = result.semanticReceipt!;
+        const claims = this.readSemantic(receipt, principal.userId, context.version);
+        if (!claims || claims.id !== result.id || result.proof !== this.semanticProof(receipt)) continue;
+        try {
+          if (await semantic.verified(claims.reads, principal, context.reports)) visible.push(result.id);
+        } catch { throw unavailable(); }
+        if (Date.now() - now > 4_000) throw unavailable();
+      }
+    }
+
     // A failed batch has no visibility verdict. Keep the existing sequential pool bound.
     for (const result of candidates) {
       if (Date.now() - now > 4_000) throw unavailable();

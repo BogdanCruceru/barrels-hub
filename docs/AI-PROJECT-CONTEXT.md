@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Client Production AI v3 și PWA Share Target · 13 decembrie 2026
+
+Candidatul consolidat Client este calificat local peste baseline-ul instalat `74ae849eee68e1a1eb57ec143ea40371fa6209f5`. Instalarea așteaptă aprobarea sursei exacte. Activarea fluxului semantic pe date reale urmează politica Client. [Calificare și recuperare](CLIENT-AI-V3-PWA-QUALIFICATION.md) · [Condiții de prelucrare](CLIENT-AI-V3-DATA-POLICY.md)
+
 ## Client Production v21 consolidation — local preparation, 2026-11-19
 
 Client Production read-only identity: API `56494d3889360f4795ccc93d04aaf73e93e412e5`, Web `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`, PostgreSQL 17.6 LEGACY v20. The Product Owner selected the accepted Development/Test API `79c01fb178a66479c2ca0e54821401a21ba9aefc` and Web `858044309e0e24cac6034f5ceb71505ea3a49bd6` as promotion inputs. Branch `codex/client-consolidated-v21-20261119` preserves both divergent histories, Client approval/iPhone/BEGIN fixes and the legacy brand. Local Client-bound one-shot migration, focused tests, historical public-schema restore/migration and independent v21.3 fallback passed. The exact old API refuses v21; after commit use a verified v21-compatible API, never the old v20 deployment. The 16 November checkpoint is historical and does not cover new writes or certify full provider/Vault/auth/Storage recovery. **Publication and installation remain BLOCKED** pending fresh protected checkpoint/restore and separate approval; Update Manager not eligible for this combined migration. See [consolidated preparation, exact target and release gates](CLIENT-CONSOLIDATED-V21-RELEASE-PREPARATION-20261119.md). No hosted write/config/deployment or other-instance change. Earlier dated observations below are historical when superseded.

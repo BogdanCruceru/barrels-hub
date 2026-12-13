@@ -6,8 +6,11 @@ import type { request } from "node:https";
 import type { RequestOptions } from "node:https";
 import { describe, expect, it, vi } from "vitest";
 import { HelpDispatchRefused } from "./help-bridge";
-import { hostedHelpConfig } from "./hosted-help-config";
+import { clientSemanticDataPolicy, hostedHelpConfig, type HostedHelpConfig } from "./hosted-help-config";
 import { HostedHelpTransport } from "./hosted-help-transport";
+import { configuredHelpProfile } from "./help-provider";
+import { HostedSemanticQualification } from "./hosted-semantic-qualification";
+import { semanticPayload } from "./semantic-provider";
 import { assertApprovedProductionCa } from "../database/migration-connection";
 
 vi.mock("node:fs", async importOriginal => {
@@ -30,7 +33,7 @@ function environment(): NodeJS.ProcessEnv {
     AI_HELP_OPENAI_PROJECT: "proj_synthetic_local_test", AI_HELP_OPENAI_ORGANIZATION: "org-synthetic-local-test" };
 }
 
-function simulation() {
+function simulation(config = hostedHelpConfig(environment(), "linux")!, qualification?: HostedSemanticQualification) {
   const socket = Object.assign(new EventEmitter(), { authorized: true });
   const outgoing = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() });
   let accept!: (response: IncomingMessage) => void;
@@ -38,7 +41,7 @@ function simulation() {
     accept = receive;
     return outgoing;
   });
-  const transport = new HostedHelpTransport(hostedHelpConfig(environment(), "linux")!, open as unknown as typeof request);
+  const transport = new HostedHelpTransport(config, open as unknown as typeof request, undefined, qualification);
   const establish = () => { outgoing.emit("socket", socket); socket.emit("secureConnect"); };
   function reply(statusCode: number, headers: Record<string, string>, ...chunks: string[]) {
     const stream = Object.assign(new EventEmitter(), { statusCode, headers, destroy: vi.fn() });
@@ -47,6 +50,38 @@ function simulation() {
     stream.emit("end");
   }
   return { transport, open, outgoing, socket, establish, reply };
+}
+
+function clientEnvironment() {
+  const databaseProject = "hvpvodjhmmqklrgshwsw";
+  const host = "aws-0-eu-central-1.pooler.supabase.com";
+  return {
+    ...environment(), AI_HELP_HOSTED_DEVTEST: undefined, AI_HELP_HOSTED_CLIENT_PRODUCTION: "true",
+    AI_HELP_CLIENT_DISCLOSURE_POLICY: "client-production-operational-bands-v1",
+    RAILWAY_PROJECT_ID: "a8c01a79-56d9-4e44-a50b-b9f5d406b381",
+    RAILWAY_ENVIRONMENT_ID: "864f7470-3b98-467a-9f60-e0042c87df99",
+    AI_HELP_HOSTED_ENVIRONMENT_ID: "864f7470-3b98-467a-9f60-e0042c87df99",
+    RAILWAY_SERVICE_ID: "c0e77764-8416-4994-8c87-d42384cc60f8",
+    AI_HELP_HOSTED_DATABASE: "postgres", AI_HELP_HOSTED_INSTANCE: "client-" + databaseProject,
+    DATABASE_URL: `postgresql://postgres.${databaseProject}@${host}/postgres?sslmode=verify-full&sslrootcert=/tmp/barrels-client-ca.Ab23Cd`,
+    AI_HELP_LEDGER_DATABASE_URL: `postgresql://ai_help_runtime.${databaseProject}:${randomUUID()}@${host}/postgres?sslmode=verify-full`,
+    AI_HELP_OPENAI_PROJECT: "proj_Z8M0w2gOJTySmnsl2IsA485X", AI_HELP_OPENAI_ORGANIZATION: "org-PoaPJV9I9P65dZ6W3Lri8w23",
+  };
+}
+
+function readClientConfig(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = "linux") {
+  const parsed: { config: HostedHelpConfig | null } = { config: null };
+  vi.mocked(readFileSync).withImplementation(() => Buffer.from("approved Client test CA"), () => {
+    vi.mocked(assertApprovedProductionCa).withImplementation(() => undefined, () => {
+      parsed.config = hostedHelpConfig(env, platform);
+    });
+  });
+  return parsed.config;
+}
+
+function semanticFixture() {
+  const env: NodeJS.ProcessEnv = { ...clientEnvironment(), AI_HELP_V3_ENABLED: "true", AI_HELP_V3_DATA_POLICY: clientSemanticDataPolicy };
+  return { env, config: readClientConfig(env)! };
 }
 
 describe("Linux hosted AI transport boundary", () => {
@@ -65,19 +100,7 @@ describe("Linux hosted AI transport boundary", () => {
 
   it("enables the production policy only for the bound Client API, project and verified ledger route", () => {
     const databaseProject = "hvpvodjhmmqklrgshwsw";
-    const host = "aws-0-eu-central-1.pooler.supabase.com";
-    const clientEnv = {
-      ...environment(), AI_HELP_HOSTED_DEVTEST: undefined, AI_HELP_HOSTED_CLIENT_PRODUCTION: "true",
-      AI_HELP_CLIENT_DISCLOSURE_POLICY: "client-production-operational-bands-v1",
-      RAILWAY_PROJECT_ID: "a8c01a79-56d9-4e44-a50b-b9f5d406b381",
-      RAILWAY_ENVIRONMENT_ID: "864f7470-3b98-467a-9f60-e0042c87df99",
-      AI_HELP_HOSTED_ENVIRONMENT_ID: "864f7470-3b98-467a-9f60-e0042c87df99",
-      RAILWAY_SERVICE_ID: "c0e77764-8416-4994-8c87-d42384cc60f8",
-      AI_HELP_HOSTED_DATABASE: "postgres", AI_HELP_HOSTED_INSTANCE: "client-" + databaseProject,
-      DATABASE_URL: `postgresql://postgres.${databaseProject}@${host}/postgres?sslmode=verify-full&sslrootcert=/tmp/barrels-client-ca.Ab23Cd`,
-      AI_HELP_LEDGER_DATABASE_URL: `postgresql://ai_help_runtime.${databaseProject}:${randomUUID()}@${host}/postgres?sslmode=verify-full`,
-      AI_HELP_OPENAI_PROJECT: "proj_Z8M0w2gOJTySmnsl2IsA485X", AI_HELP_OPENAI_ORGANIZATION: "org-PoaPJV9I9P65dZ6W3Lri8w23",
-    };
+    const clientEnv = clientEnvironment();
     const candidateCa = Buffer.from("approved Client test CA");
     vi.mocked(readFileSync).mockReturnValueOnce(candidateCa);
     vi.mocked(assertApprovedProductionCa).mockImplementationOnce(() => undefined);
@@ -113,6 +136,85 @@ describe("Linux hosted AI transport boundary", () => {
     await expect(test.transport.operational(payload, true, 500, gate)).rejects.toMatchObject({ code: "disabled" });
     expect(test.open).not.toHaveBeenCalled();
     expect(gate).not.toHaveBeenCalled();
+  });
+
+  it("enables Client semantic processing only under the distinct production policy and verified binding", () => {
+    const { env, config } = semanticFixture();
+    expect(HostedSemanticQualification.from(config)).not.toBeNull();
+    for (const change of [
+      { AI_HELP_V3_ENABLED: "false" }, { AI_HELP_V3_DATA_POLICY: undefined },
+      { AI_HELP_V3_DATA_POLICY: "devtest-operational-v1" }, { AI_HELP_V3_DATA_POLICY: "commercial-operational-v1" },
+      { AI_HELP_V3_DATA_POLICY: "true" }, { AI_HELP_HOSTED_COMMERCIAL: "true" },
+    ]) {
+      const originalCapability = readClientConfig({ ...env, ...change });
+      expect(originalCapability?.clientProduction).toBe(true);
+      expect(HostedSemanticQualification.from(originalCapability)).toBeNull();
+    }
+    for (const change of [
+      { RAILWAY_PROJECT_ID: randomUUID() }, { RAILWAY_ENVIRONMENT_ID: randomUUID() },
+      { RAILWAY_SERVICE_ID: randomUUID() }, { AI_HELP_HOSTED_DEVTEST: "true" },
+      { AI_HELP_OPENAI_PROJECT: "proj_other" }, { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+      { DATABASE_URL: env.DATABASE_URL!.replace("hvpvodjhmmqklrgshwsw", "another-project") },
+    ]) expect(HostedSemanticQualification.from(readClientConfig({ ...env, ...change }))).toBeNull();
+    expect(HostedSemanticQualification.from(readClientConfig(env, "win32"))).toBeNull();
+    const devTest = { ...environment(), AI_HELP_V3_ENABLED: "true", AI_HELP_V3_DATA_POLICY: clientSemanticDataPolicy };
+    expect(HostedSemanticQualification.from(hostedHelpConfig(devTest, "linux"))).toBeNull();
+  });
+
+  it("sends a sealed operational request only after H1 and keeps the model request stateless", async () => {
+    const { config } = semanticFixture();
+    const policy = HostedSemanticQualification.from(config)!;
+    const test = simulation(config, policy);
+    const question = 'Care este termenul? {"password":"fictiv de probă"}';
+    const input = { requestId: randomUUID(), screen: "tasks", contextVersion: "test", question } as const;
+    const packet = semanticPayload(input, configuredHelpProfile({})!, 1_024, undefined, [], false, false, new Date().toISOString());
+    const guard = vi.fn(async () => undefined);
+    await expect(test.transport.semantic(packet, true, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    policy.seal(packet);
+    const counted = test.transport.semantic(packet, true, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(1));
+    expect(test.open.mock.calls[0]?.[0].path).toBe("/v1/responses/input_tokens");
+    const countBody = JSON.parse((test.outgoing.end.mock.calls[0]?.[0] as Buffer).toString("utf8"));
+    expect(countBody.input[1].content).toContain("[secret omis]");
+    expect(countBody.input[1].content).not.toContain("fictiv de probă");
+    test.reply(200, {}, '{"input_tokens":300}');
+    await expect(counted).resolves.toMatchObject({ body: { input_tokens: 300 } });
+
+    const failed = test.transport.semantic(packet, false, 500, async () => { throw new HelpDispatchRefused("access_changed"); });
+    const blocked = expect(failed).rejects.toMatchObject({ code: "access_changed" });
+    test.establish();
+    await blocked;
+    expect(test.outgoing.end).toHaveBeenCalledTimes(1);
+
+    const generation = test.transport.semantic(packet, false, 500, guard);
+    test.establish();
+    await vi.waitFor(() => expect(test.outgoing.end).toHaveBeenCalledTimes(2));
+    expect(test.open.mock.calls[2]?.[0].path).toBe("/v1/responses");
+    const generationBody = JSON.parse((test.outgoing.end.mock.calls[1]?.[0] as Buffer).toString("utf8"));
+    expect(generationBody).toMatchObject({ store: false, input: countBody.input });
+    expect(generationBody.tools.map((tool: { name: string }) => tool.name)).toEqual(["read_operational", "read_operational_details"]);
+    test.reply(200, {}, '{}');
+    await expect(generation).resolves.toMatchObject({ http: 200 });
+  });
+
+  it("refuses a changed packet before TLS and after H1", async () => {
+    const { config } = semanticFixture();
+    const qualification = HostedSemanticQualification.from(config)!;
+    const test = simulation(config, qualification);
+    const packet = { model: "gpt-6.2-sol", input: "Care lucrări așteaptă verificarea?", store: false };
+    qualification.seal(packet);
+    packet.input = "Modificat";
+    const guard = vi.fn(async () => { packet.input = "Modificat după TLS"; });
+    await expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    expect(test.open).not.toHaveBeenCalled();
+    packet.input = "Care lucrări așteaptă verificarea?";
+    const rejected = expect(test.transport.semantic(packet, false, 500, guard)).rejects.toMatchObject({ code: "disabled" });
+    test.establish();
+    await rejected;
+    expect(guard).toHaveBeenCalledOnce();
+    expect(test.outgoing.end).not.toHaveBeenCalled();
   });
 
   it("writes exactly once to the fixed TLS endpoint only after transport readiness and authorization", async () => {

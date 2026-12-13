@@ -18,6 +18,9 @@ import { TasksPage } from "./TasksPage";
 import { ManagerialWorkloadPage } from "./TaskAttention";
 import { brand } from "./brand";
 import { LoginBrand } from "./BrandIdentity";
+import { ShareHandoff } from "./share-target/ShareHandoff";
+import { ShareTargetPage, SignInToShare } from "./share-target/ShareTargetPage";
+import { shareTargetPath } from "./share-target/protocol";
 
 function SessionUnavailable(): React.JSX.Element {
   const auth = useAuth();
@@ -58,8 +61,12 @@ function ExecutiveOnly({ children }: { children: React.JSX.Element }): React.JSX
 }
 
 export function App({ guardNavigation = false }: { guardNavigation?: boolean } = {}): React.JSX.Element {
-  const { status } = useAuth();
-  return <><PushNavigation protectAppRoutes={guardNavigation && status === "authenticated"} /><ApplicationRoutes/></>;
+  const { principal, status } = useAuth();
+  return <ShareHandoff>
+    <PushNavigation protectAppRoutes={guardNavigation && status === "authenticated"}
+      shareUserId={status === "authenticated" ? principal?.userId : undefined} />
+    <ApplicationRoutes />
+  </ShareHandoff>;
 }
 const authenticatedEntryPaths = ["/new", "/suggestions", "/communications", "/communications/new",
   ...workRequestKinds.map(kind => `/new?kind=${kind}`)];
@@ -81,6 +88,7 @@ function ApplicationRoutes():React.JSX.Element {
   if (auth.status === "temporarily_unavailable") return <SessionUnavailable />;
 
   if (auth.status === "unauthenticated") {
+    if (route.pathname === shareTargetPath) return <SignInToShare />;
     return (
       <Routes>
         <Route element={<LoginPage />} path="/login" />
@@ -94,6 +102,7 @@ function ApplicationRoutes():React.JSX.Element {
       <Route element={<Navigate replace to={authenticatedEntry(route.state?.destination) ?? "/"} />} path="/login" />
       <Route element={<AppShell />}>
         <Route element={<HomePage />} index />
+        <Route element={<ShareTargetPage key={route.key} />} path={shareTargetPath} />
         <Route element={<Navigate replace to="/new?kind=SUGGESTION" />} path="suggestions" />
         <Route element={<CommunicationsPage/>} path="communications"/>
         <Route element={<CommunicationsPage create key="new-communication"/>} path="communications/new"/>

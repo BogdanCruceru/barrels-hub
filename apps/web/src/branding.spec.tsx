@@ -53,6 +53,10 @@ describe("explicit product profiles", () => {
     expect(parsed.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(brand.themeColor);
     expect(html).not.toContain("%BRAND_");
     expect(createPwaManifest(brand)).toMatchObject({ name: brand.productName, short_name: brand.shortName, id: "/", scope: "/", start_url: "/", display: "standalone" });
+    expect(createPwaManifest(brand).share_target).toEqual({
+      action: "/share-target", method: "POST", enctype: "multipart/form-data",
+      params: { files: [{ name: "files", accept: expect.arrayContaining(["image/jpeg", "application/pdf", ".heic", ".pdf"]) }] },
+    });
     for (const icon of createPwaManifest(brand).icons) {
       const bytes = readFileSync(resolve("public", icon.src.slice(1)));
       const size = Number(icon.sizes.split("x")[0]);
