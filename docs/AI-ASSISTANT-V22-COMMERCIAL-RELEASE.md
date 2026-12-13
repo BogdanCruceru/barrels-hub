@@ -1,8 +1,12 @@
 # AI v2.2 — Commercial Consolidated Release · 13 decembrie 2026
 
-**AI v2.2 — COMMERCIAL CONSOLIDATED RELEASE — DEPLOYED & TECHNICALLY VERIFIED — PRODUCT OWNER ACCEPTANCE PENDING.**
+**AI v2.2 — COMMERCIAL CONSOLIDATED RELEASE — PHYSICALLY ACCEPTED.**
 
 Report & Track Commercial a trecut direct de la AI v1 la AI v2.2, cu câte un deployment API și Web. Product Owner a confirmat lipsa clienților activi. Verificarea focalizată a găsit un singur cont activ, zero locații active, zero conversații operaționale, zero încărcări în curs și zero rezervări financiare nedecontate. Development/Test are 33/33 verificări fizice cumulative trecute. [Acceptare Development/Test](AI-ASSISTANT-V22-DEVTEST-WEB-RELEASE.md#acceptare-product-owner)
+
+## Acceptare Product Owner
+
+Commercial a trecut 6/6 verificări fizice pe Android și 6/6 pe iPhone, fără observații raportate. Împreună cu Development/Test (33/33), totalul cumulativ este **45/45 PASS**. Scenariile tehnice fără date operaționale eligibile în Commercial sunt păstrate distinct în tabelul verificărilor.
 
 ## Versiuni și calificare
 

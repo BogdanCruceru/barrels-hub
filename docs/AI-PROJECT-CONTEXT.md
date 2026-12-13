@@ -2,7 +2,7 @@
 
 ## AI v2.2 Commercial consolidated release · 13 December 2026
 
-Commercial runs consolidated AI v2.2 at `af43899aeb066eb1ed80b80a25079cea1309e5db` on API and Web. AI is ON. The three private extensions are installed alongside LEGACY v24 and financial revision 1. The pre-release archive was independently downloaded and restored. The previous AI v1 pair was verified on the extended schema. Technical verification passed and Product Owner acceptance is pending. [Commercial release, verification and rollback](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
+Commercial runs consolidated AI v2.2 at `af43899aeb066eb1ed80b80a25079cea1309e5db` on API and Web. AI is ON. The three private extensions are installed alongside LEGACY v24 and financial revision 1. The pre-release archive was independently downloaded and restored. The previous AI v1 pair was verified on the extended schema. The Product Owner accepted all 12 physical checks, split 6/6 Android and 6/6 iPhone. The cumulative total with Development/Test is 45/45. [Commercial release, verification and rollback](AI-ASSISTANT-V22-COMMERCIAL-RELEASE.md)
 
 ## AI v2.2 Development/Test Web release · 13 December 2026
 
