@@ -2,11 +2,11 @@
 
 **AI v3 — INTELLIGENT DATABASE ASSISTANT — DEVELOPMENT/TEST DEPLOYED & TECHNICALLY VERIFIED — PRODUCT OWNER ACCEPTANCE PENDING.**
 
-Candidatul local pentru disponibilitate generală și condițiile de activare sunt documentate separat. [AI v3 disponibilitate generală Development/Test](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md)
+Această pagină consemnează instalarea istorică și probele GPT sintetice. API-ul a primit ulterior codul pentru disponibilitate generală, cu transmiterea extinsă inactivă. [Starea curentă Development/Test](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md)
 
 ## Versiune și disponibilitate
 
-API și Web rulează commitul `c9927d79e4215616d2983e845c68196ecde9c445` din `codex/ai-v3-intelligent-database`. Review-ul focalizat a confirmat candidatul exact, păstrarea patchului PWA și absența altor operațiuni Development/Test înainte de promovare. Railway `talented-wisdom` a păstrat bindingul `codex/task-ux-chat` și autodeploy-ul oprit. Promovarea a folosit mai întâi API-ul și apoi Web-ul. Commercial și Client Production au rămas în afara operațiunii. Rule 14 rămâne obligatorie. FINAL-05 rămâne CLOSED — NON-BLOCKING.
+Release-ul documentat aici a instalat commitul `c9927d79e4215616d2983e845c68196ecde9c445` pe API și Web, din `codex/ai-v3-intelligent-database`. Review-ul focalizat a confirmat candidatul exact, păstrarea patchului PWA și absența altor operațiuni Development/Test înainte de promovare. Railway `talented-wisdom` a păstrat bindingul `codex/task-ux-chat` și autodeploy-ul oprit. Promovarea a folosit mai întâi API-ul și apoi Web-ul. Commercial și Client Production au rămas în afara operațiunii. Rule 14 rămâne obligatorie. FINAL-05 rămâne CLOSED — NON-BLOCKING.
 
 | Serviciu | Deployment activ | Confirmat la ora Bucureștiului |
 | --- | --- | --- |

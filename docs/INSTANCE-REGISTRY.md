@@ -2,7 +2,7 @@
 
 ## Development/Test AI v3 · 2026-12-13
 
-API `3c42462a-e060-4623-a3cb-5c3d54bfb891` și Web `30e89bef-ebac-4529-b417-913c189af754` servesc `c9927d79e4215616d2983e845c68196ecde9c445` în Railway `talented-wisdom`. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24 și ledgerul 1–24. Revizia financiară 1 acceptă șase etape. AI este ON, cu semantică limitată la fixture-urile sintetice aprobate și plafoane de 5 USD/zi și 20 USD/lună UTC. Web păstrează Share Target v1. Acceptarea Product Owner pentru AI v3 rămâne deschisă. [Release, verificare și fallback](AI-ASSISTANT-V3-DEVTEST-RELEASE.md)
+API `4bfd2979-ad56-4abb-afb9-9fcaa36028f9` servește `1aa016ed43401859e01aa61916932ee7407931ea` în Railway `talented-wisdom`. Web `30e89bef-ebac-4529-b417-913c189af754` servește în continuare `c9927d79e4215616d2983e845c68196ecde9c445` și păstrează Share Target v1. Supabase `ogjorcenpvkrknjvarve` păstrează LEGACY v24, ledgerul 1–24 și revizia financiară 1 cu șase etape. AI este ON, iar transmiterea operațională extinsă este inactivă. Plafoanele sunt de 5 USD/zi și 20 USD/lună UTC. Fallback-ul API este deploymentul `3c42462a-e060-4623-a3cb-5c3d54bfb891` la `c9927d79e4215616d2983e845c68196ecde9c445`. [Instalare, verificare și activare](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md)
 
 ## Development/Test AI v2.2 Web · 2026-12-13 · istoric
 

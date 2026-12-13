@@ -2,7 +2,7 @@
 
 ## AI v3 Intelligent Database Assistant · Development/Test · 13 decembrie 2026
 
-Development/Test rulează AI v3 la `c9927d79e4215616d2983e845c68196ecde9c445` pe API și Web. Generarea semantică GPT este limitată la fixture-urile sintetice aprobate. Ledgerul financiar extins și transportul GPT Linux au trecut verificarea hosted, cu revalidare canonică și plafoane de 5 USD/zi și 20 USD/lună UTC. Candidatul păstrează Unified Chat, conversațiile AI v2.2 și PWA Share Target v1. Acceptarea Product Owner pentru AI v3 este în așteptare. [Release, recuperare și fallback](AI-ASSISTANT-V3-DEVTEST-RELEASE.md) · [Calificare locală](AI-ASSISTANT-V3-LOCAL.md)
+Development/Test rulează API AI v3 la `1aa016ed43401859e01aa61916932ee7407931ea` și Web la `c9927d79e4215616d2983e845c68196ecde9c445`. Instalarea API a trecut verificarea tehnică. Transmiterea operațională extinsă este inactivă. Capabilitatea sintetică anterioară și fluxul AI v2.2 urmează configurația existentă. Web păstrează Unified Chat și PWA Share Target v1. Registrul este la revizia 1 cu șase etape și cu plafoane de 5 USD/zi și 20 USD/lună UTC. Procedura separă instalarea tehnică de activarea prelucrării datelor reale. [Starea instalării și activării](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md) · [Calificarea GPT și recuperarea](AI-ASSISTANT-V3-DEVTEST-RELEASE.md)
 
 Baseline-ul AI v2.2 a fost acceptat cu 59/59 verificări fizice. Development/Test are 33/33, Commercial 12/12 și Client Production 14/14 în limitele Rule 14. Închiderea documentară a fost aprobată în PR #21, cu commitul documentar `fb38d5bb2f53199c22e17f4267506cc5068a6731`.
 

@@ -33,6 +33,10 @@ When preparing the next technical prompt for the Product Owner, explain what it 
 
 A sent prompt authorizing a feature uses the local workflow above unless it sets a narrower boundary. Push, merge, deployment, hosted migrations, infrastructure changes and other live operations require separate explicit authorization for the exact scope and target; a local commit or local test PASS does not authorize them. A prompt granting those operations authorizes **only those explicitly listed operations**. Do not ask again for the same authorization inside that scope. This is not blanket permission: a new live database mutation, destructive SQL, live restore/overwrite, credential/secret/configuration change, Railway/Supabase infrastructure change, unlisted deployment/push, or Client Production/Commercial access requires a new explicit prompt covering that action. All existing security, backup and rollback/recovery gates remain mandatory.
 
+### Technical releases and privacy governance
+
+Run development, technical qualification and installation under their existing exact-target authorization and technical safeguards. Keep legal and privacy documentation in the operator's records and reuse valid evidence while its scope applies. An authorized release can install code with the affected processing disabled when an applicable legal prerequisite is outstanding. Verify the disabled state after installation. Review the specific legal prerequisites when activating the processing or materially changing it. Preserve authentication, authorization, security, instance isolation, financial limits, recovery, rollback and Rule 14 in both paths.
+
 ### Git, database and security
 
 - Before modifications verify branch, HEAD, origin and clean/dirty state. Before promotion verify the exact source, destination, topology and automatic deployment triggers.
