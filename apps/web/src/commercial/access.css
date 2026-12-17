@@ -1,0 +1,42 @@
+html[data-brand="report-track"][data-rt-theme] body {
+  & .login-shell {
+    background:var(--bg);color:var(--ink);display:grid;place-items:center;
+    padding:var(--side);min-height:100dvh}
+  & .rt-auth {display:grid;grid-template-rows:auto minmax(0,1fr);min-height:100dvh}
+  & .rt-auth .rt-header {justify-content:space-between}
+  & .rt-auth .rt-word img {position:static;width:34px;height:34px}
+  & .rt-auth .login-shell {min-height:0;grid-template-columns:minmax(0,1fr) minmax(360px,.94fr);gap:clamp(20px,4vw,70px);
+    align-items:stretch;width:100%;max-width:1410px;margin:auto;padding-block:22px}
+  & .rt-art {position:relative;overflow:hidden;isolation:isolate;border-radius:26px;
+    background:var(--hero);width:100%;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;
+    padding:40px 12% 18%;min-height:calc(100dvh - 122px)}
+  & .rt-art span {color:var(--key);font-size:19px;font-weight:650}
+  & .rt-art h2 {margin:16px 0;font:650 clamp(32px,4vw,60px)/1.13 "Segoe UI",sans-serif;letter-spacing:-.043em}
+  & .rt-art svg {position:absolute;inset:auto 0 0;width:100%;height:40%;z-index:-1;opacity:.76;mask-image:linear-gradient(transparent,#000)}
+  & .login-shell .login-card {align-self:center;background:var(--card);border-radius:var(--panel);
+    border:1px solid var(--line);box-shadow:none;padding:clamp(24px,4vw,40px);width:min(100%,446px);min-width:0}
+  & .login-card .login-brand {display:flex;justify-content:center;align-items:center;gap:9px;background:transparent;
+    min-height:0;padding:0;margin:0 0 30px;color:var(--ink);font-size:19px;letter-spacing:-.035em;font-weight:650}
+  & .login-brand .login-logo {width:48px;height:48px}
+  & .login-card .login-content {padding:0;text-align:center}
+  & .login-content h1 {font:650 24px/1.26 "Segoe UI Variable Text","Segoe UI",sans-serif;letter-spacing:-.03em}
+  & .login-content p {margin:8px 0 22px}
+  & .login-content form {gap:16px;text-align:left}
+  & .login-content label {font-size:14px;font-weight:600;gap:7px}
+  & .login-content input {min-height:46px;font-size:16px;padding:10px 12px}
+  & .login-content .primary {min-height:44px;padding:10px 16px}
+  & .share-page {--muted:var(--sub);padding:16px;box-sizing:border-box}
+  & .share-page :is(.share-file,.share-file-kind,.share-summary) {background:var(--card);border-color:var(--line);color:var(--ink)}
+  & :is(.pwa-update-notice,.release-safety-notice,.push-notifications-card,.install-help,.install-instructions) {
+    background:var(--layer);color:var(--ink);border-color:var(--line)}
+}
+@media(max-width:720px){
+  html[data-brand="report-track"][data-rt-theme] body {
+    & .rt-auth .rt-word img {width:27px;height:27px}
+    & .rt-auth .rt-art {display:none}
+    & .rt-auth .login-shell {grid-template-columns:minmax(0,1fr);padding-block:22px calc(22px + env(safe-area-inset-bottom))}
+    & .login-shell .login-card {padding:26px clamp(16px,5vw,26px)}
+    & .login-brand .login-logo {width:42px;height:42px}
+    & .login-content h1 {font-size:21px}
+  }
+}

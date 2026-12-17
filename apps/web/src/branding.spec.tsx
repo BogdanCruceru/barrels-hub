@@ -70,7 +70,8 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     state.profile = id;
     const brand = resolveBrandProfile(id);
     const page = render(LoginPage);
-    expect(page.querySelector("h1")?.textContent).toBe(brand.productName);
+    expect(page.querySelector("h1")?.textContent).toBe(id === "report-track" ? "Autentificare" : brand.productName);
+    expect(page.textContent).toContain(brand.productName);
     expect(page.textContent).toContain(brand.loginSupportingCopy);
     expect(page.querySelector(".login-logo")?.getAttribute("src")).toBe(brand.logo.src);
     expect(page.querySelector(".login-logo")?.getAttribute("src")).toBe(id === "report-track"

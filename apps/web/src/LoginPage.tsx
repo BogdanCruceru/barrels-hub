@@ -1,4 +1,5 @@
 import type { LoginInput } from "@barrels/contracts";
+import { commercial } from "./commercial/entry";
 import { brand } from "./brand";
 import { LoginBrand } from "./BrandIdentity";
 import { type FormEvent, useState } from "react";
@@ -98,13 +99,15 @@ export function LoginPage(): React.JSX.Element {
     }
   }
 
-  return (
+  const cplus = brand.id === "report-track" && commercial;
+  const login = (
     <main className="login-shell">
+      {cplus && <commercial.LoginArt/>}
       <section className="login-card">
         <LoginBrand />
 
         <div className="login-content" data-pwa-clean-login>
-          <h1>{brand.productName}</h1>
+          <h1>{cplus ? "Autentificare" : brand.productName}</h1>
           <p className="muted">{brand.loginSupportingCopy}</p>
 
           <LoginForm
@@ -120,4 +123,12 @@ export function LoginPage(): React.JSX.Element {
       </section>
     </main>
   );
+  if (!cplus) return login;
+  return <div className="rt-auth">
+    <header className="rt-header">
+      <div className="rt-word"><commercial.Identity className="rt-login-mark"/><span>Report <em>&amp;</em> Track</span></div>
+      <commercial.ThemeSwitch/>
+    </header>
+    {login}
+  </div>;
 }
