@@ -1,0 +1,32 @@
+html[data-brand="report-track"][data-rt-theme] body {
+  & :is(.ai-help-panel,.ai-help-saved-panel,.ai-help-saved-confirm,.ai-help-copy-preview) {
+    --ai-help-accent:var(--key);background:var(--card);color:var(--ink);border-color:var(--line);
+    font:15px/1.48 "Segoe UI Variable Text","Segoe UI",sans-serif;text-align:start}
+  & .ai-help-panel {box-shadow:0 12px 52px #0004}
+  & .ai-help-heading {border-bottom:1px solid var(--line);background:linear-gradient(120deg,var(--card),var(--hero))}
+  & .ai-help-heading :is(h1,h2) {font-size:20px;letter-spacing:-.025em;font-weight:650}
+  & :is(.ai-help-heading,.ai-help-actions,.ai-help-panel,.ai-help-saved-panel) button {
+    border-radius:var(--r);min-block-size:44px;min-inline-size:44px;cursor:pointer;overflow-wrap:anywhere}
+  & :is(.ai-help-panel,.ai-help-saved-panel) button:disabled {cursor:default}
+  & .ai-help-panel .ai-help-action:is([aria-pressed=true],:enabled:hover),
+  & .ai-help-panel .ai-help-send {background:var(--key);color:var(--on);border-color:var(--key)}
+  & .ai-help-panel .ai-help-send:enabled:hover {background:var(--focus);color:var(--on)}
+  & :is(.ai-help-panel,.ai-help-saved-panel) :is(.ai-help-question,.ai-help-saved-entry,.ai-help-result-details,.ai-help-metrics>*,.ai-help-table th) {
+    background:var(--layer);color:var(--ink);border-color:var(--line);border-radius:var(--r)}
+  & .ai-help-question {background:var(--light);color:var(--ink);padding:12px}
+  & .ai-help-compose {background:var(--shell);border-color:var(--line)}
+  & .ai-help-compose textarea {font-size:16px;min-height:44px;color:var(--ink);background:var(--card);border-radius:var(--r)}
+  & .ai-help-panel a {color:var(--key);display:inline-flex;align-items:center;min-height:44px;text-decoration:underline}
+  & .ai-help-panel :is(summary,.ai-help-action-note) {color:var(--sub)}
+  & .ai-help-panel summary {min-height:44px;padding-block:10px;cursor:pointer}
+  & .ai-help-panel :is(.ai-help-answer,.ai-help-result,.ai-help-markdown,.ai-help-library,.ai-help-history) {color:var(--ink);border-color:var(--line)}
+  & .ai-help-panel .ai-help-suggestions button {color:var(--key);background:var(--light);border-color:var(--line)}
+  & .ai-help-panel .ai-help-table :is(td,th) {border-color:var(--line)}
+  & .ai-help-saved-panel {border-radius:var(--panel)}
+  & .ai-help-saved-entry :is(time,small) {color:var(--sub)}
+  & .ai-help-saved-entry:hover {border-color:var(--key)}
+  & dialog::backdrop {background:#06131cb5}
+}
+@media(min-width:1001px){
+  html[data-brand="report-track"][data-rt-theme] .ai-help-panel:not([data-expanded]) {inline-size:min(520px,calc(100vw - 150px))}
+}
