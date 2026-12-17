@@ -1,3 +1,15 @@
+# COMMON-AI-PROJECT-CONTEXT · Web Push · 17 December 2026
+
+DEV API and Web `2de0785ae14d39f057118b500f4744f9ad06b45a`. Railway API `c62569e1-f1f2-4ea0-a1e2-1c547579b88c`, Web `289f0fb0-332a-47df-a40a-77e945bd3e80`.
+
+Commercial API and Web `a599223dacde776943d4de9ef7251df23d26d9eb`. Railway API `10bb52c6-0ad4-4a49-bea0-a55adf339863`, Web `a19942b9-d291-4c73-8855-a57c7b1c1350`.
+
+Barrels API and Web `181b88449c7178b323086a39b3d98b9d5e2ef915`. Railway API `ac222c8f-014a-40df-898d-0f7cda4088db`, Web `76deb5e9-71c3-43da-9756-76ad42119768`.
+
+DEV physical Android acceptance 4/4 PASS. Commercial and protected Barrels passed technical verification only. Both physical checks remain pending. Only the eleven Push paths were transferred to each target baseline. Keep the Commercial redesign exclusive. No change to AI v3.1, authorization, scope, billing caps or credentials. The original DEV HTTP 409 came from the old ten-registration limit. The history behind all ten distinct registrations is unproven. Do not equate registrations to devices or assume missing delivery evidence means expiration.
+
+---
+
 # Railway project lookup · 17 December 2026
 
 Development/Test is Report & Track — DEV. Commercial is Report & Track — Commercial. Client Production is Report & Track — Barrels. Identify instances by their immutable IDs. The six deployment IDs and Git revisions from the accepted releases below did not change. AI v3.1, authorization, financial limits and application branding retain their prior scope.

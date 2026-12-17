@@ -1,5 +1,9 @@
 # Notificări push în fundal
 
+## Web Push · 17 decembrie 2026
+
+Pentru configurarea curentă și permisiuni folosiți [ghidul Web Push](11-generic-web-push.md) și [rezultatele pe instanțe](PUSH-LIFECYCLE-20261217.md). Plafonul comun este de 20 de abonamente active neexpirate per cont. DEV Android 4/4 PASS confirmat de Product Owner. Commercial și Barrels au trecut verificările tehnice. Acceptarea fizică Push rămâne în așteptare pentru ambele. Secțiunile anterioare de mai jos descriu implementarea inițială.
+
 Aplicația trimite alerte push către managerii eligibili ai locației atunci când un task este blocat sau marcat rezolvat. Alertele pot fi primite chiar dacă aplicația nu este deschisă.
 
 ## Configurare Railway

@@ -1,3 +1,9 @@
+# INSTANCE-CLIENT-PRODUCTION · Web Push · 17 December 2026
+
+Barrels API and Web `181b88449c7178b323086a39b3d98b9d5e2ef915`. Railway API `ac222c8f-014a-40df-898d-0f7cda4088db`, Web `76deb5e9-71c3-43da-9756-76ad42119768`. Branch `codex/push-barrels-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 38 distinct, 17 active, 21 inactive. Original Barrels Hub, absent Web selector, hub.foodstation.ro and same-origin API preserved. AI v3.1 caps remain USD 5/day and 50/month UTC. Rule 14 applies. Observe only existing authorized use and real eligible events. No trial login, forced enrollment or synthetic activity. Physical acceptance pending.
+
+---
+
 # Client Production · Railway · 17 December 2026
 
 **Report & Track — Barrels** was previously `barrels-hub-owners`. Project `a8c01a79-56d9-4e44-a50b-b9f5d406b381`, environment production `864f7470-3b98-467a-9f60-e0042c87df99`. API `c0e77764-8416-4994-8c87-d42384cc60f8`, Web `e0d6b60a-98f9-443a-a48d-e12c2acf970e`. The administrative rename preserved both deployments and their configuration.

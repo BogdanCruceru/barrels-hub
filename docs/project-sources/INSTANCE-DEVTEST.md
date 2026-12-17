@@ -1,3 +1,9 @@
+# INSTANCE-DEVTEST · Web Push · 17 December 2026
+
+DEV API and Web release `2de0785ae14d39f057118b500f4744f9ad06b45a`, branch `codex/push-activation-20261217`. Railway API `c62569e1-f1f2-4ea0-a1e2-1c547579b88c`, Web `289f0fb0-332a-47df-a40a-77e945bd3e80`. The installation identity stays Barrels DEV and runtime stays Barrels Hub. The Product Owner confirmed Android 4/4 PASS without observations. Activation, reopening, delivery and navigation all passed. No DEV redeployment during promotion. The original HTTP 409 occurred at ten active registrations. Aggregate counts during DEV release were 75 distinct, 14 active and 61 inactive before physical acceptance. Each account now has up to 20 active unexpired registrations. No manual cleanup.
+
+---
+
 # Development/Test · Railway · 17 December 2026
 
 **Report & Track — DEV** was previously `talented-wisdom`. Project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment production `d1e67287-4880-47c7-aae5-f98f48141298`. API `c1bb2912-88df-49d1-9d47-d8de2338050c`, Web `424378c4-f2a9-48b1-a95c-620871339aa8`. The administrative rename preserved both deployments and their configuration.

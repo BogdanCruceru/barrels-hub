@@ -1,3 +1,9 @@
+# 00-PROJECT-SOURCES-INDEX · Web Push · 17 December 2026
+
+Automatic Push lifecycle is deployed to DEV, Commercial and Barrels. Read INSTANCE-DEVTEST for the Android 4/4 PASS, INSTANCE-COMMERCIAL and INSTANCE-CLIENT-PRODUCTION for pending physical checks. COMMON-ARCHITECTURE explains the limit of 20, COMMON-AI-PROJECT-CONTEXT records technical scope and COMMON-RELEASE-RECOVERY lists the previous artifacts. Earlier deployment references below are historical. The permanent rules in COMMON-AGENTS still apply.
+
+---
+
 # Barrel Hub Instructor · Railway naming · 17 December 2026
 
 Read COMMON-AGENTS for targeting rules, COMMON-ARCHITECTURE and COMMON-AI-PROJECT-CONTEXT for the current mapping, and INSTANCE-DEVTEST, INSTANCE-COMMERCIAL and INSTANCE-CLIENT-PRODUCTION for immutable IDs. Report & Track — DEV, Report & Track — Commercial and Report & Track — Barrels are administrative labels. Historical records retain the original names. All six accepted deployment references remain unchanged.

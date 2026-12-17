@@ -1,3 +1,9 @@
+# COMMON-ARCHITECTURE · Web Push · 17 December 2026
+
+All three releases use one limit of 20 active non-expired subscriptions per account in @barrels/contracts. Enrollment is serialized per account with a PostgreSQL transaction lock. Every endpoint retains its owner. An active subscription can be reused at the 20-subscription limit. Explicit expiry excludes it from capacity and status. Successful admission reconciles expired entries. Existing worker responses 404/410 invalidate a specific endpoint and prevent replay. No age-based eviction, new table, scheduled cleanup, or manual management interface. A distinct 21st valid registration is refused. Temporary provider failures keep the registration. The Web client distinguishes conflict, invalidation and capacity errors and requires explicit active confirmation. Session renewal waits for enrollment. An unknown expiry cannot authorize cleanup. Capacity can still be exhausted.
+
+---
+
 # Railway project labels and instance identity · 17 December 2026
 
 Use immutable Railway project, environment and service IDs for technical targeting. Display labels follow `Report & Track — DEV`, `Report & Track — Commercial` and `Report & Track — [Customer Name]`. Keep the Commercial label until separately authorized allocation and technical preparation. A label neither establishes customer readiness nor changes product branding.
