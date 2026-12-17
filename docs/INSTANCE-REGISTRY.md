@@ -1,5 +1,9 @@
 # Instance registry
 
+## Commercial C+ · verificare tehnică · 17 decembrie 2026
+
+Commercial Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a` · build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059` păstrat. [Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md). Acceptare fizică în așteptare.
+
 ## Barrels DEV · acceptare fizică · 17 decembrie 2026
 
 Development/Test Web `d405938c1dd534a96cf27a1ed7f637c1988928ba` · `6b593c70-129e-43ea-9fd4-ce18b948ab98` · build `351b4057-2a3b-4f77-9691-6c538e94316d`. API `2e0a47da8849cd07a2f1415a9368b4d47400aebf` · `b4d993e0-f98c-422d-9f55-58ca8c5fa914` păstrat. [Dosarul Release B](RELEASE-B-DEVTEST-20261217.md).

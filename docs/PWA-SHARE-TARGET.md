@@ -1,5 +1,9 @@
 # PWA Share Target și import de fișiere
 
+## Commercial C+ · verificare tehnică · 17 decembrie 2026
+
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) confirmă manifestul și proba sintetică prin worker. Acceptarea fizică rămâne separată.
+
 ## Barrels DEV · acceptare fizică · 17 decembrie 2026
 
 [Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) confirmă primirea unde există suport. Safari iOS nu oferă înregistrarea PWA ca destinație Web Share Target. Păstrați importul manual.

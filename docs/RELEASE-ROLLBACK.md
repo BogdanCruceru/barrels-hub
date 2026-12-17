@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Commercial C+ · verificare tehnică · 17 decembrie 2026
+
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) consemnează imaginea Web precedentă `60b3b484-ef9c-40fc-9285-0d238cd76510`. Păstrați profilul report-track și API-ul existent.
+
 ## Barrels DEV · acceptare fizică · 17 decembrie 2026
 
 [Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) identifică imaginea Web precedentă `30e89bef-ebac-4529-b417-913c189af754` și restaurarea selectorului absent fără deploy intermediar. API rămâne neschimbat.
