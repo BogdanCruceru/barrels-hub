@@ -1,0 +1,44 @@
+html[data-brand="report-track"][data-rt-theme] body {
+  & :is(.communication-thread,.communication-composer,.communication-modal,.communication-row,.inbox-communications,.communication-toast) {
+    --comm-accent:var(--key);--comm-ink:var(--ink);--comm-muted:var(--sub);--comm-surface:var(--card);--comm-border:var(--line)}
+  & :is(.communication-row,.inbox-communications,.mode-first,.communication-modal) {
+    border:1px solid var(--line);border-radius:var(--panel);background:var(--card);color:var(--ink);padding:var(--pad)}
+  & .communication-row:hover {background:var(--hover);border-color:var(--field)}
+  & .communication-row-title strong {font-size:17px;font-weight:650}
+  & .communication-excerpt {color:var(--sub);line-height:1.55}
+  & :is(.communication-toast,.communication-unread) {color:var(--on);background:var(--key)}
+  & .inbox-communications {border-inline-start:4px solid var(--key)}
+  & .communication-actions a {min-height:44px;display:inline-flex;align-items:center;color:var(--key);border-radius:var(--r)}
+  & .communication-actions a.primary {color:var(--on)}
+  & .communication-actions a.secondary {color:var(--ink)}
+  & :is(.communication-options-trigger,.communication-recipient-list,.communication-modal button,.communication-file-choice,.attachment-file-action,.attachment-toggle) {
+    color:var(--ink);background:var(--layer);border-color:var(--line);border-radius:var(--r);min-height:44px;min-width:44px}
+  & .communication-modal .primary {background:var(--key);color:var(--on)}
+  & .communication-thread-title h1 {font-size:21px;letter-spacing:-.02em}
+  & .communication-history {border-radius:var(--panel);background:var(--bg);padding:12px}
+  & .communication-bubble {border-radius:var(--panel);border-color:var(--line);box-shadow:none}
+  & :is(.communication-day,.communication-hint,.communication-read-summary,.communication-member-status) {color:var(--sub)}
+  & :is(.communication-document,.communication-draft-file,.communication-file-options,.communication-pdf,.attachment-uploader,
+    .attachment-panel,.attachment-panel-content,.attachment-item,.attachment-upload-item,.attachment-document,.attachment-photo-placeholder,
+    .attachment-heic-placeholder,.attachment-photo-trigger,.attachment-thumbnail-loading) {
+    color:var(--ink);background:var(--layer);border-color:var(--line);border-radius:var(--r);overflow-wrap:anywhere}
+  & :is(.attachment-item-copy,.attachment-upload-copy,.attachment-empty,.attachment-capacity,.attachment-preview-status) {color:var(--sub)}
+  & :is(.attachment-load-error,.attachment-image-error,.attachment-status-failed,.attachment-status-rejected) {color:var(--red);background:var(--pink)}
+  & :is(.attachment-status-uploaded,.attachment-status-processing) {color:var(--key);background:var(--light)}
+  & .app-shell.chat-detail {display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+  & .chat-detail .content {margin-block:0;min-height:0;padding-block:0}
+  & .chat-detail .communication-thread {min-height:0;padding:0}
+  & .chat-detail .mode-reply {background:var(--card);color:var(--ink);border-color:var(--line)}
+  & .chat-detail .mode-reply textarea {font-size:16px;min-height:44px;line-height:1.35;padding:9px}
+  & .chat-detail .mode-reply .communication-send-actions>button {width:44px;height:44px;padding:0}
+}
+@media(max-width:1000px){
+  html[data-brand="report-track"][data-rt-theme] body {
+    & .chat-detail .rt-header {flex:none}
+    & .chat-detail .content {padding:0}
+    & .chat-detail .rt-nav {position:static;order:1;flex:none}
+    & #root[data-chat-tight-keyboard] .chat-detail .rt-nav {display:none}
+    & .chat-detail .communication-thread .communication-thread-title h1 {font-size:16px;line-height:1.25}
+    & .chat-detail .communication-thread-bar {margin:0;padding:6px 10px}
+  }
+}
