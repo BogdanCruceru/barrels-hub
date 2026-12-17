@@ -1407,6 +1407,9 @@ const pushKeySchema = z
   .max(512)
   .regex(/^[A-Za-z0-9_-]+$/, "Cheia Web Push trebuie să fie base64url validă.");
 
+/** Maximum active, unexpired Push subscriptions per account. */
+export const maxActivePushSubscriptionsPerUser = 20;
+
 export const pushSubscriptionSchema = z
   .object({
     endpoint: z.string().trim().url().max(2048),

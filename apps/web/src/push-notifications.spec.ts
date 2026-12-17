@@ -169,6 +169,45 @@ describe("push enrollment UX", () => {
     expect(context.api.register).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, undefined, "true"])("does not accept an unconfirmed registration (%s)", async (active) => {
+    const context = setup({ permission: "granted" });
+    vi.mocked(context.api.register).mockResolvedValueOnce({ active } as { active: boolean });
+    await expect(activatePushNotifications("token", context.api, context.environment)).rejects.toThrow();
+    expect(context.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("preserves an expired browser subscription without claiming successful registration", async () => {
+    const context = setup({ permission: "granted" });
+    Object.assign(context.subscription, { expirationTime: Date.now() - 1 });
+    await expect(loadPushNotificationState("token", context.api, context.environment)).resolves.toBe("available");
+    await expect(activatePushNotifications("token", context.api, context.environment)).rejects.toThrow();
+    expect(context.unsubscribe).not.toHaveBeenCalled();
+    expect(context.api.register).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse a subscription bound to another application server key", async () => {
+    const context = setup({ permission: "granted" });
+    Object.assign(context.subscription, { options: { applicationServerKey: new Uint8Array([4, 1]).buffer } });
+    await expect(loadPushNotificationState("token", context.api, context.environment)).resolves.toBe("available");
+    await expect(activatePushNotifications("token", context.api, context.environment)).rejects.toThrow();
+    expect(context.api.register).not.toHaveBeenCalled();
+    expect(context.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("reuses the same subscription after a network interruption, app update and retry", async () => {
+    const context = setup({ permission: "granted" });
+    Object.assign(context.subscription, { options: { applicationServerKey: vapidPublicKeyToBytes(publicKey).buffer } });
+    vi.mocked(context.api.register).mockRejectedValueOnce(new TypeError("offline"));
+    await expect(activatePushNotifications("token", context.api, context.environment)).rejects.toThrow();
+    vi.mocked(context.api.status).mockResolvedValueOnce({ active: false });
+    await expect(loadPushNotificationState("token", context.api, context.environment)).resolves.toBe("available");
+    await expect(activatePushNotifications("token", context.api, context.environment)).resolves.toBe("active");
+    await expect(loadPushNotificationState("token", context.api, context.environment)).resolves.toBe("active");
+    expect(context.api.register).toHaveBeenCalledTimes(2);
+    expect(context.subscribe).not.toHaveBeenCalled();
+    expect(context.unsubscribe).not.toHaveBeenCalled();
+  });
+
   it("works outside standalone mode because support is capability based", async () => {
     const context = setup({ permission: "default", supported: true });
     await expect(
