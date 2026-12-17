@@ -1,5 +1,5 @@
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
-import type { AuthPrincipal, DirectoryUserDto } from "@barrels/contracts";
+import { maxActivePushSubscriptionsPerUser as limit, type AuthPrincipal, type DirectoryUserDto } from "@barrels/contracts";
 import {
   BadRequestException,
   ConflictException,
@@ -125,6 +125,24 @@ describe("PushService configuration and subscription ownership", () => {
     await expect(repository.isActive(subscription.endpoint, secondUserId)).resolves.toBe(false);
   });
 
+  it("rejects expired enrollment and never counts expired subscriptions as usable", async () => {
+    const old = input();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const now = Date.now();
+      clock.mockReturnValue(now);
+      await expect(service.subscribe({ ...old, expirationTime: now }, principal())).rejects.toThrow("nu mai este valabilă");
+      await service.subscribe({ ...old, expirationTime: now + 1000 }, principal());
+      for (let i = 1; i < limit; i++) await service.subscribe(input(), principal());
+      clock.mockReturnValue(now + 1000);
+      expect(await service.status({ endpoint: old.endpoint }, principal())).toEqual({ active: false });
+      await expect(service.subscribe(input(), principal())).resolves.toEqual({ active: true });
+      await expect(service.subscribe(old, principal())).rejects.toThrow("limita");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("allows two devices for the same user", async () => {
     const first = input();
     const second = input();
@@ -134,8 +152,9 @@ describe("PushService configuration and subscription ownership", () => {
     await expect(repository.isActive(second.endpoint, firstUserId)).resolves.toBe(true);
   });
 
-  it("enforces the maximum of ten active subscriptions without deleting old rows", async () => {
-    const subscriptions = Array.from({ length: 10 }, () => input());
+  it("enforces the approved maximum of twenty active subscriptions without deleting old rows", async () => {
+    expect(limit).toBe(20);
+    const subscriptions = Array.from({ length: limit }, () => input());
     for (const subscription of subscriptions) await service.subscribe(subscription, principal());
     await expect(service.subscribe(input(), principal())).rejects.toBeInstanceOf(ConflictException);
     for (const subscription of subscriptions) {
