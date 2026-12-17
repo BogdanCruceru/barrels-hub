@@ -1,6 +1,6 @@
 # 00-PROJECT-SOURCES-INDEX · Web Push · 17 December 2026
 
-Automatic Push lifecycle is deployed to DEV, Commercial and Barrels. Read INSTANCE-DEVTEST for the Android 4/4 PASS, INSTANCE-COMMERCIAL and INSTANCE-CLIENT-PRODUCTION for pending physical checks. COMMON-ARCHITECTURE explains the limit of 20, COMMON-AI-PROJECT-CONTEXT records technical scope and COMMON-RELEASE-RECOVERY lists the previous artifacts. Earlier deployment references below are historical. The permanent rules in COMMON-AGENTS still apply.
+Automatic Push lifecycle is deployed to DEV, Commercial and Barrels. The Product Owner confirmed physical Push acceptance without observations. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. See INSTANCE-DEVTEST, INSTANCE-COMMERCIAL and INSTANCE-CLIENT-PRODUCTION for the accepted releases. COMMON-ARCHITECTURE explains the limit of 20, COMMON-AI-PROJECT-CONTEXT records technical scope and COMMON-RELEASE-RECOVERY lists the previous artifacts. Earlier deployment references below are historical. The permanent rules in COMMON-AGENTS still apply.
 
 ---
 

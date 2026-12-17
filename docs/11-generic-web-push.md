@@ -140,7 +140,7 @@ Tabela păstrează câte o înregistrare pentru fiecare adresă de livrare disti
 
 #### Gestionare automată
 
-[Instalarea DEV din 17 decembrie 2026 și verificările tehnice](PUSH-LIFECYCLE-DEV-20261217.md) sunt consemnate separat. DEV Android 4/4 PASS. [Promovarea Commercial și Barrels](PUSH-LIFECYCLE-20261217.md) a trecut verificarea tehnică. Acceptarea fizică Push pentru ambele rămâne în așteptare.
+[Instalarea DEV din 17 decembrie 2026 și verificările tehnice](PUSH-LIFECYCLE-DEV-20261217.md) sunt consemnate separat. Product Owner a confirmat acceptarea fizică Push fără observații. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. [Rezultate pe instanțe](PUSH-LIFECYCLE-20261217.md).
 
 API și Web folosesc aceeași constantă `maxActivePushSubscriptionsPerUser` din [contracte](https://github.com/BogdanCruceru/barrels-hub/blob/2de0785ae14d39f057118b500f4744f9ad06b45a/packages/contracts/src/index.ts). Validarea este pe server. Web reutilizează abonamentul local valid și confirmă activarea doar după `active: true`. La reînnoirea sesiunii, verificarea așteaptă înregistrarea în curs. Actualizarea PWA păstrează abonamentul existent.
 

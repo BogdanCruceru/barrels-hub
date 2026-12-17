@@ -1,6 +1,6 @@
 # Web Push pe cele trei instanțe · 17 decembrie 2026
 
-**Instalare tehnică reușită pe toate instanțele.** Product Owner a confirmat Android în DEV 4/4 fără observații. Acceptarea fizică Push în Commercial și Barrels rămâne în așteptare. Acceptările anterioare de identitate PWA rămân valabile în perimetrul lor.
+**Instalare tehnică reușită pe toate instanțele.** Product Owner a confirmat acceptarea fizică Push fără observații. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. Acceptările anterioare de identitate PWA rămân valabile în perimetrul lor.
 
 | Instanță | Commit API și Web | Deployment API | Deployment Web |
 |---|---|---|---|
@@ -57,8 +57,16 @@ Ambele perechi permiteau rollback și redeploy înaintea operației. S-au reutil
 
 După reconciliere și autorizare, verificați din nou artefactele și reveniți pe aceeași instanță întâi la Web, apoi doar dacă e necesar la API. În PGlite sintetic, vechiul repository comun a reînregistrat 20/20 și a refuzat o adresă nouă, păstrând toate cele 20 de adrese distincte active. Plafonul anterior blochează admiteri noi la cel puțin zece. Revin riscurile vechi de concurență, expirare și reactivare. Revenirea codului nu inversează istoricul. Nu eliminați înregistrări pentru a reveni la zece și nu restaurați automat baza.
 
-## Acceptare fizică
+## Acceptare fizică finală
 
-- DEV 4/4 PASS confirmat de Product Owner. Activare, redeschidere, livrare reală și navigare corectă.
-- Commercial în așteptare. În instalarea existentă verificați activarea, păstrarea după redeschidere, primirea și destinația la un eveniment autorizat eligibil.
-- Barrels în așteptare. Observați doar starea existentă și activitatea reală autorizată. Fără reînrolare forțată sau evenimente artificiale. Cazurile indisponibile rămân netestate. Nu cereți logout, reinstalare, resetarea permisiunilor sau ștergerea datelor.
+La publicarea [PR #26](https://github.com/BogdanCruceru/barrels-hub/pull/26), DEV avea acceptarea confirmată, iar Commercial și Barrels așteptau confirmarea fizică. Product Owner a confirmat ulterior toate cele patru rezultate pentru fiecare instanță, fără observații.
+
+| Instanță | Activare fără erori | Activare păstrată după redeschidere | Notificare Push primită efectiv | Navigare corectă din notificare | Rezultat |
+|---|---|---|---|---|---|
+| Development/Test | PASS | PASS | PASS | PASS | 4/4 PASS |
+| Commercial | PASS | PASS | PASS | PASS | 4/4 PASS |
+| Barrels | PASS | PASS | PASS | PASS | 4/4 PASS |
+
+**Total 12/12 PASS.** Confirmarea acoperă exclusiv aceste patru scenarii pe versiunile indicate mai sus. Închiderea documentară nu a implicat repetarea testelor, notificări noi, operații pe baze de date sau deploymenturi. Regula 14 rămâne aplicabilă în Barrels. Acceptarea nu autorizează autentificări de probă, reînrolări forțate sau activitate sintetică în Client Production.
+
+Gestionarea automată păstrează limita de 20 de abonamente active neexpirate per cont, fără interfață manuală de administrare, migrare sau infrastructură nouă. Identitățile și izolarea instanțelor rămân intacte. Acceptarea nu schimbă rezultatele istorice ale testelor automate sau posibilitatea de a atinge plafonul. Nu este necesară o implementare suplimentară pentru închiderea incidentului.
