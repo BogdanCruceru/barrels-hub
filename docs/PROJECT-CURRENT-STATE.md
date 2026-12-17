@@ -1,5 +1,9 @@
 # Barrel Hub operational state
 
+## Stare verificată · 17 decembrie 2026
+
+[Commercial C+ și Barrels DEV](RELEASE-CLOSEOUT-20261217.md) au fost acceptate fizic 45/45. [Redenumirea administrativă Railway](RAILWAY-PROJECT-NAMES-20261217.md) a păstrat toate cele șase deploymenturi. Client Production are eticheta Report & Track — Barrels și identitatea originală Barrels Hub.
+
 ## Stare verificată · AI v3.1 și PWA Share Target · 13 decembrie 2026
 
 Perechile API și Web din [registry](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026) au fost confirmate read-only în Railway. AI v3.1 acceptă întrebări libere în limitele autorizării fiecărui cont activ. Share Target este instalat în ambele profiluri Web. Pentru Client, Product Owner a acceptat cele două scenarii operaționale ale hotfixului. [Acceptări, recuperare și limite](RELEASE-CLOSEOUT-20261213.md)

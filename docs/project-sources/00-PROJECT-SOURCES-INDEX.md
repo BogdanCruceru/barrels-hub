@@ -1,3 +1,13 @@
+# Barrel Hub Instructor · Railway naming · 17 December 2026
+
+Read COMMON-AGENTS for targeting rules, COMMON-ARCHITECTURE and COMMON-AI-PROJECT-CONTEXT for the current mapping, and INSTANCE-DEVTEST, INSTANCE-COMMERCIAL and INSTANCE-CLIENT-PRODUCTION for immutable IDs. Report & Track — DEV, Report & Track — Commercial and Report & Track — Barrels are administrative labels. Historical records retain the original names. All six accepted deployment references remain unchanged.
+
+Seven cumulative files including this index changed. Keep COMMON-PERMISSIONS, COMMON-RELEASE-RECOVERY, BACKUP-RESTORE and the seven October historical sources intact.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Barrel Hub Instructor · 17 December 2026
 
 **Product Owner physical acceptance 45/45 PASS** with no observations. Report & Track Commercial C+ passed 14/14 Android and 13/13 iPhone. Barrels DEV passed 9/9 on each. Safari iPhone Share Target is N/A. No billable AI generation. Client Production remains on its original Barrels Hub profile.

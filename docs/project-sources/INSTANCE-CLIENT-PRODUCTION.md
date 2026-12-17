@@ -1,3 +1,13 @@
+# Client Production · Railway · 17 December 2026
+
+**Report & Track — Barrels** was previously `barrels-hub-owners`. Project `a8c01a79-56d9-4e44-a50b-b9f5d406b381`, environment production `864f7470-3b98-467a-9f60-e0042c87df99`. API `c0e77764-8416-4994-8c87-d42384cc60f8`, Web `e0d6b60a-98f9-443a-a48d-e12c2acf970e`. The administrative rename preserved both deployments and their configuration.
+
+Keep the original Barrels Hub product, service names and domains. Rule 14 protects this customer. No operational access or test writes follow from a label change.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Client Production · Barrels Hub protected baseline · 17 December 2026
 
 Web `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `ec0525e2-7930-4820-9732-b45929017def`. API `445e9276343d9b71a57b539c1259b5bd4742fd16` · `afeea7e5-e91c-4b98-9659-249a61845907`. The Web brand selector remains absent. Keep the original default Barrels Hub name, installation icons, internal presentation and navigation. Neither Commercial C+ nor the Barrels DEV exception applies. No Client release or configuration change. Read-only metadata confirmation only. Rule 14 continues to apply. The 45 physical checks cover Commercial and DEV only. Prior Client evidence and limitations remain in force, including separate physical Share Target coverage. AI v3.1 retains UTC caps of 5 USD/day and 50 USD/month.

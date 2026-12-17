@@ -1,5 +1,15 @@
 # Instance registry
 
+## Proiecte Railway · 17 decembrie 2026
+
+| Instanță logică | Etichetă Railway | Alias anterior | ID proiect |
+|---|---|---|---|
+| Development/Test | **Report & Track — DEV** | `talented-wisdom` | `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941` |
+| Commercial | **Report & Track — Commercial** | `report-track-commercial` | `e46cb947-e96d-4fbe-8812-cefb98b64425` |
+| Client Production | **Report & Track — Barrels** | `barrels-hub-owners` | `a8c01a79-56d9-4e44-a50b-b9f5d406b381` |
+
+[Convenție, servicii, verificări și revenire](RAILWAY-PROJECT-NAMES-20261217.md). Numele din înregistrările anterioare sunt aliasuri istorice. Folosiți ID-urile pentru automatizări.
+
 ## Commercial C+ · acceptare fizică · 17 decembrie 2026
 
 Commercial Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a` · build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059` păstrat. [Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md). Acceptare 27/27. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) include cele șase perechi SHA și ID, selectorii report-track și barrel-hub-dev și absența selectorului Client.
