@@ -1,5 +1,9 @@
 # Permanent engineering rules
 
+## Railway project identification · 17 December 2026
+
+Use immutable Railway project, environment and service IDs for technical targeting. Display labels follow `Report & Track — DEV`, `Report & Track — Commercial` and `Report & Track — [Customer Name]`. Keep the Commercial label until separately authorized allocation and technical preparation. A label neither establishes customer readiness nor changes product branding. See the [verified mapping and historical aliases](docs/RAILWAY-PROJECT-NAMES-20261217.md).
+
 Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first, then the relevant existing guides. Real verified repository and infrastructure state remains authoritative.
 
 ## Commercial operational clean state — 10 December 2026

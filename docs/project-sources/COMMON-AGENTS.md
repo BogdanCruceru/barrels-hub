@@ -1,3 +1,13 @@
+# Railway identification rule · 17 December 2026
+
+Use immutable Railway project, environment and service IDs for technical targeting. Display labels follow `Report & Track — DEV`, `Report & Track — Commercial` and `Report & Track — [Customer Name]`. Keep the Commercial label until separately authorized allocation and technical preparation. A label neither establishes customer readiness nor changes product branding.
+
+Keep Rule 14 and all earlier safeguards in effect. The disabled DEV Cloud Agent instructions still use the former alias `talented-wisdom`. Verify its project and environment IDs before any authorized manual use. Stop on unresolved ambiguity. Never expand its scope to Commercial or Client.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Permanent presentation rule · 17 December 2026
 
 **COMMERCIAL EXCLUSIVE REDESIGN** is permanent. Keep one shared product and business logic. Only Report & Track Commercial may use C+ layouts, tokens, navigation, logos and themes. Preserve Barrels Hub by default. Development/Test has a narrow install identity exception for Barrels DEV and its icon. Client Production has no exception. Verify shared frontend changes locally against both legacy baselines for visual and functional parity without modifying hosted instances.

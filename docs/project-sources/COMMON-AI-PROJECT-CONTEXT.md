@@ -1,3 +1,11 @@
+# Railway project lookup · 17 December 2026
+
+Development/Test is Report & Track — DEV. Commercial is Report & Track — Commercial. Client Production is Report & Track — Barrels. Identify instances by their immutable IDs. The six deployment IDs and Git revisions from the accepted releases below did not change. AI v3.1, authorization, financial limits and application branding retain their prior scope.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Project context · 17 December 2026
 
 Commercial C+ 27/27 and Barrels DEV 18/18 passed Product Owner physical acceptance without observations. Commercial Web `10a07002` and Development/Test Web `d405938c` were promoted independently. Client Web `b7c98569` and all APIs remain unchanged. See the [instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md) for deployment scope. Safari iPhone Share Target is N/A.

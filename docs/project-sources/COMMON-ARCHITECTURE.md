@@ -1,3 +1,17 @@
+# Railway project labels and instance identity · 17 December 2026
+
+Use immutable Railway project, environment and service IDs for technical targeting. Display labels follow `Report & Track — DEV`, `Report & Track — Commercial` and `Report & Track — [Customer Name]`. Keep the Commercial label until separately authorized allocation and technical preparation. A label neither establishes customer readiness nor changes product branding.
+
+- **Report & Track — DEV** · previously `talented-wisdom` · project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`
+- **Report & Track — Commercial** · previously `report-track-commercial` · project `e46cb947-e96d-4fbe-8812-cefb98b64425`
+- **Report & Track — Barrels** · previously `barrels-hub-owners` · project `a8c01a79-56d9-4e44-a50b-b9f5d406b381`
+
+The provider environment is called production in all three projects. Preserve logical roles, services, domains, deployment branches and backup paths independently of display names.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Shared architecture · 17 December 2026
 
 **COMMERCIAL EXCLUSIVE REDESIGN** is permanent. Keep one shared product and business logic. Only Report & Track Commercial may use C+ layouts, tokens, navigation, logos and themes. Preserve Barrels Hub by default. Development/Test has a narrow install identity exception for Barrels DEV and its icon. Client Production has no exception. Verify shared frontend changes locally against both legacy baselines for visual and functional parity without modifying hosted instances.

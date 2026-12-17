@@ -1,3 +1,13 @@
+# Commercial · Railway · 17 December 2026
+
+**Report & Track — Commercial** was previously `report-track-commercial`. Project `e46cb947-e96d-4fbe-8812-cefb98b64425`, environment production `05f0f479-ad4a-4594-a747-465f008784bb`. API `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d`, Web `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1`. The administrative rename preserved both deployments and their configuration.
+
+Retain the Commercial designation until separate customer allocation approval and technical preparation. The label alone cannot establish readiness. C+ and Reper remain exclusive to this instance.
+
+[Railway naming, immutable IDs and rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RAILWAY-PROJECT-NAMES-20261217.md)
+
+---
+
 # Commercial · Report & Track C+ · 17 December 2026
 
 Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059`. Web build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. Web only, `VITE_BRAND_PROFILE=report-track`. C+ Premium Intelligent Command Center, Logo 02 Reper, Dark initially, Light selectable, local preference, installed short name R&Track.

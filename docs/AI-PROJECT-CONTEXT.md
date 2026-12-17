@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Railway · 17 decembrie 2026
+
+[Registrul administrativ](RAILWAY-PROJECT-NAMES-20261217.md) identifică DEV, Commercial și Barrels după ID. Etichetele Railway nu modifică profilurile Web, domeniile sau acceptarea fizică de mai jos.
+
 ## Commercial C+ · acceptare fizică · 17 decembrie 2026
 
 [Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) consemnează Web `10a07002` și API păstrat la `15b7d824`. Android 14/14 și iPhone 13/13. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) documentează 45/45, arhitectura și profilurile. C+ este exclusiv Commercial. Excepția Barrels DEV privește doar identitatea de instalare. Client Production păstrează Barrels Hub implicit. [Registru tehnic](TECHNICAL-DEBT-20261217.md). [Plan de consolidare](RELEASE-AB-CLOSEOUT-PLAN-20261217.md).
