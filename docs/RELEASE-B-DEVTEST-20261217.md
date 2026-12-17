@@ -1,6 +1,6 @@
 # Release B · Development/Test · Barrels DEV
 
-**Acceptat fizic de Product Owner la 17 decembrie 2026.** Android 9/9 și iPhone 9/9, total 18/18. [Aplicație](https://barrelsweb-production.up.railway.app/). Lansare exclusiv Web, profil de build `VITE_BRAND_PROFILE=barrel-hub-dev`. Aplicația și workerul păstrează intern profilul `barrel-hub`. Numele de instalare complet și scurt este **Barrels DEV**.
+**Acceptat fizic de Product Owner la 17 decembrie 2026.** Android 9/9 și iPhone 9/9, total 18/18 PASS. Fără observații. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) păstrează rezultatele ambelor lansări și limitele testelor. [Aplicație](https://barrelsweb-production.up.railway.app/). Lansare exclusiv Web, profil de build `VITE_BRAND_PROFILE=barrel-hub-dev`. Aplicația și workerul păstrează intern profilul `barrel-hub`. Numele de instalare complet și scurt este **Barrels DEV**.
 
 Pe ambele telefoane Product Owner a confirmat deschiderea normală, autentificarea, interfața Barrels Hub neschimbată, Inbox și Taskuri, numele, pictograma DEV distinctă, notificările Push, Share Target unde este suportat și absența duplicatelor neintenționate. Acceptarea nu atribuie suport de primire prin Web Share Target platformei iOS Safari. Importul manual rămâne alternativa. Aceste rezultate nu acoperă Commercial.
 

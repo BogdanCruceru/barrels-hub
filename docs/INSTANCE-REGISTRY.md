@@ -1,8 +1,8 @@
 # Instance registry
 
-## Commercial C+ · verificare tehnică · 17 decembrie 2026
+## Commercial C+ · acceptare fizică · 17 decembrie 2026
 
-Commercial Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a` · build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059` păstrat. [Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md). Acceptare fizică în așteptare.
+Commercial Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a` · build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059` păstrat. [Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md). Acceptare 27/27. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) include cele șase perechi SHA și ID, selectorii report-track și barrel-hub-dev și absența selectorului Client.
 
 ## Barrels DEV · acceptare fizică · 17 decembrie 2026
 

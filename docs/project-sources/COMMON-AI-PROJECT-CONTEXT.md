@@ -1,3 +1,13 @@
+# Project context · 17 December 2026
+
+Commercial C+ 27/27 and Barrels DEV 18/18 passed Product Owner physical acceptance without observations. Commercial Web `10a07002` and Development/Test Web `d405938c` were promoted independently. Client Web `b7c98569` and all APIs remain unchanged. See the [instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md) for deployment scope. Safari iPhone Share Target is N/A.
+
+AI v3.1 remains in General Availability within each authenticated account's permissions and Management Scopes. Preserve semantic reads, evidence validation, contextual continuation, reserved-budget finalization and financial accounting. UTC limits in USD/day and USD/month remain 5/20 for Commercial and DEV and 5/50 for Client. The physical checks included the Commercial assistant presentation and saved conversations. They did not exercise paid generation or resolve historical test gaps. [Open evidence and test maintenance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/TECHNICAL-DEBT-20261217.md)
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Common AI project context · AI v3.1 and Share Target · 13 December 2026
 
 AI v3.1 is in General Availability on all three deployed API instances. Client Production passed the two Product Owner operational hotfix cases. Share Target v1 is installed on all three Web instances. The Android confirmation and the iOS platform limit have separate evidence. Rule 15 from PR #22 applies alongside Rule 14 and permanent safeguards. [Daily close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Current instance registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)

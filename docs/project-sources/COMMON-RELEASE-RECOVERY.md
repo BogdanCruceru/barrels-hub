@@ -1,3 +1,16 @@
+# Release and recovery · 17 December 2026
+
+Product Owner accepted both Web releases, 45/45 applicable physical checks. No API, schema, data or Client release. Compare each actual deployment SHA with its artifact. Historical AI commits appear in both cumulative diffs. The release-specific patches start at the preserved API commits.
+
+- Commercial A. Keep `commercial/v20-tls-release-20261105`, source pin `e24a1e8c81245eeaf079917c59baa5cb4422b29b` and `report-track`. Prior Web `09784bc4a9beb73e12a7e8ac5c094b9e483bb748`, deployment `60b3b484-ef9c-40fc-9285-0d238cd76510`.
+- Development/Test B. Restore the earlier Web configuration with `codex/task-ux-chat` and source pin `18c7989aa0ea7b401a2a796eae994f62f35327e5`. Restore the **absence** of `VITE_BRAND_PROFILE` without intermediate deployment and verify it. Prior Web `c9927d79e4215616d2983e845c68196ecde9c445`, deployment `30e89bef-ebac-4529-b417-913c189af754`.
+
+Reconcile state before any separately authorized rollback. Select the exact prior artifact once. Verify SHA, manifest, session, worker, readiness and all unaffected services. No rollback or database restore was run. An independent external Development/Test backup copy remains unverified. [Recovery procedures](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md) · [Open evidence and test maintenance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/TECHNICAL-DEBT-20261217.md)
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Common release and recovery · AI v3.1 and Share Target · 13 December 2026
 
 The qualified shared hotfix was deployed API-only in each instance with a compatible prior image. App schema and the existing financial journal are preserved. Web images have independent fallback. Before the v3 journal extension, isolated restores verified 7/7 scoped datasets in Development/Test and 8/8 in both Commercial and Client Production. The Development/Test independent external copy remains unverified. [Rollback procedure](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target) · [Restore evidence](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/BACKUP-RESTORE.md#checkpointurile-ai-v3--13-decembrie-2026)

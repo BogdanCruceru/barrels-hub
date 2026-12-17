@@ -1,8 +1,8 @@
 # PWA Share Target și import de fișiere
 
-## Commercial C+ · verificare tehnică · 17 decembrie 2026
+## Commercial C+ · acceptare fizică · 17 decembrie 2026
 
-[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) confirmă manifestul și proba sintetică prin worker. Acceptarea fizică rămâne separată.
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) confirmă manifestul și proba sintetică prin worker. Product Owner a confirmat Share Target pe Android. Safari iPhone este N/A. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) păstrează identitatea PWA, rezultatele și limitele.
 
 ## Barrels DEV · acceptare fizică · 17 decembrie 2026
 

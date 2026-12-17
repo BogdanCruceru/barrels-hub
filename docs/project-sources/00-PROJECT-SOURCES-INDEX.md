@@ -1,3 +1,24 @@
+# Barrel Hub Instructor · 17 December 2026
+
+**Product Owner physical acceptance 45/45 PASS** with no observations. Report & Track Commercial C+ passed 14/14 Android and 13/13 iPhone. Barrels DEV passed 9/9 on each. Safari iPhone Share Target is N/A. No billable AI generation. Client Production remains on its original Barrels Hub profile.
+
+| Current cumulative source | Read for |
+|---|---|
+| COMMON-AGENTS.md | Permanent Commercial-only design boundary and the narrow DEV installation exception |
+| COMMON-AI-PROJECT-CONTEXT.md | Release status, AI v3.1 and financial safeguards |
+| COMMON-ARCHITECTURE.md | Profile isolation, PWA identity and shared code |
+| COMMON-RELEASE-RECOVERY.md | Separate prior artifacts, source settings and selector recovery |
+| INSTANCE-COMMERCIAL.md | A, accepted 27/27 |
+| INSTANCE-DEVTEST.md | B, accepted 18/18 |
+| INSTANCE-CLIENT-PRODUCTION.md | Unchanged protected deployment and exclusions |
+| 00-PROJECT-SOURCES-INDEX.md | Current reading order and prior indexes |
+
+COMMON-PERMISSIONS.md and BACKUP-RESTORE.md remain current without revision. Retain all seven October historical sources. Inventory target is 17 distinct files. Read dated sections as evidence for their respective releases. [Open evidence and test maintenance](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/TECHNICAL-DEBT-20261217.md) · [Recovery procedures](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Barrel Hub Instructor · daily close-out · 13 December 2026
 
 AI v3.1 and PWA Share Target are installed and technically verified in all three instances. The daily record includes the two operational Client PASS results, General Availability, Function Calling, the finance correction, preserved Rule 15, checkpoint coverage and the physical cases that remain open. [Daily close-out](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Current registry](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)

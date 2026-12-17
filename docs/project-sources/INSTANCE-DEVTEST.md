@@ -1,3 +1,13 @@
+# Development/Test · Barrels DEV · 17 December 2026
+
+Web `d405938c1dd534a96cf27a1ed7f637c1988928ba` · `6b593c70-129e-43ea-9fd4-ce18b948ab98`. API `2e0a47da8849cd07a2f1415a9368b4d47400aebf` · `b4d993e0-f98c-422d-9f55-58ca8c5fa914`. Web build `351b4057-2a3b-4f77-9691-6c538e94316d`. Web-only promotion with `VITE_BRAND_PROFILE=barrel-hub-dev`. Full and short installed names Barrels DEV and a distinct DEV icon. Keep the Barrels Hub interface and internal runtime and worker identity `barrel-hub`. No C+ changes.
+
+Product Owner accepted Android 9/9 and iPhone 9/9, **18/18 PASS**, no observations. Share Target applies where supported, Safari iPhone N/A. No billable AI generation. AI v3.1 retains UTC caps of 5 USD/day and 20 USD/month. The historical Inbox assertion failed separately from the 11/11 focused check. Cloud Agent verification was unavailable during B. Independent external backup copy unverified. [Release B](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-B-DEVTEST-20261217.md) · [Recovery procedures](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Development/Test · AI v3.1 and Share Target · 13 December 2026
 
 API `2e0a47da8849cd07a2f1415a9368b4d47400aebf` · `b4d993e0-f98c-422d-9f55-58ca8c5fa914`. Web `c9927d79e4215616d2983e845c68196ecde9c445` · `30e89bef-ebac-4529-b417-913c189af754`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 20 USD/month. The Web build is `af3c1f59-33db-4935-8bd7-e58e72e19ee0`. Product Owner confirmed Android Share Target. Physical cases without explicit results remain NOT TESTED. The v3.1 synthetic qualification passed four real GPT scenarios. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)
