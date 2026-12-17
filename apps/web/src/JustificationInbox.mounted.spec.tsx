@@ -51,7 +51,7 @@ describe("persistent justification Inbox", () => {
     expect(mounted!.container.textContent).toContain("BT-SYNTHETIC");
     expect(mounted!.container.textContent).toContain("Necitită");
     await dispatchClick(open());
-    expect(api.markJustificationNotificationRead).toHaveBeenCalledWith("synthetic", "notice");
+    expect(api.markJustificationNotificationRead).toHaveBeenCalledWith("synthetic", "notice", "inbox-read:actor:justification:notice");
     expect(mounted!.container.textContent).toBe("/tasks?taskId=task");
   });
   it("reloads read state after remount/login without browser persistence", async () => {

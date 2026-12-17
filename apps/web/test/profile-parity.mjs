@@ -5,12 +5,14 @@ import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 const {chromium}=createRequire(import.meta.url)(process.env.BH_BROWSER_PLAYWRIGHT_MODULE)
-const b=await chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE})
+const b=await chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE,args:["--disable-gpu","--disable-partial-raster","--num-raster-threads=1","--run-all-compositor-stages-before-draw","--disable-background-networking"]})
 const id='11111111-1111-4111-8111-111111111111',loc='22222222-2222-4222-8222-222222222222'
 const stamp='2026-12-17T12:40:00Z', task={id:'33333333-3333-4333-8333-333333333333',code:'BT-1042',title:'Verifică vitrina frigorifică',assigneeId:id,assigneeName:'Radu Marin',description:'Verifică temperatura.',sourceRequestCode:'BH-128',sourceRequestId:'44444444-4444-4444-8444-444444444444',status:'ASSIGNED',locationId:loc,locationName:'Piața Unirii',createdAt:stamp,updatedAt:stamp,dueAt:'2026-12-17T12:30:00Z'}
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const [,,label,compare]=process.argv
-const folder=resolve('data/evidence',label)
+assert.match(label,/^[a-z0-9-]+$/)
+if(compare)assert.match(compare,/^[a-z0-9-]+$/)
+const folder=resolve('data/evidence/controlled',label)
 mkdirSync(folder,{recursive:true})
 const dist=resolve('data',label,'apps/web/dist')
 const out={}
@@ -42,7 +44,7 @@ for(const width of [320,390,768,1440]){
   calls.push([r.request().method(),route+u.search])
   let json=[]
   if(route==='/me')json=principal
-  if(route==='/health/ready')json={status:'ready',protocols:{communications:'communications-v23',communicationWrites:true}}
+  if(route==='/health/ready')json={status:'ready',protocols:{communications:'communications-v23',communicationWrites:true,reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1',problemAssignment:'scoped-report-assignment-v1',problemTriage:'routed-problems-v1',problemTriageWrites:true,taskTimeline:'timeline-correction-v1',conversationPhotos:'photos-v22'}}
   if(route==='/requests/tasks')json=[task]
   if(route==='/requests/task-summary')json={active:1,assigned:1,inProgress:0,blocked:0,overdue:1,unread:0,blockedActive:0,blockedNeedsDecision:0}
   if(route==='/requests/notification-summary')json={unread:0,adminClosed:0,blocked:0,resumed:0,resolved:0}
@@ -59,7 +61,7 @@ for(const width of [320,390,768,1440]){
   await page.goto('http://127.0.0.1:49149'+path,{waitUntil:'domcontentloaded'})
   await page.waitForSelector(path==='/login'?'input[type=password]':'.app-shell')
   await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(img=>img.decode().catch(()=>{})))})
-  await page.waitForTimeout(170)
+  await page.waitForTimeout(240)
   const key=role+'-'+width+'-'+(path.split('?')[0].slice(1).replace('/','-')||'home')
   const state=await page.evaluate(()=>({
     brand:document.documentElement.dataset.brand,theme:document.documentElement.dataset.rtTheme??null,
@@ -69,18 +71,29 @@ for(const width of [320,390,768,1440]){
   assert.equal(state.brand,'barrel-hub');assert.equal(state.theme,null)
   assert.ok(state.links.length && state.title==='Barrels Hub')
   if(path==='/'){await page.locator('.action-card').first().focus();assert.equal(await page.locator('.action-card').count(),4)}
-  const png=await page.screenshot({path:join(folder,key+'.png'),animations:'disabled'})
+  // Chromium may first draw a large source image with a transient low quality downsample.
+  let png=await page.screenshot({animations:'disabled'})
+  let stable=false
+  for(let i=0;i<5;i++){
+    await page.waitForTimeout(140)
+    const next=await page.screenshot({animations:'disabled'})
+    if(next.equals(png)){stable=true;break}
+    png=next
+  }
+  assert.ok(stable,'Unstable capture '+key)
+  writeFileSync(join(folder,key+'.png'),png)
   out[key]={pixels:hash(png),state:hash(JSON.stringify(state)),calls:[...calls].sort()}
  }
  assert.deepEqual(errors,[])
  await page.close()
  }}
+out.logo=hash(readFileSync(join(dist,'barrels-logo-white.png')))
 out.manifest=hash(readFileSync(join(dist,'manifest.webmanifest')))
 assert.ok(!readFileSync(join(dist,'sw.js'),'utf8').includes('"url":"branding/report-track/'))
 writeFileSync(join(folder,'results.json'),JSON.stringify(out,null,2))
-console.log(label,Object.keys(out).length-1,'views')
+console.log(label,Object.keys(out).length-2,'views')
 if(compare){
- const before=JSON.parse(readFileSync(resolve('data/evidence',compare,'results.json')))
+ const before=JSON.parse(readFileSync(resolve('data/evidence/controlled',compare,'results.json')))
  const delta=Object.keys(before).filter(k=>JSON.stringify(before[k])!==JSON.stringify(out[k]))
  console.log('differences',delta.length,delta.slice(0,8))
  assert.equal(delta.length,0)

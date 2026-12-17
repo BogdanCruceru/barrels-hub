@@ -36,6 +36,8 @@ html[data-brand="report-track"][data-rt-theme] body {
 }
 @media(max-width:1000px){
   html[data-brand="report-track"][data-rt-theme] .administration-shell {
+    & .admin-list-toolbar {display:grid;grid-template-columns:minmax(0,1fr)}
+    & .admin-list-toolbar :is(input,select) {max-width:100%;width:100%}
     & .admin-section-navigation {flex-wrap:wrap}
     & .admin-section-navigation a {padding-inline:9px}
     & .admin-save-row {bottom:var(--mobile-nav-height,64px)}

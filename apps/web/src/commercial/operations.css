@@ -31,6 +31,26 @@ html[data-brand="report-track"][data-rt-theme] body {
     .task-filter-panel,.attention-filters,.form-page form,.task-filters,.inbox-filters,.inbox-section-summary,.task-correction-content) {
     color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:var(--panel);
     padding:var(--pad);box-shadow:none;min-width:0;overflow-wrap:anywhere}
+  & .content .notification-card.inbox-item {
+    color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:var(--panel);
+    padding:var(--pad);box-shadow:none;opacity:1;overflow-wrap:anywhere}
+  & .content .notification-card:is(.unread,.attention,.focused-task) {border-inline-start:4px solid var(--key)}
+  & .notification-card :is(.notification-body p,.notification-footer) {color:var(--sub)}
+  & .notification-card :is(.verification-panel,.manager-decision) {color:var(--ink);background:var(--layer);border-color:var(--line)}
+  & .notification-icon {color:var(--amber);background:var(--peach)}
+  & .notification-icon:is(.resolved,.resumed) {color:var(--green);background:var(--mint)}
+  & .notification-icon.admin-closed {color:var(--sub);background:var(--layer);border-color:var(--line)}
+  & .content .task-blockage-current h3 {color:var(--red)}
+  & .content .manager-clarification-panel {grid-template-columns:minmax(0,1fr)}
+  & .content .manager-clarification-panel :is(label,.task-action-section,textarea) {min-width:0;max-width:100%}
+  & .content .manager-clarification-panel .task-action-section {grid-template-columns:minmax(0,1fr)}
+  & .content :is(.task-summary dt,.list-result-count,.task-context dt) {opacity:1}
+  & .attention-reasons li {color:var(--amber)}
+  & .inbox-communications>a {display:flex;align-items:center;min-height:44px;color:var(--key)}
+  @media(max-width:480px){
+    & .notification-card.inbox-item {grid-template-columns:1fr;gap:6px}
+    & .notification-card .notification-icon {display:none}
+  }
   & .form-page {max-width:780px;margin-inline:auto}
   & .form-page form {gap:18px}
   & .content :is(.request-card,.form-page,.task-filters,.attention-filters,.inbox-filters) :is(fieldset,details,.task-actions,.task-summary,.task-context,.request-footer) {
