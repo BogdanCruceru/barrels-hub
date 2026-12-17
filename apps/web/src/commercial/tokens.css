@@ -1,0 +1,37 @@
+html[data-brand="report-track"][data-rt-theme] {
+  --bg:#0e121b; --card:#131e2a; --sub:#a9bacb; --ink:#e6edf5; --line:#293845;
+  --key:#7deed2; --light:#143538; --on:#0b2625; --hover:#1b2b39; --layer:#172533;
+  --shell:#101822; --accent:#92cabb; --focus:#a2ffe8; --hero:#112f34;
+  --red:#ffabae; --pink:#3a252e; --amber:#ffd093; --peach:#382f26;
+  --green:#7deed2; --mint:#123736; --sky:#1b3049; --blue:#afd1ff; --field:#6d8592;
+  --gap:16px; --pad:21px; --panel:17px; --r:10px; --rail:114px;
+  --rt-navy:var(--ink); --rt-navy-deep:var(--ink); --rt-blue:var(--key);
+  --rt-green:var(--green); --rt-green-strong:var(--green); --rt-background:var(--bg);
+  --rt-surface:var(--card); --rt-border:var(--line); --rt-text:var(--ink); --rt-text-muted:var(--sub);
+  --brand-shadow:none;
+  font:15px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;
+  font-variant-numeric:tabular-nums; letter-spacing:-.006em;
+  color:var(--ink); background:var(--bg);
+}
+html[data-brand="report-track"][data-rt-theme="light"] {
+  --bg:#eaf1f1; --card:#fcfefe; --ink:#112933; --sub:#465f69; --line:#cfdddd;
+  --key:#006354; --on:#fff; --light:#d7f3eb; --hover:#e6f3f1; --layer:#f0f6f6;
+  --shell:#f6faf9; --accent:#2f665e; --focus:#00483f; --hero:#ccede7;
+  --red:#9f3044; --pink:#ffebed; --amber:#894506; --peach:#ffefd6;
+  --green:#006553; --mint:#d6f5eb; --sky:#e5efff; --blue:#245394; --field:#657e81;
+}
+html[data-brand="report-track"][data-rt-theme] body {
+  background:var(--bg); color:var(--ink); min-width:0;
+  & :focus-visible {outline:3px solid var(--focus)!important;outline-offset:2px}
+  & .rt-switch {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:44px;
+    background:var(--shell);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);font-size:13px;
+    font-weight:600;padding:0 10px;cursor:pointer}
+  & .rt-switch:hover {background:var(--hover)}
+}
+@media(max-width:768px){
+  html[data-brand="report-track"][data-rt-theme] {--pad:14px;--gap:12px;--panel:14px}
+  html[data-brand="report-track"] .rt-switch span {display:none}
+}
+@media(max-width:380px){
+  html[data-brand="report-track"][data-rt-theme] {--pad:12px;--gap:10px}
+}

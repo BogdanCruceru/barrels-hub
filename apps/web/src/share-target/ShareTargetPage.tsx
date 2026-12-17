@@ -220,7 +220,7 @@ export function ShareTargetPage() {
   const problem = !validShareId(id) ? initialError : failure;
   const count = received.length;
   return (
-    <ConfigProvider theme={{ token: { colorPrimary: brand.themeColor } }}>
+    <ConfigProvider theme={brand.id === "report-track" ? {} : { token: { colorPrimary: brand.themeColor } }}>
     <section className="page share-page" data-pwa-draft={validShareId(id) && (!problem || !!batch)}>
       <header className="share-heading">
         <img src={brand.icons.regular192} alt="" />

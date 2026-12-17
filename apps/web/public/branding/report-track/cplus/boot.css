@@ -1,0 +1,2 @@
+html[data-brand="report-track"] { color-scheme: dark; background: #0e121b; }
+html[data-brand="report-track"][data-rt-theme="light"] { color-scheme: light; background: #eaf1f1; }

@@ -47,20 +47,20 @@ const profiles: Readonly<Record<BrandId, BrandProfile>> = {
     loginSupportingCopy: "Report. Assign. Resolve. Verify.",
     description: "Report. Assign. Resolve. Verify.",
     logo: {
-      src: "/branding/report-track/report-track-logo.png",
-      headerSrc: "/branding/report-track/report-track-logo-transparent.png",
+      src: "/branding/report-track/cplus/reper-dark.svg",
+      headerSrc: "/branding/report-track/cplus/reper-dark.svg",
       alt: "Report & Track",
       compact: false,
     },
     icons: {
-      regular192: "/branding/report-track/report-track-192x192.png",
-      regular512: "/branding/report-track/report-track-512x512.png",
-      maskable192: "/branding/report-track/report-track-maskable-192x192.png",
-      maskable512: "/branding/report-track/report-track-maskable-512x512.png",
+      regular192: "/branding/report-track/cplus/reper-192.png",
+      regular512: "/branding/report-track/cplus/reper-512.png",
+      maskable192: "/branding/report-track/cplus/reper-maskable-192.png",
+      maskable512: "/branding/report-track/cplus/reper-maskable-512.png",
     },
     exportPrefix: "report-track",
-    themeColor: "#031E46",
-    backgroundColor: "#F5F8FC",
+    themeColor: "#0e121b",
+    backgroundColor: "#0e121b",
   },
 };
 

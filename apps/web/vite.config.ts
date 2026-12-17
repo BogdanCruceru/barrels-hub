@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
@@ -12,9 +13,18 @@ export default defineConfig(({ mode }) => {
   const workerBrand = (): Plugin => ({ name: "worker-brand-profile", config: () => ({ define }) });
   return {
     define,
+    resolve: { alias: brand.id === "barrel-hub" && mode !== "test"
+      ? [{ find: /^\.\/commercial\/entry$/, replacement: resolve(import.meta.dirname,"src/legacy-presentation.ts") }]
+      : [] },
     plugins: [
       react(),
       { name: "brand-html", transformIndexHtml: { order: "pre", handler: (html) => renderBrandHtml(html, brand).replace("</head>", `<meta name="pwa-build" content="${buildId}"></head>`) } },
+      { name: "commercial-first-paint", transformIndexHtml: { order: "post", handler(html) {
+        if (brand.id !== "report-track") return html;
+        const path = "/branding/report-track/cplus";
+        return html.replace(/<meta name="theme-color"[^>]*>/,
+          match => match + `<script src="${path}/theme-init.js"></script><link rel="stylesheet" href="${path}/boot.css">`);
+      } } },
       VitePWA({
         strategies: "injectManifest",
         srcDir: "src",
