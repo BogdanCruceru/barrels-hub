@@ -1,7 +1,6 @@
+import { maxActivePushSubscriptionsPerUser } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service";
-
-export const maxActivePushSubscriptionsPerUser = 10;
 
 export interface StoredPushSubscriptionInput {
   endpoint: string;

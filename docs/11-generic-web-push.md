@@ -127,16 +127,24 @@ Schema Push este introdusă aditiv prin migrarea v6.
 
 ### `push_subscriptions`
 
-Tabela păstrează câte o subscripție per browser/dispozitiv:
+Tabela păstrează câte o înregistrare pentru fiecare adresă de livrare distinctă. Același dispozitiv poate folosi mai multe profiluri de browser și poate primi altă adresă după reinstalare.
 
 - endpointul este unic global;
 - fiecare endpoint are un singur owner `user_id` și nu poate fi reasociat altui utilizator;
 - același utilizator poate avea mai multe dispozitive;
 - starea este `active` sau inactive, fără ștergere necesară pentru dezabonare;
 - sunt păstrate expirarea și metadatele sanitizate despre succesul/eșecul providerului;
-- există o limită operațională de 10 subscripții active per utilizator;
+- limita aprobată de Product Owner la 17 decembrie 2026 este de **20 de abonamente active, neexpirate, per cont** pentru acest candidat DEV. Valorile din versiunile Commercial și Barrels instalate anterior rămân la 10 până la o promovare autorizată separat;
 - RLS este activ;
 - rolurile `anon` și `authenticated` nu au acces CRUD direct.
+
+#### Gestionare automată · DEV
+
+API și Web folosesc aceeași constantă `maxActivePushSubscriptionsPerUser` din [contracte](../packages/contracts/src/index.ts). Validarea este pe server. Web reutilizează abonamentul local valid și confirmă activarea doar după `active: true`. La reînnoirea sesiunii, verificarea așteaptă înregistrarea în curs. Actualizarea PWA păstrează abonamentul existent.
+
+În PostgreSQL, înregistrarea și reactivarea sunt serializate printr-o blocare tranzacțională per titular, obținută înaintea numărării la READ COMMITTED. Unicitatea globală a adresei și verificarea titularului împiedică preluarea între conturi. Reînregistrarea aceluiași abonament valid nu consumă alt loc, inclusiv la plafon. Al 21-lea abonament distinct este refuzat cu HTTP 409. Abonamentele valide nu sunt evacuate după vechime, inactivitate sau absența livrărilor.
+
+Un termen explicit depășit exclude abonamentul din status, capacitate și livrare. O activare care ocupă un loc marchează în aceeași tranzacție celelalte abonamente explicit expirate ale aceluiași titular cu `EXPIRED`, păstrând istoricul. Lipsa unui termen nu dovedește expirarea. O adresă nouă nu identifică automat ce adresă veche ar fi înlocuit. Fără expirare sau un refuz definitiv, plafonul poate fi atins din nou. Nu există un worker nou de curățare sau o interfață manuală de administrare.
 
 Cheile browserului și endpointurile nu se afișează în troubleshooting obișnuit și nu se includ în loguri.
 
@@ -215,14 +223,13 @@ Retry-ul folosește backoff exponențial cu jitter și limite configurabile. Un 
 
 ## 10. Subscripții stale și re-enrollment
 
-HTTP 410 înseamnă că subscripția providerului este stale/gone. Comportamentul verificat este:
+Workerul existent tratează 404 și 410 drept refuzuri definitive. Marchează punctual `PROVIDER_GONE` și încheie livrarea cu `PERMANENT_FAILURE`. Retrimiterea aceleiași adrese invalidate nu o reactivează. Un abonament nou valid poate fi înscris în limita disponibilă. Un eșec temporar și epuizarea reîncercărilor unui mesaj nu invalidează abonamentul.
 
-1. subscripția backend devine inactive;
-2. delivery-ul devine `PERMANENT_FAILURE`;
-3. utilizatorul parcurge fluxul normal de re-enrollment, de regulă după logout/login;
-4. utilizatorul reactivează notificările dacă interfața afișează enrollment.
+La un refuz de capacitate, verificați agregatele și motivele sanitizate. Nu eliminați înregistrări după vechime și nu resetați sesiunea sau permisiunile. Un conflict de titular, un abonament invalidat și un plafon atins au mesaje distincte. Un refuz necunoscut rămâne neconfirmat.
 
-Nu se reactivează manual rows în baza de date și nu se reasociază endpointul unui alt utilizator.
+#### Revenire pentru candidatul DEV
+
+API este compatibil cu Web anterior. La revenire, după reconcilierea operației, restaurați Web `6b593c70-129e-43ea-9fd4-ce18b948ab98` și apoi API `b4d993e0-f98c-422d-9f55-58ca8c5fa914` dacă este necesar, numai pe DEV. Păstrați selectorul `barrel-hub-dev` și configurația Push. API anterior reimpune limita 10 la o înscriere nouă, fără să șteargă abonamentele suplimentare. Revenirea codului nu inversează stările persistate. Verificați sănătatea serviciilor, integritatea și eligibilitatea abonamentelor, fără restaurare automată a bazei de date.
 
 ## 11. Logout și dispozitive partajate
 
@@ -329,7 +336,7 @@ Următoarele puncte trebuie adresate înainte de scalare sau de un pilot mare, d
 1. Garanția atomică documentată acoperă explicit `RESOLVE`, `CONFIRM_CLOSE`, `REOPEN` și închiderea fulfillment asociată. Alte fluxuri lifecycle trebuie evaluate și testate individual înainte de a li se atribui aceeași garanție.
 2. Web Push este at-least-once: providerul poate accepta mesajul înainte ca baza de date să persiste `SENT`.
 3. Eligibilitatea istorică exactă a managerilor nu poate fi reconstruită perfect dacă rolurile sau locațiile sunt schimbate ulterior.
-4. Limita de subscripții active per utilizator poate necesita serializare mai strictă pentru cereri perfect simultane.
+4. Dacă browserul schimbă adresa fără o expirare explicită, invalidarea celei vechi poate fi observată abia la o livrare ulterioară.
 
 ## 19. Validarea cunoscută
 

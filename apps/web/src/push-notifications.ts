@@ -1,8 +1,9 @@
-import type {
-  PushConfigurationDto,
-  PushSubscriptionInput,
-  PushSubscriptionResultDto,
-  PushSubscriptionStatusDto,
+import {
+  maxActivePushSubscriptionsPerUser,
+  type PushConfigurationDto,
+  type PushSubscriptionInput,
+  type PushSubscriptionResultDto,
+  type PushSubscriptionStatusDto,
 } from "@barrels/contracts";
 import {
   getPushConfiguration,
@@ -121,7 +122,7 @@ function subscriptionIssue(subscription: BrowserPushSubscription, publicKey: str
 export function pushActivationMessage(error: unknown): string {
   const conflict = pushRegistrationConflict(error);
   if (conflict === "limit") {
-    return "Ai atins limita de 10 abonamente active pentru acest cont. Pentru a activa notificările aici, trebuie eliberat un loc.";
+    return `Ai atins limita de ${maxActivePushSubscriptionsPerUser} abonamente active pentru acest cont. Pentru a activa notificările aici, trebuie eliberat un loc.`;
   }
   if (conflict === "gone") {
     return "Abonamentul pentru notificări al acestui browser nu mai este valabil. Contactează administratorul.";

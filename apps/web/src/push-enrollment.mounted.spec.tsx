@@ -58,7 +58,7 @@ async function enroll(response: () => Promise<Response>) {
 
 describe("Push activation with the HTTP adapter and an existing browser subscription", () => {
   it.each([
-    ["Ai atins limita de dispozitive cu notificări active.", "limita de 10"],
+    ["Ai atins limita de dispozitive cu notificări active.", "limita de 20 abonamente active"],
     ["Subscripția Web Push nu mai este valabilă.", "nu mai este valabil"],
     ["Subscripția este deja asociată altui cont.", "altui cont"],
   ])("reports a definitive conflict without blocking the next PWA update: %s", async (message, expected) => {
