@@ -1365,14 +1365,29 @@ export function getPushConfiguration(token: string): Promise<PushConfigurationDt
   return request<PushConfigurationDto>("/push/configuration", authorized(token));
 }
 
-export function registerPushSubscription(
+// Current Push APIs use Nest's generic Conflict code for both definitive rejections.
+// Match only their exact messages. Unknown responses remain unconfirmed.
+export function pushRegistrationConflict(error: unknown): "limit" | "ownership" | undefined {
+  if (!(error instanceof ApiError) || error.status !== 409) return undefined;
+  if (error.message === "Ai atins limita de dispozitive cu notificări active.") return "limit";
+  if (error.message === "Subscripția este deja asociată altui cont.") return "ownership";
+  return undefined;
+}
+
+export async function registerPushSubscription(
   token: string,
   input: PushSubscriptionInput,
 ): Promise<PushSubscriptionResultDto> {
-  return request<PushSubscriptionResultDto>(
-    "/push/subscriptions",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
-  );
+  const receipt = `push-registration/${crypto.randomUUID()}`;
+  try {
+    return await request<PushSubscriptionResultDto>("/push/subscriptions", {
+      ...authorized(token, { body: JSON.stringify(input), method: "POST" }),
+      pwaReceipt: receipt,
+    });
+  } catch (error) {
+    if (pushRegistrationConflict(error)) pwaOperations.confirm(receipt);
+    throw error;
+  }
 }
 
 export function getPushSubscriptionStatus(

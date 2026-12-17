@@ -1,11 +1,13 @@
 import type {
   PushConfigurationDto,
   PushSubscriptionInput,
+  PushSubscriptionResultDto,
   PushSubscriptionStatusDto,
 } from "@barrels/contracts";
 import {
   getPushConfiguration,
   getPushSubscriptionStatus,
+  pushRegistrationConflict,
   registerPushSubscription,
   removePushSubscription,
 } from "./api";
@@ -20,6 +22,7 @@ export type PushNotificationState =
 interface BrowserPushSubscription {
   endpoint: string;
   expirationTime: number | null;
+  options?: { applicationServerKey?: ArrayBuffer | null };
   toJSON(): {
     keys?: Record<string, string>;
   };
@@ -48,7 +51,7 @@ export interface PushBrowserEnvironment {
 
 export interface PushEnrollmentApi {
   configuration(token: string): Promise<PushConfigurationDto>;
-  register(token: string, input: PushSubscriptionInput): Promise<unknown>;
+  register(token: string, input: PushSubscriptionInput): Promise<PushSubscriptionResultDto>;
   remove(token: string, input: { endpoint: string }): Promise<unknown>;
   status(token: string, input: { endpoint: string }): Promise<PushSubscriptionStatusDto>;
 }
@@ -94,6 +97,43 @@ export function vapidPublicKeyToBytes(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+class UnusableSubscription extends Error {
+  constructor(readonly reason: "expired" | "key") {
+    super("Push subscription unavailable");
+  }
+}
+
+function subscriptionIssue(subscription: BrowserPushSubscription, publicKey: string) {
+  if (subscription.expirationTime !== null && subscription.expirationTime <= Date.now()) {
+    return new UnusableSubscription("expired");
+  }
+  const key = subscription.options?.applicationServerKey;
+  if (key) {
+    const actual = new Uint8Array(key);
+    const expected = vapidPublicKeyToBytes(publicKey);
+    if (actual.length !== expected.length || actual.some((byte, i) => byte !== expected[i])) {
+      return new UnusableSubscription("key");
+    }
+  }
+  return undefined;
+}
+
+export function pushActivationMessage(error: unknown): string {
+  const conflict = pushRegistrationConflict(error);
+  if (conflict === "limit") {
+    return "Ai atins limita de 10 abonamente active pentru acest cont. Pentru a activa notificările aici, trebuie eliberat un loc.";
+  }
+  if (conflict === "ownership") {
+    return "Abonamentul pentru notificări al acestui browser aparține altui cont. Verifică dacă folosești contul corect.";
+  }
+  if (error instanceof UnusableSubscription) {
+    return error.reason === "expired"
+      ? "Abonamentul pentru notificări al acestui browser a expirat. Contactează administratorul."
+      : "Abonamentul pentru notificări al acestui browser nu mai corespunde configurației aplicației. Contactează administratorul.";
+  }
+  return "Activarea notificărilor nu este confirmată. Verifică permisiunea din browser și conexiunea, apoi reîncearcă.";
+}
+
 function serializedSubscription(subscription: BrowserPushSubscription): PushSubscriptionInput {
   const keys = subscription.toJSON().keys;
   if (!keys?.p256dh || !keys.auth) {
@@ -119,9 +159,9 @@ export async function loadPushNotificationState(
 
   const registration = await environment.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
-  if (!subscription) return "available";
+  if (!subscription || subscriptionIssue(subscription, configuration.vapidPublicKey)) return "available";
   const status = await api.status(token, { endpoint: subscription.endpoint });
-  return status.active ? "active" : "available";
+  return status.active === true ? "active" : "available";
 }
 
 export async function activatePushNotifications(
@@ -149,7 +189,10 @@ export async function activatePushNotifications(
       applicationServerKey: vapidPublicKeyToBytes(configuration.vapidPublicKey),
       userVisibleOnly: true,
     }));
-  await api.register(token, serializedSubscription(subscription));
+  const issue = subscriptionIssue(subscription, configuration.vapidPublicKey);
+  if (issue) throw issue;
+  const result = await api.register(token, serializedSubscription(subscription));
+  if (result?.active !== true) throw new Error("Push registration not confirmed");
   return "active";
 }
 
