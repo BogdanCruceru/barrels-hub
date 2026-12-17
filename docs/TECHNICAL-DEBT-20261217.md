@@ -1,5 +1,9 @@
 # Registru tehnic · 17 decembrie 2026
 
+## Web Push · 17 decembrie 2026
+
+[Raportul Push](PUSH-LIFECYCLE-20261217.md) păstrează rezultatele pe profiluri. Aliniați testele de titlu Push și instalare la identitatea Commercial. În DEV, patru scenarii de autentificare presupun modul implicit și eșuează cu reînnoire activă și pe referința precedentă. Cele 62 de probe focalizate au trecut. Rămâne posibilă atingerea limitei de 20 când nu există dovadă de expirare sau invalidare. Monitorizați refuzurile agregat. Nu deduceți expirarea din vechime. Acceptarea fizică Push pentru Commercial și Barrels rămâne separată de A și B.
+
 [Acceptarea fizică A și B](RELEASE-CLOSEOUT-20261217.md) este completă. Elementele de mai jos își păstrează rezultatul propriu. Nicio modificare de cod sau de infrastructură în etapa documentară.
 
 | Arie | Rezultat păstrat | Dovadă disponibilă și criteriu de închidere |

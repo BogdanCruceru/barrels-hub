@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Web Push · 17 decembrie 2026
+
+Plafonul comun este de 20 de abonamente active neexpirate per cont. DEV Android 4/4 PASS confirmat de Product Owner. Commercial și Barrels au trecut verificările tehnice. Acceptarea fizică Push rămâne în așteptare pentru ambele. Consultați [politica](11-generic-web-push.md) și [registrul](INSTANCE-REGISTRY.md). Promovarea a preluat doar modificările Push. C+ rămâne exclusiv Commercial. Regula 14 se aplică în Barrels. [Raportul Push](PUSH-LIFECYCLE-20261217.md) distinge acceptarea Push de verificările anterioare de identitate.
+
 ## Railway · 17 decembrie 2026
 
 [Registrul administrativ](RAILWAY-PROJECT-NAMES-20261217.md) identifică DEV, Commercial și Barrels după ID. Etichetele Railway nu modifică profilurile Web, domeniile sau acceptarea fizică de mai jos.

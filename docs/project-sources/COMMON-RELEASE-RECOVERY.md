@@ -1,3 +1,15 @@
+# COMMON-RELEASE-RECOVERY · Web Push · 17 December 2026
+
+After reconciliation and target-specific authorization select that instance's previous Web first, then its API only if required. Keep profiles and VAPID settings unchanged. The previous API refreshed all 20 existing subscriptions on a synthetic PGlite database but blocked a new one. It lacks current concurrency, expiry and replay protections. Never prune to ten or restore the database to roll back code.
+
+Commercial Web `b170f8b2-5682-41c8-a189-744cd04d135a` (`10a0700247cdd8dd4a3bc68cbcbea07a20a47d67`), API `f0b1779e-9e71-485b-85c1-705f0ee81059` (`15b7d8248f90f263287b12a4d5f9136f2ada17d6`).
+
+Barrels Web `ec0525e2-7930-4820-9732-b45929017def` (`b7c985693b5d104fe18ed4701637bf0cb5d6e559`), API `afeea7e5-e91c-4b98-9659-249a61845907` (`445e9276343d9b71a57b539c1259b5bd4742fd16`).
+
+Keep `VITE_BRAND_PROFILE=barrel-hub-dev` and the existing VAPID settings. For authorized DEV recovery reconcile first, then select the exact Web artifact `6b593c70-129e-43ea-9fd4-ce18b948ab98` at `d405938c1dd534a96cf27a1ed7f637c1988928ba` and, if needed, API `b4d993e0-f98c-422d-9f55-58ca8c5fa914` at `2e0a47da8849cd07a2f1415a9368b4d47400aebf`. The previous API applies the old cap of ten to new admissions. Code rollback neither removes newer records nor reactivates invalidated ones. No schema change or routine database restore.
+
+---
+
 # Release and recovery · 17 December 2026
 
 Product Owner accepted both Web releases, 45/45 applicable physical checks. No API, schema, data or Client release. Compare each actual deployment SHA with its artifact. Historical AI commits appear in both cumulative diffs. The release-specific patches start at the preserved API commits.

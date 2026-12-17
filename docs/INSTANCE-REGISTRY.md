@@ -1,5 +1,15 @@
 # Instance registry
 
+## Web Push · 17 decembrie 2026
+
+| Instanță | Commit API și Web | Deployment API | Deployment Web |
+|---|---|---|---|
+| DEV | [2de0785ae14d39f057118b500f4744f9ad06b45a](https://github.com/BogdanCruceru/barrels-hub/commit/2de0785ae14d39f057118b500f4744f9ad06b45a) | `c62569e1-f1f2-4ea0-a1e2-1c547579b88c` | `289f0fb0-332a-47df-a40a-77e945bd3e80` |
+| Commercial | [a599223dacde776943d4de9ef7251df23d26d9eb](https://github.com/BogdanCruceru/barrels-hub/commit/a599223dacde776943d4de9ef7251df23d26d9eb) | `10bb52c6-0ad4-4a49-bea0-a55adf339863` | `a19942b9-d291-4c73-8855-a57c7b1c1350` |
+| Barrels | [181b88449c7178b323086a39b3d98b9d5e2ef915](https://github.com/BogdanCruceru/barrels-hub/commit/181b88449c7178b323086a39b3d98b9d5e2ef915) | `ac222c8f-014a-40df-898d-0f7cda4088db` | `76deb5e9-71c3-43da-9756-76ad42119768` |
+
+Plafonul comun este de 20 de abonamente active neexpirate per cont. DEV Android 4/4 PASS confirmat de Product Owner. Commercial și Barrels au trecut verificările tehnice. Acceptarea fizică Push rămâne în așteptare pentru ambele. [Raportul Push](PUSH-LIFECYCLE-20261217.md) actualizează doar versiunile instalate. Proiectele, mediile, serviciile, domeniile, profilurile și rutarea rămân cele documentate mai jos.
+
 ## Proiecte Railway · 17 decembrie 2026
 
 | Instanță logică | Etichetă Railway | Alias anterior | ID proiect |

@@ -1,3 +1,9 @@
+# INSTANCE-COMMERCIAL · Web Push · 17 December 2026
+
+Commercial API and Web `a599223dacde776943d4de9ef7251df23d26d9eb`. Railway API `10bb52c6-0ad4-4a49-bea0-a55adf339863`, Web `a19942b9-d291-4c73-8855-a57c7b1c1350`. Branch `codex/push-commercial-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 6 distinct, 5 active, 1 inactive. C+ Reper 02, Light/Dark preference, report-track and R&Track preserved. AI v3.1 caps remain USD 5/day and 20/month UTC. Check the existing installation, activation, reopening and delivery/navigation on an eligible event. Physical acceptance pending.
+
+---
+
 # Commercial · Railway · 17 December 2026
 
 **Report & Track — Commercial** was previously `report-track-commercial`. Project `e46cb947-e96d-4fbe-8812-cefb98b64425`, environment production `05f0f479-ad4a-4594-a747-465f008784bb`. API `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d`, Web `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1`. The administrative rename preserved both deployments and their configuration.
