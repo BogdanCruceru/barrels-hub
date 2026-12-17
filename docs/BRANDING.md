@@ -1,6 +1,6 @@
 # Branding
 
-**Status: Slice 5 implemented locally; Product Owner implementation review and hosted acceptance pending.** Two product profiles, approved Report & Track artwork and the limited modern SaaS palette are integrated. No instance was configured or deployed. See the [implementation and validation guide](SLICE-5-BRANDING-PROFILES.md).
+**Local C+ candidate · 17 December 2026.** The Commercial Web profile now uses Reper 02 and two themes. The three hosted instances retain their previous releases. See the [local qualification and rollback record](COMMERCIAL-CPLUS-QUALIFICATION.md) and [historical Slice 5 guide](SLICE-5-BRANDING-PROFILES.md).
 
 ## Approved commercial identity
 
@@ -24,27 +24,27 @@ At the [recorded source observation](AI-PROJECT-CONTEXT.md), legacy presentation
 | Profile identity | Intended use | Default and status |
 |---|---|---|
 | `barrel-hub` | Existing legacy presentation | Default when selection is absent; existing presentation preserved |
-| `report-track` | Commercial Report & Track presentation | Explicit per-deployment selection; source/assets implemented, hosted acceptance pending |
+| `report-track` | Report & Track Commercial exclusively | Explicit build selection, Reper 02 and C+ Dark/Light, local candidate |
 
 Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup `BRAND_PROFILE` only for report filenames. Both accept exactly `barrel-hub` or `report-track`. Absence defaults to `barrel-hub`; explicit empty, whitespace, wrong-case or unknown values fail. API validation occurs during provider construction before database/worker lifecycle hooks. No general white-label administration platform is approved.
 
 The Web profile consistently controls application name, logo/alternative text, favicon/app icons, browser title, HTML/PWA metadata, brand colors, push presentation and branded export filenames. Preserve default behavior. Add organization-facing support identity only when a corresponding product surface is approved. Branding never changes data access or infrastructure targets.
 
-Report & Track Organization tabs and Inbox management Stare/Categorie filters use white inactive buttons with navy text/borders and blue selected buttons with white text, plus hover and keyboard-focus feedback. Inbox options wrap on narrow screens. These styles are brand-scoped; Barrel Hub retains its existing colors. In the local Commercial integration candidate the Organization Locations view also shows inactive Locations and allows authorized reactivation, matching Development/Test; this is not yet deployed.
+Commercial uses locally persisted Dark and Light modes. The deployment selects the brand. The user can change only the palette. Filters, tabs, notification cards, actions and administrative surfaces follow the active Commercial tokens. Only the Commercial provider supplies Ant Design with these tokens. The existing Barrels Hub profile retains its original shared styles and controls.
 
 ## Assets and integration points
 
-The selected Report & Track visual identity is supplied by the Product Owner. **Do not create, approximate or replace the selected logo.** Slice 5 preserves the [approved master](../apps/web/public/branding/report-track/report-track-logo.png) byte-for-byte and generates regular/maskable icons with existing local image tooling. Checksums, dimensions and the full palette are recorded in the [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md#approved-assets).
+The approved C+ mark is **02 Reper**. The two SVGs and the icon derivatives live in [cplus](../apps/web/public/branding/report-track/cplus/). Earlier [Slice 5 artwork](SLICE-5-BRANDING-PROFILES.md#approved-assets) stays available at its original URLs for previous builds.
 
-Commercial assets are separate files under `apps/web/public/branding/report-track/`. Existing [legacy public assets](../apps/web/public/) remain intact at their original paths. Report & Track uses the full logo on a light Login/recovery panel and a text-only compact header, `REPORT & TRACK`.
+Only the explicit Commercial build injects the synchronous `theme-init.js` and `boot.css` before React. Missing, invalid or unreadable `report-track.theme.v1` selects Dark. If writes fail, the current page can still change mode. The switch leaves the existing session, forms and pending operations mounted.
 
-Both profiles supply regular and maskable PNG app icons at 192 × 192 and 512 × 512. The regular 192 icon also serves favicon, Apple touch and push uses. Report & Track preserves the entire master aspect ratio on white; maskable artwork fits inside the common central safe circle. Its installed name is `Report & Track`, short name `R&Track`; Login supporting copy and manifest description use the approved tagline. The longer Romanian positioning remains marketing copy, not normal application UI.
+Both profiles supply regular and maskable PNGs at 192 × 192 and 512 × 512. The 192 icon supplies favicon, Apple touch and push presentation. The Reper maskable icons have an opaque background with the foreground inside the central safe circle. Installed name `Report & Track`, short name `R&Track`, manifest identity, scope, start URL and Share Target remain stable.
 
 | Surface | Current source |
 |---|---|
 | Login, recovery and header | [LoginPage](../apps/web/src/LoginPage.tsx), [App](../apps/web/src/App.tsx), [AppShell](../apps/web/src/AppShell.tsx) |
 | Browser/PWA identity | [HTML](../apps/web/index.html), [manifest](../apps/web/src/pwa-manifest.ts), [Vite configuration](../apps/web/vite.config.ts) |
-| Theme and layout | [styles.css](../apps/web/src/styles.css) |
+| Theme and layout | [Shared baseline](../apps/web/src/styles.css), [Commercial entry](../apps/web/src/commercial/entry.tsx), [Commercial tokens](../apps/web/src/commercial/tokens.css) |
 | Push presentation | [push-payload.ts](../apps/web/src/push-payload.ts), [service worker](../apps/web/src/sw.ts) |
 | Export naming | [Task XLSX](../apps/api/src/reporting/reporting-xlsx.service.ts), [Request XLSX](../apps/api/src/reporting/request-reporting-xlsx.service.ts), [Web filename handling](../apps/web/src/api.ts) |
 

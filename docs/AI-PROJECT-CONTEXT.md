@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial C+ · 17 decembrie 2026 · exclusiv local
+
+[Raportul de calificare](COMMERCIAL-CPLUS-QUALIFICATION.md) identifică sursa, limitele, diferențele față de laborator, repornirea și revenirea. C+ se activează doar în profilul Web `report-track`. Pentru Development/Test și Client Production se păstrează Barrels Hub și se verifică fiecare referință local, fără intervenții găzduite. Funcțiile de autorizare, contractele, API-ul și identitatea PWA rămân comune. Istoricul de mai jos se referă la etape anterioare. Lansarea C+ și acceptarea fizică rămân separate.
+
 ## Commercial AI v3 și PWA Share Target · candidat local · 13 decembrie 2026
 
 Un candidat consolidat a fost calificat local peste baseline-ul Commercial. Promovarea așteaptă aprobarea SHA-ului exact. [Calificare, control financiar și revenire](COMMERCIAL-AI-V3-PWA-QUALIFICATION.md)

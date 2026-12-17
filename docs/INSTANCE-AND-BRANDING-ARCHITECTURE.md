@@ -37,7 +37,7 @@ The Web is a static Vite build served by Caddy. [Slice 5](SLICE-5-BRANDING-PROFI
 
 **Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS, 2026-09-10:** Web and API SUCCESS at `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` exercised missing selectors on both services and preserved Barrel Hub, including Product Owner visual acceptance. LEGACY schema v17 and representative data remained unchanged; no migration, bootstrap or environment value change occurred. See the [dated instance evidence](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out). Client Production remains separately unverified.
 
-The explicit `report-track` profile has local production build/test evidence; no hosted Report & Track instance is yet deployed. Its visual acceptance belongs to the later isolated Commercial stage, not a failed Development/Test gate. That instance must explicitly set both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during authorized provisioning.
+**Commercial only · C+ local candidate, 17 December 2026.** The existing Commercial deployment predates this redesign. Development/Test and Client Production always keep `barrel-hub`. Only Report & Track Commercial may receive C+, subject to separate promotion approval. The production Web build maps the Commercial entry to an inert module for the legacy profile. Both profiles share routes, API access, session logic, authorization and service-worker protocols. Future shared changes require local visual and functional regression against both applicable customer references. See [source evidence, limits and rollback](COMMERCIAL-CPLUS-QUALIFICATION.md).
 
 Do not rename package identities, authentication identifiers, migration locks or storage keys as a side effect of branding. Keep existing customer assets available. Approved commercial assets must be integrated as separate files through reviewed code/configuration.
 
@@ -48,9 +48,9 @@ These are logical examples, not provisioned resource names, real environment val
 | Logical instance | Intended profile | Deployment/data/secrets/domain boundary |
 |---|---|---|
 | Existing Client Production | `barrel-hub` | Existing client resources; preserve and verify before any change |
-| Development/Test | `barrel-hub` baseline; explicit profile tests allowed | Dedicated non-client resources and controlled test data |
+| Development/Test | `barrel-hub` only | Dedicated resources. Test Commercial in isolated local builds |
 | Report & Track Commercial | `report-track` | Separate new resources; [clean baseline](REPORT-TRACK-COMMERCIAL-CLEAN.md) |
-| Future customer Production | `report-track`, unless another profile is explicitly approved | Independent resources per customer; no shared customer database or credentials |
+| Future customer Production | Requires its own explicit branding decision | Independent resources per customer. C+ remains Commercial-exclusive |
 
 This strategy does not assert that any future resource exists. Record verified deployment evidence and `UNVERIFIED` fields in the [instance registry](INSTANCE-REGISTRY.md). Environment naming is defined in [ENVIRONMENTS.md](ENVIRONMENTS.md).
 
