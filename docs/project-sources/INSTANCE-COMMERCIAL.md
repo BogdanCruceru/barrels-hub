@@ -1,6 +1,6 @@
 # INSTANCE-COMMERCIAL · Web Push · 17 December 2026
 
-Commercial API and Web `a599223dacde776943d4de9ef7251df23d26d9eb`. Railway API `10bb52c6-0ad4-4a49-bea0-a55adf339863`, Web `a19942b9-d291-4c73-8855-a57c7b1c1350`. Branch `codex/push-commercial-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 6 distinct, 5 active, 1 inactive. C+ Reper 02, Light/Dark preference, report-track and R&Track preserved. AI v3.1 caps remain USD 5/day and 20/month UTC. Check the existing installation, activation, reopening and delivery/navigation on an eligible event. Physical acceptance pending.
+Commercial API and Web `a599223dacde776943d4de9ef7251df23d26d9eb`. Railway API `10bb52c6-0ad4-4a49-bea0-a55adf339863`, Web `a19942b9-d291-4c73-8855-a57c7b1c1350`. Branch `codex/push-commercial-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 6 distinct, 5 active, 1 inactive. C+ Reper 02, Light/Dark preference, report-track and R&Track preserved. AI v3.1 caps remain USD 5/day and 20/month UTC. The Product Owner confirmed **4/4 PASS** without observations for error-free activation, persistence after reopening, actual receipt and correct navigation from the notification.
 
 ---
 

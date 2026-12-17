@@ -1,6 +1,6 @@
 # INSTANCE-CLIENT-PRODUCTION · Web Push · 17 December 2026
 
-Barrels API and Web `181b88449c7178b323086a39b3d98b9d5e2ef915`. Railway API `ac222c8f-014a-40df-898d-0f7cda4088db`, Web `76deb5e9-71c3-43da-9756-76ad42119768`. Branch `codex/push-barrels-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 38 distinct, 17 active, 21 inactive. Original Barrels Hub, absent Web selector, hub.foodstation.ro and same-origin API preserved. AI v3.1 caps remain USD 5/day and 50/month UTC. Rule 14 applies. Observe only existing authorized use and real eligible events. No trial login, forced enrollment or synthetic activity. Physical acceptance pending.
+Barrels API and Web `181b88449c7178b323086a39b3d98b9d5e2ef915`. Railway API `ac222c8f-014a-40df-898d-0f7cda4088db`, Web `76deb5e9-71c3-43da-9756-76ad42119768`. Branch `codex/push-barrels-20261217`. Limit 20 active unexpired subscriptions per account. Before and after, 38 distinct, 17 active, 21 inactive. Original Barrels Hub, absent Web selector, hub.foodstation.ro and same-origin API preserved. AI v3.1 caps remain USD 5/day and 50/month UTC. Rule 14 applies. Observe only existing authorized use and real eligible events. No trial login, forced enrollment or synthetic activity. The Product Owner confirmed **4/4 PASS** without observations for error-free activation, persistence after reopening, actual receipt and correct navigation from the notification.
 
 ---
 

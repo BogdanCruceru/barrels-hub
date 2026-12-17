@@ -6,7 +6,7 @@ Commercial API and Web `a599223dacde776943d4de9ef7251df23d26d9eb`. Railway API `
 
 Barrels API and Web `181b88449c7178b323086a39b3d98b9d5e2ef915`. Railway API `ac222c8f-014a-40df-898d-0f7cda4088db`, Web `76deb5e9-71c3-43da-9756-76ad42119768`.
 
-DEV physical Android acceptance 4/4 PASS. Commercial and protected Barrels passed technical verification only. Both physical checks remain pending. Only the eleven Push paths were transferred to each target baseline. Keep the Commercial redesign exclusive. No change to AI v3.1, authorization, scope, billing caps or credentials. The original DEV HTTP 409 came from the old ten-registration limit. The history behind all ten distinct registrations is unproven. Do not equate registrations to devices or assume missing delivery evidence means expiration.
+The Product Owner confirmed physical Push acceptance without observations. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. The four checks cover activation without errors, persistence after reopening, actual delivery and correct navigation. Rule 14 remains in force. Automatic management allows up to 20 active unexpired registrations per account. Capacity can still be reached. No manual administration interface, schema migration or new infrastructure was introduced. Branding and instance isolation remain unchanged. Only the eleven Push paths were transferred to each target baseline. Keep the Commercial redesign exclusive. No change to AI v3.1, authorization, scope, billing caps or credentials. The original DEV HTTP 409 came from the old ten-registration limit. The history behind all ten distinct registrations is unproven. Do not equate registrations to devices or assume missing delivery evidence means expiration.
 
 ---
 

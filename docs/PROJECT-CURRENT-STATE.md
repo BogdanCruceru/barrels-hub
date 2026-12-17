@@ -2,7 +2,7 @@
 
 ## Web Push · 17 decembrie 2026
 
-Plafonul comun este de 20 de abonamente active neexpirate per cont. DEV Android 4/4 PASS confirmat de Product Owner. Commercial și Barrels au trecut verificările tehnice. Acceptarea fizică Push rămâne în așteptare pentru ambele. [Raportul Push](PUSH-LIFECYCLE-20261217.md) consemnează incidentul HTTP 409, monitorizarea, testele și scenariile rămase. Referințele anterioare de deployment sunt istorice.
+Plafonul comun este de 20 de abonamente active neexpirate per cont. Product Owner a confirmat acceptarea fizică Push fără observații. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. [Raportul Push](PUSH-LIFECYCLE-20261217.md) consemnează incidentul HTTP 409, monitorizarea, testele și acceptarea finală. Referințele anterioare de deployment sunt istorice.
 
 | Instanță | Commit API și Web | Deployment API | Deployment Web |
 |---|---|---|---|

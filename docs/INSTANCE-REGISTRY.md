@@ -8,7 +8,7 @@
 | Commercial | [a599223dacde776943d4de9ef7251df23d26d9eb](https://github.com/BogdanCruceru/barrels-hub/commit/a599223dacde776943d4de9ef7251df23d26d9eb) | `10bb52c6-0ad4-4a49-bea0-a55adf339863` | `a19942b9-d291-4c73-8855-a57c7b1c1350` |
 | Barrels | [181b88449c7178b323086a39b3d98b9d5e2ef915](https://github.com/BogdanCruceru/barrels-hub/commit/181b88449c7178b323086a39b3d98b9d5e2ef915) | `ac222c8f-014a-40df-898d-0f7cda4088db` | `76deb5e9-71c3-43da-9756-76ad42119768` |
 
-Plafonul comun este de 20 de abonamente active neexpirate per cont. DEV Android 4/4 PASS confirmat de Product Owner. Commercial și Barrels au trecut verificările tehnice. Acceptarea fizică Push rămâne în așteptare pentru ambele. [Raportul Push](PUSH-LIFECYCLE-20261217.md) actualizează doar versiunile instalate. Proiectele, mediile, serviciile, domeniile, profilurile și rutarea rămân cele documentate mai jos.
+Plafonul comun este de 20 de abonamente active neexpirate per cont. Product Owner a confirmat acceptarea fizică Push fără observații. DEV 4/4 PASS, Commercial 4/4 PASS, Barrels 4/4 PASS. Total **12/12 PASS**. [Raportul Push](PUSH-LIFECYCLE-20261217.md) actualizează doar versiunile instalate. Proiectele, mediile, serviciile, domeniile, profilurile și rutarea rămân cele documentate mai jos.
 
 ## Proiecte Railway · 17 decembrie 2026
 
