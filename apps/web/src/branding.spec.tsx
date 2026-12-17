@@ -109,8 +109,13 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     state.profile = id;
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const page = render(HomePage);
+    if (id === "report-track") {
+      expect(page.querySelector(".rt-priority")).toBeTruthy();
+      expect(page.querySelector(".rt-agenda")?.textContent).toContain("Taskurile mele");
+    } else {
     expect(page.querySelector("h1")?.textContent).toBe("Ce ai nevoie să faci?");
     expect(page.textContent).toContain("BUN VENIT");
+    }
     const cards = [...page.querySelectorAll(".action-card")];
     expect(cards.map(card => card.getAttribute("href"))).toEqual([
       "/new?kind=PROBLEM_REPORT", "/communications", "/new?kind=APPROVAL_REQUEST", "/new?kind=SUGGESTION",

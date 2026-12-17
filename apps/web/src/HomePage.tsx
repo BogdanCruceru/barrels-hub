@@ -1,3 +1,5 @@
+import { brand } from "./brand";
+import { commercial } from "./commercial/entry";
 import { unreadConversations } from "./communications/presentation";
 import { useShellCounters } from "./attention-overview";
 import { useEffect, useState } from "react";
@@ -32,13 +34,39 @@ export function HomePage(): React.JSX.Element {
   const counters = useShellCounters();
   const { taskSummary, singleActiveTaskId, notificationSummary, communicationUnread = 0 } = counters ?? {};
 
-  return (
-    <section>
-      <p className="eyebrow">BUN VENIT</p>
-      <h1>Ce ai nevoie să faci?</h1>
-      {auth.principal?.roles.some(role=>["EXECUTIVE_MANAGER","LOCATION_MANAGER","DIVISION_MANAGER"].includes(role))
-        ? <Link to="/workload">Workload managerial — situații care necesită intervenție</Link> : null}
-      <p className="muted">Locațiile tale: {auth.principal?.locationIds.length ?? 0}</p>
+  const quick = (
+      <div className="home-quick-actions">
+        <Link className="action-card problem" to="/new?kind=PROBLEM_REPORT" state={navigationState}>
+          <ChatIcon name="warning" />
+          <strong>Raportează o problemă</strong>
+          <small>Defecțiuni și incidente</small>
+        </Link>
+        <Link className="action-card information" to="/communications" state={navigationState}>
+          <div className="home-action-icon">
+            <ChatIcon name="messages" />
+            {communicationUnread > 0 ? (
+              <>
+                <span className="home-action-badge" aria-hidden="true">{communicationUnread > 99 ? "99+" : communicationUnread}</span>
+                <span className="sr-only">{unreadConversations(communicationUnread)}</span>
+              </>
+            ) : null}
+          </div>
+          <strong>Informări</strong>
+          <small>Conversații cu colegii</small>
+        </Link>
+        <Link className="action-card approval" to="/new?kind=APPROVAL_REQUEST" state={navigationState}>
+          <ChatIcon name="approval" />
+          <strong>Solicită o aprobare</strong>
+          <small>Cere o decizie</small>
+        </Link>
+        <Link className="action-card suggestion" to="/new?kind=SUGGESTION" state={navigationState}>
+          <ChatIcon name="bulb" />
+          <strong>Sugestii</strong>
+          <small>Propune o idee</small>
+        </Link>
+      </div>
+  );
+  const extras = <>
       {executive && catalogState?.context === catalogContext && catalogState.state === "empty" ? (
         <SetupGuidance title="Configurează organizația">
           <p>Începe cu prima locație, apoi adaugă diviziile și echipa.</p>
@@ -51,7 +79,7 @@ export function HomePage(): React.JSX.Element {
           <button className="secondary compact" type="button" onClick={() => setCatalogRetry((value) => value + 1)}>Încearcă din nou</button>
         </div>
       ) : null}
-      <InstallAppButton />
+      {brand.id !== "report-track" && <InstallAppButton />}
       {auth.token ? <PushNotificationsCard token={auth.token} /> : null}
       {notificationSummary?.unread ? (
         <Link className="manager-alert" to="/inbox">
@@ -116,36 +144,21 @@ export function HomePage(): React.JSX.Element {
           </span>
         </Link>
       ) : null}
-      <div className="home-quick-actions">
-        <Link className="action-card problem" to="/new?kind=PROBLEM_REPORT" state={navigationState}>
-          <ChatIcon name="warning" />
-          <strong>Raportează o problemă</strong>
-          <small>Defecțiuni și incidente</small>
-        </Link>
-        <Link className="action-card information" to="/communications" state={navigationState}>
-          <div className="home-action-icon">
-            <ChatIcon name="messages" />
-            {communicationUnread > 0 ? (
-              <>
-                <span className="home-action-badge" aria-hidden="true">{communicationUnread > 99 ? "99+" : communicationUnread}</span>
-                <span className="sr-only">{unreadConversations(communicationUnread)}</span>
-              </>
-            ) : null}
-          </div>
-          <strong>Informări</strong>
-          <small>Conversații cu colegii</small>
-        </Link>
-        <Link className="action-card approval" to="/new?kind=APPROVAL_REQUEST" state={navigationState}>
-          <ChatIcon name="approval" />
-          <strong>Solicită o aprobare</strong>
-          <small>Cere o decizie</small>
-        </Link>
-        <Link className="action-card suggestion" to="/new?kind=SUGGESTION" state={navigationState}>
-          <ChatIcon name="bulb" />
-          <strong>Sugestii</strong>
-          <small>Propune o idee</small>
-        </Link>
-      </div>
+  </>;
+  if (brand.id === "report-track" && commercial && auth.principal) {
+    return <commercial.CommandHome user={auth.principal} token={auth.token ?? null} quick={quick}>
+      {extras}
+    </commercial.CommandHome>;
+  }
+  return (
+    <section>
+      <p className="eyebrow">BUN VENIT</p>
+      <h1>Ce ai nevoie să faci?</h1>
+      {auth.principal?.roles.some(role=>["EXECUTIVE_MANAGER","LOCATION_MANAGER","DIVISION_MANAGER"].includes(role))
+        ? <Link to="/workload">Workload managerial — situații care necesită intervenție</Link> : null}
+      <p className="muted">Locațiile tale: {auth.principal?.locationIds.length ?? 0}</p>
+      {extras}
+      {quick}
     </section>
   );
 }

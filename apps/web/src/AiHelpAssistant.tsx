@@ -95,6 +95,21 @@ export function AiHelpAssistant({ token, accountId, showLabel }: { token: string
   const pending = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const externalTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!showLabel) return;
+    const launch = (event: Event) => {
+      if (!open) {
+        externalTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setCatalogLoading(true);
+        setOpen(true);
+      }
+      if ((event as CustomEvent).detail?.suggest) setQuestion(current => current || "Ce necesită atenție?");
+      if (open) input.current?.focus();
+    };
+    window.addEventListener("report-track:assistant",launch);
+    return () => window.removeEventListener("report-track:assistant",launch);
+  },[showLabel,open]);
   const title = useRef<HTMLHeadingElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const showComplete = useRef<HTMLButtonElement>(null);
@@ -309,7 +324,8 @@ export function AiHelpAssistant({ token, accountId, showLabel }: { token: string
     setRevealing(null);
     if (panel.current?.open) panel.current.close();
     setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
+    (externalTrigger.current?.isConnected ? externalTrigger.current : trigger.current)?.focus({ preventScroll: true });
+    externalTrigger.current = null;
   }
 
   function jumpToEnd() {
