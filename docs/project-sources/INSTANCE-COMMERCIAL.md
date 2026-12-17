@@ -1,3 +1,13 @@
+# Commercial · Report & Track C+ · 17 December 2026
+
+Web `10a0700247cdd8dd4a3bc68cbcbea07a20a47d67` · `b170f8b2-5682-41c8-a189-744cd04d135a`. API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059`. Web build `374d40d0-7f7a-492a-ba82-c10dcd719b7d`. Web only, `VITE_BRAND_PROFILE=report-track`. C+ Premium Intelligent Command Center, Logo 02 Reper, Dark initially, Light selectable, local preference, installed short name R&Track.
+
+Product Owner accepted Android 14/14 and iPhone 13/13, **27/27 PASS**, no observations. Includes Executive and Staff navigation, workflows, AI presentation, saved conversations, Push and Android Share Target. Safari iPhone Share Target is N/A. No billable AI generation or new financial qualification. AI v3.1 retains existing authority and UTC caps of 5 USD/day and 20 USD/month. The historical title assertion remains failed despite separate profile-aware worker evidence. Commercial is outside authorized Cloud Agent scope. [Release A](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-A-COMMERCIAL-20261217.md) · [Recovery procedures](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md)
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Commercial · AI v3.1 and Share Target · 13 December 2026
 
 API `15b7d8248f90f263287b12a4d5f9136f2ada17d6` · `f0b1779e-9e71-485b-85c1-705f0ee81059`. Web `09784bc4a9beb73e12a7e8ac5c094b9e483bb748` · `60b3b484-ef9c-40fc-9285-0d238cd76510`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 20 USD/month. The Web build is `c27ffd2b-afbc-40d8-acf8-9e8c5b75f7f3`. The previous consolidated pair has a separate reported 5/5 physical acceptance. The API hotfix passed technical checks, and Product Owner acceptance of that hotfix remains pending. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)

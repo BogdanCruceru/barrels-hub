@@ -1,3 +1,13 @@
+# Permanent presentation rule · 17 December 2026
+
+**COMMERCIAL EXCLUSIVE REDESIGN** is permanent. Keep one shared product and business logic. Only Report & Track Commercial may use C+ layouts, tokens, navigation, logos and themes. Preserve Barrels Hub by default. Development/Test has a narrow install identity exception for Barrels DEV and its icon. Client Production has no exception. Verify shared frontend changes locally against both legacy baselines for visual and functional parity without modifying hosted instances.
+
+Use deployment profiles. Preserve the existing shared CSS, logos, icons, Ant Design defaults and AppShell for Barrels Hub. Keep the Development/Test runtime and service worker identity `barrel-hub`. Do not infer deployment authority from a design approval or from physical acceptance. All prior engineering rules, including Rules 13–15 and REG-01–03, remain in force.
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Common engineering rules · Rule 15 · 13 December 2026
 
 ## Rule 15 — No unauthorized restrictions

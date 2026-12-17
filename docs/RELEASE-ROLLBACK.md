@@ -1,5 +1,22 @@
 # Controlled release and rollback
 
+## Revenire Web A și B · 17 decembrie 2026
+
+[Referințele acceptate și identificatorii tuturor serviciilor](RELEASE-CLOSEOUT-20261217.md) sunt punctul de comparație. Proceduri pregătite, fără execuție. Pentru o intervenție autorizată separat, reconciliați întâi starea operației, proiectul, mediul production, serviciul, profilul, configurația anterioară și disponibilitatea imaginii. Dacă operația are rezultat incert, nu o repetați. Dacă starea a avansat, opriți-vă și identificați noul punct de revenire.
+
+- **A · Commercial.** Păstrați configurația Web din `data/release-a-10a07002/baseline.json`, repo `BogdanCruceru/barrels-hub`, rădăcină `/`, ramura `commercial/v20-tls-release-20261105`, `source.commitSha=e24a1e8c81245eeaf079917c59baa5cb4422b29b` și `VITE_BRAND_PROFILE=report-track`. Selectați numai [imaginea Commercial precedentă](RELEASE-A-COMMERCIAL-20261217.md), SHA `09784bc4a9beb73e12a7e8ac5c094b9e483bb748`, deployment `60b3b484-ef9c-40fc-9285-0d238cd76510`. Manifest anterior SHA-256 `e2e05ad26cffb6caea3d9b91c7007836599ddd9f426723f3c2b3a7131a47b118`.
+- **B · Development/Test.** Restabiliți configurația Web din `data/release-b-d405938c/baseline.json`, același repo, rădăcină `/`, ramura `codex/task-ux-chat`, `source.commitSha=18c7989aa0ea7b401a2a796eae994f62f35327e5`. Eliminați punctual `VITE_BRAND_PROFILE` fără redeploy intermediar. Confirmați absența variabilei și lipsa unei lansări intermediare. O valoare goală sau `barrel-hub` explicit nu reproduce absența. Dacă noua imagine a intrat în serviciu, selectați numai [imaginea DEV precedentă](RELEASE-B-DEVTEST-20261217.md), SHA `c9927d79e4215616d2983e845c68196ecde9c445`, deployment `30e89bef-ebac-4529-b417-913c189af754`, build `af3c1f59-33db-4935-8bd7-e58e72e19ee0`. Manifest anterior SHA-256 `f5a7a6ce9452a67bb02f7fcedda547d3cc44b1a73eaf81b9dd0cde46e65b8831`.
+
+Folosiți o singură operație Railway de rollback sau redeploy al artefactului exact, fără reconstruire din capul ramurii. Verificați SUCCESS, SHA, manifestul și profilul. Comparați cu `RECOVERY.md`, `baseline.json` și `before/report.json` din directorul local al lansării, în worktree-ul său. Confirmați liveness și readiness direct și prin proxy, Login, sesiunea, workerul, actualizarea unei file după sincronizare și celelalte cinci referințe. Păstrați datele locale și instalarea. Fără intervenții pe API, baze de date sau stocare.
+
+## Commercial C+ · acceptare fizică · 17 decembrie 2026
+
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) consemnează imaginea Web precedentă `60b3b484-ef9c-40fc-9285-0d238cd76510`. Păstrați profilul report-track și API-ul existent.
+
+## Barrels DEV · acceptare fizică · 17 decembrie 2026
+
+[Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) identifică imaginea Web precedentă `30e89bef-ebac-4529-b417-913c189af754` și restaurarea selectorului absent fără deploy intermediar. API rămâne neschimbat.
+
 ## Revenire AI v3.1 și Share Target
 
 Rollback-ul hotfixului afectează numai imaginea API. Imaginile precedente sunt compatibile cu ledgerul extins, citirile canonice și Web-ul instalat. Fallback-ul funcțional al semanticii folosește AI v2.2 prin dezactivarea semanticii în API, cu contabilizarea curentă păstrată. Pentru o problemă Web, folosește opțiunea Web separată și verifică workerul, sesiunea și înregistrarea Share Target. În Development/Test Web-ul precedent păstrează Share Target. În celelalte instanțe Web-ul precedent revine la AI v2.2, iar selectorul manual rămâne disponibil pe dispozitiv.

@@ -1,3 +1,11 @@
+# Client Production · Barrels Hub protected baseline · 17 December 2026
+
+Web `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `ec0525e2-7930-4820-9732-b45929017def`. API `445e9276343d9b71a57b539c1259b5bd4742fd16` · `afeea7e5-e91c-4b98-9659-249a61845907`. The Web brand selector remains absent. Keep the original default Barrels Hub name, installation icons, internal presentation and navigation. Neither Commercial C+ nor the Barrels DEV exception applies. No Client release or configuration change. Read-only metadata confirmation only. Rule 14 continues to apply. The 45 physical checks cover Commercial and DEV only. Prior Client evidence and limitations remain in force, including separate physical Share Target coverage. AI v3.1 retains UTC caps of 5 USD/day and 50 USD/month.
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Client Production · AI v3.1 and Share Target · 13 December 2026
 
 API `445e9276343d9b71a57b539c1259b5bd4742fd16` · `afeea7e5-e91c-4b98-9659-249a61845907`. Web `b7c985693b5d104fe18ed4701637bf0cb5d6e559` · `ec0525e2-7930-4820-9732-b45929017def`. AI v3.1 is in General Availability within canonical authority. UTC caps are 5 USD/day and 50 USD/month. The Web build is `20b8a92b-1243-4f0d-b5ef-df04b7bad329`. Product Owner passed the activity report and cross-location comparison in the current app. Physical Client Share Target acceptance remains NOT TESTED. Rule 14 applies. [Daily acceptance and coverage](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261213.md) · [Rollback](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-ROLLBACK.md#revenire-ai-v31-și-share-target)

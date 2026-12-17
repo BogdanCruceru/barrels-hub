@@ -1,3 +1,19 @@
+# Shared architecture · 17 December 2026
+
+**COMMERCIAL EXCLUSIVE REDESIGN** is permanent. Keep one shared product and business logic. Only Report & Track Commercial may use C+ layouts, tokens, navigation, logos and themes. Preserve Barrels Hub by default. Development/Test has a narrow install identity exception for Barrels DEV and its icon. Client Production has no exception. Verify shared frontend changes locally against both legacy baselines for visual and functional parity without modifying hosted instances.
+
+| Web selection | Result |
+|---|---|
+| Commercial `report-track` | Report & Track, C+ Premium Intelligent Command Center, Reper 02, Dark first and Light available with locally persisted preference, R&Track installed short name |
+| Development/Test `barrel-hub-dev` | Barrels DEV as both installed names and distinct DEV artwork. Internal profile and worker remain `barrel-hub`. |
+| Client selector absent | Original Barrels Hub by default, including installed name and icons |
+
+Keep a single registration at `/sw.js` and the existing origin per instance, root id, start and scope. No global replacement of CSS, assets, Ant Design theme or AppShell. The two Web branches are separate release snapshots with different selectors. Neither is a permanent product fork. The documentation merge does not integrate runtime code.
+
+[17 December release record and six deployment references](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/RELEASE-CLOSEOUT-20261217.md)
+
+---
+
 # Common architecture · AI v3.1 and Share Target · 13 December 2026
 
 The semantic API negotiates read-only Function Calling, canonical projections, evidence validation and authorized contextual continuation. Input capacity is cumulative at 2,500 / 6,000 / 10,000 tokens. The final round has no tools and can reuse an existing reserved round for corrected synthesis. Token measurement costs zero in the ledger. Runtime diagnostics retain technical states and measurements. Share Target stages account-bound files temporarily in the PWA and hands them to the normal uploader. [Architecture](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/04-system-design.md#asistentul-ai-v3-și-v31) · [Share Target](https://github.com/BogdanCruceru/barrels-hub/blob/main/docs/PWA-SHARE-TARGET.md)

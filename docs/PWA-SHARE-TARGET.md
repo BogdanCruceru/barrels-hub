@@ -1,8 +1,16 @@
 # PWA Share Target și import de fișiere
 
+## Commercial C+ · acceptare fizică · 17 decembrie 2026
+
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) confirmă manifestul și proba sintetică prin worker. Product Owner a confirmat Share Target pe Android. Safari iPhone este N/A. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) păstrează identitatea PWA, rezultatele și limitele.
+
+## Barrels DEV · acceptare fizică · 17 decembrie 2026
+
+[Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) confirmă primirea unde există suport. Safari iOS nu oferă înregistrarea PWA ca destinație Web Share Target. Păstrați importul manual.
+
 [Raportul consolidat din 13 decembrie](RELEASE-CLOSEOUT-20261213.md) păstrează starea și acceptările verificate ale celor trei instanțe.
 
-Release-ul inițial **WEB_ONLY** din Development/Test a trecut calificarea tehnică la 13 decembrie 2026. A instalat Web `ef2600ea9b32bb5b6f8315ee70763953b6873b42`, deployment `13d142db-93fd-41f0-9bc2-5f762f6f5a69`, pe API `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` și LEGACY v24, ledger 1–24. Report & Track a fost verificat prin build local. Release-ul consolidat AI v3 a păstrat Share Target v1 și folosește acest Web ca fallback. [Deploymentul curent](AI-ASSISTANT-V3-DEVTEST-RELEASE.md)
+Release-ul inițial **WEB_ONLY** din Development/Test a trecut calificarea tehnică la 13 decembrie 2026. A instalat Web `ef2600ea9b32bb5b6f8315ee70763953b6873b42`, deployment `13d142db-93fd-41f0-9bc2-5f762f6f5a69`, pe API `8c9bd36c82d02d5880ef53a95f651d493c5fa90a` și LEGACY v24, ledger 1–24. Report & Track a fost verificat prin build local. Release-ul consolidat AI v3 a păstrat Share Target v1 și folosește acest Web ca fallback. [Deploymentul AI v3 din 13 decembrie](AI-ASSISTANT-V3-DEVTEST-RELEASE.md)
 
 ## Recepție și trimitere
 

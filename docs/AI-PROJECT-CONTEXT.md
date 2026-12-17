@@ -1,8 +1,16 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial C+ · acceptare fizică · 17 decembrie 2026
+
+[Raportul tehnic Release A](RELEASE-A-COMMERCIAL-20261217.md) consemnează Web `10a07002` și API păstrat la `15b7d824`. Android 14/14 și iPhone 13/13. [Bilanțul din 17 decembrie](RELEASE-CLOSEOUT-20261217.md) documentează 45/45, arhitectura și profilurile. C+ este exclusiv Commercial. Excepția Barrels DEV privește doar identitatea de instalare. Client Production păstrează Barrels Hub implicit. [Registru tehnic](TECHNICAL-DEBT-20261217.md). [Plan de consolidare](RELEASE-AB-CLOSEOUT-PLAN-20261217.md).
+
+## Barrels DEV · acceptare fizică · 17 decembrie 2026
+
+[Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) consemnează 18/18 pe Android și iPhone, Web `d405938c` și API păstrat la `2e0a47da`. Datele de mai jos sunt istorice.
+
 ## AI v3.1 și PWA Share Target · 13 decembrie 2026
 
-Toate instanțele rulează AI v3.1 în disponibilitate generală și Web cu Share Target. Product Owner a acceptat în Client raportul de activitate și comparația locațiilor după hotfix. Rapoartele și măsurătorile din ziua de 13 decembrie sunt centralizate în [închiderea release-ului](RELEASE-CLOSEOUT-20261213.md). [Baseline-uri curente](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
+Toate instanțele rulează AI v3.1 în disponibilitate generală și Web cu Share Target. Product Owner a acceptat în Client raportul de activitate și comparația locațiilor după hotfix. Rapoartele și măsurătorile din ziua de 13 decembrie sunt centralizate în [închiderea release-ului](RELEASE-CLOSEOUT-20261213.md). [Referințe din 13 decembrie](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
 
 Folosește ordinea permanentă din AGENTS.md. H1, H2 și M1 se aplică la fiecare citire, expediere și continuare. Rule 15 păstrează disponibilitatea normală în limitele permisiunilor. Rule 14 guvernează verificările Client. Starea AI v2.2 și Rule 15 publicate prin PR #21 și #22 rămân în istoricul de mai jos.
 
