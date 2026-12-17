@@ -142,6 +142,9 @@ export class PushService {
     if (outcome === "conflict") {
       throw new ConflictException("Subscripția este deja asociată altui cont.");
     }
+    if (outcome === "gone" || outcome === "expired") {
+      throw new ConflictException("Subscripția Web Push nu mai este valabilă.");
+    }
     if (outcome === "limit") {
       throw new ConflictException("Ai atins limita de dispozitive cu notificări active.");
     }

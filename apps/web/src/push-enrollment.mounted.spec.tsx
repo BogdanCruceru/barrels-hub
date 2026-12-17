@@ -59,6 +59,7 @@ async function enroll(response: () => Promise<Response>) {
 describe("Push activation with the HTTP adapter and an existing browser subscription", () => {
   it.each([
     ["Ai atins limita de dispozitive cu notificări active.", "limita de 10"],
+    ["Subscripția Web Push nu mai este valabilă.", "nu mai este valabil"],
     ["Subscripția este deja asociată altui cont.", "altui cont"],
   ])("reports a definitive conflict without blocking the next PWA update: %s", async (message, expected) => {
     const register = await enroll(async () => Response.json({ message, error: "Conflict", statusCode: 409 }, { status: 409 }));

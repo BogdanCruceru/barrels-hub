@@ -1365,11 +1365,12 @@ export function getPushConfiguration(token: string): Promise<PushConfigurationDt
   return request<PushConfigurationDto>("/push/configuration", authorized(token));
 }
 
-// Current Push APIs use Nest's generic Conflict code for both definitive rejections.
+// Current Push APIs use Nest's generic Conflict code for definitive rejections.
 // Match only their exact messages. Unknown responses remain unconfirmed.
-export function pushRegistrationConflict(error: unknown): "limit" | "ownership" | undefined {
+export function pushRegistrationConflict(error: unknown): "limit" | "ownership" | "gone" | undefined {
   if (!(error instanceof ApiError) || error.status !== 409) return undefined;
   if (error.message === "Ai atins limita de dispozitive cu notificări active.") return "limit";
+  if (error.message === "Subscripția Web Push nu mai este valabilă.") return "gone";
   if (error.message === "Subscripția este deja asociată altui cont.") return "ownership";
   return undefined;
 }

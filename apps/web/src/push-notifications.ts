@@ -123,6 +123,9 @@ export function pushActivationMessage(error: unknown): string {
   if (conflict === "limit") {
     return "Ai atins limita de 10 abonamente active pentru acest cont. Pentru a activa notificările aici, trebuie eliberat un loc.";
   }
+  if (conflict === "gone") {
+    return "Abonamentul pentru notificări al acestui browser nu mai este valabil. Contactează administratorul.";
+  }
   if (conflict === "ownership") {
     return "Abonamentul pentru notificări al acestui browser aparține altui cont. Verifică dacă folosești contul corect.";
   }
