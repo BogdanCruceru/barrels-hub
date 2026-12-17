@@ -83,15 +83,19 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
   it("uses the selected header logo and preserves the user, legacy label and routes", () => {
     state.profile = id;
     const brand = resolveBrandProfile(id);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const page = render(AppShell);
     expect(page.querySelector(".topbar .eyebrow")?.textContent).toBe(id === "barrel-hub" ? "OPERATIONS HUB" : undefined);
-    expect(page.querySelector(".topbar-brand strong")?.textContent).toBe("Synthetic Operator");
+    expect(page.querySelector(id === "report-track" ? ".rt-person strong" : ".topbar-brand strong")?.textContent).toBe("Synthetic Operator");
     expect(page.querySelectorAll(".topbar-logo")).toHaveLength(1);
     expect(page.querySelector(".topbar-logo")?.getAttribute("src")).toBe(id === "report-track"
       ? "/branding/report-track/cplus/reper-dark.svg" : "/barrels-logo-white.png");
     expect(page.querySelector(".topbar-logo")?.getAttribute("alt")).toBe(brand.logo.alt);
-    expect(page.querySelector(".topbar")?.textContent).not.toContain("Report. Assign.");
-    expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/requests", "/tasks", "/inbox"]);
+    expect(page.querySelector(id === "report-track" ? ".rt-header" : ".topbar")?.textContent).not.toContain("Report. Assign.");
+    if (id === "report-track") {
+      expect([...page.querySelectorAll(".rt-nav a")].map(a=>a.getAttribute("href"))).toEqual(["/","/requests","/tasks","/inbox","/communications"]);
+      expect(page.querySelectorAll(".rt-switch")).toHaveLength(1);
+    } else expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/requests", "/tasks", "/inbox"]);
   });
   it("uses selected identity in unavailable/recovery without changing its actions", () => {
     state.profile = id; state.status = "temporarily_unavailable";

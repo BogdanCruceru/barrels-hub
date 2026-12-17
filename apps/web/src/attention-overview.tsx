@@ -6,6 +6,7 @@ import { watchTaskAccess, type AccessRefreshReason } from "./task-access-refresh
 import { useReadFeedback } from "./read-feedback";
 
 export interface ShellCounters {
+  signalCount?: number;
   communicationUnread?:number;
   communicationHiddenUnread?:boolean;
   taskSummary: TaskSummaryDto | null;

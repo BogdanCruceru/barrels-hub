@@ -14,6 +14,7 @@ import {
   subscribeReleaseCompatibility, supportsCommunications, supportsProblemTriage,
 } from "./api";
 import { useAuth } from "./auth";
+import { commercial } from "./commercial/entry";
 import { brand } from "./brand";
 import { AppBackNavigation, appNavigationState } from "./app-navigation";
 import { AiHelpAssistant } from "./AiHelpAssistant";
@@ -341,8 +342,16 @@ export function AppShell(): React.JSX.Element {
     }
   };
 
+  const isCommercial = brand.id === "report-track" && commercial && !!auth.principal;
+  const assistant = auth.principal && auth.token && <AiHelpAssistant showLabel={Boolean(isCommercial)} token={auth.token} accountId={auth.principal.userId}
+            key={JSON.stringify([auth.principal.userId, [...auth.principal.roles].sort(), [...auth.principal.locationIds].sort()])} />;
   const layout = (
     <div ref={shell} className={chatDetail ? "app-shell chat-detail" : adminWorkspace ? "app-shell administration-shell" : "app-shell"}>
+      {isCommercial && auth.principal ? (
+        <commercial.CommercialShell user={auth.principal} manager={Boolean(manager)} navRef={bottomNav}
+          ai={assistant} logout={logout} active={currentCounters ? taskSummary?.active : undefined}
+          overdue={currentCounters ? taskSummary?.overdue : undefined} signals={inboxSignalCount} messages={result?.communicationUnread} />
+      ) : (
       <header className="topbar">
         <Link aria-label="Acasă" className="topbar-brand" to="/" state={navigationState}
           onClick={event => {
@@ -355,8 +364,7 @@ export function AppShell(): React.JSX.Element {
           </div>
         </Link>
         <div className="topbar-actions">
-          {auth.principal && auth.token && <AiHelpAssistant token={auth.token} accountId={auth.principal.userId}
-            key={JSON.stringify([auth.principal.userId, [...auth.principal.roles].sort(), [...auth.principal.locationIds].sort()])} />}
+          {assistant}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <>
               <div className="desktop-admin-actions">
@@ -426,7 +434,7 @@ export function AppShell(): React.JSX.Element {
             </button>
           )}
         </div>
-      </header>
+      </header>)}
       {logoutError ? (
         <p className="error logout-error" role="alert">
           {logoutError}
@@ -436,6 +444,7 @@ export function AppShell(): React.JSX.Element {
         <CommunicationAlerts key={auth.principal.userId} signal={result?.communicationSignal}
           checkedAt={result?.communicationCheckedAt} />
       )}
+      {!isCommercial && (
       <nav className="bottom-nav" aria-label="Navigație principală" ref={bottomNav}>
         <BottomNavLink to="/" icon="home" active={section === "/"} state={navigationState}>Acasă</BottomNavLink>
         <BottomNavLink to="/requests" icon="requests" active={section === "/requests"} state={navigationState}>Cereri</BottomNavLink>
@@ -471,6 +480,7 @@ export function AppShell(): React.JSX.Element {
         </BottomNavLink>
         {manager ? <BottomNavLink to="/workload" icon="workload" active={section === "/workload"} state={navigationState}>Workload</BottomNavLink> : null}
       </nav>
+      )}
       <main className="content">
         <div id="notification-navigation-status" />
         {auth.principal && auth.token && <FollowUpFeedback userId={auth.principal.userId} token={auth.token} />}
@@ -480,6 +490,7 @@ export function AppShell(): React.JSX.Element {
           </p>
         ) : null}
         <Outlet context={{
+          ...(isCommercial && result ? { signalCount: inboxSignalCount } : {}),
           communicationUnread:result?.communicationUnread,
           communicationHiddenUnread:result?.communicationHiddenUnread,
           taskSummary: currentCounters ? taskSummary : null,

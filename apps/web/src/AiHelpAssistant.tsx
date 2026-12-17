@@ -62,7 +62,7 @@ export function aiHelpScreen(pathname: string): AiHelpScreen {
   return "other";
 }
 
-export function AiHelpAssistant({ token, accountId }: { token: string; accountId: string }) {
+export function AiHelpAssistant({ token, accountId, showLabel }: { token: string; accountId: string; showLabel?: boolean }) {
   const location = useLocation();
   const screen = aiHelpScreen(location.pathname);
   const panelId = useId();
@@ -514,7 +514,7 @@ export function AiHelpAssistant({ token, accountId }: { token: string; accountId
         if (open) close();
         else { setCatalogLoading(true); setOpen(true); }
       }}>
-      <span aria-hidden="true">✦</span>
+      <span aria-hidden="true">✦</span>{showLabel && <span>Asistent AI</span>}
     </button>
     <dialog className="ai-help-panel" data-operational={visibleCatalog?.operational ? "true" : undefined}
       data-expanded={expanded ? "true" : undefined} id={panelId} ref={panel} aria-labelledby={titleId}
