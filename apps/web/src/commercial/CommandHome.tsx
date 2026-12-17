@@ -81,7 +81,6 @@ export function CommandHome({user,token,quick,children}: {
     } catch { if(active.current)source.invalidate(); }
     finally { if(active.current)setOpening(false); }
   };
-  const ai=(suggest=false)=>window.dispatchEvent(new CustomEvent("report-track:assistant",{detail:{suggest}}));
   const inbox=<section className="rt-card">
     <div className="rt-row"><h2>Inbox</h2><Link to="/inbox">{counters?.signalCount!=null ? counters.signalCount+" de urmărit":"Deschide"} →</Link></div>
     <Link className="rt-story" to="/inbox"><i data-tone="amber"><Icon id="inbox"/></i><div>Taskuri și cereri
@@ -90,11 +89,7 @@ export function CommandHome({user,token,quick,children}: {
       <small>{counters?.communicationUnread ? counters.communicationUnread+" conversații necitite" :
         counters?.communicationHiddenUnread ? "Există informări necitite":"Conversații cu colegii"}</small></div>›</Link>
   </section>;
-  const assistant=<section className="rt-card rt-helper">
-    <div className="rt-row"><h2><Icon id="ai"/> Asistent AI</h2><button type="button" aria-label="Deschide asistentul" onClick={()=>ai()}>↗</button></div>
-    <p>{manager?"Consultă termenele și blocajele echipei.":"Consultă instrucțiunile și termenele tale."}</p>
-    <button className="rt-suggest" type="button" onClick={()=>ai(true)}>Ce necesită atenție? <Icon id="next"/></button>
-  </section>;
+  const assistant = <AssistantCard manager={manager}/>;
   return <section className="rt-home">
     <section className="rt-priority">
       <Ribbon light={mode==="light"}/>
@@ -136,4 +131,27 @@ export function CommandHome({user,token,quick,children}: {
     </div>
     <div className="rt-extras">{children}</div>
   </section>;
+}
+
+function AssistantCard({manager}:{manager?:boolean}){
+  const ai=(suggest=false)=>window.dispatchEvent(new CustomEvent("report-track:assistant",{detail:{suggest}}));
+  const assistant=<section className="rt-card rt-helper">
+    <div className="rt-row"><h2><Icon id="ai"/> Asistent AI</h2><button type="button" aria-label="Deschide asistentul" onClick={()=>ai()}>↗</button></div>
+    <p>{manager?"Consultă termenele și blocajele echipei.":"Consultă instrucțiunile și termenele tale."}</p>
+    <button className="rt-suggest" type="button" onClick={()=>ai(true)}>Ce necesită atenție? <Icon id="next"/></button>
+  </section>;
+
+  return assistant;
+}
+
+export function OperationsAside({priority,open}:{priority?: {title:string;reason:string};open?:()=>void}){
+  return <aside className="rt-aside rt-home" aria-label="Context operațional">
+    {priority && open && <section className="rt-card">
+      <h2><Icon id="pulse"/> Prioritate în listă</h2>
+      <p>{priority.title}</p>
+      <p className="muted">{priority.reason}</p>
+      <button className="rt-cta" type="button" onClick={open}>Vezi taskul →</button>
+    </section>}
+    <AssistantCard/>
+  </aside>;
 }

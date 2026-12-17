@@ -1,3 +1,5 @@
+import { brand } from "./brand";
+import { commercial } from "./commercial/entry";
 import { useAttentionOverview } from "./attention-overview";
 import type {
   AdminTaskResponsibleDivisionOptionsDto,
@@ -1720,6 +1722,9 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
     }
   }, [auth.token]);
 
+  const firstAttention = brand.id === "report-track" && !focusedTaskId && filters.sort === "attention" && filteredTasks[0]
+    ? attentionOverview.data?.tasks.find(s=>s.task.id===filteredTasks[0]?.id && s.reasons.length)
+    : undefined;
   return (
     <section className={`tasks-page ${focusedTaskId ? "task-detail-page" : ""}`}>
       <div className="workflow-heading">
@@ -2030,6 +2035,10 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
           );
         })}
       </div>
+      {brand.id === "report-track" && commercial && !focusedTaskId && !loading && !error && (
+        <commercial.OperationsAside priority={firstAttention && {title:firstAttention.task.title, reason:firstAttention.reasons.join(" · ")}}
+          open={firstAttention ? ()=>openTask(firstAttention.task.id) : undefined}/>
+      )}
     </section>
   );
 }

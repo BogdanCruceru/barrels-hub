@@ -14,7 +14,6 @@ import { SetupGuidance } from "./SetupGuidance";
 
 export function HomePage(): React.JSX.Element {
   const auth = useAuth();
-  const navigationState = appNavigationState(useLocation());
   const userId = auth.principal?.userId;
   const executive = auth.principal?.roles.includes("EXECUTIVE_MANAGER") === true;
   const catalogContext = `${auth.token ?? ""}:${userId ?? ""}:${executive}`;
@@ -32,40 +31,9 @@ export function HomePage(): React.JSX.Element {
     return () => { current = false; };
   }, [auth.token, executive, catalogContext, catalogRetry]);
   const counters = useShellCounters();
-  const { taskSummary, singleActiveTaskId, notificationSummary, communicationUnread = 0 } = counters ?? {};
+  const { taskSummary, singleActiveTaskId, notificationSummary } = counters ?? {};
 
-  const quick = (
-      <div className="home-quick-actions">
-        <Link className="action-card problem" to="/new?kind=PROBLEM_REPORT" state={navigationState}>
-          <ChatIcon name="warning" />
-          <strong>Raportează o problemă</strong>
-          <small>Defecțiuni și incidente</small>
-        </Link>
-        <Link className="action-card information" to="/communications" state={navigationState}>
-          <div className="home-action-icon">
-            <ChatIcon name="messages" />
-            {communicationUnread > 0 ? (
-              <>
-                <span className="home-action-badge" aria-hidden="true">{communicationUnread > 99 ? "99+" : communicationUnread}</span>
-                <span className="sr-only">{unreadConversations(communicationUnread)}</span>
-              </>
-            ) : null}
-          </div>
-          <strong>Informări</strong>
-          <small>Conversații cu colegii</small>
-        </Link>
-        <Link className="action-card approval" to="/new?kind=APPROVAL_REQUEST" state={navigationState}>
-          <ChatIcon name="approval" />
-          <strong>Solicită o aprobare</strong>
-          <small>Cere o decizie</small>
-        </Link>
-        <Link className="action-card suggestion" to="/new?kind=SUGGESTION" state={navigationState}>
-          <ChatIcon name="bulb" />
-          <strong>Sugestii</strong>
-          <small>Propune o idee</small>
-        </Link>
-      </div>
-  );
+  const quick = <HomeActions/>;
   const extras = <>
       {executive && catalogState?.context === catalogContext && catalogState.state === "empty" ? (
         <SetupGuidance title="Configurează organizația">
@@ -160,5 +128,42 @@ export function HomePage(): React.JSX.Element {
       {extras}
       {quick}
     </section>
+  );
+}
+
+export function HomeActions(){
+  const navigationState = appNavigationState(useLocation());
+  const communicationUnread = useShellCounters()?.communicationUnread ?? 0;
+  return (
+      <div className="home-quick-actions">
+        <Link className="action-card problem" to="/new?kind=PROBLEM_REPORT" state={navigationState}>
+          <ChatIcon name="warning" />
+          <strong>Raportează o problemă</strong>
+          <small>Defecțiuni și incidente</small>
+        </Link>
+        <Link className="action-card information" to="/communications" state={navigationState}>
+          <div className="home-action-icon">
+            <ChatIcon name="messages" />
+            {communicationUnread > 0 ? (
+              <>
+                <span className="home-action-badge" aria-hidden="true">{communicationUnread > 99 ? "99+" : communicationUnread}</span>
+                <span className="sr-only">{unreadConversations(communicationUnread)}</span>
+              </>
+            ) : null}
+          </div>
+          <strong>Informări</strong>
+          <small>Conversații cu colegii</small>
+        </Link>
+        <Link className="action-card approval" to="/new?kind=APPROVAL_REQUEST" state={navigationState}>
+          <ChatIcon name="approval" />
+          <strong>Solicită o aprobare</strong>
+          <small>Cere o decizie</small>
+        </Link>
+        <Link className="action-card suggestion" to="/new?kind=SUGGESTION" state={navigationState}>
+          <ChatIcon name="bulb" />
+          <strong>Sugestii</strong>
+          <small>Propune o idee</small>
+        </Link>
+      </div>
   );
 }

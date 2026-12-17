@@ -1,0 +1,98 @@
+/* C+ workflow skin. The original form controls and their state stay mounted. */
+html[data-brand="report-track"][data-rt-theme] body {
+  & :is(.content,.login-content,dialog) :is(.primary,.secondary,.danger,.ghost,.app-back-button) {
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;
+    max-width:100%;border-radius:var(--r);font-size:15px;font-weight:600;line-height:1.35;
+    overflow-wrap:anywhere;white-space:normal;box-shadow:none;text-decoration:none}
+  & :is(.primary,.primary.compact) {background:var(--key);color:var(--on);border:1px solid transparent}
+  & :is(.primary,.primary.compact):hover {background:var(--focus);color:var(--on)}
+  & :is(.secondary,.secondary.compact,.ghost,.app-back-button) {background:var(--layer);color:var(--ink);border:1px solid var(--field)}
+  & :is(.secondary,.ghost,.app-back-button):hover {color:var(--key);background:var(--light);border-color:var(--key)}
+  & :is(.danger,.danger.compact) {color:var(--red);background:var(--pink);border:1px solid var(--red)}
+  & :is(input,textarea,select):not([type=checkbox],[type=radio],[type=file],[type=hidden],.ant-select-input,.ant-picker-input input,.ant-input) {
+    color:var(--ink);background:var(--card);border:1px solid var(--field);border-radius:var(--r);
+    min-height:44px;min-width:0;max-width:100%;font-size:16px;box-shadow:none}
+  & :is(input,textarea)::placeholder {color:var(--sub);opacity:1}
+  & label:has(>input:is([type=checkbox],[type=radio])) {min-height:44px;align-items:center;cursor:pointer}
+  & :is(input[type=checkbox],input[type=radio]) {accent-color:var(--key)}
+  & :is(.muted,.helper,.demo-note,.request-meta,.request-meta span,.task-context dt,.task-summary dt,.task-attention-reason,
+    .assignment-deadline-time-label,.list-result-count,.approval-meta,.task-conversation-meta,.task-authored-note time) {color:var(--sub)}
+  & :is(.error,.field-error,.task-overdue-label,.deadline-error) {color:var(--red);background:var(--pink);border-color:var(--red)}
+  & :is(.success,.positive,.task-conversation-unread,.new-label) {color:var(--green);background:var(--mint);border-color:var(--green)}
+  & :is(.eyebrow,.inbox-purpose) {color:var(--key);letter-spacing:.11em}
+  & :is(.page-title,.workflow-heading) {align-items:center;gap:12px}
+  & .page-title {margin:0 0 16px}
+  & .workflow-heading .page-title {margin:0}
+  & .content>:not(.rt-home) h1 {margin:0;font:650 clamp(25px,2.1vw,34px)/1.16 "Segoe UI Variable Text","Segoe UI",sans-serif;
+    color:var(--ink);letter-spacing:-.035em}
+  & :is(.tasks-page,.workload-page,.requests-page,.form-page) h2 {font-size:19px;letter-spacing:-.02em;color:var(--ink)}
+  & .content :is(.empty,.setup-guidance,.inbox-empty,.pwa-update-notice,.push-notifications-card,.follow-up-panel,
+    .request-card,.request-card.task-card,.request-card.task-card.focused-task,.request-card.inbox-item,.attention-card,.approval-card,
+    .task-filter-panel,.attention-filters,.form-page form,.task-filters,.inbox-filters,.inbox-section-summary,.task-correction-content) {
+    color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:var(--panel);
+    padding:var(--pad);box-shadow:none;min-width:0;overflow-wrap:anywhere}
+  & .form-page {max-width:780px;margin-inline:auto}
+  & .form-page form {gap:18px}
+  & .content :is(.request-card,.form-page,.task-filters,.attention-filters,.inbox-filters) :is(fieldset,details,.task-actions,.task-summary,.task-context,.request-footer) {
+    border-color:var(--line);color:var(--ink);min-width:0}
+  & .content :is(.request-card,.task-card,.approval-form,.form-page) :is(label,legend,dd,.reported-resolution,.task-authored-text,.task-detail-description) {color:var(--ink)}
+  & :is(.form-page,.request-card,.requests-page,.tasks-page,.workload-page) :is(.choice,.task-filter-choice,.assignment-deadline-panel,
+    .task-blockage-current,.task-blockage-episode,.task-blockage-form,.review-decision-actions,.resolution-note,.closure-note,
+    .manager-feedback,.approval-details,.approval-decision-form,.approval-follow-up-choice,.approval-fulfillment-fields,.task-operational-entry,
+    .task-authored-note,.secondary-details,.task-conversation-message,.task-reuse-choices,.follow-up-disclosure,.task-correction-option,
+    .administrative-closure-note,.decision-note,.resume-plan-state,.task-action-section,.task-conversation-log,.attention-reasons) {
+    color:var(--ink);background:var(--layer);border-color:var(--line);border-radius:var(--r)}
+  & :is(.task-approvals,.task-actions,.inbox-filter-group,.task-action-section,.task-timeline-log,.task-conversation,.task-blockage-history) {border-color:var(--line)}
+  & :is(.inbox-filter-options,.task-filter-chips,.task-filters) button:not(.ant-btn) {
+    min-height:44px;padding:8px 13px;color:var(--ink);background:var(--card);border:1px solid var(--field);border-radius:var(--r)}
+  & :is(.inbox-filter-options,.task-filter-chips,.task-filters) button:is(.active,:hover,[aria-pressed=true]),
+  & .content :is(.choice,.task-filter-choice):has(input:checked) {background:var(--light);color:var(--key);border-color:var(--key)}
+  & .content :is(.task-status,.request-status,.approval-status,.task-overdue-label,.new-label,.status-choice) {
+    display:inline-flex;align-items:center;min-height:27px;border-radius:20px;padding:4px 10px;
+    font:600 12px/1.35 "Segoe UI",sans-serif;color:var(--amber);background:var(--peach);border:0}
+  & :is(.task-card-in-progress,.task-card-acknowledged) .task-status {color:var(--blue);background:var(--sky)}
+  & :is(.task-card-blocked .task-status,.request-status.rejected,.approval-status-rejected,.task-overdue-label) {color:var(--red);background:var(--pink)}
+  & :is(.task-card-resolved .task-status,.request-status.approved,.approval-status-approved,.new-label) {color:var(--green);background:var(--mint)}
+  & .task-card-closed .task-status {color:var(--sub);background:var(--layer)}
+  & .content .task-card.overdue-task {border-inline-start:4px solid var(--red)}
+  & .content .inbox-item.unread {border-inline-start:4px solid var(--key)}
+  & .content :is(.task-card,.request-card) .request-meta {font-size:13px;font-variant-numeric:tabular-nums}
+  & .content :is(.request-card,.attention-card) :is(.secondary.compact,.task-open-button,.task-conversation-preview) {
+    color:var(--key);background:var(--light);border:1px solid var(--line);min-height:44px}
+  & .content :is(.requests-page,.workload-page,.tasks-page,.form-page) :is(summary,.inbox-item-actions a) {
+    cursor:pointer;min-height:44px;padding-block:10px;color:var(--key)}
+  & .content .task-card .task-conversation-message {padding:12px}
+  & .content .task-conversation-message.own {background:var(--light)}
+  & .content .task-detail-page .task-card {border-radius:var(--panel)}
+  & .content .task-context {background:var(--layer);border-radius:var(--r);padding:14px}
+  & .content .task-context dd {font-size:15px}
+  & .content .request-list {margin-top:var(--gap);gap:12px}
+  & .rt-aside {display:grid;align-content:start;gap:var(--gap)}
+  & .rt-aside>.rt-card {padding:var(--pad);background:linear-gradient(115deg,var(--card),var(--hero));border:1px solid var(--line);border-radius:var(--panel);overflow-wrap:anywhere}
+  & .rt-aside h2 {font-size:19px;display:flex;align-items:center;gap:8px;margin:0}
+  & .rt-aside svg {color:var(--key)}
+  & .rt-aside .rt-cta {width:100%;margin-top:12px;background:var(--key);color:var(--on);font-weight:600}
+  & .rt-aside .rt-card>p {margin-top:12px}
+  & .rt-shortcuts {margin-block:var(--gap)}
+}
+@media(min-width:1100px){
+  html[data-brand="report-track"][data-rt-theme] .content :is(.tasks-page,.inbox-page):has(>.rt-aside) {
+    display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);column-gap:var(--gap);align-items:start;
+    & > * {grid-column:1;min-width:0}
+    & > .rt-aside {grid-column:2;grid-row:2/span 5}
+    & > :is(.workflow-heading,.page-title) {grid-column:1/-1}
+    & > .inbox-activity {margin-top:0}
+  }
+}
+@media(max-width:1099px){
+  html[data-brand="report-track"][data-rt-theme] .rt-aside {margin-top:var(--gap)}
+}
+@media(max-width:540px){
+  html[data-brand="report-track"][data-rt-theme] body {
+    & .content :is(.tasks-page,.requests-page,.workload-page,.form-page) h1 {font-size:23px}
+    & .content :is(.request-card,.inbox-section-summary,.attention-card) h2 {font-size:17px}
+    & .content .task-summary {grid-template-columns:minmax(0,1fr)}
+    & .content .task-detail-page .task-context {grid-template-columns:minmax(0,1fr)}
+    & .content :is(.form-page form,.request-card,.approval-card,.task-filters,.attention-filters,.inbox-filters) {padding:12px}
+  }
+}

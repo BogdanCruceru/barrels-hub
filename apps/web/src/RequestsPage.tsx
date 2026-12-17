@@ -1,3 +1,6 @@
+import { brand } from "./brand";
+import { commercial } from "./commercial/entry";
+import { HomeActions } from "./HomePage";
 import { CommunicationReadControls } from "./communications/CommunicationReadControls";
 import { useAttentionOverview, useTaskAccessData, InformationReadButton, InformationReadControls, unreadItemLabel } from "./attention-overview";
 import type {
@@ -1698,6 +1701,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       </div>
 
 
+      {brand.id === "report-track" && !inbox && !focusedRequestId && <div className="rt-home rt-shortcuts"><HomeActions/></div>}
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
@@ -1811,6 +1815,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         ] : requestFeedItems.map(renderFeedItem)}
       </div>
 
+      {inbox && brand.id === "report-track" && commercial && <commercial.OperationsAside/>}
     </section>
   );
 }

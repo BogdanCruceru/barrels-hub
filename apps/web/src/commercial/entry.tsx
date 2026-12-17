@@ -1,8 +1,9 @@
-import { CommandHome } from "./CommandHome";
+import { CommandHome, OperationsAside } from "./CommandHome";
 import { CommercialShell } from "./CommercialShell";
 import { ThemeProvider } from "./ThemeProvider";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { Identity } from "./Identity";
 import "./tokens.css";
+import "./operations.css";
 
-export const commercial = { CommandHome, CommercialShell, ThemeProvider, ThemeSwitch, Identity };
+export const commercial = { OperationsAside, CommandHome, CommercialShell, ThemeProvider, ThemeSwitch, Identity };
