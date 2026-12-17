@@ -1,0 +1,43 @@
+html[data-brand="report-track"][data-rt-theme] body {
+  & .administration-shell {--admin-primary:var(--key);--admin-surface:var(--card);--admin-line:var(--line);
+    --admin-subtle:var(--layer);--admin-positive:var(--light)}
+  & .administration-shell>.content {max-width:1280px}
+  & .admin-section-navigation {border-radius:var(--r);gap:6px;border:1px solid var(--line);padding:5px}
+  & .admin-section-navigation a {color:var(--sub);padding:8px 14px;min-height:44px;border:0;border-radius:var(--r);text-decoration:none}
+  & .admin-section-navigation a[aria-current=page] {color:var(--key);background:var(--light)}
+  & .admin-ux-page :is(.admin-panel,.admin-authority,.admin-batch-panel,.admin-list-panel,.admin-org-grid,.admin-catalog-form,
+    .admin-location-editor,.admin-access-section,.admin-role-box,.admin-history) {border-color:var(--line);border-radius:var(--panel)}
+  & .admin-ux-page :is(.admin-save-row,.admin-list-panel,.admin-panel,.admin-catalog-form,.admin-location-editor) {background:var(--card);color:var(--ink)}
+  & .admin-ux-page :is(.admin-list-heading,.admin-row-description,.admin-breadcrumb,.admin-person small,.admin-detail-heading small) {color:var(--sub)}
+  & .admin-ux-page :is(.admin-status,.admin-avatar) {background:var(--peach);color:var(--amber)}
+  & .admin-ux-page :is(.admin-avatar,.admin-status.active) {background:var(--light);color:var(--key)}
+  & .admin-ux-page :is(.admin-location-toggle,.admin-text-link,.admin-list-row,.admin-users-row,.admin-matrix-check,.admin-check) {min-height:44px}
+  & .administration-shell .admin-ux-page .primary {background:var(--key);color:var(--on)}
+  & .admin-list-row {color:var(--ink);padding-block:11px}
+  & .admin-list-row:hover {background:var(--hover)}
+  & :is(.reports-page,.request-reports-page) {gap:var(--gap);color:var(--ink)}
+  & :is(.report-filters,.report-card,.report-table-wrap,.report-results,.report-error-state,.ai-analytics-grid>*) {
+    color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:var(--panel);box-shadow:none}
+  & :is(.report-filters,.report-results,.report-card,.ai-analytics-grid>*) {padding:var(--pad)}
+  & :is(.report-page-heading,.report-filters,.report-results,.ai-analytics) h2 {font:650 19px/1.35 "Segoe UI",sans-serif;letter-spacing:-.02em;color:var(--ink)}
+  & :is(.report-filters,.report-results,.report-card,.report-details,.report-advanced-content) :is(legend,label,dt,fieldset,p,small,summary) {
+    border-color:var(--line);color:var(--ink)}
+  & .report-filters :is(.report-timezone-help,.helper,.muted),& .report-card-summary dt,& .report-code,& .report-table small {color:var(--sub)}
+  & :is(.report-filters .choice,.report-advanced-filters,.report-card-summary>div,.report-table th,.report-tabs) {
+    background:var(--layer);color:var(--ink);border-color:var(--line);border-radius:var(--r)}
+  & .report-table td {border-color:var(--line);color:var(--ink)}
+  & .report-tabs [role=tab] {min-height:44px;color:var(--sub);border-radius:var(--r)}
+  & .report-tabs [aria-selected="true"] {background:var(--key);color:var(--on)}
+  & :is(.report-details,.report-advanced-filters) summary {min-height:44px;color:var(--key);cursor:pointer}
+  & .report-filters .choice:has(input:checked) {background:var(--light);color:var(--key)}
+  & :is(.report-status,.report-badge) {font-size:12px;background:var(--sky);color:var(--blue)}
+  & :is(.report-status.status-blocked,.report-badge.blocked,.report-badge.overdue) {background:var(--pink);color:var(--red)}
+  & :is(.report-status.status-resolved,.report-status.status-admin_closed) {background:var(--mint);color:var(--green)}
+}
+@media(max-width:1000px){
+  html[data-brand="report-track"][data-rt-theme] .administration-shell {
+    & .admin-section-navigation {flex-wrap:wrap}
+    & .admin-section-navigation a {padding-inline:9px}
+    & .admin-save-row {bottom:var(--mobile-nav-height,64px)}
+  }
+}
