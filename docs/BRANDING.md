@@ -38,7 +38,7 @@ The approved C+ mark is **02 Reper**. The two SVGs and the icon derivatives live
 
 Only the explicit Commercial build injects the synchronous `theme-init.js` and `boot.css` before React. Missing, invalid or unreadable `report-track.theme.v1` selects Dark. If writes fail, the current page can still change mode. The switch leaves the existing session, forms and pending operations mounted.
 
-Both profiles supply regular and maskable PNGs at 192 × 192 and 512 × 512. The 192 icon supplies favicon, Apple touch and push presentation. The Reper maskable icons have an opaque background with the foreground inside the central safe circle. Installed name `Report & Track`, short name `R&Track`, manifest identity, scope, start URL and Share Target remain stable.
+Both profiles supply regular and maskable PNGs at 192 × 192 and 512 × 512. The regular 192 icon supplies favicon and push presentation. Apple touch uses the regular 192 icon for Barrels Hub and the opaque maskable 192 icon for Commercial. Commercial also includes a monochrome 512 icon. See [visual acceptance and PWA verification](COMMERCIAL-PWA-IDENTITY.md). The Reper maskable icons have an opaque background with the foreground inside the central safe circle. Installed name `Report & Track`, short name `R&Track`, manifest identity, scope, start URL and Share Target remain stable.
 
 | Surface | Current source |
 |---|---|

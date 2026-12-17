@@ -49,7 +49,11 @@ describe("explicit product profiles", () => {
     expect(parsed.documentElement.dataset.brand).toBe(id);
     expect(parsed.title).toBe(brand.productName);
     expect(parsed.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe(brand.icons.regular192);
-    expect(parsed.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(brand.icons.regular192);
+    expect(parsed.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href"))
+      .toBe(id === "report-track" ? brand.icons.maskable192 : brand.icons.regular192);
+    const mono = createPwaManifest(brand).icons.filter(icon => icon.purpose === "monochrome");
+    expect(mono.map(icon => icon.src)).toEqual(id === "report-track"
+      ? ["/branding/report-track/cplus/reper-monochrome-512.png"] : []);
     expect(parsed.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(brand.themeColor);
     expect(html).not.toContain("%BRAND_");
     expect(createPwaManifest(brand)).toMatchObject({ name: brand.productName, short_name: brand.shortName, id: "/", scope: "/", start_url: "/", display: "standalone" });

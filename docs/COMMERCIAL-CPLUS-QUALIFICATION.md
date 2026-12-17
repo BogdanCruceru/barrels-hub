@@ -1,6 +1,6 @@
 # Report & Track Commercial · C+ · calificare locală
 
-17 decembrie 2026 · exclusiv local · pregătit pentru evaluarea Product Owner. Acceptarea fizică și orice promovare sunt etape separate. Nu există aprobare de publicare. Downtime produs de această etapă pe cele trei instanțe găzduite — zero.
+17 decembrie 2026 · exclusiv local · **acceptat vizual de Product Owner** pentru acces local, autentificare Executive Manager, Dark, Light, comutare, Logo 02 Reper și numele Report & Track. [Finalizarea PWA](COMMERCIAL-PWA-IDENTITY.md) consemnează verificarea accesului, probele suplimentare și limitele. Mai jos se păstrează calificarea inițială. Acceptarea fizică și orice promovare sunt etape separate. Nu există aprobare de publicare. Downtime produs de această etapă pe cele trei instanțe găzduite — zero.
 
 ## Acces și repornire
 

@@ -76,9 +76,11 @@ export function renderBrandHtml(html: string, brand: BrandProfile): string {
     BRAND_PROFILE: brand.id,
     BRAND_NAME: brand.productName,
     BRAND_ICON: brand.icons.regular192,
+    // Use the full-bleed, opaque Reper tile for the Apple corner mask.
+    BRAND_APPLE_ICON: brand.id === "report-track" ? brand.icons.maskable192 : brand.icons.regular192,
     BRAND_THEME: brand.themeColor,
   };
-  return html.replace(/%BRAND_(?:PROFILE|NAME|ICON|THEME)%/g, (token) =>
+  return html.replace(/%BRAND_(?:PROFILE|NAME|ICON|APPLE_ICON|THEME)%/g, (token) =>
     values[token.slice(1, -1)]!.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;"),
   );
 }

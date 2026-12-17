@@ -2,6 +2,8 @@
 
 ## Commercial C+ · 17 decembrie 2026 · exclusiv local
 
+Product Owner a acceptat vizual interfața locală. [Identitatea PWA Commercial](COMMERCIAL-PWA-IDENTITY.md) este pregătită pentru evaluare. Excepția separată Development/Test acoperă exclusiv pictogramele și numele de instalare.
+
 [Raportul de calificare](COMMERCIAL-CPLUS-QUALIFICATION.md) identifică sursa, limitele, diferențele față de laborator, repornirea și revenirea. C+ se activează doar în profilul Web `report-track`. Pentru Development/Test și Client Production se păstrează Barrels Hub și se verifică fiecare referință local, fără intervenții găzduite. Funcțiile de autorizare, contractele, API-ul și identitatea PWA rămân comune. Istoricul de mai jos se referă la etape anterioare. Lansarea C+ și acceptarea fizică rămân separate.
 
 ## Commercial AI v3 și PWA Share Target · candidat local · 13 decembrie 2026

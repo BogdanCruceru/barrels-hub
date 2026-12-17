@@ -31,6 +31,12 @@ export function createPwaManifest(brand: BrandProfile) {
         src: brand.icons.maskable512,
         type: "image/png",
       },
+      ...(brand.id === "report-track" ? [{
+        purpose: "monochrome" as const,
+        sizes: "512x512",
+        src: "/branding/report-track/cplus/reper-monochrome-512.png",
+        type: "image/png",
+      }] : []),
     ],
     id: "/",
     name: brand.productName,
