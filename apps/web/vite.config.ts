@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
-import { createPwaManifest } from "./src/pwa-manifest";
-import { renderBrandHtml, resolveBrandProfile } from "./src/branding";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { resolveWebInstallation } from "./src/web-installation";
 
 export default defineConfig(({ mode }) => {
-  const brand = resolveBrandProfile(loadEnv(mode, import.meta.dirname, "VITE_").VITE_BRAND_PROFILE);
+  const installation = resolveWebInstallation(loadEnv(mode, import.meta.dirname, "VITE_").VITE_BRAND_PROFILE);
+  const { brand } = installation;
   const buildId = randomUUID();
   const define = { "import.meta.env.VITE_PWA_BUILD_ID": JSON.stringify(buildId), "import.meta.env.VITE_BRAND_PROFILE": JSON.stringify(brand.id) };
   const workerBrand = (): Plugin => ({ name: "worker-brand-profile", config: () => ({ define }) });
@@ -14,13 +16,18 @@ export default defineConfig(({ mode }) => {
     define,
     plugins: [
       react(),
-      { name: "brand-html", transformIndexHtml: { order: "pre", handler: (html) => renderBrandHtml(html, brand).replace("</head>", `<meta name="pwa-build" content="${buildId}"></head>`) } },
+      { name: "brand-html", transformIndexHtml: { order: "pre", handler: (html) => installation.render(html).replace("</head>", `<meta name="pwa-build" content="${buildId}"></head>`) } },
+      { name: "installation-assets", apply: "build", buildStart() {
+        for (const fileName of installation.assets) {
+          this.emitFile({ type: "asset", fileName, source: readFileSync(resolve(import.meta.dirname, fileName)) });
+        }
+      } },
       VitePWA({
         strategies: "injectManifest",
         srcDir: "src",
         filename: "sw.ts",
         injectRegister: false,
-        manifest: createPwaManifest(brand),
+        manifest: installation.manifest,
         registerType: "prompt",
         injectManifest: {
           buildPlugins: { vite: [workerBrand()] },

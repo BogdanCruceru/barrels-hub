@@ -1,5 +1,7 @@
 # Branding
 
+**17 December 2026 · local candidate.** [Barrels DEV](DEVTEST-PWA-IDENTITY.md) changes only the installed name and icons on explicit Development/Test Web builds. The following Slice 5 record describes the historical baseline.
+
 **Status: Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS, 2026-09-10.** Web and API are SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; both selectors were absent, proving the hosted `barrel-hub` fallback. The Product Owner visually confirmed unchanged legacy artwork, OPERATIONS HUB, colors and layout, with no accidental Report & Track branding. The explicit Report & Track profile remains locally validated; its hosted visual acceptance belongs to later isolated Commercial provisioning. See the [implementation guide](SLICE-5-BRANDING-PROFILES.md) and [dated evidence](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out).
 
 ## Approved commercial identity
@@ -26,7 +28,7 @@ At the [recorded source observation](AI-PROJECT-CONTEXT.md), legacy presentation
 | `barrel-hub` | Existing legacy presentation | Default when selection is absent; existing presentation preserved |
 | `report-track` | Commercial Report & Track presentation | Source/assets and explicit local build/tests PASS; hosted instance NOT yet deployed, visual acceptance deferred to isolated Commercial provisioning |
 
-Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup `BRAND_PROFILE` only for report filenames. Both accept exactly `barrel-hub` or `report-track`. Absence defaults to `barrel-hub`; explicit empty, whitespace, wrong-case or unknown values fail. API validation occurs during provider construction before database/worker lifecycle hooks. No general white-label administration platform is approved.
+Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup `BRAND_PROFILE` only for report filenames. Both runtime profiles remain `barrel-hub` or `report-track`. Only the Web build also accepts `barrel-hub-dev`, which resolves to `barrel-hub` plus Development/Test installation metadata. Absence defaults to `barrel-hub`; explicit empty, whitespace, wrong-case or unknown values fail. API validation occurs during provider construction before database/worker lifecycle hooks. No general white-label administration platform is approved.
 
 A future isolated Report & Track instance must explicitly set both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during authorized provisioning. Development/Test exercised genuine absence of both selectors; no environment values were changed for this promotion.
 
@@ -38,7 +40,7 @@ The selected Report & Track visual identity is supplied by the Product Owner. **
 
 Commercial assets are separate files under `apps/web/public/branding/report-track/`. Existing [legacy public assets](../apps/web/public/) remain intact at their original paths. Report & Track uses the full logo on a light Login/recovery panel and a text-only compact header, `REPORT & TRACK`.
 
-Both profiles supply regular and maskable PNG app icons at 192 × 192 and 512 × 512. The regular 192 icon also serves favicon, Apple touch and push uses. Report & Track preserves the entire master aspect ratio on white; maskable artwork fits inside the common central safe circle. Its installed name is `Report & Track`, short name `R&Track`; Login supporting copy and manifest description use the approved tagline. The longer Romanian positioning remains marketing copy, not normal application UI.
+Both profiles supply regular and maskable PNG app icons at 192 × 192 and 512 × 512. The regular 192 icon also serves favicon, Apple touch and push uses. The DEV installation overrides only Apple touch and the manifest icons and names. Report & Track preserves the entire master aspect ratio on white; maskable artwork fits inside the common central safe circle. Its installed name is `Report & Track`, short name `R&Track`; Login supporting copy and manifest description use the approved tagline. The longer Romanian positioning remains marketing copy, not normal application UI.
 
 | Surface | Current source |
 |---|---|

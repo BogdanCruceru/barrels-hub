@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Development/Test · 17 decembrie 2026 · propunere locală
+
+[Barrels DEV](DEVTEST-PWA-IDENTITY.md) diferențiază doar instalarea PWA printr-o selecție Web explicită. API verificat la `2e0a47da8849cd07a2f1415a9368b4d47400aebf`, Web la `c9927d79e4215616d2983e845c68196ecde9c445`. Istoricul de mai jos precedă această verificare. Nicio modificare găzduită.
+
 ## AI v3 Intelligent Database Assistant · Development/Test · 13 decembrie 2026
 
 Development/Test rulează API AI v3 la `1aa016ed43401859e01aa61916932ee7407931ea` și Web la `c9927d79e4215616d2983e845c68196ecde9c445`. Activarea generală este verificată tehnic pe deploymentul API `c5146c2d-569e-4b88-90dd-7fdb24bbd559`. Întrebările libere și consultarea dinamică sunt disponibile în limitele de autorizare ale fiecărui cont activ. Fallback-ul funcțional este AI v2.2. Web păstrează Unified Chat și PWA Share Target v1. Registrul este la revizia 1 cu șase etape și cu plafoane de 5 USD/zi și 20 USD/lună UTC. Procedura separă instalarea tehnică de activarea prelucrării datelor reale. [Starea instalării și activării](AI-ASSISTANT-V3-DEVTEST-GENERAL-AVAILABILITY.md) · [Calificarea GPT și recuperarea](AI-ASSISTANT-V3-DEVTEST-RELEASE.md)
