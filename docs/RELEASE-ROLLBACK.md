@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Barrels DEV · acceptare fizică · 17 decembrie 2026
+
+[Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) identifică imaginea Web precedentă `30e89bef-ebac-4529-b417-913c189af754` și restaurarea selectorului absent fără deploy intermediar. API rămâne neschimbat.
+
 ## Revenire AI v3.1 și Share Target
 
 Rollback-ul hotfixului afectează numai imaginea API. Imaginile precedente sunt compatibile cu ledgerul extins, citirile canonice și Web-ul instalat. Fallback-ul funcțional al semanticii folosește AI v2.2 prin dezactivarea semanticii în API, cu contabilizarea curentă păstrată. Pentru o problemă Web, folosește opțiunea Web separată și verifică workerul, sesiunea și înregistrarea Share Target. În Development/Test Web-ul precedent păstrează Share Target. În celelalte instanțe Web-ul precedent revine la AI v2.2, iar selectorul manual rămâne disponibil pe dispozitiv.

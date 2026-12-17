@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Barrels DEV · acceptare fizică · 17 decembrie 2026
+
+[Dosarul Release B](RELEASE-B-DEVTEST-20261217.md) consemnează 18/18 pe Android și iPhone, Web `d405938c` și API păstrat la `2e0a47da`. Datele de mai jos sunt istorice.
+
 ## AI v3.1 și PWA Share Target · 13 decembrie 2026
 
 Toate instanțele rulează AI v3.1 în disponibilitate generală și Web cu Share Target. Product Owner a acceptat în Client raportul de activitate și comparația locațiilor după hotfix. Rapoartele și măsurătorile din ziua de 13 decembrie sunt centralizate în [închiderea release-ului](RELEASE-CLOSEOUT-20261213.md). [Baseline-uri curente](INSTANCE-REGISTRY.md#ai-v31-și-pwa-share-target--baseline-uri-13-decembrie-2026)
